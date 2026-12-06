@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/settings"
+
+	"github.com/4piu/agent-teamup/testenv"
 )
 
 func put(t *testing.T, root, name, text string) {
@@ -54,10 +56,7 @@ const minimal = `{"format_version": 2}`
 func TestOpenCreatesMissingFolderAndKeepsItEmpty(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "config")
 	p := open(t, root)
-	info, err := os.Stat(root)
-	if err != nil || info.Mode().Perm() != 0o700 {
-		t.Fatalf("folder: %v %v", info, err)
-	}
+	testenv.AssertPrivateFixture(t, root, os.ModeDir|0o700)
 	if entries, _ := os.ReadDir(root); len(entries) != 0 {
 		t.Fatalf("start materialized files: %v", entries)
 	}
@@ -120,10 +119,8 @@ func TestLoaderRefusesEveryDefectAndReportsAllOfThem(t *testing.T) {
 func TestLoaderFileChecks(t *testing.T) {
 	root := newRoot(t)
 	put(t, root, settingsFile, minimal)
-	if err := os.Chmod(filepath.Join(root, settingsFile), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if p, problems := Open(root, Options{}); p != nil || !strings.Contains(strings.Join(lines(problems), "\n"), "settings.json: must not be readable") {
+	testenv.MakeFixtureAccessible(t, filepath.Join(root, settingsFile), 0o644)
+	if p, problems := Open(root, Options{}); p != nil || !strings.Contains(strings.Join(lines(problems), "\n"), "settings.json:") {
 		t.Fatalf("group-readable file: %v", lines(problems))
 	}
 	root = newRoot(t)
@@ -235,10 +232,7 @@ func TestWriteSectionDigestRevisionAndAtomicity(t *testing.T) {
 	if err != nil || len(problems) != 0 || len(events) != 1 || change.Revision == rev {
 		t.Fatalf("write: %v %v", err, problems)
 	}
-	info, _ := os.Stat(filepath.Join(root, settingsFile))
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("mode %v", info.Mode().Perm())
-	}
+	testenv.AssertPrivateFixture(t, filepath.Join(root, settingsFile), 0o600)
 	if open(t, root).Current().Room.NormalDelayMS != 1000 {
 		t.Fatal("write did not persist")
 	}

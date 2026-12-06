@@ -59,7 +59,7 @@ publisher is not independently verified. Installing a plugin changes its
 selection only; existing enablement and running services are unchanged.
 `
 	case "self-update":
-		page = "Usage: teamup self-update --from <checkout>\n\nBuild and atomically install ~/.local/bin/teamup.\n"
+		page = "Usage: teamup self-update --from <checkout>\n\nBuild and atomically install " + launcherHelpPath() + ".\n"
 	case "setup":
 		page = "Usage: " + setupUsage + "\n\nSet up the folder, install Teamup, connect coding tools and start the room. By default, connect the supported tools on PATH.\n"
 	case "update":
@@ -266,6 +266,10 @@ func acquireProject(selected project.Project) (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("acquire project acquisition lock: %w", err)
 	}
+	if err := localruntime.CheckProjectAfterLock(selected.Root, selected.Binding.ProjectID); err != nil {
+		acquisition.Release()
+		return nil, err
+	}
 	removed, err := packageacquire.CleanupStages(filepath.Join(selected.Root, ".teamup"))
 	if err != nil {
 		acquisition.Release()
@@ -391,6 +395,10 @@ func installPlugin(selected project.Project, bundle string, source plugininstall
 	if err := toolchain.VerifyCore(selected.Root, path); err != nil {
 		return fmt.Errorf("install a project core before a plugin: %w", err)
 	}
+	path, err := toolchain.CoreForLaunch(selected.Root, selected.Binding.ProjectID, path)
+	if err != nil {
+		return err
+	}
 	coreInfo, err := management.Probe(path)
 	if err != nil {
 		return err
@@ -430,7 +438,7 @@ func installPlugin(selected project.Project, bundle string, source plugininstall
 }
 
 // Before a core is installed, only the two structural bootstrap files may
-// exist. Complete project destruction is delegated to the selected core.
+// exist.
 func runDestroy(args []string) error {
 	dryRun, yes := false, false
 	for _, arg := range args {

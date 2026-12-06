@@ -38,6 +38,7 @@ func runUpdate(args []string) error {
 		}
 		channel = args[i]
 	}
+	removeOldLauncher()
 	selected, err := currentProject()
 	if err != nil {
 		return fmt.Errorf("update requires an initialized project: %w", err)
@@ -61,11 +62,11 @@ func installedManagerVersion() string {
 
 // installedManagerVersionCtx is installedManagerVersion inside ctx's deadline.
 func installedManagerVersionCtx(ctx context.Context) string {
-	home, err := os.UserHomeDir()
+	target, err := launcherPath()
 	if err != nil {
 		return "none"
 	}
-	out, err := exec.CommandContext(ctx, filepath.Join(home, ".local", "bin", "teamup"), "version", "--json").Output()
+	out, err := exec.CommandContext(ctx, target, "version", "--json").Output()
 	if err != nil {
 		return "none"
 	}
@@ -201,15 +202,14 @@ func installManager(selected project.Project, release packageacquire.Release) er
 	if err := checkReleasedManager(artifact, release.Version); err != nil {
 		return err
 	}
-	home, err := os.UserHomeDir()
+	target, err := launcherPath()
 	if err != nil {
 		return err
 	}
-	target := filepath.Join(home, ".local", "bin", "teamup")
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(target), ".teamup-")
+	tmp, err := os.CreateTemp(filepath.Dir(target), launcherTempPattern())
 	if err != nil {
 		return err
 	}
@@ -231,11 +231,11 @@ func installManager(selected project.Project, release packageacquire.Release) er
 	if err := os.Chmod(tmpName, 0o755); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpName, target); err != nil {
+	if err := publishLauncher(tmpName, target); err != nil {
 		return err
 	}
 	if !pathContains(filepath.Dir(target)) {
-		_, _ = fmt.Fprintln(os.Stderr, "Add ~/.local/bin to your PATH to run teamup from anywhere.")
+		_, _ = fmt.Fprintln(os.Stderr, launcherPathHint(target))
 	}
 	return nil
 }

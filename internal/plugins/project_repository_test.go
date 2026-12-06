@@ -312,7 +312,7 @@ func newProjectRepositoryFixture(t *testing.T) *projectRepositoryFixture {
 	projectID := generatePluginTestID(t, "prj", 0x31)
 	store, err := storage.Open(projectID, filepath.Join(t.TempDir(), "data", projectDatabaseName))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("open fixture database: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	registry, err := NewProjectRegistry(privateRegistryDirectory(t), noProjectReferences())

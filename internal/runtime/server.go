@@ -1,4 +1,4 @@
-//go:build linux || darwin
+//go:build linux || darwin || windows
 
 package runtime
 
@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -159,14 +158,13 @@ func RunServerChild() error {
 	if server.projectRoot == "" || server.projectID == "" || server.nonce == "" || server.socketPath == "" || server.lockPath == "" || server.descriptorPath == "" {
 		return errors.New("incomplete internal server environment")
 	}
-	if _, err := selectedCoreExecutable(server.projectRoot); err != nil {
+	if _, err := selectedCoreExecutable(server.projectRoot, server.projectID); err != nil {
 		return fmt.Errorf("server child executable selection: %w", err)
 	}
-	handshakeFD, err := strconv.Atoi(os.Getenv(childHandshakeEnvironment))
-	if err != nil || handshakeFD < 3 {
+	handshake, err := parentexit.ReadInherited(os.Getenv(childHandshakeEnvironment), "publication-handshake")
+	if err != nil {
 		return errors.New("invalid internal publication handshake")
 	}
-	handshake := os.NewFile(uintptr(handshakeFD), "publication-handshake")
 	if handshake == nil {
 		return errors.New("missing internal publication handshake")
 	}
@@ -254,7 +252,7 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 	api.Register(mux)
 	httpServer := &http.Server{Handler: mux, ReadHeaderTimeout: 2 * time.Second, ErrorLog: newServerHTTPLogger()}
 	serveResult := make(chan error, 1)
-	go func() { serveResult <- httpServer.Serve(&verifiedListener{UnixListener: listener}) }()
+	go func() { serveResult <- httpServer.Serve(verifiedProjectListener(listener)) }()
 	go func() {
 		var confirmation [1]byte
 		_, readErr := io.ReadFull(handshake, confirmation[:])
@@ -376,7 +374,7 @@ waitForStop:
 	}
 	activator, err := localruntime.NewActivator(localruntime.Paths{
 		ProjectID:      server.projectID,
-		RuntimeDir:     filepathDir(server.descriptorPath),
+		RuntimeDir:     filepath.Dir(server.descriptorPath),
 		LifecycleLock:  server.lockPath,
 		DescriptorPath: server.descriptorPath,
 		SocketPath:     server.socketPath,
@@ -780,37 +778,9 @@ func formatOptionalTime(value time.Time) *string {
 	return &formatted
 }
 
-type verifiedListener struct{ *net.UnixListener }
-
-func (listener *verifiedListener) Accept() (net.Conn, error) {
-	for {
-		connection, err := listener.AcceptUnix()
-		if err != nil {
-			return nil, err
-		}
-		if err := localruntime.VerifyAcceptedPeer(connection); err != nil {
-			connection.Close()
-			continue
-		}
-		return connection, nil
-	}
-}
-
 func writeJSON(writer http.ResponseWriter, value any) {
 	writer.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(writer).Encode(value)
-}
-
-func filepathDir(path string) string {
-	for index := len(path) - 1; index >= 0; index-- {
-		if path[index] == '/' {
-			if index == 0 {
-				return "/"
-			}
-			return path[:index]
-		}
-	}
-	return "."
 }
 
 func routeServerLogs(writer io.Writer) func() {

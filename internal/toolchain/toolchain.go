@@ -11,12 +11,12 @@ import (
 	"io"
 	"net/url"
 	"os"
+	slashpath "path"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"runtime"
 	"strings"
-	"syscall"
 	"unicode"
 	"unicode/utf8"
 
@@ -135,6 +135,14 @@ func (p *Plugin) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ProgramName returns the platform's executable filename for a Teamup program.
+func ProgramName(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
+}
+
 func Path(root string) string { return filepath.Join(root, ".teamup", "toolchain.json") }
 
 // Read accepts only a regular, owned project pin with a strict v1 schema.
@@ -147,13 +155,13 @@ func Read(root string) (Document, error) {
 	if err != nil {
 		return Document{}, err
 	}
-	if err := checkOwnedRegular(info); err != nil {
+	if err := checkOwnedRegular(path, info); err != nil {
 		return Document{}, fmt.Errorf("toolchain %s: %w", path, err)
 	}
 	if info.Size() > maxDocumentBytes {
 		return Document{}, errors.New("toolchain exceeds size limit")
 	}
-	data, err := os.ReadFile(path)
+	data, err := readPin(path)
 	if err != nil {
 		return Document{}, err
 	}
@@ -385,10 +393,10 @@ func VerifyCore(root, executablePath string) error {
 	if err != nil {
 		return err
 	}
-	if err := checkOwnedRegular(info); err != nil {
+	if err := checkOwnedRegular(executablePath, info); err != nil {
 		return fmt.Errorf("core executable: %w", err)
 	}
-	if info.Mode()&0o111 == 0 {
+	if !isExecutable(executablePath, info) {
 		return errors.New("core executable is not executable")
 	}
 	digest, err := SHA256File(executablePath)
@@ -398,7 +406,11 @@ func VerifyCore(root, executablePath string) error {
 	if digest != doc.Core.ExecutableSHA256 {
 		return errors.New("core executable does not match toolchain SHA-256")
 	}
-	identity, err := ProbeCore(executablePath)
+	probe, err := coreForProbe(root, executablePath, digest)
+	if err != nil {
+		return err
+	}
+	identity, err := ProbeCore(probe)
 	if err != nil {
 		return err
 	}
@@ -434,10 +446,10 @@ func safeIdentity(value string) bool {
 }
 
 func safeManagedManifest(path string) bool {
-	if filepath.IsAbs(path) || filepath.Clean(path) != path || strings.Contains(path, "\\") {
+	if filepath.IsAbs(path) || slashpath.Clean(path) != path || strings.Contains(path, "\\") {
 		return false
 	}
-	parts := strings.Split(path, string(filepath.Separator))
+	parts := strings.Split(path, "/")
 	if len(parts) < 6 || parts[0] != ".teamup" || parts[1] != "programs" || parts[2] != "plugins" || parts[len(parts)-1] != "manifest.json" {
 		return false
 	}
@@ -470,20 +482,6 @@ func validateRoot(root string) error {
 	}
 	if _, err := project.ReadBinding(filepath.Join(teamup, "project.json")); err != nil {
 		return fmt.Errorf("project binding: %w", err)
-	}
-	return nil
-}
-
-func checkOwnedRegular(info os.FileInfo) error {
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-		return errors.New("path is not a regular file")
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Uid != uint32(os.Geteuid()) {
-		return errors.New("file is not owned by current user")
-	}
-	if info.Mode().Perm()&0o022 != 0 {
-		return errors.New("file is writable by group or others")
 	}
 	return nil
 }

@@ -11,27 +11,36 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/configprovider"
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/storage"
 	_ "modernc.org/sqlite"
 )
 
-// DefaultFolder is the OS-specific backup folder relative to the user's home.
+// DefaultFolder is absolute on Windows and relative to the user's home elsewhere.
 func DefaultFolder() string {
+	if runtime.GOOS == "windows" {
+		return filepath.Join(os.Getenv("LOCALAPPDATA"), "Teamup", "backups")
+	}
 	if runtime.GOOS == "darwin" {
 		return "Library/Application Support/Teamup/backups"
 	}
 	return ".local/share/teamup/backups"
+}
+
+func DefaultFolderHint() string {
+	if runtime.GOOS == "windows" {
+		return `%LOCALAPPDATA%\Teamup\backups\<project-id>\`
+	}
+	return "~/" + DefaultFolder() + "/<project-id>/"
 }
 
 var ErrAlreadyRunning = errors.New("A backup is already running.")
@@ -80,7 +89,14 @@ func CreateWithSettings(ctx context.Context, projectRoot, projectID, target stri
 	if err != nil {
 		return result, err
 	}
-	defaultFolder := filepath.Join(home, DefaultFolder(), projectID)
+	defaultRoot := DefaultFolder()
+	if !filepath.IsAbs(defaultRoot) {
+		if runtime.GOOS == "windows" {
+			return result, errors.New("LOCALAPPDATA must name an absolute path")
+		}
+		defaultRoot = filepath.Join(home, defaultRoot)
+	}
+	defaultFolder := filepath.Join(defaultRoot, projectID)
 	isDefault := target == ""
 	if isDefault {
 		target = filepath.Join(defaultFolder, now.UTC().Format("20060102T150405.000Z"))
@@ -90,11 +106,18 @@ func CreateWithSettings(ctx context.Context, projectRoot, projectID, target stri
 		return result, err
 	}
 	state := filepath.Join(projectRoot, ".teamup")
-	lock, err := acquire(filepath.Join(state, "run", "backup.lock"))
+	lockDir, err := localruntime.PrepareProjectLocks(projectRoot, projectID)
+	if err != nil {
+		return result, err
+	}
+	lock, err := acquire(filepath.Join(lockDir, "backup.lock"))
 	if err != nil {
 		return result, err
 	}
 	defer lock()
+	if err := localruntime.CheckProjectAfterLock(projectRoot, projectID); err != nil {
+		return result, err
+	}
 	previous, err := ownedBackups(defaultFolder, projectID)
 	if err != nil {
 		if isDefault {
@@ -133,7 +156,7 @@ func CreateWithSettings(ctx context.Context, projectRoot, projectID, target stri
 		return result, err
 	}
 	parent := filepath.Dir(target)
-	if err := os.MkdirAll(parent, 0o700); err != nil {
+	if err := makeBackupParent(parent, isDefault); err != nil {
 		return result, fmt.Errorf("%s can't be written.", target)
 	}
 	staging, err := os.MkdirTemp(parent, ".teamup-backup-")
@@ -153,7 +176,7 @@ func CreateWithSettings(ctx context.Context, projectRoot, projectID, target stri
 		return result, err
 	}
 	sourceDB := filepath.Join(state, "data", "room.sqlite3")
-	location := &url.URL{Scheme: "file", Path: sourceDB}
+	location := storage.SQLiteFileURL(sourceDB)
 	query := location.Query()
 	query.Set("mode", "ro")
 	location.RawQuery = query.Encode()
@@ -279,7 +302,7 @@ func CreateWithSettings(ctx context.Context, projectRoot, projectID, target stri
 }
 
 func referencedAttachments(ctx context.Context, snapshot string) ([]string, error) {
-	db, err := sql.Open("sqlite", "file:"+snapshot+"?mode=ro")
+	db, err := sql.Open("sqlite", storage.SQLiteFileURL(snapshot).String()+"?mode=ro")
 	if err != nil {
 		return nil, err
 	}
@@ -338,7 +361,7 @@ func snapshotPluginDatabase(ctx context.Context, source, target string) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return err
 	}
-	location := &url.URL{Scheme: "file", Path: source}
+	location := storage.SQLiteFileURL(source)
 	query := location.Query()
 	query.Set("mode", "ro")
 	location.RawQuery = query.Encode()
@@ -378,24 +401,6 @@ func addFile(root, rel string, files *[]File) error {
 	return nil
 }
 
-func acquire(path string) (func(), error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		_ = file.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, ErrAlreadyRunning
-		}
-		return nil, err
-	}
-	return func() { _ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN); _ = file.Close() }, nil
-}
-
 // linkAttachment is a unit-test seam for filesystems refusing links.
 var linkAttachment = os.Link
 
@@ -421,6 +426,11 @@ func hashFile(path string) (string, int64, error) {
 }
 func ownedBackups(folder, id string) ([]string, error) {
 	paths := []string{}
+	if runtime.GOOS == "windows" {
+		if info, err := os.Lstat(folder); err == nil && !info.IsDir() {
+			return nil, fmt.Errorf("%s is not a directory", folder)
+		}
+	}
 	entries, err := os.ReadDir(folder)
 	if os.IsNotExist(err) {
 		return paths, nil

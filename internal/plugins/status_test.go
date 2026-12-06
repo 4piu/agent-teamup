@@ -218,7 +218,7 @@ func TestValidateEnablementAgainstCurrentManifest(t *testing.T) {
 
 func statusFixture(t *testing.T) (Registration, Enablement) {
 	t.Helper()
-	path, _ := writeRegistryTestManifest(t, filepath.Join(t.TempDir(), "plugin"), "fixture.service", "1.0.0", "")
+	path, _ := writeRegistryTestManifest(t, filepath.Join(t.TempDir(), ".teamup", "plugin"), "fixture.service", "1.0.0", "")
 	manifest, err := LoadManifest(path)
 	if err != nil {
 		t.Fatal(err)

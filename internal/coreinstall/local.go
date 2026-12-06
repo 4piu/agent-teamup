@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/localruntime"
@@ -51,7 +50,7 @@ type Activation struct {
 // reports connectors still running an older build (install.md §9 rule 5).
 // A deferred install calls it once the new toolchain record is durable.
 func ReportInstalled(out io.Writer, projectRoot string, activation Activation) {
-	target := filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core")
+	target := filepath.Join(projectRoot, ".teamup", "programs", "core", toolchain.ProgramName("teamup-core"))
 	refreshOpenCodePlugin(out, projectRoot, target)
 	if activation.HadPrevious {
 		reportStaleConnectors(out, "/proc", target, activation.At)
@@ -93,14 +92,14 @@ func Run(args []string) error {
 }
 
 func supportedPlatform(goos, goarch string) bool {
-	return (goos == "linux" && goarch == "amd64") || (goos == "darwin" && goarch == "arm64")
+	return ((goos == "linux" || goos == "windows") && goarch == "amd64") || (goos == "darwin" && goarch == "arm64")
 }
 
 // Install validates and activates one exact core artifact in an initialized
 // project. It preserves the prior selected pair on pre-activation failure.
 func Install(options Options) error {
 	if !supportedPlatform(runtime.GOOS, runtime.GOARCH) {
-		return errors.New("local project installation currently supports only linux_amd64 and darwin_arm64")
+		return errors.New("local project installation currently supports only linux_amd64, darwin_arm64 and windows_amd64")
 	}
 	if options.BinaryPath == "" {
 		return errors.New("core binary path is required")
@@ -136,7 +135,7 @@ func Install(options Options) error {
 	if err != nil {
 		return err
 	}
-	if err := ownedExecutable(info); err != nil {
+	if err := ownedExecutable(*selectedBinary, info); err != nil {
 		return fmt.Errorf("source binary: %w", err)
 	}
 	if _, err := management.Probe(*selectedBinary); err != nil {
@@ -171,6 +170,9 @@ func Install(options Options) error {
 		}
 		defer lock.Release()
 	}
+	if err := localruntime.CheckProjectAfterLock(*projectRoot, binding.ProjectID); err != nil {
+		return err
+	}
 	if err := requireQuiescent(paths.DescriptorPath); err != nil {
 		return err
 	}
@@ -179,7 +181,7 @@ func Install(options Options) error {
 	if err := secureBinDir(binDir); err != nil {
 		return err
 	}
-	target := filepath.Join(binDir, "teamup-core")
+	target := filepath.Join(binDir, toolchain.ProgramName("teamup-core"))
 	if err := recoverPending(*projectRoot, target); err != nil {
 		return fmt.Errorf("recover interrupted installation: %w", err)
 	}
@@ -189,7 +191,7 @@ func Install(options Options) error {
 		return oldErr
 	}
 	if oldExists {
-		if err := ownedExecutable(oldInfo); err != nil {
+		if err := ownedExecutable(target, oldInfo); err != nil {
 			return fmt.Errorf("existing project executable: %w", err)
 		}
 		if err := toolchain.VerifyCore(*projectRoot, target); err != nil {
@@ -248,7 +250,7 @@ func Install(options Options) error {
 		if err != nil {
 			return err
 		}
-		backupFile, err := os.CreateTemp(binDir, ".teamup-backup-")
+		backupFile, err := os.CreateTemp(binDir, coreBackupPattern())
 		if err != nil {
 			return err
 		}
@@ -327,10 +329,10 @@ func Install(options Options) error {
 // document is durable. RollbackTransaction restores the old executable while
 // the old document is still durable.
 func FinishTransaction(projectRoot string) error {
-	return recoverPending(projectRoot, filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core"))
+	return recoverPending(projectRoot, filepath.Join(projectRoot, ".teamup", "programs", "core", toolchain.ProgramName("teamup-core")))
 }
 func RollbackTransaction(projectRoot string) error {
-	return recoverPending(projectRoot, filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core"))
+	return recoverPending(projectRoot, filepath.Join(projectRoot, ".teamup", "programs", "core", toolchain.ProgramName("teamup-core")))
 }
 
 func usage() error {
@@ -375,45 +377,6 @@ func canonicalProjectPath(callerDir, path string) (string, error) {
 	return filepath.Clean(resolved), nil
 }
 
-func ownedExecutable(info os.FileInfo) error {
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-		return errors.New("must be a regular file, not a symlink")
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Uid != uint32(os.Geteuid()) {
-		return errors.New("must be owned by current user")
-	}
-	if info.Mode().Perm()&0o022 != 0 {
-		return errors.New("must not be writable by group or others")
-	}
-	if info.Mode().Perm()&0o111 == 0 {
-		return errors.New("must be executable")
-	}
-	return nil
-}
-
-func secureBinDir(path string) error {
-	parent := filepath.Dir(path)
-	if err := os.Mkdir(parent, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
-	}
-	if info, err := os.Lstat(parent); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
-		return errors.New("unsafe .teamup/programs directory")
-	}
-	if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
-	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Uid != uint32(os.Geteuid()) || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
-		return errors.New("unsafe .teamup/programs/core directory")
-	}
-	return nil
-}
-
 func requireQuiescent(path string) error {
 	descriptor, err := localruntime.ReadDescriptor(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -448,15 +411,6 @@ func copyBinary(dst *os.File, source string) error {
 		return err
 	}
 	return dst.Sync()
-}
-
-func syncDir(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
 }
 
 // The record is durable before the executable rename. A launch during an
@@ -511,12 +465,8 @@ func recoverPending(root, target string) error {
 	if err != nil {
 		return err
 	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() > 4096 {
-		return errors.New("unsafe core install recovery record")
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Uid != uint32(os.Geteuid()) {
-		return errors.New("core install recovery record has wrong owner")
+	if err := checkRecovery(path, info); err != nil {
+		return err
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -619,7 +569,7 @@ func checkedDigest(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := ownedExecutable(info); err != nil {
+	if err := ownedExecutable(path, info); err != nil {
 		return "", err
 	}
 	return toolchain.SHA256File(path)
@@ -657,6 +607,9 @@ func hexDigest(value string) bool {
 // bundle, so an upgrade leaves no stale plugin behind. A project without one is never written. A failure is reported, not
 // fatal: the upgrade has happened, and "teamup connector opencode install" does the same by hand.
 func refreshOpenCodePlugin(out io.Writer, projectRoot, core string) {
+	if runtime.GOOS == "windows" {
+		return
+	}
 	command := exec.Command(core, "connector", "opencode", "refresh")
 	command.Dir = projectRoot
 	output, err := command.CombinedOutput()

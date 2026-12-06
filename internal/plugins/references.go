@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/url"
+	"github.com/4piu/agent-teamup/internal/storage"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -60,24 +60,13 @@ func (checker projectSQLiteReferenceChecker) CheckPluginUnreferenced(ctx context
 	return nil
 }
 
-func validatePrivateReferenceDirectory(path string, info os.FileInfo) error {
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 ||
-		stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o077 != 0 {
-		return fmt.Errorf("unsafe project data directory while checking plugin references: %s", path)
-	}
-	return nil
-}
-
 func readOnlyProjectReferencesPlugin(ctx context.Context, path, projectID, pluginID string) (bool, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return false, err
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 ||
-		stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o077 != 0 {
-		return false, errors.New("unsafe project database metadata while checking plugin references")
+	if err := validatePrivateReferenceFile(path, info); err != nil {
+		return false, err
 	}
 	database, err := sql.Open("sqlite", readOnlySQLiteDSN(path))
 	if err != nil {
@@ -116,7 +105,7 @@ WHERE plugin_id = ? AND enabled = 1 LIMIT 1`, pluginID).Scan(&present)
 }
 
 func readOnlySQLiteDSN(path string) string {
-	uri := &url.URL{Scheme: "file", Path: path}
+	uri := storage.SQLiteFileURL(path)
 	query := uri.Query()
 	query.Set("mode", "ro")
 	query.Set("_busy_timeout", "5000")

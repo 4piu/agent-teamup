@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 )
 
 // Service diagnostics use the shared room rotation policy.
@@ -43,7 +42,7 @@ func openServiceLog(root, pluginID string) (*serviceLog, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !info.IsDir() || !privateLogPath(info) {
+		if !info.IsDir() || !privateLogPath(path, info) {
 			return nil, fmt.Errorf("unsafe service log directory %s", path)
 		}
 	}
@@ -51,7 +50,7 @@ func openServiceLog(root, pluginID string) (*serviceLog, error) {
 	// Existing sizes are deliberately accepted; the first write rotates them.
 	for _, name := range []string{path, path + ".1"} {
 		if info, err := os.Lstat(name); err == nil {
-			if !info.Mode().IsRegular() || !privateLogPath(info) {
+			if !info.Mode().IsRegular() || !privateLogPath(name, info) {
 				return nil, fmt.Errorf("unsafe service log file %s", name)
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
@@ -59,10 +58,6 @@ func openServiceLog(root, pluginID string) (*serviceLog, error) {
 		}
 	}
 	return &serviceLog{path: path, writer: logrotate.New(path, nil, os.Stderr)}, nil
-}
-func privateLogPath(info os.FileInfo) bool {
-	owner, ok := info.Sys().(*syscall.Stat_t)
-	return ok && owner.Uid == uint32(os.Geteuid()) && info.Mode().Perm()&0077 == 0 && info.Mode()&os.ModeSymlink == 0
 }
 func (log *serviceLog) Write(data []byte) (int, error) { return log.writer.Write(data) }
 func (log *serviceLog) Close() error {

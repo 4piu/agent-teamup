@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -215,4 +216,22 @@ func TestBKPluginDataIsCopied(t *testing.T) {
 	if !strings.Contains(string(manifest), filepath.ToSlash(rel)) {
 		t.Fatal("plugin file missing from manifest")
 	}
+}
+
+func setBackupHome(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if runtime.GOOS == "windows" {
+		t.Setenv("LOCALAPPDATA", home)
+		t.Setenv("USERPROFILE", home)
+	}
+}
+
+func testDefaultBackupParent(projectID string) string {
+	base := DefaultFolder()
+	if !filepath.IsAbs(base) {
+		base = filepath.Join(os.Getenv("HOME"), base)
+	}
+	return filepath.Join(base, projectID)
 }

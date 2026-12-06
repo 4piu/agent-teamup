@@ -1,4 +1,4 @@
-//go:build linux || darwin
+//go:build linux || darwin || windows
 
 // Package runtime implements the project-scoped local Teamup server lifecycle.
 package runtime

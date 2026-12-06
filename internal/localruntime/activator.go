@@ -1,5 +1,3 @@
-//go:build linux || darwin
-
 package localruntime
 
 import (
@@ -86,16 +84,10 @@ func (activator *Activator) Publish(descriptor Descriptor) error {
 	if err := closeTemporary(); err != nil {
 		return err
 	}
-	if err := os.Rename(temporaryPath, activator.paths.DescriptorPath); err != nil {
+	if err := replaceDescriptor(temporaryPath, activator.paths.DescriptorPath); err != nil {
 		return fmt.Errorf("local runtime: publish descriptor: %w", err)
 	}
-	directory, err := os.Open(activator.paths.RuntimeDir)
-	if err != nil {
-		return err
-	}
-	syncErr := directory.Sync()
-	closeErr := directory.Close()
-	return errors.Join(syncErr, closeErr)
+	return syncDescriptorDirectory(activator.paths.RuntimeDir)
 }
 
 // Release releases the lifecycle lock. The stable lock inode is retained.

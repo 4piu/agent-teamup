@@ -117,14 +117,14 @@ func ReadBinding(path string) (Binding, error) {
 	if !info.Mode().IsRegular() {
 		return Binding{}, &InvalidError{Path: path, Err: errors.New("binding is not a regular file")}
 	}
-	if err := validateBindingMetadata(info); err != nil {
+	if err := validateBindingMetadata(path, nil, info); err != nil {
 		return Binding{}, &InvalidError{Path: path, Err: err}
 	}
 	if info.Size() > maxBindingBytes {
 		return Binding{}, &InvalidError{Path: path, Err: errors.New("binding exceeds size limit")}
 	}
 
-	file, err := os.Open(path)
+	file, err := openBinding(path)
 	if err != nil {
 		return Binding{}, &InvalidError{Path: path, Err: err}
 	}
@@ -137,7 +137,7 @@ func ReadBinding(path string) (Binding, error) {
 	if !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
 		return Binding{}, &InvalidError{Path: path, Err: errors.New("binding changed while opening")}
 	}
-	if err := validateBindingMetadata(openedInfo); err != nil {
+	if err := validateBindingMetadata(path, file, openedInfo); err != nil {
 		return Binding{}, &InvalidError{Path: path, Err: err}
 	}
 
@@ -146,16 +146,6 @@ func ReadBinding(path string) (Binding, error) {
 		return Binding{}, &InvalidError{Path: path, Err: err}
 	}
 	return binding, nil
-}
-
-func validateBindingMetadata(info fs.FileInfo) error {
-	if info.Mode().Perm()&0o077 != 0 {
-		return fmt.Errorf("binding permissions %04o expose it to group or other users", info.Mode().Perm())
-	}
-	if err := validateBindingOwner(info); err != nil {
-		return err
-	}
-	return nil
 }
 
 func encodeBinding(binding Binding) ([]byte, error) {

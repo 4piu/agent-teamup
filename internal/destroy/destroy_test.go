@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +47,9 @@ func writeTestFile(t *testing.T, path, contents string) {
 }
 
 func TestPreviewAndExecutePreserveForeignHarnessConfiguration(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture installs or checks connector state that Windows does not support")
+	}
 	root := testRoot(t)
 	foreign := filepath.Join(root, ".claude", "notes.txt")
 	writeTestFile(t, foreign, "keep native conversation information")
@@ -381,7 +384,7 @@ func TestLiveSocketWithoutDescriptorBlocksDestroy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listener, err := net.Listen("unix", endpoint)
+	listener, err := listenTestEndpoint(binding.ProjectID, endpoint)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -503,7 +506,7 @@ func TestPartialStateRetainsEnoughBindingToRetry(t *testing.T) {
 		FormatVersion: toolchain.FormatVersion,
 		Platform:      toolchain.Platform,
 		Core: toolchain.Core{
-			Source: "local", SourceRef: "/fixture/local",
+			Source: "local", SourceRef: filepath.Join(root, "fixture"),
 			Version:          "test",
 			Commit:           "test",
 			BuildTime:        "test",
@@ -528,7 +531,7 @@ func TestPartialStateRetainsEnoughBindingToRetry(t *testing.T) {
 func TestDestroyRecognizesSelectedAndDeselectedManagedBundles(t *testing.T) {
 	root := testRoot(t)
 	doc := toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
-		Core: toolchain.Core{Source: "local", SourceRef: "/fixture/local", Version: "test", Commit: "test", BuildTime: "test",
+		Core: toolchain.Core{Source: "local", SourceRef: filepath.Join(root, "fixture"), Version: "test", Commit: "test", BuildTime: "test",
 			ExecutableSHA256: strings.Repeat("a", 64)}}
 	if err := toolchain.Create(root, doc); err != nil {
 		t.Fatal(err)
@@ -589,7 +592,7 @@ func TestDestroyAcceptsDownloadedPluginArchiveIdentity(t *testing.T) {
 		t.Run(source.Kind, func(t *testing.T) {
 			root := testRoot(t)
 			doc := toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
-				Core: toolchain.Core{Source: "local", SourceRef: "/fixture/local", Version: "test", Commit: "test", BuildTime: "test",
+				Core: toolchain.Core{Source: "local", SourceRef: filepath.Join(root, "fixture"), Version: "test", Commit: "test", BuildTime: "test",
 					ExecutableSHA256: strings.Repeat("a", 64)}}
 			if err := toolchain.Create(root, doc); err != nil {
 				t.Fatal(err)
@@ -611,7 +614,7 @@ func TestDestroyAcceptsDownloadedPluginArchiveIdentity(t *testing.T) {
 func TestDestroyPreviewsAndRemovesPrivatePluginConfigWithoutShowingContents(t *testing.T) {
 	root := testRoot(t)
 	doc := toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
-		Core: toolchain.Core{Source: "local", SourceRef: "/fixture/local", Version: "test", Commit: "test", BuildTime: "test",
+		Core: toolchain.Core{Source: "local", SourceRef: filepath.Join(root, "fixture"), Version: "test", Commit: "test", BuildTime: "test",
 			ExecutableSHA256: strings.Repeat("a", 64)}}
 	if err := toolchain.Create(root, doc); err != nil {
 		t.Fatal(err)
@@ -661,7 +664,7 @@ func TestDestroyPreviewsAndRemovesPrivatePluginConfigWithoutShowingContents(t *t
 func TestDestroyRejectsPluginConfigSymlinkAndUnknownPlugin(t *testing.T) {
 	root := testRoot(t)
 	doc := toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
-		Core: toolchain.Core{Source: "local", SourceRef: "/fixture/local", Version: "test", Commit: "test", BuildTime: "test",
+		Core: toolchain.Core{Source: "local", SourceRef: filepath.Join(root, "fixture"), Version: "test", Commit: "test", BuildTime: "test",
 			ExecutableSHA256: strings.Repeat("a", 64)}}
 	if err := toolchain.Create(root, doc); err != nil {
 		t.Fatal(err)
@@ -703,13 +706,14 @@ func testManagedBundle(t *testing.T, version string) string {
 	if err := os.Mkdir(bundle, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	executable := toolchain.ProgramName("fixture-service")
 	for name, contents := range map[string]string{
-		"fixture-service":         "#!/bin/sh\nexit 0\n",
+		executable:                "#!/bin/sh\nexit 0\n",
 		"LICENSE":                 "fixture license",
 		"THIRD_PARTY_NOTICES.txt": "fixture notices",
 	} {
 		mode := os.FileMode(0o600)
-		if name == "fixture-service" {
+		if name == executable {
 			mode = 0o700
 		}
 		if err := os.WriteFile(filepath.Join(bundle, name), []byte(contents), mode); err != nil {
@@ -720,7 +724,7 @@ func testManagedBundle(t *testing.T, version string) string {
 		"manifest_version": plugins.ManifestVersion, "plugin_id": "fixture.service", "component_kind": "service",
 		"display_name": "Fixture Service", "plugin_version": version,
 		"protocol":   map[string]any{"min": plugins.PluginProtocolVersion, "max": plugins.PluginProtocolVersion},
-		"entrypoint": map[string]any{"executable": "fixture-service", "arguments": []string{}},
+		"entrypoint": map[string]any{"executable": executable, "arguments": []string{}},
 		"operations": []any{},
 	}
 	data, err := json.Marshal(manifest)
@@ -749,6 +753,9 @@ func TestSymlinkInsideStateIsNeverFollowed(t *testing.T) {
 }
 
 func TestUnownedConnectorBlocksWholePlan(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture installs or checks connector state that Windows does not support")
+	}
 	root := testRoot(t)
 	path := filepath.Join(root, ".opencode", "plugins", "teamup.js")
 	writeTestFile(t, path, "// user plugin")
@@ -832,6 +839,9 @@ func TestDestroyRemovesClaudeEventRecords(t *testing.T) {
 // U-9 (AT-348): destroy plans and removes the two Antigravity workspace entries
 // as uninstall does, keeps foreign entries and never touches the user rule.
 func TestDestroyRemovesAntigravityWorkspaceEntriesAndKeepsForeignOnes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture installs or checks connector state that Windows does not support")
+	}
 	root := testRoot(t)
 	home := t.TempDir()
 	mcp, hooks := filepath.Join(root, ".agents", "mcp_config.json"), filepath.Join(root, ".agents", "hooks.json")
@@ -875,6 +885,9 @@ func TestDestroyRemovesAntigravityWorkspaceEntriesAndKeepsForeignOnes(t *testing
 }
 
 func TestDestroyRefusesAForeignAntigravityEntry(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture installs or checks connector state that Windows does not support")
+	}
 	root := testRoot(t)
 	writeTestFile(t, filepath.Join(root, ".agents", "mcp_config.json"), `{"mcpServers":{"teamup":{"command":"other"}}}`)
 	if _, err := Preview(context.Background(), root); err == nil || !strings.Contains(err.Error(), "Antigravity") {

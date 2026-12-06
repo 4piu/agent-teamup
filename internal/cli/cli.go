@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 	"io"
 	"os"
 	"os/exec"
@@ -92,6 +93,10 @@ func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stder
 	case "inbox", "send", "history", "channels", "show", "seen", "members", "presence", "watch", "snapshot", "attachments", "remove-attachment", "delete-channel", "dismiss":
 		return runChat(args, stdin, stdout, stderr)
 	case "connector":
+		if commandset.RefuseConnector(args) {
+			_, _ = fmt.Fprintln(stderr, commandset.WindowsConnectorRefusal)
+			return ExitFailure
+		}
 		return runConnector(args[1:], stdin, stdout, stderr)
 	case "plugin":
 		return runPlugin(args[1:], stdin, stdout, stderr)
@@ -492,7 +497,7 @@ func connectorHarnessUsage(stderr io.Writer, name string) int {
 // bootstrap files. A user-level invoker is not a substitute for a selected
 // project installation.
 func projectExecutable(root string) (string, error) {
-	path := filepath.Join(root, ".teamup", "programs", "core", "teamup-core")
+	path := filepath.Join(root, ".teamup", "programs", "core", toolchain.ProgramName("teamup-core"))
 	info, err := os.Lstat(path)
 	if err != nil {
 		return "", fmt.Errorf("project Teamup executable is unavailable at %s: %w", path, err)

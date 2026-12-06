@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -14,9 +15,9 @@ import (
 )
 
 func TestScaleDiskDefaultRetention(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setBackupHome(t)
 	root, id := backupFixture(t)
-	base := filepath.Join(os.Getenv("HOME"), DefaultFolder(), id)
+	base := testDefaultBackupParent(id)
 	for i := 0; i < 6; i++ {
 		stamp := time.Date(2026, 11, 4, 0, 0, i, 0, time.UTC)
 		if _, err := Create(context.Background(), root, id, "", stamp); err != nil {
@@ -35,13 +36,17 @@ func TestScaleDiskDefaultRetention(t *testing.T) {
 // R-12's protection must also hold during the NEXT default backup. A --to
 // path can have exactly the same stamp/manifest shape as an owned default.
 func TestExplicitStampBackupSurvivesLaterDefaultRetention(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setBackupHome(t)
 	root, id := backupFixture(t)
 	now := time.Date(2026, 11, 4, 1, 0, 0, 0, time.UTC)
 	if _, err := Create(context.Background(), root, id, "", now); err != nil {
 		t.Fatal(err)
 	}
-	folder := filepath.Join(os.Getenv("HOME"), DefaultFolder(), id)
+	base := DefaultFolder()
+	if !filepath.IsAbs(base) {
+		base = filepath.Join(os.Getenv("HOME"), base)
+	}
+	folder := filepath.Join(base, id)
 	explicit := filepath.Join(folder, now.Add(time.Second).Format("20060102T150405.000Z"))
 	if _, err := Create(context.Background(), root, id, explicit, now.Add(time.Second)); err != nil {
 		t.Fatal(err)
@@ -85,7 +90,7 @@ func TestOwnedBackupsExcludeExplicitAndOtherFormats(t *testing.T) {
 }
 
 func TestExplicitBackupIsNotPreviousLinkSource(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setBackupHome(t)
 	root, id := backupFixture(t)
 	rel := seedAttachment(t, root)
 	ctx := context.Background()
@@ -119,7 +124,10 @@ func TestExplicitBackupIsNotPreviousLinkSource(t *testing.T) {
 }
 
 func TestRetentionRemovalFailureIsReportedAndRetried(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture uses Unix directory write modes to force a removal failure")
+	}
+	setBackupHome(t)
 	root, id := backupFixture(t)
 	now := time.Date(2026, 11, 4, 3, 0, 0, 0, time.UTC)
 	ctx := context.Background()
@@ -178,11 +186,18 @@ func TestOwnedBackupsExcludeForeignSymlink(t *testing.T) {
 }
 
 func TestExplicitBackupCopiesWhenDefaultFolderCannotBeRead(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setBackupHome(t)
 	root, id := backupFixture(t)
 	rel := seedAttachment(t, root)
-	folder := filepath.Join(os.Getenv("HOME"), DefaultFolder(), id)
-	if err := os.MkdirAll(filepath.Dir(folder), 0700); err != nil {
+	base := DefaultFolder()
+	if !filepath.IsAbs(base) {
+		base = filepath.Join(os.Getenv("HOME"), base)
+	}
+	folder := filepath.Join(base, id)
+	if err := makeBackupParent(folder, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(folder); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(folder, []byte("not a directory"), 0600); err != nil {
@@ -210,7 +225,7 @@ func TestExplicitBackupCopiesWhenDefaultFolderCannotBeRead(t *testing.T) {
 }
 
 func TestUnreadableManifestIsSkippedForOwnershipAndPreviousBackup(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setBackupHome(t)
 	root, id := backupFixture(t)
 	rel := seedAttachment(t, root)
 	now := time.Date(2026, 11, 4, 3, 0, 0, 0, time.UTC)
@@ -221,6 +236,10 @@ func TestUnreadableManifestIsSkippedForOwnershipAndPreviousBackup(t *testing.T) 
 	original, err := os.Stat(filepath.Join(first.Path, rel))
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Load the file identity before retention removes the original name.
+	if !os.SameFile(original, original) {
+		t.Fatal("cannot read the first attachment's file identity")
 	}
 	foreign := filepath.Join(filepath.Dir(first.Path), now.Add(time.Second).Format("20060102T150405.000Z"))
 	if err := os.Mkdir(foreign, 0700); err != nil {
@@ -265,7 +284,7 @@ func TestUnreadableManifestIsSkippedForOwnershipAndPreviousBackup(t *testing.T) 
 			}
 		}
 		info, err = os.Stat(manifest)
-		if err != nil || info.Mode().Perm() != 0 {
+		if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0) {
 			t.Fatalf("foreign manifest changed: %v %v", info, err)
 		}
 	}

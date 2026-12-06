@@ -5,13 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
-	"time"
 
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/project"
@@ -107,7 +104,7 @@ func cleanupSupersededLocked(ctx context.Context, projectRoot, descriptorPath, s
 		sort.Strings(keys)
 		selected := make(map[string]bool, len(document.Plugins))
 		for _, pin := range document.Plugins {
-			selected[filepath.Clean(strings.TrimPrefix(pin.Manifest, ".teamup"+string(filepath.Separator)))] = true
+			selected[filepath.FromSlash(strings.TrimPrefix(pin.Manifest, ".teamup/"))] = true
 		}
 		changed := false
 		var removable []string
@@ -254,11 +251,10 @@ func inspectOwnedStage(stage ownedStage) (inspectedStage, bool, error) {
 		if err != nil {
 			return err
 		}
-		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || stat.Nlink != 1 {
+		if !singleLink(path, info) {
 			return fmt.Errorf("file has multiple links: %s", rel)
 		}
-		if !stage.fileModes(receipt)[info.Mode().Perm()] {
+		if !allowedPublishedModes(info, stage.fileModes(receipt)) {
 			return fmt.Errorf("file mode changed: %s", rel)
 		}
 		digest, err := toolchain.SHA256File(path)
@@ -336,18 +332,6 @@ func serverCleanupBarrier(descriptorPath, socketPath string) string {
 	return "server process is live; old bundles may remain pinned"
 }
 
-func endpointCleanupBarrier(socketPath string) string {
-	connection, err := net.DialTimeout("unix", socketPath, 200*time.Millisecond)
-	if err == nil {
-		_ = connection.Close()
-		return "server endpoint remains bound"
-	}
-	if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
-		return ""
-	}
-	return fmt.Sprintf("server endpoint absence could not be verified: %v", err)
-}
-
 func removeOwnedBundle(root, key string, receipt bundleReceipt) error {
 	if err := verifyOwnedBundleRemoval(root, key, receipt); err != nil {
 		return err
@@ -407,15 +391,14 @@ func verifyReceiptTree(root string, files map[string]bundleFile, dirs []string) 
 		if err != nil {
 			return err
 		}
-		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || stat.Nlink != 1 {
+		if !singleLink(path, info) {
 			return fmt.Errorf("file has multiple links: %s", rel)
 		}
 		mode := os.FileMode(0o400)
 		if receipt.Executable {
 			mode = 0o500
 		}
-		if info.Mode().Perm() != mode {
+		if !publishedMode(info, mode) {
 			return fmt.Errorf("file mode changed: %s", rel)
 		}
 		digest, err := toolchain.SHA256File(path)

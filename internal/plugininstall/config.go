@@ -43,7 +43,7 @@ func validateConfigDefaults(source string) error {
 	if err != nil {
 		return err
 	}
-	if info.Mode().Perm()&0o111 != 0 {
+	if configExecutable(path, info) {
 		return fmt.Errorf("plugin config default must be nonexecutable: %s", defaultsFile)
 	}
 	if info.Size() > configprovider.MaxJSONSectionBytes {

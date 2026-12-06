@@ -16,7 +16,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/configprovider"
@@ -540,8 +539,12 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string, purpose 
 	}()
 	command := exec.Command(bootstrap.Entrypoint.Executable, bootstrap.Entrypoint.Arguments...)
 	command.Env = bootstrapEnvironment(os.Environ())
-	command.ExtraFiles = []*os.File{readPipe}
 	command.Stderr, command.WaitDelay = diagnostics, host.stopGrace
+	if err := parentexit.Inherit(command, readPipe, bootstrapFDEnvironment); err != nil {
+		readPipe.Close()
+		_ = host.repository.RevokeServiceSessionIfCurrent(ctx, bootstrap.ServiceID, bootstrap.Issued.Session.ID, "process_start_failed")
+		return ProcessStatus{}, err
+	}
 	configureOwnedProcess(command)
 	parentPipe, err := parentexit.Attach(command)
 	if err != nil {
@@ -575,7 +578,7 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string, purpose 
 		_ = host.repository.RevokeServiceSessionIfCurrent(ctx, bootstrap.ServiceID, bootstrap.Issued.Session.ID, "start_conflict")
 		return ProcessStatus{}, ErrProcessAlreadyRunning
 	}
-	if err := host.startCommand(command); err != nil {
+	if err := parentexit.StartOwned(command, parentPipe, false, host.startCommand); err != nil {
 		host.mu.Unlock()
 		readPipe.Close()
 		_ = host.repository.RevokeServiceSessionIfCurrent(
@@ -660,18 +663,8 @@ func ensurePluginConfigActive(projectRoot, pluginID, configPath string) error {
 		return errors.New("plugin configuration path differs from the selected project directory")
 	}
 	for _, directory := range []string{state, filepath.Join(state, "data"), filepath.Dir(active), active} {
-		if directory != state {
-			if err := os.Mkdir(directory, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-				return err
-			}
-		}
-		info, err := os.Lstat(directory)
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
-			return fmt.Errorf("unsafe plugin configuration directory %s", directory)
-		}
-		owner, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || owner.Uid != uint32(os.Geteuid()) {
-			return fmt.Errorf("plugin configuration directory is not owned by the current user: %s", directory)
+		if err := ensurePluginDirectory(directory, directory != state); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -710,7 +703,7 @@ func bootstrapEnvironment(environment []string) []string {
 func (host *Host) wait(process *ownedProcess, parentPipe *parentexit.Pipe) {
 	endContext, deliverEnds := host.repository.collectHostSessionEnds(context.Background())
 	defer deliverEnds()
-	waitErr := process.cmd.Wait()
+	waitErr := parentexit.WaitOwned(process.cmd)
 	parentPipe.Close()
 	// Close the sole writer after bounded pipe draining, before publishing
 	// exit/removing the launch. A successor may then open the same logs.

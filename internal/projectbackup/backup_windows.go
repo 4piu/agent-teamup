@@ -1,0 +1,43 @@
+package projectbackup
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+
+	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/project"
+	"golang.org/x/sys/windows"
+)
+
+func acquire(path string) (func(), error) {
+	if err := project.MakePrivateDirectory(filepath.Dir(path)); err != nil {
+		return nil, err
+	}
+	file, err := project.OpenPrivatePath(path, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.OPEN_ALWAYS, false)
+	if err != nil {
+		return nil, err
+	}
+	if err := localruntime.LockFile(file, true, true); err != nil {
+		file.Close()
+		if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
+			return nil, ErrAlreadyRunning
+		}
+		return nil, err
+	}
+	return func() { _ = localruntime.UnlockFile(file); _ = file.Close() }, nil
+}
+
+func makeBackupParent(path string, isDefault bool) error {
+	if !isDefault {
+		return os.MkdirAll(path, 0o700)
+	}
+	backups := filepath.Dir(path)
+	teamup := filepath.Dir(backups)
+	for _, dir := range []string{teamup, backups, path} {
+		if err := project.MakePrivateDirectory(dir); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -182,7 +181,7 @@ func TestCleanupSupersededNeedsEndpointAbsenceWithMissingDescriptor(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	listener, err := net.Listen("unix", paths.SocketPath)
+	listener, err := listenTestEndpoint(binding.ProjectID, paths.SocketPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,11 +276,11 @@ func TestCleanupInstallStagesRequiresReceiptAndInspectsAllBeforeRemoval(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	executableSHA, err := toolchain.SHA256File(filepath.Join(bundle, "fixture-service"))
+	executableSHA, err := toolchain.SHA256File(filepath.Join(bundle, toolchain.ProgramName("fixture-service")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	receipt, err := receiptFromBundle(bundle, "fixture.service", "1.0.0", digest, manifestSHA, "fixture-service", executableSHA)
+	receipt, err := receiptFromBundle(bundle, "fixture.service", "1.0.0", digest, manifestSHA, toolchain.ProgramName("fixture-service"), executableSHA)
 	if err != nil {
 		t.Fatal(err)
 	}

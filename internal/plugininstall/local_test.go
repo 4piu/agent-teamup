@@ -13,13 +13,14 @@ import (
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
+	"github.com/4piu/agent-teamup/testenv"
 )
 
 func TestInstallLocalExactSelectionAndRevision(t *testing.T) {
 	root := testProject(t)
 	bundle := testBundle(t, "1.0.0")
 	marker := filepath.Join(bundle, "started")
-	if err := os.WriteFile(filepath.Join(bundle, "fixture-service"), []byte(fmt.Sprintf("#!/bin/sh\nprintf started > %q\n", marker)), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(bundle, toolchain.ProgramName("fixture-service")), []byte(fmt.Sprintf("#!/bin/sh\nprintf started > %q\n", marker)), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	result, err := InstallLocal(context.Background(), root, bundle)
@@ -37,18 +38,14 @@ func TestInstallLocalExactSelectionAndRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	selection := document.Plugins["fixture.service"]
-	if selection.Source != "local" || selection.Revision != 1 || selection.Manifest != filepath.Join(".teamup", "programs", "plugins", "fixture.service", "1.0.0", result.Digest, "manifest.json") {
+	if selection.Source != "local" || selection.Revision != 1 || selection.Manifest != filepath.ToSlash(filepath.Join(".teamup", "programs", "plugins", "fixture.service", "1.0.0", result.Digest, "manifest.json")) {
 		t.Fatalf("exact toolchain selection = %#v", selection)
 	}
 	if selection.ManifestSHA256 == "" || selection.ExecutableSHA256 == "" || selection.BundleSHA256 != result.Digest {
 		t.Fatalf("missing selected digests: %#v", selection)
 	}
-	if info, err := os.Stat(filepath.Dir(result.ManifestPath)); err != nil || info.Mode().Perm() != 0o700 {
-		t.Fatalf("managed bundle directory mode = %v, %v", info, err)
-	}
-	if info, err := os.Stat(result.ManifestPath); err != nil || info.Mode().Perm() != 0o400 {
-		t.Fatalf("managed manifest mode = %v, %v", info, err)
-	}
+	testenv.AssertPrivateFixture(t, filepath.Dir(result.ManifestPath), os.ModeDir|0o700)
+	testenv.AssertPrivateFixture(t, result.ManifestPath, 0o400)
 	replayed, err := InstallLocal(context.Background(), root, bundle)
 	if err != nil || replayed.Changed || replayed.Revision != 1 {
 		t.Fatalf("idempotent install = %#v, %v", replayed, err)
@@ -137,7 +134,7 @@ func TestInstallLocalDetectsExistingBundleDrift(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	managedExecutable := filepath.Join(filepath.Dir(selected.ManifestPath), "fixture-service")
+	managedExecutable := filepath.Join(filepath.Dir(selected.ManifestPath), toolchain.ProgramName("fixture-service"))
 	if err := os.Chmod(managedExecutable, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +224,7 @@ func testProject(t *testing.T) string {
 		t.Fatal(err)
 	}
 	doc := toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
-		Core: toolchain.Core{Source: "local", SourceRef: "/fixture/local", Version: "test", Commit: "test", BuildTime: "test",
+		Core: toolchain.Core{Source: "local", SourceRef: filepath.Join(root, "fixture"), Version: "test", Commit: "test", BuildTime: "test",
 			ExecutableSHA256: strings.Repeat("0", 64)}}
 	if err := toolchain.Create(root, doc); err != nil {
 		t.Fatal(err)
@@ -237,16 +234,16 @@ func testProject(t *testing.T) string {
 
 func testBundle(t *testing.T, version string) string {
 	t.Helper()
-	bundle := filepath.Join(t.TempDir(), "bundle")
-	if err := os.Mkdir(bundle, 0o700); err != nil {
+	bundle := filepath.Join(t.TempDir(), ".teamup", "bundle")
+	if err := os.MkdirAll(bundle, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for name, contents := range map[string]string{
-		"fixture-service": "#!/bin/sh\nexit 0\n", "LICENSE": "fixture license",
+		toolchain.ProgramName("fixture-service"): "#!/bin/sh\nexit 0\n", "LICENSE": "fixture license",
 		"THIRD_PARTY_NOTICES.txt": "no third-party dependencies",
 	} {
 		mode := os.FileMode(0o600)
-		if name == "fixture-service" {
+		if name == toolchain.ProgramName("fixture-service") {
 			mode = 0o700
 		}
 		if err := os.WriteFile(filepath.Join(bundle, name), []byte(contents), mode); err != nil {
@@ -257,7 +254,7 @@ func testBundle(t *testing.T, version string) string {
 		"manifest_version": plugins.ManifestVersion, "plugin_id": "fixture.service", "component_kind": "service",
 		"display_name": "Fixture Service", "plugin_version": version,
 		"protocol":   map[string]any{"min": plugins.PluginProtocolVersion, "max": plugins.PluginProtocolVersion},
-		"entrypoint": map[string]any{"executable": "fixture-service", "arguments": []string{}},
+		"entrypoint": map[string]any{"executable": toolchain.ProgramName("fixture-service"), "arguments": []string{}},
 		"operations": []any{},
 	}
 	data, err := json.Marshal(manifest)

@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -8,14 +9,16 @@ import (
 
 const testServiceID = "svc_00000000000000000000000000"
 
-func validTestEnablement() Enablement {
+func validTestEnablement(t *testing.T) Enablement {
+	t.Helper()
+	root := t.TempDir()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	return Enablement{
 		PluginID:             "fixture.service",
 		ComponentKind:        ComponentService,
 		ServiceID:            testServiceID,
-		ConfigPath:           "/tmp/fixture-service/config.json",
-		RegistrationPath:     "/tmp/fixture-service/plugin.json",
+		ConfigPath:           filepath.Join(root, "config.json"),
+		RegistrationPath:     filepath.Join(root, "plugin.json"),
 		RegistrationRevision: 2,
 		Revision:             3,
 		Enabled:              true,
@@ -25,7 +28,7 @@ func validTestEnablement() Enablement {
 }
 
 func TestValidateEnablementAcceptsCanonicalPersistedValue(t *testing.T) {
-	enablement := validTestEnablement()
+	enablement := validTestEnablement(t)
 	if err := ValidateEnablement(enablement); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +69,7 @@ func TestValidateEnablementRejectsInvalidValues(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			value := validTestEnablement()
+			value := validTestEnablement(t)
 			test.edit(&value)
 			if err := ValidateEnablement(value); err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("error = %v, want containing %q", err, test.want)

@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/identity"
+
+	"github.com/4piu/agent-teamup/testenv"
 )
 
 func TestNonGitNestedDiscoveryMoveAndSymlinkStart(t *testing.T) {
@@ -158,20 +160,8 @@ func TestInitIsIdempotentAndUsesPrivatePermissions(t *testing.T) {
 	}
 	assertSameProject(t, second, first)
 
-	directoryInfo, err := os.Stat(filepath.Dir(first.BindingPath))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := directoryInfo.Mode().Perm(); got != 0o700 {
-		t.Fatalf("binding directory mode = %#o, want 0700", got)
-	}
-	fileInfo, err := os.Stat(first.BindingPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := fileInfo.Mode().Perm(); got != 0o600 {
-		t.Fatalf("binding file mode = %#o, want 0600", got)
-	}
+	testenv.AssertPrivateFixture(t, filepath.Dir(first.BindingPath), os.ModeDir|0o700)
+	testenv.AssertPrivateFixture(t, first.BindingPath, 0o600)
 	ignore, err := os.ReadFile(filepath.Join(root, ".teamup", ".gitignore"))
 	if err != nil {
 		t.Fatal(err)
@@ -322,9 +312,7 @@ func TestBindingWithGroupOrOtherAccessIsRejected(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "project")
 			bindingPath := filepath.Join(root, ".teamup", "project.json")
 			writeBinding(t, bindingPath, Binding{FormatVersion: 1, ProjectID: deterministicProjectID(t, 0x24)})
-			if err := os.Chmod(bindingPath, mode); err != nil {
-				t.Fatal(err)
-			}
+			testenv.MakeFixtureAccessible(t, bindingPath, mode)
 
 			_, err := Discover(context.Background(), root)
 			var invalid *InvalidError

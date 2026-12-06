@@ -79,13 +79,18 @@ func TestProductionDependencies(t *testing.T) {
 		t.Fatalf("inspect production dependencies: %v\n%s", err, data)
 	}
 	allowed := []string{"github.com/4piu/agent-teamup/localapi"}
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		allowed = append(allowed,
 			"github.com/4piu/agent-teamup/internal/identity",
 			"github.com/4piu/agent-teamup/internal/localruntime",
 			"github.com/4piu/agent-teamup/internal/project",
-			"golang.org/x/sys/unix",
 		)
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		allowed = append(allowed, "golang.org/x/sys/unix")
+	case "windows":
+		allowed = append(allowed, "golang.org/x/sys/windows")
 	}
 	got := strings.Fields(string(data))
 	slices.Sort(got)

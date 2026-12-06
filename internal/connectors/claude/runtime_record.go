@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
@@ -51,21 +50,14 @@ func withSessionLock(projectRoot, sessionID string, wait bool, fn func() error) 
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(filepath.Join(directory, sessionID+".lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	unlock, err := lockSessionRecord(filepath.Join(directory, sessionID+".lock"), wait)
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
-	how := syscall.LOCK_EX
-	if !wait {
-		how |= syscall.LOCK_NB
+	if unlock == nil {
+		return nil
 	}
-	if err := syscall.Flock(int(lock.Fd()), how); err != nil {
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil
-		}
-		return err
-	}
+	defer unlock()
 	return fn()
 }
 

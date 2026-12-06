@@ -4,10 +4,12 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/toolchain"
+	"github.com/4piu/agent-teamup/testenv"
 )
 
 func pluginConfigFile(root string) string {
@@ -38,11 +40,9 @@ func TestPluginDefaultsBecomeThePluginFileOnceAndNeverOverwrite(t *testing.T) {
 	if data, err := os.ReadFile(target); err != nil || string(data) != `{"greeting":"first"}` {
 		t.Fatalf("plugin file = %q, %v", data, err)
 	}
-	for path, mode := range map[string]os.FileMode{target: 0o600, filepath.Dir(target): 0o700, filepath.Dir(filepath.Dir(target)): 0o700} {
-		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != mode {
-			t.Fatalf("%s mode = %v, %v", path, info, err)
-		}
-	}
+	testenv.AssertPrivateFixture(t, target, 0o600)
+	testenv.AssertPrivateFixture(t, filepath.Dir(target), os.ModeDir|0o700)
+	testenv.AssertPrivateFixture(t, filepath.Dir(filepath.Dir(target)), os.ModeDir|0o700)
 	if _, err := os.Lstat(filepath.Join(root, ".teamup", "plugin-config", "fixture.service", "defaults")); err == nil {
 		t.Fatal("an immutable defaults candidate was still written")
 	}
@@ -111,6 +111,9 @@ func TestPluginDefaultsAreRefusedBeforeSelection(t *testing.T) {
 			_ = os.Chmod(filepath.Join(b, "config-defaults", "settings.json"), 0o700)
 		}, "nonexecutable"},
 	} {
+		if name == "executable" && runtime.GOOS == "windows" {
+			continue // Windows identifies executables by extension.
+		}
 		root := testProject(t)
 		bundle := testBundle(t, "1.0.0")
 		test.prepare(t, bundle)

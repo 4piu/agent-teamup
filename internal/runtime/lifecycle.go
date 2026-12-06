@@ -1,4 +1,4 @@
-//go:build linux || darwin
+//go:build linux || darwin || windows
 
 package runtime
 
@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/4piu/agent-teamup/internal/plugininstall"
 	"io"
 	"net"
 	"net/http"
@@ -21,6 +20,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/parentexit"
+	"github.com/4piu/agent-teamup/internal/plugininstall"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/toolchain"
@@ -220,7 +220,7 @@ func Up(ctx context.Context, start string, foreground bool, onReady func(root st
 		return status, nil
 	}
 	defer child.parentPipe.Close()
-	err = child.Wait()
+	err = parentexit.WaitOwned(child.Cmd)
 	if err == nil {
 		status = statusUnlocked(resolved)
 	}
@@ -457,6 +457,9 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 		return Status{}, nil, err
 	}
 	defer lock.Release()
+	if err := localruntime.CheckProjectAfterLock(resolved.project.Root, resolved.project.Binding.ProjectID); err != nil {
+		return Status{}, nil, err
+	}
 	status, descriptor, err := inspectDescriptorLocked(ctx, resolved, true)
 	if err != nil {
 		return Status{}, nil, err
@@ -485,7 +488,7 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 		return Status{}, nil, err
 	}
 	plugininstall.MaintainLocked(ctx, resolved.project.Root, os.Stderr)
-	executable, err := selectedCoreExecutable(resolved.project.Root)
+	executable, err := selectedCoreExecutable(resolved.project.Root, resolved.project.Binding.ProjectID)
 	if err != nil {
 		return Status{}, nil, err
 	}
@@ -515,7 +518,6 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 		}
 	}()
 	command := exec.Command(executable, "__server-child")
-	command.ExtraFiles = []*os.File{handshakeRead}
 	command.Env = append(os.Environ(),
 		childMarkerEnvironment+"=1",
 		childRootEnvironment+"="+resolved.project.Root,
@@ -525,7 +527,6 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 		childLockEnvironment+"="+resolved.paths.LifecycleLock,
 		childDescEnvironment+"="+resolved.paths.DescriptorPath,
 		childManualEnvironment+"="+boolEnvironment(options.manual),
-		childHandshakeEnvironment+"=3",
 	)
 	command.Stdin = nil
 	command.Stdout = nil
@@ -537,6 +538,10 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 	}
 	command.Stderr = stderrLog
 	configureServerChildCommand(command, resolved.project.Root, options.foreground)
+	if err := parentexit.Inherit(command, handshakeRead, childHandshakeEnvironment); err != nil {
+		stderrLog.Close()
+		return Status{}, nil, err
+	}
 	var parentPipe *parentexit.Pipe
 	keepParentPipe := false
 	defer func() {
@@ -551,7 +556,7 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 			return Status{}, nil, err
 		}
 	}
-	err = command.Start()
+	err = startServerCommand(command, parentPipe, options.foreground, resolved.paths.SocketPath)
 	stderrLog.Close()
 	if err != nil {
 		return Status{}, nil, err
@@ -570,7 +575,7 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 	startTicks, err := localruntime.ProcessStartTicks(command.Process.Pid)
 	if err != nil {
 		_ = command.Process.Kill()
-		_ = command.Wait()
+		_ = parentexit.WaitOwned(command)
 		return Status{}, nil, err
 	}
 	rootDevice, rootInode, err := localruntime.RootFileIdentity(resolved.project.Root)
@@ -670,7 +675,7 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 		// the exited server as a zombie whose PID and start identity still
 		// match the descriptor, so stop would report it alive. The server's
 		// own session keeps it independent of this process's lifetime.
-		go func() { _ = command.Wait() }()
+		go func() { _ = parentexit.WaitOwned(command) }()
 		return status, nil, nil
 	}
 	keepParentPipe = true
@@ -950,48 +955,8 @@ func removeDescriptor(path string) error {
 	return err
 }
 
-func reconcileUnpublishedSocket(ctx context.Context, resolved resolvedProject) error {
-	path := resolved.paths.SocketPath
-	if err := validateSocket(path); err != nil {
-		return err
-	}
-	probeContext, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
-	defer cancel()
-	health, healthErr := getHealth(probeContext, path)
-	if connectionRefused(healthErr) {
-		return cleanupSocket(path)
-	}
-	if healthErr == nil {
-		if err := checkHealthRoot(resolved, health); err != nil {
-			return err
-		}
-		return errors.New("live server endpoint exists without a published descriptor")
-	}
-	return fmt.Errorf("ambiguous unpublished server endpoint: %w", healthErr)
-}
-
-func reconcileStaleSocket(ctx context.Context, resolved resolvedProject) error {
-	path := resolved.paths.SocketPath
-	if err := validateSocket(path); err != nil {
-		return err
-	}
-	probeContext, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
-	defer cancel()
-	health, healthErr := getHealth(probeContext, path)
-	if healthErr == nil {
-		if err := checkHealthRoot(resolved, health); err != nil {
-			return err
-		}
-		return errors.New("stale descriptor points at a responding socket; refusing cleanup")
-	}
-	if !connectionRefused(healthErr) {
-		return fmt.Errorf("ambiguous stale server socket: %w", healthErr)
-	}
-	return nil
-}
-
 func connectionRefused(err error) bool {
-	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT)
+	return isUnboundEndpoint(err)
 }
 
 // SetFixtureHold sets or clears the test-only work hold.
@@ -1032,13 +997,6 @@ func processMatches(descriptor localruntime.Descriptor) bool {
 	return err == nil && ticks == descriptor.ProcessStartTicks
 }
 
-func signalIdentifiedProcess(descriptor localruntime.Descriptor, signal syscall.Signal) error {
-	if !processMatches(descriptor) {
-		return errors.New("refusing to signal process with mismatched start identity")
-	}
-	return syscall.Kill(descriptor.PID, signal)
-}
-
 func boolEnvironment(value bool) string {
 	if value {
 		return "1"
@@ -1046,17 +1004,12 @@ func boolEnvironment(value bool) string {
 	return "0"
 }
 
-func selectedCoreExecutable(projectRoot string) (string, error) {
+func selectedCoreExecutable(projectRoot, projectID string) (string, error) {
 	bin := filepath.Join(projectRoot, ".teamup", "programs", "core")
-	info, err := os.Lstat(bin)
-	if err != nil {
-		return "", fmt.Errorf("inspect project executable directory: %w", err)
+	if err := checkExecutableDirectory(bin); err != nil {
+		return "", err
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm() != 0o700 {
-		return "", errors.New("unsafe project executable directory")
-	}
-	selected := filepath.Join(bin, "teamup-core")
+	selected := filepath.Join(bin, toolchain.ProgramName("teamup-core"))
 	if err := toolchain.VerifyCore(projectRoot, selected); err != nil {
 		return "", fmt.Errorf("verify selected project executable: %w", err)
 	}
@@ -1072,15 +1025,15 @@ func selectedCoreExecutable(projectRoot string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !os.SameFile(currentInfo, selectedInfo) {
+	if !os.SameFile(currentInfo, selectedInfo) && !toolchain.IsVerifiedCoreCopy(projectRoot, projectID, current) {
 		return "", errors.New("current executable is not the selected project executable")
 	}
-	return selected, nil
+	return toolchain.CoreForLaunch(projectRoot, projectID, selected)
 }
 
 func abortStarted(command *exec.Cmd, paths localruntime.Paths) {
 	_ = command.Process.Kill()
-	_ = command.Wait()
+	_ = parentexit.WaitOwned(command)
 	_ = cleanupPublishedFiles(paths.SocketPath, paths.DescriptorPath)
 }
 

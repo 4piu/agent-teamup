@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +30,9 @@ func TestParseInstallFromSelectors(t *testing.T) {
 }
 
 func TestInstallTransactionFaultBoundariesRestoreWholeProject(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a native build of the session manager")
+	}
 	repository, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
@@ -233,6 +237,9 @@ func TestInstallFromRefusesUnknownPluginName(t *testing.T) {
 
 // LR-U2: use the real install entry point and fail after defaults publication.
 func TestLRInstallRollbackRestoresPluginConfig(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a native build of the session manager")
+	}
 	repository, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)

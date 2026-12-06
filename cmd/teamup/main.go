@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/4piu/agent-teamup/internal/cli/commandset"
 	"github.com/4piu/agent-teamup/internal/management"
@@ -21,6 +20,10 @@ func main() {
 }
 
 func runCommand(args []string) int {
+	if commandset.RefuseConnector(args) {
+		_, _ = fmt.Fprintln(os.Stderr, commandset.WindowsConnectorRefusal)
+		return 1
+	}
 	if err := run(args); err != nil {
 		if len(args) > 0 && args[0] == "update" {
 			_, _ = fmt.Fprintf(os.Stderr, "teamup: %v\n", err)
@@ -114,7 +117,7 @@ func dispatch(args []string) error {
 	if err != nil {
 		return err
 	}
-	return syscall.Exec(path, append([]string{path}, args...), os.Environ())
+	return runCore(path, args)
 }
 
 // prepareCore checks the project's selected core and returns its path, with
@@ -127,6 +130,10 @@ func prepareCore() (string, error) {
 	path := corePath(selected.Root)
 	if err := toolchain.VerifyCore(selected.Root, path); err != nil {
 		return "", fmt.Errorf("selected core is unavailable or invalid at %s: %w; run 'teamup install' to select one", path, err)
+	}
+	path, err = toolchain.CoreForLaunch(selected.Root, selected.Binding.ProjectID, path)
+	if err != nil {
+		return "", err
 	}
 	info, err := management.Probe(path)
 	if err != nil {
@@ -176,7 +183,7 @@ func currentProject() (project.Project, error) {
 }
 
 func corePath(root string) string {
-	return filepath.Join(root, ".teamup", "programs", "core", "teamup-core")
+	return filepath.Join(root, ".teamup", "programs", "core", toolchain.ProgramName("teamup-core"))
 }
 
 func isNoProject(err error) bool {

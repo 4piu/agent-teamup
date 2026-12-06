@@ -43,7 +43,7 @@ func seedAttachment(t *testing.T, root string) string {
 	return "data/attachments/" + att
 }
 func TestLinksFallbackAndRetentionKeepAttachmentsWhole(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setBackupHome(t)
 	root, id := backupFixture(t)
 	rel := seedAttachment(t, root)
 	now := time.Now().UTC()
@@ -89,7 +89,7 @@ func TestLinksFallbackAndRetentionKeepAttachmentsWhole(t *testing.T) {
 	}
 }
 func TestFailedBackupDoesNotPruneAndForeignEntriesStay(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setBackupHome(t)
 	root, id := backupFixture(t)
 	ctx := context.Background()
 	now := time.Now()

@@ -162,15 +162,18 @@ func startClientProcess(
 	defer writePipe.Close()
 	command := exec.Command(manifest.Entrypoint.Executable, append(append([]string(nil), manifest.Entrypoint.Arguments...), arguments...)...)
 	command.Env = clientBootstrapEnvironment(os.Environ())
-	command.ExtraFiles = []*os.File{readPipe}
 	command.Stdout, command.Stderr = stdout, stderr
+	if err := parentexit.Inherit(command, readPipe, ClientBootstrapFDEnvironment); err != nil {
+		readPipe.Close()
+		return nil, err
+	}
 	configureOwnedProcess(command)
 	parentPipe, err := parentexit.Attach(command)
 	if err != nil {
 		readPipe.Close()
 		return nil, err
 	}
-	if err := command.Start(); err != nil {
+	if err := parentexit.StartOwned(command, parentPipe, false, (*exec.Cmd).Start); err != nil {
 		parentPipe.Close()
 		readPipe.Close()
 		return nil, fmt.Errorf("start client process: %w", err)
@@ -179,7 +182,7 @@ func startClientProcess(
 	parentPipe.Started()
 	process := &clientProcess{command: command, done: make(chan struct{})}
 	go func() {
-		process.waitErr = command.Wait()
+		process.waitErr = parentexit.WaitOwned(command)
 		parentPipe.Close()
 		close(process.done)
 	}()

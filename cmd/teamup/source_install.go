@@ -65,6 +65,7 @@ func runSelfUpdate(args []string) error {
 	if len(args) != 2 || args[0] != "--from" {
 		return usageError("usage: teamup self-update --from <checkout>")
 	}
+	removeOldLauncher()
 	if err := requireTool("go"); err != nil {
 		return err
 	}
@@ -72,15 +73,14 @@ func runSelfUpdate(args []string) error {
 	if err != nil {
 		return err
 	}
-	home, err := os.UserHomeDir()
+	target, err := launcherPath()
 	if err != nil {
 		return err
 	}
-	target := filepath.Join(home, ".local", "bin", "teamup")
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(target), ".teamup-")
+	tmp, err := os.CreateTemp(filepath.Dir(target), launcherTempPattern())
 	if err != nil {
 		return err
 	}
@@ -90,6 +90,7 @@ func runSelfUpdate(args []string) error {
 	}
 	defer os.Remove(name)
 	cmd := exec.Command("go", "build", "-o", name, "./cmd/teamup")
+	commandBuildEnvironment(cmd)
 	cmd.Dir = source.path
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return buildError("entry", out, err)
@@ -100,11 +101,11 @@ func runSelfUpdate(args []string) error {
 	if err := checkBuiltLauncher(name); err != nil {
 		return err
 	}
-	if err := os.Rename(name, target); err != nil {
+	if err := publishLauncher(name, target); err != nil {
 		return err
 	}
 	if !pathContains(filepath.Dir(target)) {
-		_, _ = fmt.Fprintln(os.Stdout, "Add ~/.local/bin to your PATH to run teamup from anywhere.")
+		_, _ = fmt.Fprintln(os.Stdout, launcherPathHint(target))
 	}
 	return nil
 }
@@ -222,7 +223,7 @@ func installFrom(selected project.Project, o fromOptions) error {
 	}
 	var core string
 	if o.core {
-		core = filepath.Join(buildRoot, "teamup-core")
+		core = filepath.Join(buildRoot, toolchain.ProgramName("teamup-core"))
 		if err := runBuild(ctx, stage, "core", []string{"go", "build", "-o", core, "./cmd/teamup-core"}); err != nil {
 			return err
 		}
@@ -498,7 +499,7 @@ func stageSource(ctx context.Context, source string) (string, func(), error) {
 		return "", func() {}, err
 	}
 	root := filepath.Join(home, ".cache", "teamup", "build")
-	if err := os.MkdirAll(root, 0o700); err != nil {
+	if err := makeSourceBuildRoot(root); err != nil {
 		return "", func() {}, err
 	}
 	dir, lock, err := claimRunFolder(root)
@@ -585,6 +586,7 @@ func copyFile(src, dst string, mode os.FileMode) error {
 }
 func runBuild(ctx context.Context, dir, part string, args []string) error {
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	commandBuildEnvironment(cmd)
 	cmd.Dir = dir
 	out, e := cmd.CombinedOutput()
 	if e != nil {
@@ -691,7 +693,7 @@ func claimRunFolder(root string) (string, *os.File, error) {
 		return "", nil, err
 	}
 	defer rootLock.Close()
-	if err := syscall.Flock(int(rootLock.Fd()), syscall.LOCK_EX); err != nil {
+	if err := lockBuildFile(rootLock, false); err != nil {
 		return "", nil, err
 	}
 	entries, _ := os.ReadDir(root)
@@ -704,10 +706,13 @@ func claimRunFolder(root string) (string, *os.File, error) {
 		if err != nil {
 			continue
 		}
-		if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+		locked := lockBuildFile(lock, true) == nil
+		// The root lock prevents another run from claiming the folder.
+		// Close the file before removing it, which Windows requires.
+		_ = lock.Close()
+		if locked {
 			_ = os.RemoveAll(old)
 		}
-		_ = lock.Close()
 	}
 	dir, err := os.MkdirTemp(root, "run-")
 	if err != nil {
@@ -721,7 +726,7 @@ func claimRunFolder(root string) (string, *os.File, error) {
 		_ = os.RemoveAll(dir)
 		return "", nil, err
 	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := lockBuildFile(lock, true); err != nil {
 		_ = lock.Close()
 		_ = os.RemoveAll(dir)
 		return "", nil, err

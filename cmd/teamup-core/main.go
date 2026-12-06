@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/4piu/agent-teamup/internal/cli"
+	"github.com/4piu/agent-teamup/internal/cli/commandset"
 	"github.com/4piu/agent-teamup/internal/management"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
@@ -16,6 +17,10 @@ import (
 )
 
 func main() {
+	if commandset.RefuseConnector(os.Args[1:]) {
+		_, _ = fmt.Fprintln(os.Stderr, commandset.WindowsConnectorRefusal)
+		os.Exit(cli.ExitFailure)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "__management" {
 		if err := runManagement(os.Args[2:]); err != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "teamup-core management: %v\n", err)
@@ -80,7 +85,7 @@ func verifySelectedInvocation(args []string) error {
 	if err != nil {
 		return fmt.Errorf("discover project: %w", err)
 	}
-	pinned := filepath.Join(selected.Root, ".teamup", "programs", "core", "teamup-core")
+	pinned := filepath.Join(selected.Root, ".teamup", "programs", "core", toolchain.ProgramName("teamup-core"))
 	if args[0] == "delete" {
 		unselected, err := unselectedInitOnlyProject(selected.Root, pinned)
 		if err != nil {
@@ -102,7 +107,7 @@ func verifySelectedInvocation(args []string) error {
 	if err != nil {
 		return err
 	}
-	if !pinnedInfo.Mode().IsRegular() || !os.SameFile(pinnedInfo, invokedInfo) {
+	if !pinnedInfo.Mode().IsRegular() || (!os.SameFile(pinnedInfo, invokedInfo) && !toolchain.IsVerifiedCoreCopy(selected.Root, selected.Binding.ProjectID, invoked)) {
 		return fmt.Errorf("invoke %s for project commands", pinned)
 	}
 	if err := toolchain.VerifyCore(selected.Root, pinned); err != nil {

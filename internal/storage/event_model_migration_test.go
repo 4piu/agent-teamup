@@ -10,6 +10,8 @@ import (
 	"sort"
 	"sync"
 	"testing"
+
+	"github.com/4piu/agent-teamup/testenv"
 	"time"
 )
 
@@ -50,11 +52,8 @@ VALUES(50,'evt_00000000000000000000000050','private.deleted',1,50,'system','room
 	assertSingleText(t, upgraded.DB(), `PRAGMA integrity_check`, "ok")
 	assertSingleInt(t, upgraded.DB(), `SELECT count(*) FROM pragma_foreign_key_check`, 0)
 
-	info, err := os.Stat(PreMigrationBackupPath(path))
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("migration backup: info=%v err=%v", info, err)
-	}
-	backup, err := sql.Open("sqlite", "file:"+PreMigrationBackupPath(path)+"?mode=ro")
+	testenv.AssertPrivateFixture(t, PreMigrationBackupPath(path), 0o600)
+	backup, err := sql.Open("sqlite", SQLiteFileURL(PreMigrationBackupPath(path)).String()+"?mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}

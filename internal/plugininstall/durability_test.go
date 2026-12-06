@@ -255,9 +255,9 @@ func testReceipt(source string) (bundleReceipt, error) {
 	if err != nil {
 		return bundleReceipt{}, err
 	}
-	executableSHA, err := toolchain.SHA256File(filepath.Join(source, "fixture-service"))
+	executableSHA, err := toolchain.SHA256File(filepath.Join(source, toolchain.ProgramName("fixture-service")))
 	if err != nil {
 		return bundleReceipt{}, err
 	}
-	return receiptFromBundle(source, "fixture.service", "1.0.0", digest, manifestSHA, "fixture-service", executableSHA)
+	return receiptFromBundle(source, "fixture.service", "1.0.0", digest, manifestSHA, toolchain.ProgramName("fixture-service"), executableSHA)
 }

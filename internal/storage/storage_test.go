@@ -15,6 +15,8 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"github.com/4piu/agent-teamup/testenv"
 )
 
 const (
@@ -44,20 +46,8 @@ func TestOpenFreshReopenAndSettings(t *testing.T) {
 	assertPragma(t, store.DB(), "synchronous", 2) // FULL
 	assertPragma(t, store.DB(), "busy_timeout", busyTimeoutMillis)
 
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := info.Mode().Perm(); got != 0o600 {
-		t.Fatalf("database mode = %o, want 600", got)
-	}
-	directoryInfo, err := os.Stat(filepath.Dir(path))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := directoryInfo.Mode().Perm(); got != 0o700 {
-		t.Fatalf("database directory mode = %o, want 700", got)
-	}
+	testenv.AssertPrivateFixture(t, path, 0o600)
+	testenv.AssertPrivateFixture(t, filepath.Dir(path), os.ModeDir|0o700)
 	if _, err := os.Stat(PreMigrationBackupPath(path)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("fresh database created pre-migration backup: %v", err)
 	}
@@ -127,7 +117,7 @@ func TestProductionOpenRejectsLegacyRoomWithoutMutation(t *testing.T) {
 	if _, err := os.Lstat(PreMigrationBackupPath(path)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("legacy refusal unexpectedly created backup: %v", err)
 	}
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	db, err := sql.Open("sqlite", SQLiteFileURL(path).String()+"?mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +174,7 @@ func TestOpenRejectsPopulatedDatabaseWithMissingBindingBeforeMigration(t *testin
 	if _, err := os.Lstat(PreMigrationBackupPath(path)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("refused database unexpectedly created backup: %v", err)
 	}
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	db, err := sql.Open("sqlite", SQLiteFileURL(path).String()+"?mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +197,7 @@ func TestOpenRejectsUnknownPopulatedApplicationTableWithMissingBinding(t *testin
 	if _, err := Open(testProjectB, path); !errors.Is(err, ErrUnboundPopulated) {
 		t.Fatalf("Open unknown populated table error = %v, want ErrUnboundPopulated", err)
 	}
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	db, err := sql.Open("sqlite", SQLiteFileURL(path).String()+"?mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,9 +278,7 @@ func TestOpenRejectsUnsafeExistingPaths(t *testing.T) {
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chmod(path, 0o640); err != nil {
-			t.Fatal(err)
-		}
+		testenv.MakeFixtureAccessible(t, path, 0o640)
 		if _, err := Open(testProjectA, path); err == nil {
 			t.Fatal("Open accepted group-readable database")
 		}
@@ -300,9 +288,7 @@ func TestOpenRejectsUnsafeExistingPaths(t *testing.T) {
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chmod(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
+		testenv.MakeFixtureAccessible(t, dir, 0o755)
 		if _, err := Open(testProjectA, filepath.Join(dir, "room.sqlite3")); err == nil {
 			t.Fatal("Open accepted group/world-accessible private directory")
 		}
@@ -441,18 +427,12 @@ INSERT INTO migration_two_probe(value) VALUES('migrated');
 		t.Fatal(err)
 	}
 	backupPath := PreMigrationBackupPath(path)
-	backupInfo, err := os.Stat(backupPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if backupInfo.Mode().Perm() != 0o600 || !backupInfo.Mode().IsRegular() {
-		t.Fatalf("backup mode = %v, want private regular file", backupInfo.Mode())
-	}
+	testenv.AssertPrivateFixture(t, backupPath, 0o600)
 	backupBeforeReopen, err := os.ReadFile(backupPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	backupDB, err := sql.Open("sqlite", "file:"+backupPath+"?mode=ro")
+	backupDB, err := sql.Open("sqlite", SQLiteFileURL(backupPath).String()+"?mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -588,7 +568,7 @@ func TestBrokenMigrationRetainsUsablePreMigrationBackup(t *testing.T) {
 		t.Fatal("broken migration unexpectedly succeeded")
 	}
 	assertDatabaseStayedAtMigrationOne(t, path)
-	backupDB, err := sql.Open("sqlite", "file:"+PreMigrationBackupPath(path)+"?mode=ro")
+	backupDB, err := sql.Open("sqlite", SQLiteFileURL(PreMigrationBackupPath(path)).String()+"?mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -624,7 +604,7 @@ channel_id, name, is_global, status, created_at_us, updated_at_us
 			assertSingleText(t, current.DB(), "SELECT display_name FROM members WHERE member_id = '"+testMemberA+"'", "compatibility-worker")
 			assertSingleText(t, current.DB(), "SELECT name FROM channels WHERE channel_id = '"+testChannelA+"'", "compatibility")
 
-			backupDB, err := sql.Open("sqlite", "file:"+PreMigrationBackupPath(path)+"?mode=ro")
+			backupDB, err := sql.Open("sqlite", SQLiteFileURL(PreMigrationBackupPath(path)).String()+"?mode=ro")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -639,7 +619,7 @@ channel_id, name, is_global, status, created_at_us, updated_at_us
 
 func assertDatabaseStayedAtMigrationOne(t *testing.T, path string) {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	db, err := sql.Open("sqlite", SQLiteFileURL(path).String()+"?mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1291,7 +1271,7 @@ VALUES(?, ?, ?, 'acquisition', 1)`, owner.id, owner.mode, "binding-"+owner.id)
 	assertSingleInt(t, current.DB(), "SELECT count(*) FROM agent_members WHERE byoc_enrollment_revision = 0", 3)
 	assertSingleInt(t, current.DB(), "SELECT count(*) FROM agent_join_intents", 0)
 
-	backup, err := sql.Open("sqlite", "file:"+PreMigrationBackupPath(path)+"?mode=ro")
+	backup, err := sql.Open("sqlite", SQLiteFileURL(PreMigrationBackupPath(path)).String()+"?mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}

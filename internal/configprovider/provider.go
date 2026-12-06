@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 
 	"github.com/4piu/agent-teamup/internal/settings"
 )
@@ -138,21 +137,6 @@ func Open(root string, opts Options) (*Provider, []Problem) {
 func Check(root string, validators map[string]Validator) (State, []Problem) {
 	state, _, problems := load(root, Options{Validators: validators})
 	return state, problems
-}
-
-func ensureRoot(root string) error {
-	info, err := os.Lstat(root)
-	if errors.Is(err, os.ErrNotExist) {
-		return os.MkdirAll(root, 0o700)
-	}
-	if err != nil {
-		return err
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o077 != 0 {
-		return errors.New("must be a real folder owned by the user with mode 0700")
-	}
-	return nil
 }
 
 func load(root string, opts Options) (State, map[string]string, []Problem) {
@@ -711,15 +695,6 @@ func (p *Provider) writeFileLocked(name string, data []byte) error {
 		return err
 	}
 	return syncDir(dir)
-}
-
-func syncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
 }
 
 // Entry is one row of `teamup config show`.

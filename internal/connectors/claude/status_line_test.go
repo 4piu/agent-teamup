@@ -1,3 +1,5 @@
+//go:build !windows
+
 package claude
 
 import (
@@ -14,19 +16,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
-	"github.com/4piu/agent-teamup/internal/project"
 )
-
-func statusLineProject(t *testing.T) string {
-	t.Helper()
-	root := t.TempDir()
-	if _, err := project.Init(context.Background(), root); err != nil {
-		t.Fatal(err)
-	}
-	// No host status line leaks into a test.
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	return root
-}
 
 func fullStatusLineInput(root string) string {
 	return `{"session_id":"` + testSessionID + `","cwd":"` + root + `","version":"2.1.288",

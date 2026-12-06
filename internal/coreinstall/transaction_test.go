@@ -15,7 +15,7 @@ import (
 
 func buildTransactionCore(t *testing.T, commit string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "teamup-core")
+	path := filepath.Join(t.TempDir(), toolchain.ProgramName("teamup-core"))
 	cmd := exec.Command("go", "build", "-ldflags", "-X github.com/4piu/agent-teamup/internal/buildinfo.Commit="+commit, "-o", path, "github.com/4piu/agent-teamup/cmd/teamup-core")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build core: %v\n%s", err, out)
@@ -32,7 +32,7 @@ func TestDeferredActivationRollbackRestoresCoreAndRecord(t *testing.T) {
 	if err := Install(Options{ProjectRoot: root, BinaryPath: oldCore, SourceKind: "file", SourceRef: oldCore, CallerDir: root}); err != nil {
 		t.Fatal(err)
 	}
-	target := filepath.Join(root, ".teamup", "programs", "core", "teamup-core")
+	target := filepath.Join(root, ".teamup", "programs", "core", toolchain.ProgramName("teamup-core"))
 	oldBytes, _ := os.ReadFile(target)
 	oldRecord, _ := os.ReadFile(toolchain.Path(root))
 	pending, err := toolchain.Read(root)

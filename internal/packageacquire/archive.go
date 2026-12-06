@@ -62,12 +62,12 @@ func Unpack(archivePath, stateDir string) (kind, artifact, digest string, cleanu
 		return
 	}
 	seen := extractor.seen
-	if len(seen) == 1 && seen["teamup-core"] {
-		kind, artifact = "core", filepath.Join(stage, "teamup-core")
+	if len(seen) == 1 && seen[toolchain.ProgramName("teamup-core")] {
+		kind, artifact = "core", filepath.Join(stage, toolchain.ProgramName("teamup-core"))
 		return
 	}
-	if len(seen) == 1 && seen["teamup"] {
-		kind, artifact = "manager", filepath.Join(stage, "teamup")
+	if len(seen) == 1 && seen[toolchain.ProgramName("teamup")] {
+		kind, artifact = "manager", filepath.Join(stage, toolchain.ProgramName("teamup"))
 		return
 	}
 	var top string

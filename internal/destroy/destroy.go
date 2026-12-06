@@ -11,10 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/amp"
@@ -140,7 +140,7 @@ func (plan *Plan) probeRuntimeSocket() error {
 		plan.Targets = append(plan.Targets, Target{Path: endpoint, Action: "stop", Kind: "runtime"})
 		return nil
 	}
-	if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
+	if unboundEndpoint(err) {
 		return nil
 	}
 	// A timeout, full accept queue, or unclassified transport error cannot
@@ -158,7 +158,7 @@ func tombstonePath(root, projectID string) string {
 // have stopped the project server through its normal graceful lifecycle first.
 // Connector changes happen before project state; the binding is retained until
 // the last state-file step so an interrupted cleanup remains diagnosable.
-func Execute(ctx context.Context, planned Plan) error {
+func Execute(ctx context.Context, planned Plan) (returnErr error) {
 	if ctx == nil {
 		return errors.New("destroy: nil context")
 	}
@@ -168,29 +168,43 @@ func Execute(ctx context.Context, planned Plan) error {
 	if planned.Root == "" || planned.ProjectID == "" {
 		return errors.New("destroy: empty plan")
 	}
-	lockPath := filepath.Join(planned.Root, ".teamup", "run", "lifecycle.lock")
-	if err := ensureRuntimeDirectory(filepath.Dir(lockPath)); err != nil {
+	lockDir, err := localruntime.PrepareProjectLocks(planned.Root, planned.ProjectID)
+	if err != nil {
+		return fmt.Errorf("destroy: project lock directory: %w", err)
+	}
+	if err := ensureRuntimeDirectory(lockDir); err != nil {
 		return fmt.Errorf("destroy: runtime directory: %w", err)
 	}
+	removed := false
+	defer func() {
+		if removed {
+			returnErr = errors.Join(returnErr, removeProjectLocks(lockDir))
+		}
+	}()
 	// Acquisition precedes lifecycle and toolchain locking throughout the
 	// installer. Wait for an active download/unpack/install before rebuilding
 	// the inventory or deleting its stage.
-	acquisitionPath := filepath.Join(planned.Root, ".teamup", "run", "acquisition.lock")
+	acquisitionPath := filepath.Join(lockDir, "acquisition.lock")
 	acquisition, err := localruntime.AcquireLifecycleLock(ctx, acquisitionPath)
 	if err != nil {
 		return fmt.Errorf("destroy: acquisition lock: %w", err)
 	}
 	defer acquisition.Release()
-	lock, err := localruntime.AcquireLifecycleLock(ctx, lockPath)
+	lock, err := localruntime.AcquireLifecycleLock(ctx, filepath.Join(lockDir, "lifecycle.lock"))
 	if err != nil {
 		return fmt.Errorf("destroy: lifecycle lock: %w", err)
 	}
 	defer lock.Release()
-	toolchainUnlock, err := acquireToolchainLock(ctx, filepath.Join(planned.Root, ".teamup", "run", "toolchain.lock"))
+	toolchainUnlock, err := acquireToolchainLock(ctx, filepath.Join(lockDir, "toolchain.lock"))
 	if err != nil {
 		return fmt.Errorf("destroy: toolchain lock: %w", err)
 	}
 	defer toolchainUnlock()
+	unlockBackup, err := acquireBackupLock(ctx, filepath.Join(lockDir, "backup.lock"))
+	if err != nil {
+		return fmt.Errorf("destroy: backup lock: %w", err)
+	}
+	defer unlockBackup()
 	current, err := Preview(ctx, planned.Root)
 	if err != nil {
 		return err
@@ -213,68 +227,11 @@ func Execute(ctx context.Context, planned Plan) error {
 	if !sameStateInventory(current, check) || check.RequiresStop {
 		return errors.New("destroy: project state changed during connector cleanup")
 	}
-	return removeState(ctx, check)
-}
-
-func acquireToolchainLock(ctx context.Context, path string) (func(), error) {
-	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_CREAT|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	file := os.NewFile(uintptr(fd), path)
-	closeOnError := func(err error) (func(), error) {
-		file.Close()
-		return nil, err
-	}
-	info, err := file.Stat()
-	if err != nil {
-		return closeOnError(err)
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.Mode().IsRegular() || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o022 != 0 {
-		return closeOnError(errors.New("unsafe toolchain lock file"))
-	}
-	pathInfo, err := os.Lstat(path)
-	if err != nil || !os.SameFile(info, pathInfo) {
-		return closeOnError(errors.New("toolchain lock changed while opening"))
-	}
-	for {
-		if err := ctx.Err(); err != nil {
-			return closeOnError(err)
-		}
-		err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			pathInfo, statErr := os.Lstat(path)
-			if statErr != nil || !os.SameFile(info, pathInfo) {
-				return closeOnError(errors.New("toolchain lock changed while waiting"))
-			}
-			return func() { _ = syscall.Flock(fd, syscall.LOCK_UN); _ = file.Close() }, nil
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
-			return closeOnError(err)
-		}
-		timer := time.NewTimer(10 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			if !timer.Stop() {
-				<-timer.C
-			}
-			return closeOnError(ctx.Err())
-		case <-timer.C:
-		}
-	}
-}
-
-func ensureRuntimeDirectory(path string) error {
-	if err := ownedDirectory(path); err == nil {
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if err := removeState(ctx, check); err != nil {
 		return err
 	}
-	if err := os.Mkdir(path, 0o700); err != nil {
-		return err
-	}
-	return ownedDirectory(path)
+	removed = true
+	return toolchain.RetireCoreCopies(planned.ProjectID)
 }
 
 func sameInventory(before, after Plan) bool {
@@ -292,7 +249,8 @@ func sameStateInventory(before, after Plan) bool {
 		return target.Path == stagingPath
 	})
 	omitStaging := func(rel string, remove bool) bool {
-		return remove && (rel == pluginStagingDir || strings.HasPrefix(rel, pluginStagingDir+"/"))
+		staging := filepath.FromSlash(pluginStagingDir)
+		return remove && (rel == staging || strings.HasPrefix(rel, staging+string(filepath.Separator)))
 	}
 	filter := func(items []snapshot, removeStaging bool) []snapshot {
 		out := make([]snapshot, 0, len(items))
@@ -331,39 +289,6 @@ func isSQLiteSidecar(rel string) bool {
 		rel == filepath.Join("data", "room.sqlite3-journal")
 }
 
-func ownedDirectory(path string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return errors.New("not a real directory")
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Uid != uint32(os.Geteuid()) {
-		return errors.New("not owned by current user")
-	}
-	if info.Mode().Perm()&0o022 != 0 {
-		return errors.New("directory is writable by group or others")
-	}
-	return nil
-}
-
-func snapshotPath(path string, info fs.FileInfo) (snapshot, error) {
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-		return snapshot{}, errors.New("not a regular file")
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o022 != 0 {
-		return snapshot{}, errors.New("file has unsafe ownership or permissions")
-	}
-	hash, err := toolchain.SHA256File(path)
-	if err != nil {
-		return snapshot{}, err
-	}
-	return snapshot{path: path, mode: info.Mode(), size: info.Size(), hash: hash, dev: uint64(stat.Dev), ino: stat.Ino}, nil
-}
-
 func changedTarget(path string, before, after []byte, remove bool) (Target, bool) {
 	if !remove && bytes.Equal(before, after) {
 		return Target{}, false
@@ -375,79 +300,6 @@ func changedTarget(path string, before, after []byte, remove bool) (Target, bool
 	return Target{Path: path, Action: action, Kind: "connector"}, true
 }
 
-func (plan *Plan) planConnectors() error {
-	var err error
-	if plan.connector.amp, err = amp.PlanUnbootstrap(plan.Root); err != nil {
-		return fmt.Errorf("destroy: Amp ownership: %w", err)
-	}
-	if plan.connector.antigravity, err = antigravity.PlanProjectUninstall(plan.Root); err != nil {
-		return fmt.Errorf("destroy: Antigravity ownership: %w", err)
-	}
-	if plan.connector.claude, err = claude.PlanUnbootstrap(plan.Root); err != nil {
-		return fmt.Errorf("destroy: Claude ownership: %w", err)
-	}
-	if plan.connector.codex, err = codex.PlanUnbootstrap(plan.Root); err != nil {
-		return fmt.Errorf("destroy: Codex ownership: %w", err)
-	}
-	if plan.connector.copilot, err = copilot.PlanUnbootstrap(plan.Root); err != nil {
-		return fmt.Errorf("destroy: Copilot ownership: %w", err)
-	}
-	if plan.connector.opencode, err = opencode.PlanUnbootstrap(plan.Root); err != nil {
-		return fmt.Errorf("destroy: OpenCode ownership: %w", err)
-	}
-	add := func(path string, before, after []byte, remove bool) {
-		if target, ok := changedTarget(path, before, after, remove); ok {
-			plan.Targets = append(plan.Targets, target)
-		}
-	}
-	for _, c := range plan.connector.amp.Changes {
-		add(c.Path, c.Before, c.After, c.Remove)
-	}
-	for _, c := range plan.connector.antigravity.Changes {
-		add(c.Path, c.Before, c.After, c.Delete)
-	}
-	for _, c := range plan.connector.claude.Changes {
-		add(c.Path, c.Before, c.After, false)
-	}
-	for _, c := range plan.connector.codex.Changes {
-		add(c.Path, c.Before, c.After, false)
-	}
-	for _, c := range plan.connector.copilot.Changes {
-		add(c.Path, c.Before, c.After, c.Remove)
-	}
-	for _, c := range plan.connector.opencode.Changes {
-		add(c.Path, c.Before, c.After, c.Remove)
-	}
-	sort.Slice(plan.Targets, func(i, j int) bool { return plan.Targets[i].Path < plan.Targets[j].Path })
-	return nil
-}
-
-func (plan Plan) applyConnectors() error {
-	if c := plan.connector.amp.Changes[0]; c.Existed && c.Remove {
-		if err := amp.ApplyBootstrap(plan.Root, plan.connector.amp); err != nil {
-			return err
-		}
-	}
-	if err := antigravity.ApplySetup(plan.connector.antigravity); err != nil {
-		return err
-	}
-	if err := claude.ApplyBootstrap(plan.connector.claude); err != nil {
-		return err
-	}
-	if err := codex.ApplyBootstrap(plan.connector.codex); err != nil {
-		return err
-	}
-	if c := plan.connector.copilot.Changes[0]; c.Existed && c.Remove {
-		if err := copilot.ApplyBootstrap(plan.Root, plan.connector.copilot); err != nil {
-			return err
-		}
-	}
-	if c := plan.connector.opencode.Changes[0]; c.Existed && c.Remove {
-		return opencode.ApplyBootstrap(plan.Root, plan.connector.opencode)
-	}
-	return nil
-}
-
 func (plan *Plan) inventory(ctx context.Context) error {
 	state := filepath.Join(plan.Root, ".teamup")
 	allowedDirs := map[string]bool{".": true, "config": true, "config/plugins": true, "data": true, "data/plugins": true,
@@ -455,7 +307,7 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		"programs/plugins": true, "run": true, "run/exchange": true, pluginStagingDir: true}
 	allowedFiles := map[string]bool{
 		"project.json": true, ".gitignore": true, "config.json": true,
-		"toolchain.json": true, "plugin-bundles.json": true, "programs/core/teamup-core": true,
+		"toolchain.json": true, "plugin-bundles.json": true, "programs/core/" + toolchain.ProgramName("teamup-core"): true,
 		"data/room.sqlite3": true, "data/room.sqlite3-wal": true,
 		"data/room.sqlite3-shm": true, "data/room.sqlite3-journal": true,
 		"logs/server.log":          true,
@@ -464,6 +316,14 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		"run/acquisition.lock":     true,
 		"run/runtime.json":         true,
 		"run/toolchain.lock":       true, "run/backup.lock": true,
+	}
+	for _, entries := range []map[string]bool{allowedDirs, allowedFiles} {
+		for key := range entries {
+			if native := filepath.FromSlash(key); native != key {
+				delete(entries, key)
+				entries[native] = true
+			}
+		}
 	}
 	// Configuration, attachments, the worker host store, and room plugin
 	// staging each hold only Teamup-owned files (install.md §§1.2 and 13).
@@ -628,7 +488,7 @@ func (plan *Plan) inventory(ctx context.Context) error {
 				return nil
 			}
 		}
-		if rel == "run/runtime.json" {
+		if rel == filepath.Join("run", "runtime.json") {
 			plan.RequiresStop = true
 			plan.Targets = append(plan.Targets, Target{Path: path, Action: "stop", Kind: "runtime"})
 		} else {
@@ -641,11 +501,11 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		return fmt.Errorf("destroy: state inventory: %w", err)
 	}
 	if pin != nil {
-		corePath := filepath.Join(state, "programs", "core", "teamup-core")
+		corePath := filepath.Join(state, "programs", "core", toolchain.ProgramName("teamup-core"))
 		if hash := fileHash(plan.snapshots, corePath); hash != "" && hash != pin.Core.ExecutableSHA256 {
 			return errors.New("destroy: selected core executable does not match toolchain")
 		}
-	} else if fileHash(plan.snapshots, filepath.Join(state, "programs", "core", "teamup-core")) != "" {
+	} else if fileHash(plan.snapshots, filepath.Join(state, "programs", "core", toolchain.ProgramName("teamup-core"))) != "" {
 		return errors.New("destroy: installed core has no toolchain ownership record")
 	}
 	// Core replacement artifacts still require installer recovery. The only
@@ -768,15 +628,29 @@ func removeState(ctx context.Context, plan Plan) (returnErr error) {
 			returnErr = errors.Join(returnErr, fmt.Errorf("destroy: restore interrupted state from %s: %w", tombstone, err))
 		}
 	}()
+	stage := func() error {
+		if err := localruntime.RenameExclusive(state, tombstone); err != nil {
+			return fmt.Errorf("destroy: stage state directory: %w", err)
+		}
+		staged = true
+		return nil
+	}
+	// On Windows, fail a blocked rename before removing any project data.
+	if runtime.GOOS == "windows" {
+		if err := stage(); err != nil {
+			return err
+		}
+	}
 	// The inventory order has ordinary files, deepest directories, the
 	// plugin ownership ledger, then an atomic stage before removing locks,
 	// binding, and the .teamup directory.
 	for _, target := range plan.Targets {
 		if target.Action == "stage" && target.Kind == "runtime" {
-			if err := localruntime.RenameExclusive(state, tombstone); err != nil {
-				return fmt.Errorf("destroy: stage state directory: %w", err)
+			if !staged {
+				if err := stage(); err != nil {
+					return err
+				}
 			}
-			staged = true
 			continue
 		}
 		if target.Kind != "project_state" || target.Action == "keep" {
@@ -802,7 +676,7 @@ func removeState(ctx context.Context, plan Plan) (returnErr error) {
 				return fmt.Errorf("destroy: target changed %s: %w", target.Path, err)
 			}
 			if plan.acquisitionStages.HasDirectory(target.Path) {
-				if err := plan.acquisitionStages.VerifyDirectory(path); err != nil {
+				if err := plan.acquisitionStages.VerifyDirectory(target.Path, path); err != nil {
 					return fmt.Errorf("destroy: target changed %s: %w", target.Path, err)
 				}
 			}

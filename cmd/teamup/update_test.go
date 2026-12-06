@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -96,10 +97,10 @@ func TestUpdateBothChannels(t *testing.T) {
 	sums := map[string]string{}
 	for _, version := range []string{stable, devVersion} {
 		for _, part := range []struct{ pkg, binary, archive string }{{"./cmd/teamup", "teamup", "teamup"}, {"./cmd/teamup-core", "teamup-core", "teamup-core"}} {
-			built := filepath.Join(work, part.binary+"-"+version)
+			built := filepath.Join(work, toolchain.ProgramName(part.binary+"-"+version))
 			buildVersioned(t, part.pkg, built, version)
 			name := part.archive + "_" + version + "_" + platform + ".tar.gz"
-			files[name] = tarGz(t, built, part.binary)
+			files[name] = tarGz(t, built, toolchain.ProgramName(part.binary))
 			digest := sha256.Sum256(files[name])
 			sums[version] += hex.EncodeToString(digest[:]) + "  " + name + "\n"
 		}
@@ -109,11 +110,11 @@ func TestUpdateBothChannels(t *testing.T) {
 	// (so it reports another version) and whose core is sound.
 	const broken = "0.1.2"
 	failing := false
-	built := filepath.Join(work, "teamup-core-"+broken)
+	built := filepath.Join(work, toolchain.ProgramName("teamup-core-"+broken))
 	buildVersioned(t, "./cmd/teamup-core", built, broken)
 	coreName := "teamup-core_" + broken + "_" + platform + ".tar.gz"
 	managerName := "teamup_" + broken + "_" + platform + ".tar.gz"
-	files[coreName] = tarGz(t, built, "teamup-core")
+	files[coreName] = tarGz(t, built, toolchain.ProgramName("teamup-core"))
 	files[managerName] = files["teamup_"+stable+"_"+platform+".tar.gz"]
 	for _, name := range []string{coreName, managerName} {
 		digest := sha256.Sum256(files[name])
@@ -149,7 +150,10 @@ func TestUpdateBothChannels(t *testing.T) {
 	t.Cleanup(func() { http.DefaultTransport = old })
 	t.Setenv("TEAMUP_RELEASE_API_BASE", server.URL+"/releases")
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	localAppData := setInstallFixtureHome(t, home)
+	if err := os.MkdirAll(localAppData, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	selected, err := project.Init(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -180,8 +184,8 @@ func TestUpdateBothChannels(t *testing.T) {
 	os.Stdout = captured
 	runErr := runUpdate(nil)
 	os.Stdout = realStdout
-	if runErr != nil {
-		t.Fatal(runErr)
+	if err := errors.Join(runErr, captured.Close()); err != nil {
+		t.Fatal(err)
 	}
 	written, err := os.ReadFile(captured.Name())
 	if err != nil {
@@ -198,7 +202,10 @@ func TestUpdateBothChannels(t *testing.T) {
 
 	// A part that fails is reported, leaves its file untouched and fails the
 	// command, while the other parts still update.
-	target := filepath.Join(home, ".local", "bin", "teamup")
+	target, err := launcherPath()
+	if err != nil {
+		t.Fatal(err)
+	}
 	before, err := os.ReadFile(target)
 	if err != nil {
 		t.Fatal(err)

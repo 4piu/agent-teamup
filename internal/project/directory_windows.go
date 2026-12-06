@@ -1,0 +1,167 @@
+package project
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+func ensurePrivateDirectory(path string) error {
+	return MakePrivateDirectory(path)
+}
+
+// MakePrivateDirectory creates a protected user-owned directory or validates
+// an existing directory without changing its ownership or access list.
+func MakePrivateDirectory(path string) error {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return &os.PathError{Op: "read security descriptor", Path: path, Err: err}
+	}
+	user, err := CurrentUserSID()
+	if err != nil {
+		return err
+	}
+	descriptor, err := windows.SecurityDescriptorFromString("O:" + user.String() + "D:P(A;OICI;FA;;;" + user.String() + ")")
+	if err != nil {
+		return err
+	}
+	attributes := windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: descriptor}
+	err = windows.CreateDirectory(name, &attributes)
+	if err != nil && !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+		return &os.PathError{Op: "mkdir", Path: path, Err: err}
+	}
+	file, err := OpenPrivatePath(path, 0, windows.OPEN_EXISTING, true)
+	if err != nil {
+		return err
+	}
+	return file.Close()
+}
+
+func CurrentUserSID() (*windows.SID, error) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return nil, err
+	}
+	return user.User.Sid, nil
+}
+
+// OpenPrivatePath checks the object through the same handle the caller uses.
+func OpenPrivatePath(path string, access, disposition uint32, directory bool) (*os.File, error) {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	handle, err := windows.CreateFile(name, access|windows.READ_CONTROL, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, disposition, windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	if err := CheckPrivateHandle(path, handle, directory); err != nil {
+		windows.CloseHandle(handle)
+		return nil, err
+	}
+	return os.NewFile(uintptr(handle), path), nil
+}
+
+func CheckPrivateHandle(path string, handle windows.Handle, directory bool) error {
+	return checkPathAccess(path, handle, directory, false)
+}
+
+// CheckStableDirectory allows shared read access to an ancestor of a private
+// file, but refuses permissions that can replace the ancestor or its children.
+func CheckStableDirectory(path string) error {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	handle, err := windows.CreateFile(name, windows.READ_CONTROL, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		return &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	defer windows.CloseHandle(handle)
+	return checkPathAccess(path, handle, true, true)
+}
+
+func checkPathAccess(path string, handle windows.Handle, directory, sharedAncestor bool) error {
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
+		return &os.PathError{Op: "stat", Path: path, Err: err}
+	}
+	refusal := fmt.Errorf("local runtime: %s must be private to you (owner you or Administrators; access only you, SYSTEM and Administrators)", path)
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 || (info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != directory {
+		return refusal
+	}
+	descriptor, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return &os.PathError{Op: "read security descriptor", Path: path, Err: err}
+	}
+	user, err := CurrentUserSID()
+	if err != nil {
+		return err
+	}
+	owner, _, err := descriptor.Owner()
+	if err != nil || owner == nil {
+		return refusal
+	}
+	trustedOwner := owner.Equals(user) || owner.IsWellKnown(windows.WinBuiltinAdministratorsSid)
+	if sharedAncestor {
+		refusal = fmt.Errorf("plugin ancestor %s can be changed by another account", path)
+		trustedOwner = trustedOwner || owner.IsWellKnown(windows.WinLocalSystemSid)
+	}
+	if !trustedOwner {
+		return refusal
+	}
+	acl, _, err := descriptor.DACL()
+	if err != nil || acl == nil {
+		return refusal
+	}
+	for index := uint32(0); index < uint32(acl.AceCount); index++ {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(acl, index, &ace); err != nil {
+			return err
+		}
+		switch ace.Header.AceType {
+		case windows.ACCESS_DENIED_ACE_TYPE:
+		case windows.ACCESS_ALLOWED_ACE_TYPE:
+			if sharedAncestor {
+				const fileDeleteChild = 0x0040
+				const replaceRights = windows.DELETE | fileDeleteChild | windows.FILE_WRITE_ATTRIBUTES |
+					windows.FILE_WRITE_EA | windows.WRITE_DAC | windows.WRITE_OWNER | windows.GENERIC_WRITE | windows.GENERIC_ALL
+				if ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 || ace.Mask&replaceRights == 0 {
+					continue
+				}
+			}
+			sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+			if !sid.Equals(user) && !sid.IsWellKnown(windows.WinLocalSystemSid) && !sid.IsWellKnown(windows.WinBuiltinAdministratorsSid) {
+				return refusal
+			}
+		default:
+			return refusal
+		}
+	}
+	return nil
+}
+
+func openBinding(path string) (*os.File, error) {
+	return OpenPrivatePath(path, windows.GENERIC_READ, windows.OPEN_EXISTING, false)
+}
+
+func validateBindingMetadata(path string, file *os.File, _ fs.FileInfo) error {
+	if file != nil {
+		return CheckPrivateHandle(path, windows.Handle(file.Fd()), false)
+	}
+	return nil
+}
+
+func syncDirectory(string) error { return nil }
+
+func CheckPrivatePath(path string, directory bool) error {
+	file, err := OpenPrivatePath(path, 0, windows.OPEN_EXISTING, directory)
+	if err != nil {
+		return err
+	}
+	return file.Close()
+}

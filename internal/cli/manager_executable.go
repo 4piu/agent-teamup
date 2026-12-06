@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,7 +26,7 @@ func connectorManagerExecutable(projectRoot string) (string, error) {
 	if !filepath.IsAbs(selected) || filepath.Clean(selected) != selected {
 		return "", errors.New("Teamup manager executable must be an absolute clean path")
 	}
-	projectCore := filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core")
+	projectCore := filepath.Join(projectRoot, ".teamup", "programs", "core", toolchain.ProgramName("teamup-core"))
 	if selected == projectCore {
 		return "", errors.New("project-local teamup-core cannot be used as the Teamup manager")
 	}

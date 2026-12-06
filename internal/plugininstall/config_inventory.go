@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/toolchain"
@@ -95,8 +94,7 @@ func InspectOwnedConfig(projectRoot string) (OwnedInventory, error) {
 		if err != nil {
 			return err
 		}
-		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || stat.Nlink != 1 {
+		if !singleLink(path, info) {
 			return fmt.Errorf("plugin config file has multiple links: %s", path)
 		}
 		files++
@@ -109,7 +107,7 @@ func InspectOwnedConfig(projectRoot string) (OwnedInventory, error) {
 			return err
 		}
 		if withinActiveTree(path, activeDirs) {
-			if info.Mode().Perm()&0o077 != 0 {
+			if !privateFileMode(info) {
 				return fmt.Errorf("plugin active config is not private: %s", path)
 			}
 		} else {
@@ -134,7 +132,7 @@ func checkPrivateConfigDirectory(path string) error {
 	if err != nil {
 		return err
 	}
-	if info.Mode().Perm() != 0o700 {
+	if !privateDirectoryMode(info) {
 		return fmt.Errorf("plugin config directory must be private: %s", path)
 	}
 	return nil

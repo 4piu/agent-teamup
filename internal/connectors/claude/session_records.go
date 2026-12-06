@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 )
 
 // A session's record files (event, runtime and S3 records, with their lock
@@ -86,7 +85,7 @@ func liveClaudeSessions() (map[string]bool, error) {
 			return nil, fmt.Errorf("%s is not a session entry", entry.Name())
 		}
 		// Signal 0 only tests that the process exists.
-		if err := syscall.Kill(registered.PID, 0); err == nil || errors.Is(err, syscall.EPERM) {
+		if sessionProcessExists(registered.PID) {
 			live[registered.SessionID] = true
 		}
 	}

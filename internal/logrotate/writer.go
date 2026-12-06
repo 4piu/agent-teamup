@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 )
 
 type Policy struct {
@@ -158,19 +157,19 @@ func (w *Writer) open() error {
 		if err != nil {
 			return err
 		}
-		if !info.IsDir() || !private(info) {
+		if !info.IsDir() || !private(dir, info) {
 			return fmt.Errorf("unsafe log directory %s", dir)
 		}
 		if dir == filepath.Dir(filepath.Dir(w.path)) {
 			break
 		}
 	}
-	f, err := os.OpenFile(w.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0600)
+	f, err := openLog(w.path)
 	if err != nil {
 		return err
 	}
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || !private(info) {
+	if err != nil || !info.Mode().IsRegular() || !private(w.path, info) {
 		f.Close()
 		return errors.Join(err, errors.New("log must be a private regular file"))
 	}
@@ -184,25 +183,25 @@ func (w *Writer) locked() error {
 				return err
 			}
 		}
-		if err := syscall.Flock(int(w.file.Fd()), syscall.LOCK_EX); err != nil {
+		if err := lockLog(w.file); err != nil {
 			return err
 		}
 		opened, err := w.file.Stat()
 		if err != nil {
-			syscall.Flock(int(w.file.Fd()), syscall.LOCK_UN)
+			unlockLog(w.file)
 			return err
 		}
 		current, err := os.Lstat(w.path)
 		if err == nil && os.SameFile(opened, current) {
 			if w.stderr {
-				if err := syscall.Dup2(int(w.file.Fd()), 2); err != nil {
-					syscall.Flock(int(w.file.Fd()), syscall.LOCK_UN)
+				if err := redirectStderr(w.file); err != nil {
+					unlockLog(w.file)
 					return err
 				}
 			}
 			return nil
 		}
-		syscall.Flock(int(w.file.Fd()), syscall.LOCK_UN)
+		unlockLog(w.file)
 		w.file.Close()
 		w.file = nil
 		if err != nil && !os.IsNotExist(err) {
@@ -242,7 +241,7 @@ func (w *Writer) rotate(p Policy) error {
 		w.file = old
 		return err
 	}
-	syscall.Flock(int(old.Fd()), syscall.LOCK_UN)
+	unlockLog(old)
 	old.Close()
 	return nil
 }
@@ -252,7 +251,7 @@ func (w *Writer) line(line []byte, p Policy) error {
 	}
 	defer func() {
 		if w.file != nil {
-			syscall.Flock(int(w.file.Fd()), syscall.LOCK_UN)
+			unlockLog(w.file)
 		}
 	}()
 	if w.enabled != nil && !w.enabled() {
@@ -291,9 +290,4 @@ func IsRotation(name string) (string, bool) {
 	}
 	n, err := strconv.Atoi(suffix)
 	return base + ".log", err == nil && n > 0
-}
-
-func private(info os.FileInfo) bool {
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	return ok && stat.Uid == uint32(os.Geteuid()) && info.Mode().Perm()&0077 == 0 && info.Mode()&os.ModeSymlink == 0
 }

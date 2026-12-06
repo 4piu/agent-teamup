@@ -1,5 +1,3 @@
-//go:build linux || darwin
-
 package localruntime
 
 import (
@@ -8,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -41,13 +38,13 @@ func AcquireLifecycleLock(ctx context.Context, path string) (*LifecycleLock, err
 			file.Close()
 			return nil, err
 		}
-		err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err = lockExclusive(file)
 		if err == nil {
 			return &LifecycleLock{file: file, path: path}, nil
 		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
+		if !lockBusy(err) {
 			file.Close()
-			return nil, fmt.Errorf("local runtime: flock %q: %w", path, err)
+			return nil, fmt.Errorf("local runtime: %s %q: %w", lockOperation, path, err)
 		}
 
 		timer := time.NewTimer(lockPollInterval)
@@ -70,43 +67,11 @@ func TryAcquireLifecycleLock(path string) (*LifecycleLock, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := lockExclusive(file); err != nil {
 		file.Close()
 		return nil, err
 	}
 	return &LifecycleLock{file: file, path: path}, nil
-}
-
-func openStableLock(path string) (*os.File, error) {
-	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_CREAT|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("local runtime: open lifecycle lock %q: %w", path, err)
-	}
-	file := os.NewFile(uintptr(fd), path)
-	closeOnError := func(err error) (*os.File, error) {
-		file.Close()
-		return nil, err
-	}
-
-	var stat syscall.Stat_t
-	if err := syscall.Fstat(fd, &stat); err != nil {
-		return closeOnError(fmt.Errorf("local runtime: inspect lifecycle lock %q: %w", path, err))
-	}
-	if stat.Mode&syscall.S_IFMT != syscall.S_IFREG {
-		return closeOnError(fmt.Errorf("local runtime: lifecycle lock %q is not regular", path))
-	}
-	if stat.Uid != uint32(os.Geteuid()) {
-		return closeOnError(fmt.Errorf("local runtime: lifecycle lock %q has wrong owner", path))
-	}
-	if stat.Mode&0o077 != 0 {
-		return closeOnError(fmt.Errorf("local runtime: lifecycle lock %q has unsafe mode %04o", path, stat.Mode&0o777))
-	}
-	if stat.Mode&0o777 != 0o600 {
-		if err := syscall.Fchmod(fd, 0o600); err != nil {
-			return closeOnError(fmt.Errorf("local runtime: chmod lifecycle lock %q: %w", path, err))
-		}
-	}
-	return file, nil
 }
 
 // Release unlocks and closes the lock handle. It is idempotent.
@@ -120,7 +85,7 @@ func (lock *LifecycleLock) Release() error {
 		return nil
 	}
 	lock.released = true
-	unlockErr := syscall.Flock(int(lock.file.Fd()), syscall.LOCK_UN)
+	unlockErr := unlockFile(lock.file)
 	closeErr := lock.file.Close()
 	return errors.Join(unlockErr, closeErr)
 }

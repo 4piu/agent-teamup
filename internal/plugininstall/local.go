@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/localruntime"
@@ -159,7 +158,7 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	}
 	finalDir := filepath.Join(pluginsRoot, manifest.PluginID, manifest.PluginVersion, digest)
 	ledgerKey := bundleKey(receipt)
-	manifestRel := filepath.Join(".teamup", "programs", "plugins", manifest.PluginID, manifest.PluginVersion, digest, "manifest.json")
+	manifestRel := filepath.ToSlash(filepath.Join(".teamup", "programs", "plugins", manifest.PluginID, manifest.PluginVersion, digest, "manifest.json"))
 	origin := toolchain.Origin{Kind: sourceInfo.Kind, Path: sourceInfo.Reference}
 	if sourceInfo.Kind == "dir" {
 		origin.Commit, origin.Dirty = &sourceInfo.Commit, sourceInfo.Dirty
@@ -305,42 +304,6 @@ func safePathPart(value string) bool {
 	return true
 }
 
-func safeRelative(value string) bool {
-	return value != "" && value != "." && value != ".." && !filepath.IsAbs(value) &&
-		filepath.Clean(value) == value && !strings.HasPrefix(value, ".."+string(filepath.Separator)) && !strings.Contains(value, "\\")
-}
-
-func checkDirectory(path string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o022 != 0 {
-		return fmt.Errorf("unsafe plugin directory %s", path)
-	}
-	return nil
-}
-
-func checkRegular(path string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.Mode().IsRegular() || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o022 != 0 {
-		return errors.New("file must be a regular, owned, non-publicly-writable file")
-	}
-	return nil
-}
-
-func ensurePrivateDirectory(path string) error {
-	if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
-	}
-	return checkDirectory(path)
-}
-
 // validateBundleSource applies the same ownership, link, mode, depth, and size
 // bounds as the copier without creating any project-local artifact. The exact
 // hashes are recorded only after this succeeds, and the copied tree is then
@@ -368,8 +331,7 @@ func validateBundleSource(ctx context.Context, source, executableRel string) err
 		if err != nil {
 			return err
 		}
-		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o022 != 0 {
+		if !safeBundleMember(path, info) {
 			return fmt.Errorf("unsafe bundle member %q", rel)
 		}
 		if entry.IsDir() {
@@ -377,12 +339,12 @@ func validateBundleSource(ctx context.Context, source, executableRel string) err
 			if directories > maxBundleFiles || strings.Count(rel, string(filepath.Separator)) >= 16 {
 				return errors.New("local plugin bundle exceeds directory-count or depth limit")
 			}
-			if rel == defaultsDirectory && info.Mode().Perm() != 0o700 {
+			if rel == defaultsDirectory && !privateDirectoryMode(info) {
 				return fmt.Errorf("plugin config default directory must be private: %s", rel)
 			}
 			return nil
 		}
-		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || stat.Nlink != 1 {
+		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || !singleLink(path, info) {
 			return fmt.Errorf("bundle member %q must be a single-link regular file", rel)
 		}
 		files++
@@ -390,7 +352,7 @@ func validateBundleSource(ctx context.Context, source, executableRel string) err
 		if files > maxBundleFiles || total > maxBundleBytes {
 			return errors.New("local plugin bundle exceeds size or file-count limit")
 		}
-		if rel == executableRel && info.Mode().Perm()&0o100 == 0 {
+		if rel == executableRel && !bundleExecutable(path, info) {
 			return errors.New("plugin executable is not executable")
 		}
 		return nil
@@ -429,8 +391,7 @@ func copyBundle(ctx context.Context, source, stage, executableRel string) error 
 		if err != nil {
 			return err
 		}
-		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o022 != 0 {
+		if !safeBundleMember(path, info) {
 			return fmt.Errorf("unsafe bundle member %q", rel)
 		}
 		target := filepath.Join(stage, rel)
@@ -441,7 +402,7 @@ func copyBundle(ctx context.Context, source, stage, executableRel string) error 
 			}
 			return os.Mkdir(target, 0o700)
 		}
-		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || stat.Nlink != 1 {
+		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || !singleLink(path, info) {
 			return fmt.Errorf("bundle member %q must be a single-link regular file", rel)
 		}
 		files++
@@ -450,7 +411,7 @@ func copyBundle(ctx context.Context, source, stage, executableRel string) error 
 			return errors.New("local plugin bundle exceeds size or file-count limit")
 		}
 		mode := os.FileMode(0o600)
-		if rel == executableRel || info.Mode().Perm()&0o100 != 0 {
+		if rel == executableRel || bundleExecutable(path, info) {
 			mode = 0o700
 		}
 		input, err := os.Open(path)
@@ -493,17 +454,10 @@ func makeReadOnly(root string) error {
 			return err
 		}
 		mode := os.FileMode(0o400)
-		if info.Mode().Perm()&0o100 != 0 {
+		if bundleExecutable(path, info) {
 			mode = 0o500
 		}
-		if err := os.Chmod(path, mode); err != nil {
-			return err
-		}
-		file, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		return errors.Join(file.Sync(), file.Close())
+		return sealBundleFile(path, mode)
 	})
 	if err != nil {
 		return err
@@ -514,14 +468,6 @@ func makeReadOnly(root string) error {
 		}
 	}
 	return nil
-}
-
-func syncDirectory(path string) error {
-	directory, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	return errors.Join(directory.Sync(), directory.Close())
 }
 
 func verifyExistingBundle(path, digest, manifestSHA, executableRel, executableSHA string) error {
@@ -547,11 +493,10 @@ func verifyExistingBundle(path, digest, manifestSHA, executableRel, executableSH
 		if err != nil {
 			return err
 		}
-		if info.Mode().Perm() != 0o400 && info.Mode().Perm() != 0o500 {
+		if !publishedMode(info, 0o400) && !publishedMode(info, 0o500) {
 			return fmt.Errorf("existing managed plugin file has changed mode: %s", member)
 		}
-		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || stat.Nlink != 1 {
+		if !singleLink(member, info) {
 			return errors.New("existing managed plugin file has multiple links")
 		}
 		files++

@@ -20,16 +20,17 @@ func TestExactCorePinAndStrictUpdate(t *testing.T) {
 	if err := os.Mkdir(binDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	binary := filepath.Join(binDir, "teamup")
-	fixture := []byte("#!/bin/sh\nprintf '%s\\n' '{\"name\":\"teamup\",\"version\":\"1.2.3\",\"commit\":\"abc\",\"build_time\":\"now\"}'\n")
-	if err := os.WriteFile(binary, fixture, 0o700); err != nil {
+	binary := filepath.Join(binDir, ProgramName("teamup"))
+	writeVersionFixture(t, binary)
+	fixture, err := os.ReadFile(binary)
+	if err != nil {
 		t.Fatal(err)
 	}
 	digest, err := SHA256File(binary)
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc := Document{FormatVersion: FormatVersion, Platform: Platform, Core: Core{Source: "local", SourceRef: "/fixture/local", Version: "1.2.3", Commit: "abc", BuildTime: "now", ExecutableSHA256: digest}}
+	doc := Document{FormatVersion: FormatVersion, Platform: Platform, Core: Core{Source: "local", SourceRef: filepath.Join(root, "fixture"), Version: "1.2.3", Commit: "abc", BuildTime: "now", ExecutableSHA256: digest}}
 	if err := Create(root, doc); err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +66,7 @@ func TestV2DirectoryProvenanceRoundTrip(t *testing.T) {
 	}
 	commit, dirty := strings.Repeat("a", 40), true
 	doc := Document{FormatVersion: FormatVersion, Platform: Platform, Core: Core{
-		Source: "dir", SourceRef: "/checkout", Origin: Origin{Kind: "dir", Path: "/checkout", Commit: &commit, Dirty: &dirty},
+		Source: "dir", SourceRef: filepath.Join(root, "checkout"), Origin: Origin{Kind: "dir", Path: filepath.Join(root, "checkout"), Commit: &commit, Dirty: &dirty},
 		Version: "dev", Commit: "unknown", BuildTime: "unknown", ExecutableSHA256: strings.Repeat("b", 64),
 	}}
 	if err := Create(root, doc); err != nil {
@@ -75,7 +76,7 @@ func TestV2DirectoryProvenanceRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Core.Origin.Kind != "dir" || got.Core.Origin.Path != "/checkout" || got.Core.Origin.Commit == nil || *got.Core.Origin.Commit != commit || got.Core.Origin.Dirty == nil || !*got.Core.Origin.Dirty {
+	if got.Core.Origin.Kind != "dir" || got.Core.Origin.Path != filepath.Join(root, "checkout") || got.Core.Origin.Commit == nil || *got.Core.Origin.Commit != commit || got.Core.Origin.Dirty == nil || !*got.Core.Origin.Dirty {
 		t.Fatalf("origin = %#v", got.Core.Origin)
 	}
 }
@@ -85,7 +86,7 @@ func TestReadRejectsUnknownDuplicateAndUnsafeSelection(t *testing.T) {
 	if _, err := project.Init(context.Background(), root); err != nil {
 		t.Fatal(err)
 	}
-	base := Document{FormatVersion: FormatVersion, Platform: Platform, Core: Core{Source: "local", SourceRef: "/fixture/local", Version: "dev", Commit: "abc", BuildTime: "now", ExecutableSHA256: strings.Repeat("a", 64)}}
+	base := Document{FormatVersion: FormatVersion, Platform: Platform, Core: Core{Source: "local", SourceRef: filepath.Join(root, "fixture"), Version: "dev", Commit: "abc", BuildTime: "now", ExecutableSHA256: strings.Repeat("a", 64)}}
 	data, err := json.Marshal(base)
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +105,7 @@ func TestReadRejectsUnknownDuplicateAndUnsafeSelection(t *testing.T) {
 	}
 	base.Plugins = map[string]Plugin{}
 	base.PluginRevisions = map[string]int64{"example.plugin": 1}
-	base.Plugins["example.plugin"] = Plugin{Source: "local", SourceRef: "/fixture/local", Version: "1.0", Revision: 1, Manifest: ".teamup/programs/plugins/../../escape/manifest.json", ManifestSHA256: strings.Repeat("b", 64), ExecutableSHA256: strings.Repeat("c", 64)}
+	base.Plugins["example.plugin"] = Plugin{Source: "local", SourceRef: filepath.Join(root, "fixture"), Version: "1.0", Revision: 1, Manifest: ".teamup/programs/plugins/../../escape/manifest.json", ManifestSHA256: strings.Repeat("b", 64), ExecutableSHA256: strings.Repeat("c", 64)}
 	if err := base.Validate(); err == nil {
 		t.Fatal("accepted traversal manifest path")
 	}
@@ -118,14 +119,15 @@ func TestReadRejectsUnknownDuplicateAndUnsafeSelection(t *testing.T) {
 // install.md §7: every origin kind records the path its table names, so a
 // record of any kind is valid and `teamup version` can always show a path.
 func TestSourcePathRulesPerKind(t *testing.T) {
+	root := t.TempDir()
 	digest := strings.Repeat("a", 64)
 	for _, test := range []struct {
 		kind, path string
 		valid      bool
 	}{
-		{"dir", "/src/teamup", true},
-		{"file", "/opt/teamup-core", true},
-		{"local", "/opt/bundles/example", true},
+		{"dir", filepath.Join(root, "teamup"), true},
+		{"file", filepath.Join(root, "teamup-core"), true},
+		{"local", filepath.Join(root, "example"), true},
 		{"local", "relative/bundle", false},
 		{"local", "", false},
 		{"dir", "/a/../b", false},
@@ -164,7 +166,7 @@ func TestChannelRecordAndRefusal(t *testing.T) {
 	if _, err := project.Init(context.Background(), root); err != nil {
 		t.Fatal(err)
 	}
-	doc := Document{FormatVersion: FormatVersion, Platform: Platform, Core: Core{Source: "local", SourceRef: "/fixture/local", Version: "1", Commit: "a", BuildTime: "n", ExecutableSHA256: strings.Repeat("0", 64)}}
+	doc := Document{FormatVersion: FormatVersion, Platform: Platform, Core: Core{Source: "local", SourceRef: filepath.Join(root, "fixture"), Version: "1", Commit: "a", BuildTime: "n", ExecutableSHA256: strings.Repeat("0", 64)}}
 	if err := Create(root, doc); err != nil {
 		t.Fatal(err)
 	}

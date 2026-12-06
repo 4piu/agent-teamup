@@ -6,41 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
 )
-
-func lock(root string) (func(), error) {
-	if err := validateRoot(root); err != nil {
-		return nil, err
-	}
-	run := filepath.Join(root, ".teamup", "run")
-	if err := os.Mkdir(run, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return nil, fmt.Errorf("create toolchain runtime directory: %w", err)
-	}
-	info, err := os.Lstat(run)
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0o700 {
-		return nil, errors.New("unsafe toolchain runtime directory")
-	}
-	path := filepath.Join(root, ".teamup", "run", "toolchain.lock")
-	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_CREAT|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("open toolchain lock: %w", err)
-	}
-	file := os.NewFile(uintptr(fd), path)
-	info, err = file.Stat()
-	if err == nil {
-		err = checkOwnedRegular(info)
-	}
-	if err != nil {
-		file.Close()
-		return nil, fmt.Errorf("unsafe toolchain lock: %w", err)
-	}
-	if err := syscall.Flock(fd, syscall.LOCK_EX); err != nil {
-		file.Close()
-		return nil, err
-	}
-	return func() { _ = syscall.Flock(fd, syscall.LOCK_UN); _ = file.Close() }, nil
-}
 
 func write(root string, doc Document, exclusive bool) error {
 	if err := validateRoot(root); err != nil {
@@ -51,7 +17,7 @@ func write(root string, doc Document, exclusive bool) error {
 	}
 	path := Path(root)
 	if info, err := os.Lstat(path); err == nil {
-		if err := checkOwnedRegular(info); err != nil {
+		if err := checkOwnedRegular(path, info); err != nil {
 			return fmt.Errorf("unsafe existing toolchain: %w", err)
 		}
 		if exclusive {
@@ -97,7 +63,7 @@ func write(root string, doc Document, exclusive bool) error {
 			return err
 		}
 	} else {
-		if err := os.Rename(tempPath, path); err != nil {
+		if err := replacePin(tempPath, path); err != nil {
 			return err
 		}
 	}
@@ -113,13 +79,4 @@ func Commit(root string, doc Document) error {
 	defer unlock()
 	_, err = os.Lstat(Path(root))
 	return write(root, doc, errors.Is(err, os.ErrNotExist))
-}
-
-func syncDir(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
 }

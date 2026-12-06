@@ -232,7 +232,7 @@ func receiptFromBundle(path, pluginID, version, digest, manifestSHA, executable,
 		if err != nil {
 			return err
 		}
-		receipt.Files[rel] = bundleFile{SHA256: sha, Executable: info.Mode().Perm()&0o100 != 0}
+		receipt.Files[rel] = bundleFile{SHA256: sha, Executable: bundleExecutable(member, info)}
 		return nil
 	})
 	return receipt, err
@@ -333,12 +333,12 @@ func InspectOwnedBundles(projectRoot string) (OwnedInventory, error) {
 		expectedMode := os.FileMode(0o400)
 		validMode := false
 		if modes, staged := stageModes[path]; staged {
-			validMode = modes[info.Mode().Perm()]
+			validMode = allowedPublishedModes(info, modes)
 		} else {
 			if executableModes[path] {
 				expectedMode = 0o500
 			}
-			validMode = info.Mode().Perm() == expectedMode
+			validMode = publishedMode(info, expectedMode)
 		}
 		if !validMode {
 			return fmt.Errorf("managed plugin file has changed mode: %s", path)

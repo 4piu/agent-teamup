@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 
@@ -164,7 +163,7 @@ func SnapshotSQLite(ctx context.Context, db *sql.DB, target string) error {
 }
 
 func validateSQLite(ctx context.Context, path string) error {
-	location := &url.URL{Scheme: "file", Path: path}
+	location := SQLiteFileURL(path)
 	query := location.Query()
 	query.Set("mode", "ro")
 	location.RawQuery = query.Encode()
@@ -198,7 +197,7 @@ func validateBackup(ctx context.Context, path, projectID string) error {
 	if err := validateSQLite(ctx, path); err != nil {
 		return err
 	}
-	location := &url.URL{Scheme: "file", Path: path}
+	location := SQLiteFileURL(path)
 	query := location.Query()
 	query.Set("mode", "ro")
 	location.RawQuery = query.Encode()
@@ -220,19 +219,10 @@ func validateBackup(ctx context.Context, path, projectID string) error {
 }
 
 func syncFile(path string) error {
-	file, err := os.OpenFile(path, os.O_RDONLY, 0)
+	file, err := openSnapshotSyncFile(path)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
 	return file.Sync()
-}
-
-func syncDirectory(path string) error {
-	directory, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer directory.Close()
-	return directory.Sync()
 }

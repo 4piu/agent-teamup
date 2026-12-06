@@ -42,7 +42,7 @@ func TestProjectSelectionIsLocalAndDoesNotExecute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if selected := document.Plugins["fixture.service"]; selected.Source != "local" || selected.Manifest != filepath.Join(".teamup", "programs", "plugins", "fixture.service", "1.0.0", strings.Repeat("a", 64), "manifest.json") ||
+	if selected := document.Plugins["fixture.service"]; selected.Source != "local" || selected.Manifest != filepath.ToSlash(filepath.Join(".teamup", "programs", "plugins", "fixture.service", "1.0.0", strings.Repeat("a", 64), "manifest.json")) ||
 		selected.ManifestSHA256 != result.ManifestSHA256 {
 		t.Fatalf("toolchain selection = %#v", selected)
 	}
@@ -105,8 +105,8 @@ func TestManagedSelectionVerifiesExecutableIdentity(t *testing.T) {
 	if err := toolchain.Update(root, func(document *toolchain.Document) error {
 		document.PluginRevisions["fixture.service"] = 1
 		document.Plugins["fixture.service"] = toolchain.Plugin{
-			Source: "local", SourceRef: "/fixture/local", Version: "1.0.0", Revision: 1,
-			Manifest:       filepath.Join(".teamup", "programs", "plugins", "fixture.service", "1.0.0", strings.Repeat("a", 64), "manifest.json"),
+			Source: "local", SourceRef: filepath.Join(root, "fixture"), Version: "1.0.0", Revision: 1,
+			Manifest:       filepath.ToSlash(filepath.Join(".teamup", "programs", "plugins", "fixture.service", "1.0.0", strings.Repeat("a", 64), "manifest.json")),
 			ManifestSHA256: manifestHash, ExecutableSHA256: executableHash, BundleSHA256: bundleHash,
 		}
 		return nil
@@ -233,12 +233,12 @@ func privateRegistryDirectory(t *testing.T) string {
 	}
 	document := toolchain.Document{
 		FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
-		Core: toolchain.Core{Source: "local", SourceRef: "/fixture/local", Version: "test", Commit: "test", BuildTime: "test",
+		Core: toolchain.Core{Source: "local", SourceRef: filepath.Join(root, "fixture"), Version: "test", Commit: "test", BuildTime: "test",
 			ExecutableSHA256: strings.Repeat("0", 64)},
 		Plugins: map[string]toolchain.Plugin{},
 	}
 	if err := toolchain.Create(root, document); err != nil {
-		t.Fatal(err)
+		t.Fatalf("write fixture toolchain: %v", err)
 	}
 	return root
 }
@@ -256,7 +256,7 @@ func testManagedBundleDirectory(root, pluginID, version string) string {
 func selectTestBundle(t *testing.T, registry *Registry, manifestPath string) Registration {
 	t.Helper()
 	if err := replaceTestBundle(registry, manifestPath); err != nil {
-		t.Fatal(err)
+		t.Fatalf("select fixture bundle: %v", err)
 	}
 	manifest, _, err := loadManifestSnapshot(manifestPath, false)
 	if err != nil {
@@ -278,6 +278,7 @@ func replaceTestBundle(registry *Registry, manifestPath string) error {
 	if err != nil || !strings.HasPrefix(relative, filepath.Join(".teamup", "programs", "plugins")+string(filepath.Separator)) {
 		return errors.New("test manifest must be in a managed bundle")
 	}
+	relative = filepath.ToSlash(relative)
 	executableSHA, err := toolchain.SHA256File(manifest.Entrypoint.Executable)
 	if err != nil {
 		return err
@@ -299,7 +300,7 @@ func replaceTestBundle(registry *Registry, manifestPath string) error {
 		revision := document.PluginRevisions[manifest.PluginID] + 1
 		document.PluginRevisions[manifest.PluginID] = revision
 		document.Plugins[manifest.PluginID] = toolchain.Plugin{
-			Source: "local", SourceRef: "/fixture/local", Version: manifest.PluginVersion, Revision: revision,
+			Source: "local", SourceRef: filepath.Join(registry.root, "fixture"), Version: manifest.PluginVersion, Revision: revision,
 			Manifest: relative, ManifestSHA256: fingerprint, ExecutableSHA256: executableSHA, BundleSHA256: bundleSHA,
 		}
 		return nil
@@ -311,7 +312,8 @@ func writeRegistryTestManifest(t *testing.T, directory, pluginID, version, marke
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	executable := filepath.Join(directory, "fixture-service")
+	executableName := toolchain.ProgramName("fixture-service")
+	executable := filepath.Join(directory, executableName)
 	script := "#!/bin/sh\nexit 0\n"
 	if marker != "" {
 		script = "#!/bin/sh\nprintf 'started\\n' > '" + marker + "'\n"
@@ -323,7 +325,7 @@ func writeRegistryTestManifest(t *testing.T, directory, pluginID, version, marke
 		"manifest_version": ManifestVersion,
 		"plugin_id":        pluginID, "component_kind": "service", "display_name": "Fixture Service",
 		"plugin_version": version, "protocol": map[string]any{"min": PluginProtocolVersion, "max": PluginProtocolVersion},
-		"entrypoint":           map[string]any{"executable": "fixture-service", "arguments": []string{}},
+		"entrypoint":           map[string]any{"executable": executableName, "arguments": []string{}},
 		"operations":           []any{},
 		"resource_disclosures": map[string]any{"network": "none"},
 	}

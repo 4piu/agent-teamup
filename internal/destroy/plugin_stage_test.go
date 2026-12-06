@@ -18,7 +18,7 @@ import (
 func TestDestroyRemovesAnInterruptedPluginFileWrite(t *testing.T) {
 	root := testRoot(t)
 	document := toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
-		Core: toolchain.Core{Source: "local", SourceRef: "/fixture/local", Version: "test", Commit: "test", BuildTime: "test",
+		Core: toolchain.Core{Source: "local", SourceRef: filepath.Join(root, "fixture"), Version: "test", Commit: "test", BuildTime: "test",
 			ExecutableSHA256: strings.Repeat("a", 64)}}
 	if err := toolchain.Create(root, document); err != nil {
 		t.Fatal(err)

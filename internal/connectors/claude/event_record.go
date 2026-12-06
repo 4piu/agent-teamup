@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
@@ -55,14 +54,11 @@ func writeEventRecord(projectRoot, sessionID string, record eventRecord) error {
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(filepath.Join(directory, sessionID+".lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	unlock, err := lockSessionRecord(filepath.Join(directory, sessionID+".lock"), true)
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
+	defer unlock()
 	// An existing record that cannot be read is kept as it is: replacing it
 	// would discard an observation this writer cannot order against.
 	current, found, err := readEventRecord(projectRoot, sessionID)
