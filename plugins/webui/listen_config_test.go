@@ -149,7 +149,7 @@ func TestPersistentListenRejectsInvalidConfig(t *testing.T) {
 			if instance.listener != nil || string(readListenConfig(t, bootstrap)) != data {
 				t.Fatal("invalid config bound or was replaced")
 			}
-			release, err := acquireServerLock(*bootstrap.ConfigPath)
+			release, err := acquireServerLock(*bootstrap.ConfigPath, bootstrap.ProjectID)
 			if err != nil {
 				t.Fatalf("failed start retained server lock: %v", err)
 			}
@@ -255,7 +255,7 @@ func TestPersistentListenSaveFailureClosesListenerBeforeAdvertising(t *testing.T
 	if err := seed.loadTrust(); err != nil {
 		t.Fatal(err)
 	}
-	release, err := acquireServerLock(*bootstrap.ConfigPath)
+	release, err := acquireServerLock(*bootstrap.ConfigPath, bootstrap.ProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +291,7 @@ func TestPersistentListenSaveFailureClosesListenerBeforeAdvertising(t *testing.T
 		}
 	}
 	restore()
-	release, err = acquireServerLock(*bootstrap.ConfigPath)
+	release, err = acquireServerLock(*bootstrap.ConfigPath, bootstrap.ProjectID)
 	if err != nil {
 		t.Fatalf("failed save retained server lock: %v", err)
 	}

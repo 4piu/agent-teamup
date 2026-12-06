@@ -231,7 +231,7 @@ func randomToken(entropy io.Reader) (string, error) {
 // generating pairing state, then reads trust, binds and serves. A failure
 // releases what it took.
 func (launcher *launcher) start() (<-chan error, error) {
-	release, err := acquireServerLock(*launcher.bootstrap.ConfigPath)
+	release, err := acquireServerLock(*launcher.bootstrap.ConfigPath, launcher.bootstrap.ProjectID)
 	if err != nil {
 		return nil, err
 	}

@@ -41,7 +41,7 @@ func TestSecondServerRefusesAndForeignPortIsBindError(t *testing.T) {
 	if _, err := blocked.start(); err == nil || errors.Is(err, errServerRunning) || !strings.Contains(err.Error(), "listen on") {
 		t.Fatalf("foreign port = %v", err)
 	}
-	release, err := acquireServerLock(*other.ConfigPath)
+	release, err := acquireServerLock(*other.ConfigPath, other.ProjectID)
 	if err != nil {
 		t.Fatalf("lock after bind failure: %v", err)
 	}

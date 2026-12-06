@@ -68,7 +68,7 @@ func (launcher *launcher) lockConfig() (func(), error) {
 		launcher.configMu.Unlock()
 		return nil, fmt.Errorf("cannot create %s: %w", directory, err)
 	}
-	unlock, err := lockDirectory(directory)
+	unlock, err := lockDirectory(directory, launcher.bootstrap.ProjectID)
 	if err != nil {
 		launcher.configMu.Unlock()
 		return nil, fmt.Errorf("cannot lock %s: %w", directory, err)

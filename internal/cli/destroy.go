@@ -55,6 +55,9 @@ func runDestroy(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	for _, path := range plan.Retained {
 		_, _ = fmt.Fprintf(stderr, "teamup: warning: %s is not Teamup state; destroy keeps it\n", path)
 	}
+	for _, path := range plan.RetainedLocks {
+		_, _ = fmt.Fprintf(stderr, "teamup: warning: destroy keeps %s\n", path)
+	}
 	if dryRun {
 		_, _ = fmt.Fprintln(stdout, "Dry run only; no processes stopped or files changed. Native harness conversations are preserved.")
 		return ExitOK
@@ -71,12 +74,18 @@ func runDestroy(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return ExitOperationFailed
 		}
 	}
+	var stop func(context.Context) error
+	var stopErr error
 	if plan.RequiresStop {
-		if _, err := runtimecore.Down(ctx, selected.Root, false); err != nil {
-			return commandError(stderr, "stop server before destruction", err)
+		stop = func(ctx context.Context) error {
+			_, stopErr = runtimecore.Down(ctx, selected.Root, false)
+			return stopErr
 		}
 	}
-	if err := destroy.Execute(ctx, plan); err != nil {
+	if err := destroy.ExecuteWithStop(ctx, plan, stop); err != nil {
+		if stopErr != nil {
+			return commandError(stderr, "stop server before destruction", stopErr)
+		}
 		return commandError(stderr, "destroy project", err)
 	}
 	_, _ = fmt.Fprintln(stdout, "Teamup project destroyed. Native harness conversations were preserved.")

@@ -17,7 +17,7 @@ const serverLockFile = "webui-server.lock"
 // acquireServerLock takes the project's Web UI server lock without waiting.
 // The returned release holds the descriptor until called; process exit also
 // releases it, so a crashed server never leaves the project locked.
-func acquireServerLock(directory string) (func(), error) {
+func acquireServerLock(directory, _ string) (func(), error) {
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return nil, err
 	}

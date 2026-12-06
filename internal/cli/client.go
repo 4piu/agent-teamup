@@ -9,9 +9,11 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"syscall"
 
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
@@ -99,6 +101,12 @@ func runRegisteredClientCommand(pluginID string, jsonOutput bool, clientArgs []s
 	}
 	if status.ProjectID != selected.Binding.ProjectID || status.SocketPath == "" {
 		return pluginRuntimeError(stderr, jsonOutput, "server_unavailable", "the project server identity is invalid", "activate project server", errors.New("runtime identity does not match the discovered project"))
+	}
+
+	if runtime.GOOS == "windows" && pluginID == "teamup.webui" {
+		if _, err := localruntime.PrepareProjectLocks(selected.Root, status.ProjectID); err != nil {
+			return pluginRuntimeError(stderr, jsonOutput, "client_launch_failed", "the client could not run", "prepare Web UI locks", err)
+		}
 	}
 
 	clientStdout := stdout

@@ -480,6 +480,9 @@ func runDestroy(args []string) error {
 	for _, target := range plan.Targets {
 		_, _ = fmt.Fprintf(os.Stdout, "  %s %s\n", target.Action, target.Path)
 	}
+	for _, path := range plan.RetainedLocks {
+		_, _ = fmt.Fprintf(os.Stderr, "teamup: warning: destroy keeps %s\n", path)
+	}
 	if dryRun {
 		return nil
 	}

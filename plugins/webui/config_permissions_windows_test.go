@@ -9,13 +9,8 @@ import (
 
 func restrictConfigWrites(t *testing.T, directory string) func() {
 	t.Helper()
-	// Preserve access to the existing lock file and the config documents, but
-	// deny creating a new file (including the atomic replacement's temp file).
-	unlock, err := lockDirectory(directory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	unlock()
+	// Preserve access to the config documents, but deny creating new files
+	// (including the atomic replacement's temp file).
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		t.Fatal(err)

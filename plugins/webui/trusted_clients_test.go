@@ -558,7 +558,7 @@ func TestMalformedTrustStoreIsPreserved(t *testing.T) {
 				t.Fatalf("store rewritten to %q", data)
 			}
 			// The failed start released its lock.
-			release, err := acquireServerLock(*bootstrap.ConfigPath)
+			release, err := acquireServerLock(*bootstrap.ConfigPath, bootstrap.ProjectID)
 			if err != nil {
 				t.Fatalf("lock after failed start: %v", err)
 			}

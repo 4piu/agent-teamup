@@ -54,6 +54,8 @@ type Plan struct {
 	// Retained lists entries under .teamup that Teamup does not recognize.
 	// Destroy keeps them, and the directories that hold them, and reports them.
 	Retained []string `json:"retained"`
+	// RetainedLocks lists the Windows lock folder and its unrecognized entries.
+	RetainedLocks []string `json:"retained_locks,omitempty"`
 
 	snapshots         []snapshot
 	connector         connectorPlans
@@ -123,6 +125,9 @@ func Preview(ctx context.Context, root string) (Plan, error) {
 	if err := plan.inventory(ctx); err != nil {
 		return Plan{}, err
 	}
+	if err := plan.inventoryLockFolder(); err != nil {
+		return Plan{}, err
+	}
 	return plan, nil
 }
 
@@ -158,7 +163,13 @@ func tombstonePath(root, projectID string) string {
 // have stopped the project server through its normal graceful lifecycle first.
 // Connector changes happen before project state; the binding is retained until
 // the last state-file step so an interrupted cleanup remains diagnosable.
-func Execute(ctx context.Context, planned Plan) (returnErr error) {
+func Execute(ctx context.Context, planned Plan) error {
+	return ExecuteWithStop(ctx, planned, nil)
+}
+
+// ExecuteWithStop runs an optional normal server shutdown before the deletion
+// locks, while holding the Windows Web UI exclusion lock.
+func ExecuteWithStop(ctx context.Context, planned Plan, stop func(context.Context) error) (returnErr error) {
 	if ctx == nil {
 		return errors.New("destroy: nil context")
 	}
@@ -168,19 +179,30 @@ func Execute(ctx context.Context, planned Plan) (returnErr error) {
 	if planned.Root == "" || planned.ProjectID == "" {
 		return errors.New("destroy: empty plan")
 	}
-	lockDir, err := localruntime.PrepareProjectLocks(planned.Root, planned.ProjectID)
+	var lockDir string
+	removed := false
+	defer func() {
+		if removed {
+			returnErr = errors.Join(returnErr, removeProjectLocks(lockDir, len(planned.RetainedLocks) != 0))
+		}
+	}()
+	unlockWebUI, err := acquireWebUILock(planned)
+	if err != nil {
+		return err
+	}
+	defer unlockWebUI()
+	if stop != nil {
+		if err := stop(ctx); err != nil {
+			return err
+		}
+	}
+	lockDir, err = localruntime.PrepareProjectLocks(planned.Root, planned.ProjectID)
 	if err != nil {
 		return fmt.Errorf("destroy: project lock directory: %w", err)
 	}
 	if err := ensureRuntimeDirectory(lockDir); err != nil {
 		return fmt.Errorf("destroy: runtime directory: %w", err)
 	}
-	removed := false
-	defer func() {
-		if removed {
-			returnErr = errors.Join(returnErr, removeProjectLocks(lockDir))
-		}
-	}()
 	// Acquisition precedes lifecycle and toolchain locking throughout the
 	// installer. Wait for an active download/unpack/install before rebuilding
 	// the inventory or deleting its stage.
@@ -274,6 +296,7 @@ func sameStateInventory(before, after Plan) bool {
 		return out
 	}
 	return reflect.DeepEqual(before.Retained, after.Retained) &&
+		reflect.DeepEqual(before.RetainedLocks, after.RetainedLocks) &&
 		reflect.DeepEqual(before.acquisitionStages, after.acquisitionStages) &&
 		reflect.DeepEqual(filter(before.snapshots, stagingRemoved), filter(after.snapshots, false)) &&
 		reflect.DeepEqual(filterTargets(before.Targets, stagingRemoved), filterTargets(after.Targets, false))

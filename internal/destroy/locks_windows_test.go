@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -87,4 +88,111 @@ func TestWindowsDeleteStagesStateAndSerializesStart(t *testing.T) {
 
 func listenTestEndpoint(projectID, endpoint string) (net.Listener, error) {
 	return localruntime.ListenPipe(projectID, endpoint)
+}
+
+func TestWindowsDeleteRefusesRunningWebUI(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	ctx := context.Background()
+	room, err := project.Init(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockDir, err := localruntime.PrepareProjectLocks(room.Root, room.Binding.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder, err := localruntime.TryAcquireLifecycleLock(filepath.Join(lockDir, "webui-server.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Release()
+	before, err := Preview(ctx, room.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = ExecuteWithStop(ctx, before, func(context.Context) error {
+		t.Error("attempted to stop the room while the Web UI was still running")
+		return errors.New("unexpected room stop")
+	})
+	const want = "destroy: the Web UI is running for this project; stop it before destroying"
+	if err == nil || err.Error() != want {
+		t.Fatalf("delete = %v, want %q", err, want)
+	}
+	after, err := Preview(ctx, room.Root)
+	if err != nil || !sameInventory(before, after) {
+		t.Fatalf("refused delete changed the project: %v", err)
+	}
+	entries, err := os.ReadDir(lockDir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "webui-server.lock" {
+		t.Fatalf("refused delete changed the lock folder: %v, %v", entries, err)
+	}
+}
+
+func TestWindowsDeleteRemovesWebUILocksAndReportsUnknownEntries(t *testing.T) {
+	for _, scenario := range []struct {
+		name        string
+		keepUnknown bool
+	}{
+		{"only project locks", false},
+		{"unknown lock-folder entry", true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Setenv("LOCALAPPDATA", t.TempDir())
+			ctx := context.Background()
+			room, err := project.Init(ctx, t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			lockDir, err := localruntime.PrepareProjectLocks(room.Root, room.Binding.ProjectID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lockNames := []string{"webui-server.lock", "webui-config.lock"}
+			for _, name := range lockNames {
+				lock, err := localruntime.TryAcquireLifecycleLock(filepath.Join(lockDir, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := lock.Release(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var retained []string
+			if scenario.keepUnknown {
+				unknown := filepath.Join(lockDir, "foreign.lock")
+				if err := os.WriteFile(unknown, []byte("keep this"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				retained = []string{unknown, lockDir}
+			}
+			plan, err := Preview(ctx, room.Root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(plan.RetainedLocks, retained) {
+				t.Fatalf("retained lock entries = %v, want %v", plan.RetainedLocks, retained)
+			}
+			if err := Execute(ctx, plan); err != nil {
+				t.Fatal(err)
+			}
+			removed := []string{filepath.Join(room.Root, ".teamup")}
+			for _, name := range lockNames {
+				removed = append(removed, filepath.Join(lockDir, name))
+			}
+			if !scenario.keepUnknown {
+				removed = append(removed, lockDir)
+			}
+			for _, path := range removed {
+				if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("delete left %s: %v", path, err)
+				}
+			}
+			if scenario.keepUnknown {
+				data, err := os.ReadFile(retained[0])
+				if err != nil || string(data) != "keep this" {
+					t.Fatalf("retained file = %q, %v", data, err)
+				}
+			}
+		})
+	}
 }

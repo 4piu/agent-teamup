@@ -257,6 +257,7 @@ func testBootstrap(t *testing.T, socketPath string) ClientBootstrap {
 func testBootstrapFor(t *testing.T, socketPath, projectID string) ClientBootstrap {
 	t.Helper()
 	root := t.TempDir()
+	prepareTestProjectLocks(t, projectID)
 	config := filepath.Join(root, ".teamup", "data", "plugins", webUIPluginID)
 	return ClientBootstrap{
 		ConfigPath:      &config,
@@ -934,8 +935,8 @@ func TestLauncherNeverStopsOnItsOwn(t *testing.T) {
 // by project and each is scoped to its own authenticated path.
 func TestConcurrentLaunchersKeepIndependentBrowserSessions(t *testing.T) {
 	fixture := newCoreFixture(t)
-	first := startTestLauncherFor(t, testBootstrapFor(t, fixture.socketPath, "prj_00000000000000000000000001"), Options{})
-	second := startTestLauncherFor(t, testBootstrapFor(t, fixture.socketPath, "prj_00000000000000000000000002"), Options{})
+	first := startTestLauncherFor(t, testBootstrapFor(t, fixture.socketPath, "prj_00000000000000000000000004"), Options{})
+	second := startTestLauncherFor(t, testBootstrapFor(t, fixture.socketPath, "prj_00000000000000000000000008"), Options{})
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1586,7 +1587,8 @@ func TestListenSpecificAddressAcceptsOnlyItself(t *testing.T) {
 	if status := pairStatus(t, running, "localhost:"+port, "http://localhost:"+port); status != http.StatusMisdirectedRequest {
 		t.Fatalf("unrequested host name status = %d", status)
 	}
-	named := startTestLauncher(t, fixture, Options{Listen: "localhost:0"})
+	other := testBootstrapFor(t, fixture.socketPath, "prj_00000000000000000000000004")
+	named := startTestLauncherFor(t, other, Options{Listen: "localhost:0"})
 	namedPort := named.instance.port
 	if status := pairStatus(t, named, "localhost:"+namedPort, "http://localhost:"+namedPort); status != http.StatusOK {
 		t.Fatalf("requested host name status = %d", status)
@@ -1753,7 +1755,7 @@ func TestTwoProjectsBehindHTTPSPathProxy(t *testing.T) {
 
 	projects := map[string]runningLauncher{}
 	for index, prefix := range []string{"/alpha/", "/beta/"} {
-		bootstrap := testBootstrapFor(t, fixture.socketPath, fmt.Sprintf("prj_0000000000000000000000000%d", index+1))
+		bootstrap := testBootstrapFor(t, fixture.socketPath, fmt.Sprintf("prj_0000000000000000000000000%d", (index+1)*4))
 		running := startTestLauncherFor(t, bootstrap, Options{Listen: "127.0.0.1:0", PublicURL: publicOrigin + prefix})
 		backends[prefix] = &url.URL{Scheme: "http", Host: running.instance.listen}
 		projects[prefix] = running

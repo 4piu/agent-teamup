@@ -64,12 +64,12 @@ func TestDarwinCorePeerRejectsWrongUID(t *testing.T) {
 
 func TestDarwinFlock(t *testing.T) {
 	directory := t.TempDir()
-	release, err := acquireServerLock(directory)
+	release, err := acquireServerLock(directory, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(release)
-	if second, err := acquireServerLock(directory); !errors.Is(err, errServerRunning) {
+	if second, err := acquireServerLock(directory, ""); !errors.Is(err, errServerRunning) {
 		if second != nil {
 			second()
 		}
@@ -79,7 +79,7 @@ func TestDarwinFlock(t *testing.T) {
 
 func TestDarwinConfigDirectoryFlock(t *testing.T) {
 	directory := t.TempDir()
-	release, err := lockDirectory(directory)
+	release, err := lockDirectory(directory, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,6 +15,52 @@ import (
 
 	"golang.org/x/sys/windows"
 )
+
+const testLockProjectID = "prj_00000000000000000000000000"
+
+func TestMain(m *testing.M) {
+	local, err := os.MkdirTemp("", "webui-local-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	code := 1
+	if err := os.Setenv("LOCALAPPDATA", local); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	} else {
+		code = m.Run()
+	}
+	if err := os.RemoveAll(local); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		code = 1
+	}
+	os.Exit(code)
+}
+
+func prepareTestProjectLocks(t *testing.T, projectID string) {
+	t.Helper()
+	directory := filepath.Join(os.Getenv("LOCALAPPDATA"), "Teamup", "locks", projectID)
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWindowsProjectLockDirectory(t *testing.T) {
+	if base := os.Getenv("TEAMUP_TEST_LOCK_BASE"); base != "" {
+		t.Setenv("LOCALAPPDATA", base)
+	}
+	got, err := projectLockDirectory(testLockProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(os.Getenv("LOCALAPPDATA"), "Teamup", "locks", testLockProjectID)
+	if got != want {
+		t.Fatalf("project lock directory = %q, want %q", got, want)
+	}
+	if root := os.Getenv("TEAMUP_TEST_CORE_LOCK_DIRECTORY"); root != "" && got != root {
+		t.Fatal("the root and Web UI derived different project lock directories")
+	}
+}
 
 func TestWindowsCoreEndpoint(t *testing.T) {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
@@ -41,13 +88,33 @@ func TestWindowsCoreEndpoint(t *testing.T) {
 }
 
 func TestWindowsServerLockRefusesSecondHolder(t *testing.T) {
+	prepareTestProjectLocks(t, testLockProjectID)
 	directory := t.TempDir()
-	release, err := acquireServerLock(directory)
+	release, err := acquireServerLock(directory, testLockProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer release()
-	second, err := acquireServerLock(directory)
+	lockPath, err := projectLockDirectory(testLockProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	coreFile, err := os.OpenFile(filepath.Join(lockPath, serverLockFile), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer coreFile.Close()
+	// Reproduce the root's LockFileEx range independently of the plugin helper.
+	coreOffset := windows.Overlapped{OffsetHigh: 0x7fffffff}
+	coreHandle := windows.Handle(coreFile.Fd())
+	err = windows.LockFileEx(coreHandle, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &coreOffset)
+	if err == nil {
+		_ = windows.UnlockFileEx(coreHandle, 0, 1, 0, &coreOffset)
+	}
+	if !errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
+		t.Errorf("core lock contender = %v, want lock violation", err)
+	}
+	second, err := acquireServerLock(directory, testLockProjectID)
 	if !errors.Is(err, errServerRunning) {
 		if second != nil {
 			second()
@@ -55,7 +122,7 @@ func TestWindowsServerLockRefusesSecondHolder(t *testing.T) {
 		t.Fatalf("second lock = %v, want %v", err, errServerRunning)
 	}
 	release()
-	again, err := acquireServerLock(directory)
+	again, err := acquireServerLock(directory, testLockProjectID)
 	if err != nil {
 		t.Fatalf("lock after release: %v", err)
 	}
@@ -120,13 +187,14 @@ func TestWindowsCorePeerAndRefusal(t *testing.T) {
 }
 
 func TestWindowsConfigLockWaitsForHolder(t *testing.T) {
+	prepareTestProjectLocks(t, testLockProjectID)
 	directory := t.TempDir()
-	release, err := lockDirectory(directory)
+	release, err := lockDirectory(directory, testLockProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer release()
-	try, err := lockWebUIFile(filepath.Join(directory, configLockFile), windows.LOCKFILE_FAIL_IMMEDIATELY)
+	try, err := lockProjectFile(testLockProjectID, configLockFile, windows.LOCKFILE_FAIL_IMMEDIATELY)
 	if try != nil {
 		try()
 	}
@@ -135,7 +203,7 @@ func TestWindowsConfigLockWaitsForHolder(t *testing.T) {
 	}
 	acquired := make(chan error, 1)
 	go func() {
-		second, err := lockDirectory(directory)
+		second, err := lockDirectory(directory, testLockProjectID)
 		if second != nil {
 			second()
 		}
@@ -196,5 +264,33 @@ func TestWindowsReadInheritedClientBootstrap(t *testing.T) {
 	}
 	if _, present := os.LookupEnv(clientBootstrapEnvironment); present {
 		t.Fatal("client bootstrap marker was retained")
+	}
+}
+
+func TestWindowsWebUILocksAllowStateStaging(t *testing.T) {
+	prepareTestProjectLocks(t, testLockProjectID)
+	for _, lock := range []struct {
+		name    string
+		acquire func(string, string) (func(), error)
+	}{
+		{"server", acquireServerLock},
+		{"config", lockDirectory},
+	} {
+		t.Run(lock.name, func(t *testing.T) {
+			room := t.TempDir()
+			state := filepath.Join(room, ".teamup")
+			config := filepath.Join(state, "data", "plugins", webUIPluginID)
+			if err := os.MkdirAll(config, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			release, err := lock.acquire(config, testLockProjectID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			if err := os.Rename(state, filepath.Join(room, ".teamup.destroying-test")); err != nil {
+				t.Fatalf("stage .teamup while holding the Web UI %s lock: %v", lock.name, err)
+			}
+		})
 	}
 }

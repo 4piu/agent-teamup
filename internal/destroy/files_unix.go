@@ -112,4 +112,6 @@ func unboundEndpoint(err error) bool {
 }
 
 func acquireBackupLock(context.Context, string) (func(), error) { return func() {}, nil }
-func removeProjectLocks(string) error                           { return nil }
+func removeProjectLocks(string, bool) error                     { return nil }
+func acquireWebUILock(Plan) (func(), error)                     { return func() {}, nil }
+func (*Plan) inventoryLockFolder() error                        { return nil }
