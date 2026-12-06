@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/claude"
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
+	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/logrotate"
 	"github.com/4piu/agent-teamup/internal/packageacquire"
@@ -777,5 +779,20 @@ func ownedRotatedLog(rel string) bool {
 	if filepath.Dir(rel) == "logs" {
 		return base == "server.log"
 	}
-	return filepath.Dir(rel) == filepath.Join("logs", "connectors") && strings.HasSuffix(base, ".log") && (base == "unattached.log" || strings.HasPrefix(base, "mem_"))
+	if filepath.Dir(rel) != filepath.Join("logs", "connectors") {
+		return false
+	}
+	if strings.HasSuffix(base, ".log") {
+		return base == "unattached.log" || strings.HasPrefix(base, "mem_")
+	}
+	member, suffix, trace := strings.Cut(base, ".trace")
+	if !trace || identity.Validate(member, "mem") != nil {
+		return false
+	}
+	if suffix == "" {
+		return true
+	}
+	number, rotated := strings.CutPrefix(suffix, ".")
+	n, err := strconv.Atoi(number)
+	return rotated && err == nil && n > 0
 }

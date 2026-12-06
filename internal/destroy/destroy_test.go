@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -154,6 +155,57 @@ func TestDestroyRemovesOwnedServerLogsButKeepsOtherLogFiles(t *testing.T) {
 	}
 }
 
+func TestDestroyRemovesDeliveryTraces(t *testing.T) {
+	const member = "mem_jj8rkngs0902ancwrmcvg0v3vw"
+	for _, tc := range []struct {
+		name    string
+		foreign string
+	}{
+		{name: "only delivery traces"},
+		{name: "foreign trace", foreign: "mem_notes.trace"},
+		{name: "invalid rotation", foreign: member + ".trace.0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := testRoot(t)
+			state := filepath.Join(root, ".teamup")
+			logs := filepath.Join(state, "logs", "connectors")
+			owned := []string{member + ".trace", member + ".trace.1", member + ".trace.2"}
+			for _, name := range owned {
+				writeTestFile(t, filepath.Join(logs, name), "delivery trace")
+			}
+
+			var wantRetained []string
+			if tc.foreign != "" {
+				foreign := filepath.Join(logs, tc.foreign)
+				writeTestFile(t, foreign, "personal notes")
+				wantRetained = []string{foreign}
+			}
+
+			plan, err := Preview(t.Context(), root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(plan.Retained, wantRetained) {
+				t.Fatalf("retained = %v, want %v", plan.Retained, wantRetained)
+			}
+			if err := Execute(t.Context(), plan); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range owned {
+				if _, err := os.Lstat(filepath.Join(logs, name)); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("delivery trace %s remains: %v", name, err)
+				}
+			}
+			if tc.foreign == "" {
+				if _, err := os.Lstat(state); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("state remains after deleting delivery traces: %v", err)
+				}
+			} else if data, err := os.ReadFile(filepath.Join(logs, tc.foreign)); err != nil || string(data) != "personal notes" {
+				t.Fatalf("foreign trace = %q, %v", data, err)
+			}
+		})
+	}
+}
 func TestDestroyRemovesServiceLogsButRejectsForeignFilesAndSymlinks(t *testing.T) {
 	root := testRoot(t)
 	directory := filepath.Join(root, ".teamup", "logs", "plugins")
