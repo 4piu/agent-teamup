@@ -56,7 +56,7 @@ func TestReviewerCopyguardTUIShowsRootRefusal(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := toolchain.Create(root, toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform, Core: toolchain.Core{Source: "local", SourceRef: "/fixture", Version: "1.2.3", Commit: "abc", BuildTime: "now", ExecutableSHA256: digest}}); err != nil {
+			if err := toolchain.Create(root, toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform, Core: toolchain.Core{Source: "local", SourceRef: t.TempDir(), Version: "1.2.3", Commit: "abc", BuildTime: "now", ExecutableSHA256: digest}}); err != nil {
 				t.Fatal(err)
 			}
 			t.Chdir(root)

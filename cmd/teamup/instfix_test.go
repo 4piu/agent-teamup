@@ -53,13 +53,9 @@ func useGoCaches(t *testing.T) {
 	}
 }
 
-func buildRuns(t *testing.T) []string {
+func buildRuns(t *testing.T, home string) []string {
 	t.Helper()
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := filepath.Join(cache, "teamup", "build")
+	root := filepath.Join(home, ".cache", "teamup", "build")
 	entries, _ := os.ReadDir(root)
 	var runs []string
 	for _, entry := range entries {
@@ -134,7 +130,7 @@ func TestSecondRunDoesNotSweepAFolderThatIsStillBeingFilled(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	// Start the second run once the first has copied part of the source.
 	for {
-		runs := buildRuns(t)
+		runs := buildRuns(t, home)
 		if len(runs) == 1 {
 			if _, err := os.Stat(filepath.Join(runs[0], "data", "d010")); err == nil {
 				break

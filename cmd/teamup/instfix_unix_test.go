@@ -31,7 +31,7 @@ func TestSigtermDuringTheSourceCopyRemovesTheRunFolder(t *testing.T) {
 	}
 	go func() {
 		deadline := time.Now().Add(10 * time.Second)
-		for len(buildRuns(t)) == 0 && time.Now().Before(deadline) {
+		for len(buildRuns(t, home)) == 0 && time.Now().Before(deadline) {
 			time.Sleep(time.Millisecond)
 		}
 		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
@@ -39,7 +39,7 @@ func TestSigtermDuringTheSourceCopyRemovesTheRunFolder(t *testing.T) {
 	if err := installFrom(selected, fromOptions{source: source}); err == nil {
 		t.Fatal("an interrupted install succeeded")
 	}
-	if runs := buildRuns(t); len(runs) != 0 {
+	if runs := buildRuns(t, home); len(runs) != 0 {
 		t.Fatalf("run folder left behind: %v", runs)
 	}
 }

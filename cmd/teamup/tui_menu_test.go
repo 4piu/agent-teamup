@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -13,7 +14,11 @@ import (
 
 func menuFixture(t *testing.T) *tuiModel {
 	t.Helper()
-	m := newTUIModel(testCommand(t, commandFixture{}))
+	executable := "/bin/true"
+	if runtime.GOOS == "windows" {
+		executable = `C:\teamup.exe`
+	}
+	m := newTUIModel(executable)
 	m.status = tuiStatus{
 		ProjectPath: "/work/Room project", Initialized: true, CoreInstalled: true,
 		Server: "running", WebUI: "http://127.0.0.1:6767/",
@@ -448,6 +453,7 @@ func TestTerminalMenuReadOnlyActionsStartDirectly(t *testing.T) {
 	for row, verb := range []string{"check", "version", "help"} {
 		t.Run(verb, func(t *testing.T) {
 			m := menuFixture(t)
+			m.executable = testCommand(t, commandFixture{})
 			menuKey(m, '4')
 			for range row {
 				menuKey(m, 'j')
