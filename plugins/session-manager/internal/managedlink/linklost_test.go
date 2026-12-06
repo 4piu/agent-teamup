@@ -69,8 +69,10 @@ func TestWelcomedLinkLossNotifiesExactlyOnce(t *testing.T) {
 				if session == nil {
 					t.Fatal("welcomed link not registered")
 				}
-				session.conn.CloseWrite()
-				session.write(Frame{Type: "land_dropped"})
+				failTestLinkWrite(t, session)
+				if session.write(Frame{Type: "land_dropped"}) {
+					t.Fatal("server write unexpectedly succeeded")
+				}
 			}
 			select {
 			case got := <-lost:

@@ -26,3 +26,10 @@ func checkTestLinkClosed(t *testing.T, path string) {
 		t.Fatal("socket survived cleanup", err)
 	}
 }
+
+func failTestLinkWrite(t *testing.T, session *session) {
+	t.Helper()
+	if err := session.conn.(*net.UnixConn).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+}

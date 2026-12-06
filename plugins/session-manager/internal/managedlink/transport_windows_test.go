@@ -2,6 +2,7 @@ package managedlink
 
 import (
 	"context"
+	"io"
 	"net"
 	"os"
 	"testing"
@@ -79,4 +80,17 @@ func TestWindowsManagedLinkName(t *testing.T) {
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("pipe left files in the workspace: %v, %v", entries, err)
 	}
+}
+
+// A Windows named pipe has no half-close. Fail the write while leaving
+// the real reader waiting, so the server's write-failure path must close it.
+type failedPipeWriter struct{ net.Conn }
+
+func (failedPipeWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func failTestLinkWrite(t *testing.T, session *session) {
+	t.Helper()
+	session.writeMu.Lock()
+	defer session.writeMu.Unlock()
+	session.conn = failedPipeWriter{session.conn}
 }
