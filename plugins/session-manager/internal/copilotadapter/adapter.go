@@ -210,6 +210,9 @@ func (a *Adapter) Adopt(ctx context.Context, id string) (adapter.Subject, string
 	return adapter.Subject{}, "", &adapter.UserActionError{Text: text, Err: errors.New(text)}
 }
 func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.Event, error) {
+	if err := adapter.CheckAppProgram("Copilot", a.Executable, "copilot"); err != nil {
+		return nil, err
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.runningLocked() {
@@ -220,7 +223,11 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 		return nil, err
 	}
 	token := hex.EncodeToString(tokenBytes)
-	child, url, err := a.startTools(ctx, l, token)
+	program, err := adapter.ManagedConnectorProgram(a.Project)
+	if err != nil {
+		return nil, err
+	}
+	child, url, err := a.startTools(ctx, l, token, program)
 	if err != nil {
 		return nil, &adapter.UserActionError{Text: "Teamup's tools for Copilot didn't start.", Err: fmt.Errorf("Teamup's tools for Copilot didn't start.: %w", err)}
 	}
@@ -430,6 +437,10 @@ func (*Adapter) ReadModel(context.Context, adapter.Subject) (string, adapter.Eff
 	return "auto", nil, nil
 }
 func (*Adapter) Classify(err error) adapter.Class {
+	var script *adapter.ScriptProgramError
+	if errors.As(err, &script) {
+		return adapter.SetupRequired
+	}
 	e, ok := acp.AsControllerError(err)
 	if ok && e.Kind == acp.ErrorRemote {
 		if e.Code == -32002 && strings.HasPrefix(e.Message, "Resource not found") {
@@ -448,11 +459,7 @@ type toolChild struct {
 	once sync.Once
 }
 
-func (a *Adapter) startTools(ctx context.Context, l adapter.Launch, token string) (*toolChild, string, error) {
-	program, err := adapter.ManagedConnectorProgram(a.Project)
-	if err != nil {
-		return nil, "", err
-	}
+func (a *Adapter) startTools(ctx context.Context, l adapter.Launch, token, program string) (*toolChild, string, error) {
 	cmd := newToolsCommand(program, "connector", "copilot", "mcp", "--managed", "--project", a.Project)
 	cmd.Dir = a.Project
 	cmd.Stderr = os.Stderr

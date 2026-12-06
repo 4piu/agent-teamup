@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/parentexit"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter/adaptertest"
@@ -17,6 +18,10 @@ import (
 func TestMain(m *testing.M) {
 	testenv.ScrubHostHarness()
 	args := os.Args[1:]
+	if os.Getenv("TEAMUP_TEST_COPILOT_TOOLS") == "1" && slices.Equal(args, []string{"version", "--json"}) {
+		fmt.Println(`{"name":"teamup","version":"test","commit":"test","build_time":"test"}`)
+		return
+	}
 	if os.Getenv("TEAMUP_TEST_COPILOT_TOOLS") == "1" && len(args) >= 4 && slices.Equal(args[:4], []string{"connector", "copilot", "mcp", "--managed"}) {
 		ctx, release, err := parentexit.Notify(context.Background())
 		if err != nil {
@@ -26,6 +31,12 @@ func TestMain(m *testing.M) {
 		defer release()
 		fmt.Println(`{"url":"http://127.0.0.1:12345/mcp"}`)
 		<-ctx.Done()
+		if marker := os.Getenv("TEAMUP_TEST_COPILOT_EOF_MARKER"); marker != "" {
+			if err := os.WriteFile(marker, nil, 0600); err != nil {
+				os.Exit(1)
+			}
+			time.Sleep(time.Hour)
+		}
 		return
 	}
 	os.Exit(m.Run())

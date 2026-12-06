@@ -3,9 +3,14 @@ package nativeprocess
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/parentexit"
@@ -45,6 +50,10 @@ func (command *Command) StartWithParentPipe() error {
 }
 
 func (command *Command) startOwned(pipe *parentexit.Pipe) error {
+	switch strings.ToLower(filepath.Ext(command.Path)) {
+	case ".bat", ".cmd":
+		return fmt.Errorf("refusing to run a Windows script: %s", command.Path)
+	}
 	if err := parentexit.StartOwned(command.Cmd, pipe, false, (*exec.Cmd).Start); err != nil {
 		return err
 	}
@@ -103,10 +112,17 @@ func NewGroupProbe(ctx context.Context, path string, args ...string) *Command {
 	return command
 }
 
+// RequestParentExit closes the lifetime pipe while leaving the job running.
+func (command *Command) RequestParentExit() {
+	command.pipe.Close()
+}
+
+var bootID = strconv.FormatInt(time.Now().Add(-windows.DurationSinceBoot()).Unix(), 10)
+
 func capture(pid int) (Identity, error) {
 	start, err := localruntime.ProcessStartTicks(pid)
 	if err != nil {
 		return Identity{}, err
 	}
-	return Identity{PID: pid, StartTicks: start}, nil
+	return Identity{PID: pid, StartTicks: start, BootID: bootID, GroupID: pid}, nil
 }

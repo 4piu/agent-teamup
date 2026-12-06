@@ -556,11 +556,15 @@ func (c *Controller) Close(ctx context.Context) error {
 			}
 			return
 		}
-		if !nativeprocess.TerminateEndsGroup && c.terminateOnClose && c.cmd.PID() != 0 {
+		if c.terminateOnClose && c.cmd.PID() != 0 {
 			_ = c.cmd.Terminate()
 		}
 		timer := time.NewTimer(c.closeGrace)
 		defer timer.Stop()
+		if nativeprocess.TerminateEndsGroup && c.terminateOnClose {
+			c.closeErr = c.awaitJobExit(timer)
+			return
+		}
 		select {
 		case err := <-c.wait:
 			c.closeErr = normalizeExit(err)
@@ -569,13 +573,9 @@ func (c *Controller) Close(ctx context.Context) error {
 		case <-timer.C:
 		}
 		if nativeprocess.TerminateEndsGroup {
-			c.closeErr = c.cmd.Terminate()
+			_ = c.cmd.Terminate()
 			timer.Reset(c.closeGrace)
-			select {
-			case <-c.wait:
-			case <-timer.C:
-				c.closeErr = errors.Join(c.closeErr, errors.New("App Server did not exit after SIGKILL"))
-			}
+			c.closeErr = c.awaitJobExit(timer)
 			return
 		}
 		if c.cmd.PID() != 0 {
@@ -600,6 +600,15 @@ func (c *Controller) Close(ctx context.Context) error {
 		}
 	})
 	return c.closeErr
+}
+
+func (c *Controller) awaitJobExit(timer *time.Timer) error {
+	select {
+	case <-c.wait:
+		return nil
+	case <-timer.C:
+		return errors.New("App Server did not exit after SIGKILL")
+	}
 }
 
 func (c *Controller) call(ctx context.Context, method string, params any, target any, effect bool) error {

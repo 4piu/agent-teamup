@@ -1,6 +1,10 @@
 package copilotadapter
 
-import "github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
+import (
+	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
+)
 
 type toolsCommand struct {
 	*nativeprocess.Command
@@ -17,7 +21,14 @@ func (c *toolChild) stop() {
 		return
 	}
 	c.once.Do(func() {
-		_ = c.cmd.Terminate()
-		<-c.done
+		c.cmd.RequestParentExit()
+		timer := time.NewTimer(5 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-c.done:
+		case <-timer.C:
+			_ = c.cmd.Terminate()
+			<-c.done
+		}
 	})
 }

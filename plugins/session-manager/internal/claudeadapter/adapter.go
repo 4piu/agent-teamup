@@ -254,6 +254,9 @@ func (a *Adapter) transcript(s adapter.Subject, folder string) (bool, error) {
 	return e == nil, e
 }
 func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.Event, error) {
+	if err := adapter.CheckAppProgram("Claude Code", a.Executable, "claude"); err != nil {
+		return nil, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -460,6 +463,10 @@ func (a *Adapter) AbortTurn(ctx context.Context, s adapter.Subject) error {
 }
 func (*Adapter) Compact(context.Context, adapter.Subject) error { return adapter.ErrUnsupported }
 func (*Adapter) Classify(err error) adapter.Class {
+	var script *adapter.ScriptProgramError
+	if errors.As(err, &script) {
+		return adapter.SetupRequired
+	}
 	if errors.Is(err, ErrConversationUnavailable) {
 		return adapter.ConversationUnavailable
 	}

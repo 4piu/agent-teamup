@@ -1337,6 +1337,10 @@ func (a *Actor) handleAppLoss(ctx context.Context, w WorkerRecord, err error, fa
 			}
 			text = modelRefusedText(a.options.AppName, value(w.Model), message)
 		}
+		var script *adapter.ScriptProgramError
+		if text == "" && errors.As(err, &script) {
+			text = script.Error()
+		}
 		if text == "" {
 			detail := ""
 			var userAction *adapter.UserActionError

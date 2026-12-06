@@ -264,6 +264,9 @@ func (a *Adapter) Adopt(ctx context.Context, id string) (adapter.Subject, string
 	return adapter.Subject{}, "", errConversationUnavailable
 }
 func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.Event, error) {
+	if err := adapter.CheckAppProgram("OpenCode", a.Executable, "opencode"); err != nil {
+		return nil, err
+	}
 	if a.running() {
 		return nil, errors.New("OpenCode is already running.")
 	}
@@ -564,6 +567,10 @@ func (a *Adapter) ArchiveSession(context.Context, adapter.Subject) error {
 	return adapter.ErrUnsupported
 }
 func (a *Adapter) Classify(err error) adapter.Class {
+	var script *adapter.ScriptProgramError
+	if errors.As(err, &script) {
+		return adapter.SetupRequired
+	}
 	if errors.Is(err, errSignIn) {
 		return adapter.AuthRequired
 	}

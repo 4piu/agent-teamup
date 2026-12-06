@@ -15,6 +15,9 @@ func ManagedConnectorProgram(root string) (string, error) {
 	if runtime.GOOS != "windows" {
 		return pinned, nil
 	}
+	if err := toolchain.VerifyCore(root, pinned); err != nil {
+		return "", err
+	}
 	binding, err := project.ReadBinding(filepath.Join(root, ".teamup", "project.json"))
 	if err != nil {
 		return "", err

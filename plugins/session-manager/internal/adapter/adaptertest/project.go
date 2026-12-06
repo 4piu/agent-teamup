@@ -3,9 +3,12 @@ package adaptertest
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/project"
@@ -15,7 +18,34 @@ import (
 // Project provides the verified core copy that managed launches need on Windows.
 func Project(t *testing.T, root string) string {
 	t.Helper()
-	return ProjectWithCore(t, root, []byte("model-free fixture core"))
+	if runtime.GOOS != "windows" {
+		return root
+	}
+	testCore.Do(func() {
+		_, source, _, ok := runtime.Caller(0)
+		if !ok {
+			testCore.err = fmt.Errorf("cannot locate Windows test core source")
+			return
+		}
+		exe := filepath.Join(t.TempDir(), "teamup-core.exe")
+		command := exec.Command("go", "build", "-o", exe, ".")
+		command.Dir = filepath.Join(filepath.Dir(source), "testcore")
+		if output, err := command.CombinedOutput(); err != nil {
+			testCore.err = fmt.Errorf("build Windows test core: %w: %s", err, output)
+			return
+		}
+		testCore.contents, testCore.err = os.ReadFile(exe)
+	})
+	if testCore.err != nil {
+		t.Fatal(testCore.err)
+	}
+	return ProjectWithCore(t, root, testCore.contents)
+}
+
+var testCore struct {
+	sync.Once
+	contents []byte
+	err      error
 }
 
 // ProjectWithCore pins an executable for tests which start a managed connector.

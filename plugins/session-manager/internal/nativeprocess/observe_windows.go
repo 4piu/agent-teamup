@@ -16,6 +16,10 @@ func (Observer) Absent(identity Identity) (bool, error) {
 	if !identity.Valid() {
 		return false, errors.New("invalid captured native process identity")
 	}
+	// Windows ownership is keyed by PID and creation time. The reported
+	// boot instant is sampled from two clocks and can round differently
+	// after the manager restarts.
+	identity.BootID = bootID
 	owned.Lock()
 	command := owned.jobs[identity]
 	owned.Unlock()
@@ -26,7 +30,7 @@ func (Observer) Absent(identity Identity) (bool, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return true, nil
 	}
-	return current != identity && err == nil, err
+	return err == nil && current.StartTicks != identity.StartTicks, err
 }
 
 var ErrIdentityMismatch = errors.New("recorded native process identity no longer matches")
@@ -36,6 +40,7 @@ func (observer Observer) Terminate(identity Identity, grace time.Duration) (bool
 	if err != nil || absent {
 		return absent, err
 	}
+	identity.BootID = bootID
 	owned.Lock()
 	command := owned.jobs[identity]
 	owned.Unlock()

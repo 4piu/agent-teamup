@@ -297,6 +297,10 @@ func (a *Adapter) DeleteSession(ctx context.Context, s adapter.Subject) error {
 
 // Classify is AG-16.
 func (*Adapter) Classify(err error) adapter.Class {
+	var script *adapter.ScriptProgramError
+	if errors.As(err, &script) {
+		return adapter.SetupRequired
+	}
 	var command *CommandError
 	if errors.As(err, &command) && command.Command == "models" && command.ExitCode == 1 && strings.Contains(command.Stderr, "Please sign in") {
 		return adapter.AuthRequired

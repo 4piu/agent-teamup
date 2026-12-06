@@ -153,6 +153,9 @@ func offeredModes(modes map[string]any) []string {
 
 // Start is AG-7.
 func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.Event, error) {
+	if err := adapter.CheckAppProgram("Antigravity", a.Executable, "agy"); err != nil {
+		return nil, err
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.runningLocked() {

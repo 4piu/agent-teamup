@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"errors"
 	"path/filepath"
 
 	"github.com/4piu/agent-teamup/internal/project"
@@ -13,7 +14,7 @@ func prepareHostStore(path string) error {
 	}
 	file, err := project.OpenPrivatePath(path, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.OPEN_ALWAYS, false)
 	if err != nil {
-		return err
+		return errors.New("host store must be a private regular file")
 	}
 	return file.Close()
 }

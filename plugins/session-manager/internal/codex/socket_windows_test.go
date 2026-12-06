@@ -39,4 +39,7 @@ func TestWindowsCodexSocketDirectory(t *testing.T) {
 	if err := validateSocketDirectoryAccess(descriptor, user); err == nil {
 		t.Fatal("accepted a socket directory owned by another account")
 	}
+	if socketAccessIsPrivate(descriptor, user) {
+		t.Fatal("accepted a socket file owned by another account")
+	}
 }

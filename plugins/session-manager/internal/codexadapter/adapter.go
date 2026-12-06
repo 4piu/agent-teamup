@@ -239,6 +239,9 @@ func (a *Adapter) Adopt(ctx context.Context, id string) (adapter.Subject, string
 	return adapter.Subject{}, "", ErrConversationUnavailable
 }
 func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.Event, error) {
+	if err := adapter.CheckAppProgram("Codex", a.Executable, "codex"); err != nil {
+		return nil, err
+	}
 	if a.native != nil {
 		return nil, errors.New("Codex is already running.")
 	}
@@ -728,6 +731,10 @@ func (a *Adapter) DeleteSession(ctx context.Context, s adapter.Subject) error {
 	return a.disposition(ctx, s, false)
 }
 func (a *Adapter) Classify(err error) adapter.Class {
+	var script *adapter.ScriptProgramError
+	if errors.As(err, &script) {
+		return adapter.SetupRequired
+	}
 	if errors.Is(err, ErrConversationUnavailable) {
 		return adapter.ConversationUnavailable
 	}

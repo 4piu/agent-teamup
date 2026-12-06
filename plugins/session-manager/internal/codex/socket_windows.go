@@ -91,8 +91,17 @@ func validatePrivateUnixSocket(path string) error {
 		return errors.New("App Server socket directory must be private and owned by the current user")
 	}
 	info, err := os.Lstat(path)
+	refused := errors.New("App Server endpoint must be a private Unix socket owned by the current user")
 	if err != nil || info.Mode()&os.ModeSocket == 0 || info.Mode()&os.ModeSymlink != 0 {
-		return errors.New("App Server endpoint must be a private Unix socket owned by the current user")
+		return refused
+	}
+	descriptor, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return refused
+	}
+	user, err := project.CurrentUserSID()
+	if err != nil || !socketAccessIsPrivate(descriptor, user) {
+		return refused
 	}
 	return nil
 }
@@ -102,4 +111,32 @@ func protectSocketWhenReady(path string) error {
 		return err
 	}
 	return validatePrivateUnixSocket(path)
+}
+
+func socketAccessIsPrivate(descriptor *windows.SECURITY_DESCRIPTOR, user *windows.SID) bool {
+	owner, _, err := descriptor.Owner()
+	if err != nil || owner == nil || !owner.Equals(user) {
+		return false
+	}
+	acl, _, err := descriptor.DACL()
+	if err != nil || acl == nil {
+		return false
+	}
+	for index := uint32(0); index < uint32(acl.AceCount); index++ {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(acl, index, &ace); err != nil {
+			return false
+		}
+		if ace.Header.AceType == windows.ACCESS_DENIED_ACE_TYPE {
+			continue
+		}
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+			return false
+		}
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		if !sid.Equals(user) && !sid.IsWellKnown(windows.WinLocalSystemSid) && !sid.IsWellKnown(windows.WinBuiltinAdministratorsSid) {
+			return false
+		}
+	}
+	return true
 }
