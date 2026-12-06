@@ -133,7 +133,12 @@ func updateProject(selected project.Project, channel string, stdout, stderr io.W
 		line, err := updateOne(selected, apiBase, effective, part)
 		if err != nil {
 			failed = true
-			_, _ = fmt.Fprintf(stderr, "%s: %v\n", part.label, err)
+			var older *olderLauncherRunning
+			if errors.As(err, &older) {
+				_, _ = fmt.Fprintln(stderr, older)
+			} else {
+				_, _ = fmt.Fprintf(stderr, "%s: %v\n", part.label, err)
+			}
 			continue
 		}
 		_, _ = fmt.Fprintln(stdout, line)

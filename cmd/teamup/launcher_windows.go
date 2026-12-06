@@ -68,7 +68,15 @@ func publishLauncher(source, target string) error {
 	if err != nil {
 		return err
 	}
-	_ = os.Remove(old)
+	if err := os.Remove(old); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_SHARING_VIOLATION) ||
+			errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
+			if info, statErr := os.Lstat(old); statErr == nil && info.Mode().IsRegular() {
+				return &olderLauncherRunning{path: old}
+			}
+		}
+		return err
+	}
 	flags := uint32(windows.MOVEFILE_REPLACE_EXISTING | windows.MOVEFILE_WRITE_THROUGH)
 	err = windows.MoveFileEx(targetPath, oldPath, flags)
 	if err != nil && !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {

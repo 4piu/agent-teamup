@@ -12,12 +12,14 @@ import (
 )
 
 func TestReleaseAssetsStagesEveryPlatform(t *testing.T) {
-	for _, failDarwin := range []bool{false, true} {
-		name := "complete release"
-		if failDarwin {
-			name = "failed Mac build"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, failingPlatform string
+	}{
+		{name: "complete release"},
+		{name: "failed Mac build", failingPlatform: "darwin_arm64"},
+		{name: "failed Windows build", failingPlatform: "windows_amd64"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			repo := t.TempDir()
 			scripts := filepath.Join(repo, "scripts")
 			if err := os.Mkdir(scripts, 0o755); err != nil {
@@ -51,7 +53,7 @@ printf 'per-platform checksums\n' >"$4/SHA256SUMS"
 			writeStub("build-plugin-release.sh", `#!/bin/sh
 set -eu
 if [ "$6" = "${FAIL_PLATFORM:-}" ] && [ "$1" = session-manager ]; then
-  printf 'Mac plugin build failed\n' >&2
+  printf '%s plugin build failed\n' "$6" >&2
   exit 1
 fi
 artifact=teamup-${1}_${2}_${6}.tar.gz
@@ -59,21 +61,18 @@ printf '%s\n' "$1" >"$5/$artifact"
 (cd "$5" && sha256sum "$artifact" >"$artifact.sha256")
 `)
 			writeStub("install.sh", "#!/bin/sh\n")
+			writeStub("install.ps1", "# PowerShell installer\n")
 
 			const version = "1.2.3"
 			output := filepath.Join(repo, "output")
 			command := exec.Command(filepath.Join(scripts, "release-assets.sh"), version, strings.Repeat("0", 40), "0", output)
-			failingPlatform := ""
-			if failDarwin {
-				failingPlatform = "darwin_arm64"
-			}
 			command.Env = append(os.Environ(),
 				"TEAMUP_RELEASE_PLATFORMS_FILE="+filepath.Join(scripts, "platforms.txt"),
-				"FAIL_PLATFORM="+failingPlatform)
+				"FAIL_PLATFORM="+tc.failingPlatform)
 			log, err := command.CombinedOutput()
-			if failDarwin {
-				if err == nil || !strings.Contains(string(log), "Mac plugin build failed") {
-					t.Fatalf("failed Mac build: err=%v, output=%s", err, log)
+			if tc.failingPlatform != "" {
+				if err == nil || !strings.Contains(string(log), tc.failingPlatform+" plugin build failed") {
+					t.Fatalf("failed %s build: err=%v, output=%s", tc.failingPlatform, err, log)
 				}
 			} else if err != nil {
 				t.Fatalf("assemble release: %v\n%s", err, log)
@@ -87,15 +86,15 @@ printf '%s\n' "$1" >"$5/$artifact"
 			for _, entry := range entries {
 				names = append(names, entry.Name())
 			}
-			if failDarwin {
+			if tc.failingPlatform != "" {
 				if len(names) != 0 {
 					t.Fatalf("failed release left assets in output: %v", names)
 				}
 				return
 			}
 
-			checksummed := []string{"install.sh"}
-			for _, platform := range []string{"darwin_arm64", "linux_amd64"} {
+			checksummed := []string{"install.ps1", "install.sh"}
+			for _, platform := range []string{"darwin_arm64", "linux_amd64", "windows_amd64"} {
 				for _, program := range []string{"teamup", "teamup-core", "teamup-session-manager", "teamup-webui"} {
 					archive := program + "_" + version + "_" + platform + ".tar.gz"
 					checksummed = append(checksummed, archive)

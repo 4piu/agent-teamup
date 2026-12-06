@@ -8,7 +8,7 @@ Usage: scripts/release-assets.sh VERSION COMMIT SOURCE_DATE_EPOCH OUTPUT_DIR
 
 Build every release asset (the manager, the core and each first-party plugin)
 for every platform in scripts/platforms.txt into OUTPUT_DIR, with the install
-script (install.sh) and one SHA256SUMS naming every archive and the script.
+scripts and one SHA256SUMS naming every archive and both scripts.
 EOF2
 }
 
@@ -55,13 +55,14 @@ while read -r platform; do
 done <"$platforms_file"
 [[ $built -gt 0 ]] || fail "no platform in $platforms_file"
 
-# The one-line install script ships with every release (AT-506 IS-9).
+# Both one-line installers ship with every release.
 cp -- "$script_dir/install.sh" "$assets_dir/install.sh"
 chmod 0755 -- "$assets_dir/install.sh"
+cp -- "$script_dir/install.ps1" "$assets_dir/install.ps1"
 
 (
   cd -- "$assets_dir"
-  LC_ALL=C sha256sum teamup*.tar.gz teamup*.tar.gz.sha256 install.sh >SHA256SUMS
+  LC_ALL=C sha256sum teamup*.tar.gz teamup*.tar.gz.sha256 install.sh install.ps1 >SHA256SUMS
 )
 mv -- "$assets_dir"/* "$output_dir"/
 ls -- "$output_dir"

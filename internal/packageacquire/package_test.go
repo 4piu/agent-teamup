@@ -14,6 +14,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/4piu/agent-teamup/internal/toolchain"
+	"github.com/4piu/agent-teamup/testenv"
 )
 
 func archiveFixture(t *testing.T, files map[string]string) string {
@@ -43,16 +46,14 @@ func archiveFixture(t *testing.T, files map[string]string) string {
 }
 
 func TestUnpackCorePluginAndRejectTraversal(t *testing.T) {
-	state := t.TempDir()
-	core := archiveFixture(t, map[string]string{"teamup-core": "#!/bin/sh\n"})
+	state := privateStageFixture(t)
+	core := archiveFixture(t, map[string]string{toolchain.ProgramName("teamup-core"): "#!/bin/sh\n"})
 	kind, artifact, digest, cleanup, err := Unpack(core, state)
 	defer cleanup()
 	if err != nil || kind != "core" || len(digest) != 64 {
 		t.Fatalf("core unpack: %q %q %q %v", kind, artifact, digest, err)
 	}
-	if info, err := os.Stat(artifact); err != nil || info.Mode().Perm() != 0o700 {
-		t.Fatalf("core executable: %v %v", info, err)
-	}
+	testenv.AssertPrivateFixture(t, artifact, 0o700)
 	plugin := archiveFixture(t, map[string]string{"plugin_1.0/manifest.json": "{}", "plugin_1.0/executable": "bin"})
 	kind, artifact, _, cleanupPlugin, err := Unpack(plugin, state)
 	defer cleanupPlugin()

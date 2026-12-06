@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/4piu/agent-teamup/testenv"
 )
 
 func TestZIPBundleMatchesTarBundle(t *testing.T) {
@@ -29,7 +31,7 @@ func TestZIPBundleMatchesTarBundle(t *testing.T) {
 	})
 	unpack := func(archive string) string {
 		t.Helper()
-		kind, artifact, digest, cleanup, err := Unpack(archive, t.TempDir())
+		kind, artifact, digest, cleanup, err := Unpack(archive, privateStageFixture(t))
 		t.Cleanup(cleanup)
 		if err != nil || kind != "plugin" || filepath.Base(artifact) != folder {
 			t.Fatalf("unpack %s: kind=%q artifact=%q error=%v", archive, kind, artifact, err)
@@ -51,9 +53,7 @@ func TestZIPBundleMatchesTarBundle(t *testing.T) {
 			if err != nil || string(data) != want {
 				t.Fatalf("%s = %q, %v, want %q", file, data, err, want)
 			}
-			if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o700 {
-				t.Fatalf("%s: unexpected executable mode (%v, %v)", file, info, err)
-			}
+			testenv.AssertPrivateFixture(t, file, 0o700)
 		}
 	}
 }

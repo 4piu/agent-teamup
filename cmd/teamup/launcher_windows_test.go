@@ -50,8 +50,16 @@ func TestWindowsReplaceRunningLauncher(t *testing.T) {
 		time.Sleep(30 * time.Second)
 		return
 	}
-	root := t.TempDir()
-	target, staged := filepath.Join(root, "teamup.exe"), filepath.Join(root, "replacement.exe")
+	localAppData := setInstallFixtureHome(t, t.TempDir())
+	target, err := launcherPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Dir(target)
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	staged := filepath.Join(localAppData, "replacement.exe")
 	original, err := os.ReadFile(executable)
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +78,13 @@ func TestWindowsReplaceRunningLauncher(t *testing.T) {
 	if err := child.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = child.Process.Kill(); _ = child.Wait() })
+	stopChild := func() {
+		if child.ProcessState == nil {
+			_ = child.Process.Kill()
+			_ = child.Wait()
+		}
+	}
+	t.Cleanup(stopChild)
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		if _, err := os.Stat(ready); err == nil {
 			break
@@ -89,6 +103,51 @@ func TestWindowsReplaceRunningLauncher(t *testing.T) {
 	old, err := os.Stat(filepath.Join(root, "teamup.old.exe"))
 	if err != nil || old.Size() != int64(len(original)) {
 		t.Fatalf("old launcher was not retained: %v, %v", old, err)
+	}
+	oldPath := filepath.Join(root, "teamup.old.exe")
+	third := []byte("third launcher bytes")
+	if err := os.WriteFile(staged, third, 0600); err != nil {
+		t.Fatal(err)
+	}
+	want := "An older teamup is still running from " + oldPath + "; close it (for example a teamup open window) and try again."
+	useGoCaches(t)
+	source := fixtureRepo(t, `package main
+import "fmt"
+func main() { fmt.Println("{\"manager\":{\"name\":\"teamup\"}}") }
+`, 0)
+	diagnostic, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalStderr := os.Stderr
+	os.Stderr = diagnostic
+	code := runCommand([]string{"self-update", "--from", source})
+	os.Stderr = originalStderr
+	if err := diagnostic.Close(); err != nil {
+		t.Fatal(err)
+	}
+	report, err := os.ReadFile(diagnostic.Name())
+	if err != nil || code != 1 || string(report) != want+"\n" {
+		t.Fatalf("self-update while the prior launcher is running: exit=%d stderr=%q read=%v, want exit 1 and %q", code, report, err, want)
+	}
+	data, err = os.ReadFile(target)
+	if err != nil || !bytes.Equal(data, replacement) {
+		t.Fatalf("refusal changed the installed launcher: %q, %v", data, err)
+	}
+	stillOld, err := os.Stat(oldPath)
+	if err != nil || !os.SameFile(old, stillOld) {
+		t.Fatalf("refusal changed the old launcher: %v, %v", stillOld, err)
+	}
+	stopChild()
+	if err := publishLauncher(staged, target); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(target)
+	if err != nil || !bytes.Equal(data, third) {
+		t.Fatalf("third launcher has %q, %v", data, err)
+	}
+	if retired, err := os.Stat(oldPath); !errors.Is(err, os.ErrNotExist) && (err != nil || os.SameFile(old, retired)) {
+		t.Fatalf("original old launcher still present: %v, %v", retired, err)
 	}
 }
 

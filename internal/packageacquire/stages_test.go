@@ -5,10 +5,21 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
+func privateStageFixture(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if _, err := project.Init(t.Context(), root); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(root, ".teamup")
+}
+
 func TestCleanupStagesRemovesOnlyVerifiedCrashStages(t *testing.T) {
-	state := t.TempDir()
+	state := privateStageFixture(t)
 	download := filepath.Join(state, ".download-Abc123")
 	if err := os.WriteFile(download, []byte("partial archive"), 0o600); err != nil {
 		t.Fatal(err)
@@ -114,7 +125,7 @@ func TestCleanupStagesRetainsUnsafeOrEditedStages(t *testing.T) {
 }
 
 func TestStageIdentityRejectsSameSizeEditBeforeUnlink(t *testing.T) {
-	state := t.TempDir()
+	state := privateStageFixture(t)
 	path := filepath.Join(state, ".download-Abc123")
 	if err := os.WriteFile(path, []byte("first"), 0o600); err != nil {
 		t.Fatal(err)

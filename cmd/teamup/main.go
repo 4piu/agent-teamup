@@ -22,6 +22,11 @@ func main() {
 
 func runCommand(args []string) int {
 	if err := run(args); err != nil {
+		var older *olderLauncherRunning
+		if errors.As(err, &older) {
+			_, _ = fmt.Fprintln(os.Stderr, older)
+			return 1
+		}
 		if len(args) > 0 && args[0] == "update" {
 			_, _ = fmt.Fprintf(os.Stderr, "teamup: %v\n", err)
 			return 1
@@ -51,6 +56,12 @@ func runCommand(args []string) int {
 		return 4
 	}
 	return 0
+}
+
+type olderLauncherRunning struct{ path string }
+
+func (err *olderLauncherRunning) Error() string {
+	return fmt.Sprintf("An older teamup is still running from %s; close it (for example a teamup open window) and try again.", err.path)
 }
 
 type usageError string

@@ -11,6 +11,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
+	"github.com/4piu/agent-teamup/testenv"
 )
 
 // stoppedProject makes a project with no running room and runs commands in it.
@@ -101,9 +102,7 @@ func TestConfigSetWithTheRoomStopped(t *testing.T) {
 	if err != nil || !strings.Contains(string(data), `"excerpt_bytes": 400`) && !strings.Contains(string(data), `"excerpt_bytes":400`) {
 		t.Fatalf("file = %s, %v", data, err)
 	}
-	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("mode = %v, %v", info, err)
-	}
+	testenv.AssertPrivateFixture(t, file, 0o600)
 	before := string(data)
 	for _, args := range [][]string{{"set", "excerpt_bytes", "1"}, {"set", "nope", "1"}, {"set", "excerpt_bytes", `"text"`}} {
 		code, _, diagnostic := run(args...)

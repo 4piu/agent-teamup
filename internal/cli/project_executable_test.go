@@ -1,3 +1,6 @@
+//go:build !windows
+
+// The legacy helper and this fixture check Unix execute bits and a Unix shell symlink.
 package cli
 
 import (

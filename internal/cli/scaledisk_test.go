@@ -61,17 +61,22 @@ func TestBackupRequestDistinguishesDefaultAndExplicit(t *testing.T) {
 }
 
 func TestBackupResultOutputOrderAndExitCodes(t *testing.T) {
+	const dir = "/backups"
+	path := filepath.FromSlash(dir + "/new")
+	removed := filepath.FromSlash(dir + "/old")
+	locked := filepath.FromSlash(dir + "/locked")
+
 	for _, tc := range []struct {
 		name   string
 		result projectbackup.Result
 		code   int
 		want   string
 	}{
-		{"complete", projectbackup.Result{Path: "/backups/new"}, ExitOK, "Backed up to /backups/new.\n"},
-		{"unreadable previous", projectbackup.Result{Path: "/backups/new", PreviousError: "Couldn't read /default: permission denied. Every attachment was copied in full.", CopiedAttachments: 9}, ExitOK, "Backed up to /backups/new.\nCouldn't read /default: permission denied. Every attachment was copied in full.\n"},
-		{"maintenance failure", projectbackup.Result{Path: "/backups/new", CopiedAttachments: 2, Removed: []string{"/backups/old"}, RemoveFailed: []projectbackup.RemovalFailure{{Path: "/backups/locked", Reason: "permission denied"}}}, ExitFailure,
-			"Backed up to /backups/new.\nCopied 2 attachment(s) in full because they couldn't be linked to the previous backup.\nRemoved 1 older backup(s) from /backups.\nCouldn't remove older backup /backups/locked: permission denied.\n"},
-		{"missing", projectbackup.Result{Path: "/backups/new", Missing: []string{"att_missing"}}, ExitFailure, "Backed up to /backups/new, but 1 attachment(s) were already missing from the room: att_missing.\n"},
+		{"complete", projectbackup.Result{Path: path}, ExitOK, "Backed up to " + path + ".\n"},
+		{"unreadable previous", projectbackup.Result{Path: path, PreviousError: "Couldn't read /default: permission denied. Every attachment was copied in full.", CopiedAttachments: 9}, ExitOK, "Backed up to " + path + ".\nCouldn't read /default: permission denied. Every attachment was copied in full.\n"},
+		{"maintenance failure", projectbackup.Result{Path: path, CopiedAttachments: 2, Removed: []string{removed}, RemoveFailed: []projectbackup.RemovalFailure{{Path: locked, Reason: "permission denied"}}}, ExitFailure,
+			"Backed up to " + path + ".\nCopied 2 attachment(s) in full because they couldn't be linked to the previous backup.\nRemoved 1 older backup(s) from " + filepath.FromSlash(dir) + ".\nCouldn't remove older backup " + locked + ": permission denied.\n"},
+		{"missing", projectbackup.Result{Path: path, Missing: []string{"att_missing"}}, ExitFailure, "Backed up to " + path + ", but 1 attachment(s) were already missing from the room: att_missing.\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out bytes.Buffer

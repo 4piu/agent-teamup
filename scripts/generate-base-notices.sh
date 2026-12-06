@@ -64,9 +64,12 @@ trap abort HUP INT TERM
 module_list=$work_dir/modules
 (
   cd -- "$repo_dir"
-  GOWORK=off go list -deps \
-    -f '{{with .Module}}{{if and (not .Main) .Path}}{{.Path}}|{{.Version}}|{{.Dir}}{{end}}{{end}}' \
-    ./cmd/teamup ./cmd/teamup-core
+  while read -r platform; do
+    [[ -n $platform && $platform != \#* ]] || continue
+    CGO_ENABLED=0 GOOS="${platform%_*}" GOARCH="${platform#*_}" GOWORK=off go list -deps \
+      -f '{{with .Module}}{{if and (not .Main) .Path}}{{.Path}}|{{.Version}}|{{.Dir}}{{end}}{{end}}' \
+      ./cmd/teamup ./cmd/teamup-core || exit
+  done <"$repo_dir/scripts/platforms.txt"
 ) | awk 'NF' | sort -u >"$module_list"
 [[ -s $module_list ]] || fail "linked module inventory is empty"
 
@@ -106,6 +109,11 @@ EOF
         \( -iname 'LICENSE*' -o -iname 'COPYING*' -o -iname 'NOTICE*' \) \
         -print0 | sort -z
     )
+    if ((${#license_files[@]} == 0)) && [[ $module@$version == github.com/mattn/go-localereader@v0.0.1 ]]; then
+      # The tagged module README declares MIT. Its standalone text is pinned
+      # from upstream commit 2491eb6c1c75720122ef321ed7acc3a8d9de95b1.
+      license_files=("$repo_dir/third_party/go-localereader/LICENSE")
+    fi
     ((${#license_files[@]} > 0)) || fail "linked module has no root license/notice file: $module@$version"
     for license_file in "${license_files[@]}"; do
       [[ -s $license_file ]] || fail "empty license file: $license_file"

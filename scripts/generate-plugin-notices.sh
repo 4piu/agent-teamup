@@ -81,9 +81,12 @@ trap abort HUP INT TERM
 module_list=$work_dir/modules
 (
   cd -- "$plugin_dir"
-  GOWORK=off go list -deps \
-    -f '{{with .Module}}{{if and (not .Main) .Path}}{{.Path}}|{{.Version}}|{{.Dir}}|{{with .Replace}}{{.Path}}|{{.Version}}|{{.Dir}}{{end}}{{end}}{{end}}' \
-    "./cmd/$executable"
+  while read -r platform; do
+    [[ -n $platform && $platform != \#* ]] || continue
+    CGO_ENABLED=0 GOOS="${platform%_*}" GOARCH="${platform#*_}" GOWORK=off go list -deps \
+      -f '{{with .Module}}{{if and (not .Main) .Path}}{{.Path}}|{{.Version}}|{{.Dir}}|{{with .Replace}}{{.Path}}|{{.Version}}|{{.Dir}}{{end}}{{end}}{{end}}' \
+      "./cmd/$executable" || exit
+  done <"$repo_dir/scripts/platforms.txt"
 ) | awk 'NF' | sort -u >"$module_list"
 
 npm_list=$work_dir/npm-packages
