@@ -50,7 +50,7 @@ func waitUsageRead(t *testing.T, f *fakeNative) {
 
 func refuse(t *testing.T, f *fakeNative, stream string) (adapter.Event, *Adapter) {
 	t.Helper()
-	a := fakeAdapter(f)
+	a := fakeAdapter(t, f)
 	es, err := a.Start(context.Background(), launch())
 	if err != nil {
 		t.Fatal(err)
@@ -143,7 +143,7 @@ func TestRateLimitWithoutRetryAfterHasNoReset(t *testing.T) {
 
 func TestOtherFailuresAreIdle(t *testing.T) {
 	f := newFake()
-	a := fakeAdapter(f)
+	a := fakeAdapter(t, f)
 	es, err := a.Start(context.Background(), launch())
 	if err != nil {
 		t.Fatal(err)

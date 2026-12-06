@@ -3,10 +3,9 @@ package teamup
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/localruntime"
@@ -26,13 +25,13 @@ func bootstrapJSON(t *testing.T) string {
   "socket_path":%q,
   "plugin_id":"teamup.session-manager",
   "service_id":"svc_0123456789abcdefghjkmnpqrs",
-  "config_path":"/tmp/manager.json",
-  "data_path":"/tmp/teamup-session-manager",
+  "config_path":%q,
+  "data_path":%q,
   "session_handle":"opaque-secret",
   "expires_at":"2030-01-02T03:04:05Z",
   "heartbeat_interval_ms":1000,
   "max_message_bytes":16384
-}`, bootstrapProject, endpoint)
+}`, bootstrapProject, endpoint, filepath.Join(t.TempDir(), "manager.json"), t.TempDir())
 }
 
 func TestDecodeBootstrap(t *testing.T) {
@@ -98,11 +97,11 @@ func TestReadBootstrapConsumesDescriptorVariable(t *testing.T) {
 			_ = writer.Close()
 			// ReadBootstrap closes the descriptor it reads, so give it a
 			// duplicate rather than one the reader's finalizer also owns.
-			fd, err := syscall.Dup(int(reader.Fd()))
+			fd, err := duplicateBootstrapPipe(reader)
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Setenv(BootstrapFDEnv, strconv.Itoa(fd))
+			t.Setenv(BootstrapFDEnv, fd)
 			_, err = ReadBootstrap()
 			if (err == nil) != (name == "valid") {
 				t.Fatalf("ReadBootstrap error = %v", err)

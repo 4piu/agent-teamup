@@ -27,7 +27,7 @@ func TestContextuseOpenCodeLaunchAndStep(t *testing.T) {
 	window := int64(64000)
 	f.models[0].ContextWindow = &window
 	n := &contextNative{fakeNative: f, messages: []json.RawMessage{json.RawMessage(`{"id":"msg_1b321e315001cr3fK4OWcqHtAB","type":"assistant","model":{"id":"model","providerID":"provider"},"tokens":{"input":1234,"output":7,"reasoning":0,"cache":{"read":0,"write":0}}}`)}}
-	a := fakeAdapter(f)
+	a := fakeAdapter(t, f)
 	a.Launch = func(context.Context, opencode.LaunchOptions) (Native, error) { return n, nil }
 	l := launch()
 	events, err := a.Start(context.Background(), l)

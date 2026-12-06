@@ -1,5 +1,3 @@
-//go:build linux || darwin
-
 package codex
 
 import (
@@ -114,51 +112,12 @@ func LaunchUnix(ctx context.Context, options LaunchOptions) (_ *Controller, laun
 	return controller, nil
 }
 
-func createUnixRuntimeDirectory() (string, string, error) {
-	directory, err := os.MkdirTemp("", "tu-sm-codex-ws.")
-	if err != nil {
-		return "", "", errors.New("create private Codex App Server directory")
-	}
-	if err = os.Chmod(directory, 0o700); err != nil {
-		_ = os.Remove(directory)
-		return "", "", errors.New("protect Codex App Server directory")
-	}
-	resolved, err := filepath.EvalSymlinks(directory)
-	if err != nil || !filepath.IsAbs(resolved) || filepath.Clean(resolved) != resolved {
-		_ = os.Remove(directory)
-		return "", "", errors.New("canonicalize Codex App Server directory")
-	}
-	socketPath := filepath.Join(resolved, "app.sock")
-	if len(socketPath) > maximumUnixSocketPath {
-		_ = os.Remove(resolved)
-		return "", "", errors.New("Codex App Server socket path is too long")
-	}
-	return resolved, socketPath, nil
-}
-
 func waitForPrivateUnixSocket(ctx context.Context, socketPath string, processDone <-chan struct{}) error {
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		info, err := os.Lstat(socketPath)
-		switch {
-		case err == nil:
-			if !ownedByCurrentUser(info) {
-				return errors.New("App Server endpoint is not owned by the current user")
-			}
-			if info.Mode()&os.ModeSocket == 0 && info.Mode()&os.ModeSymlink == 0 {
-				return errors.New("App Server endpoint is not a Unix socket or private socket link")
-			}
-			if info.Mode()&os.ModeSymlink != 0 {
-				// Do not chmod a link target before validating it. Codex's
-				// private daemon socket is already created with private mode.
-				return validatePrivateUnixSocket(socketPath)
-			}
-			if err = os.Chmod(socketPath, 0o600); err != nil {
-				return errors.New("protect App Server Unix socket")
-			}
-			return validatePrivateUnixSocket(socketPath)
-		case !errors.Is(err, os.ErrNotExist):
+		err := protectSocketWhenReady(socketPath)
+		if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		select {

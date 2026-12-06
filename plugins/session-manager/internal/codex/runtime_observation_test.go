@@ -30,6 +30,10 @@ func TestRuntimeIngressTwoWindowsAndOriginalTimes(t *testing.T) {
 	if p.BucketID != s.BucketID || p.Slot != "primary" || s.Slot != "secondary" || p.UsedPercent != 0 || p.Kind != "five_hour" || s.Kind != "weekly" || p.ResetsAt == nil || p.ResetsAt.Unix() != 0 || p.ObservedAt.IsZero() || !p.ObservedAt.Equal(s.ObservedAt) {
 		t.Fatalf("windows=%+v", first.Limits)
 	}
+	// Consecutive readings can have the same wall-clock timestamp on Windows.
+	for !time.Now().After(p.ObservedAt) {
+		time.Sleep(time.Millisecond)
+	}
 	if err := transport.emit(map[string]any{"method": "account/rateLimits/updated", "params": json.RawMessage(`{"rateLimits":{"limitId":"codex","primary":{"usedPercent":1,"windowDurationMins":300}}}`)}); err != nil {
 		t.Fatal(err)
 	}

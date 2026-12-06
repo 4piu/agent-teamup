@@ -9,7 +9,6 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/conversation"
 	"log"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -243,6 +242,10 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	if a.native != nil {
 		return nil, errors.New("Codex is already running.")
 	}
+	program, err := adapter.ManagedConnectorProgram(a.Project)
+	if err != nil {
+		return nil, err
+	}
 	args := []string{"app-server"}
 	if l.Autocompact != nil {
 		args = append(args, "-c", "model_auto_compact_token_limit="+strconv.FormatInt(*l.Autocompact, 10))
@@ -279,7 +282,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 			env[key] = v
 		}
 	}
-	o := codex.ResumeOptions{ThreadID: l.Subject.Value, CWD: l.Folder, Sandbox: sandbox(l.Template), Config: map[string]any{"mcp_servers": map[string]any{"teamup": map[string]any{"command": filepath.Join(a.Project, ".teamup", "programs", "core", "teamup-core"), "args": []string{"connector", "codex", "mcp", "--managed", "--project", a.Project}, "cwd": a.Project, "default_tools_approval_mode": "approve", "env": env}}}}
+	o := codex.ResumeOptions{ThreadID: l.Subject.Value, CWD: l.Folder, Sandbox: sandbox(l.Template), Config: map[string]any{"mcp_servers": map[string]any{"teamup": map[string]any{"command": program, "args": []string{"connector", "codex", "mcp", "--managed", "--project", a.Project}, "cwd": a.Project, "default_tools_approval_mode": "approve", "env": env}}}}
 	if l.Model != "" {
 		o.Model = l.Model
 		o.ReasoningEffort = value(l.Effort)

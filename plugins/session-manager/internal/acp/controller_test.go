@@ -8,9 +8,13 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"testing"
+
 	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 )
 
 const fixtureSessionID = "11111111-1111-4111-8111-111111111111"
@@ -18,8 +22,8 @@ const fixtureSessionID = "11111111-1111-4111-8111-111111111111"
 func TestControllerCreateLoadPromptPermissionAndClose(t *testing.T) {
 	controller := launchFixture(t, "normal")
 	pid := controller.ProcessID()
-	if group, err := syscall.Getpgid(pid); pid <= 0 || err != nil || group != pid {
-		t.Fatalf("native process %d group=%d: %v", pid, group, err)
+	if identity, err := nativeprocess.LocalObserver().Capture(pid); err != nil || !identity.Valid() {
+		t.Fatalf("native process %d identity=%+v: %v", pid, identity, err)
 	}
 	capabilities, err := controller.Initialize(testContext(t))
 	if err != nil {
@@ -98,9 +102,10 @@ func TestControllerRejectsUnsafeSessionInputBeforeWrite(t *testing.T) {
 }
 
 func TestControllerCloseConfirmsForcedStopAfterGrace(t *testing.T) {
+	const grace = 300 * time.Millisecond
 	controller, err := Launch(context.Background(), LaunchOptions{
 		Executable: os.Args[0], Args: []string{"-test.run=^TestACPHelperProcess$"}, Directory: t.TempDir(),
-		Environment: append(os.Environ(), "TEAMUP_ACP_HELPER=1", "TEAMUP_ACP_HELPER_MODE=ignore-close"), CloseGrace: 20 * time.Millisecond,
+		Environment: append(os.Environ(), "TEAMUP_ACP_HELPER=1", "TEAMUP_ACP_HELPER_MODE=ignore-close"), CloseGrace: grace,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -110,8 +115,16 @@ func TestControllerCloseConfirmsForcedStopAfterGrace(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
+	started := time.Now()
 	if err = controller.Close(ctx); err != nil {
 		t.Fatalf("forced close = %v", err)
+	}
+	elapsed := time.Since(started)
+	if elapsed < grace {
+		t.Fatalf("forced close took %v, want at least the %v grace", elapsed, grace)
+	}
+	if runtime.GOOS == "windows" && elapsed >= 550*time.Millisecond {
+		t.Fatalf("Windows job survived the first grace: close took %v", elapsed)
 	}
 	select {
 	case <-controller.Done():
@@ -223,7 +236,7 @@ func TestACPHelperProcess(t *testing.T) {
 		}
 	}
 	if os.Getenv("TEAMUP_ACP_HELPER_MODE") == "ignore-close" {
-		select {}
+		time.Sleep(30 * time.Second)
 	}
 	os.Exit(0)
 }

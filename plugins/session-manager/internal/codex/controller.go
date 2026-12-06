@@ -17,7 +17,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 )
 
@@ -215,7 +214,7 @@ func hostPlatformOS() string {
 	if runtime.GOOS == "darwin" {
 		return "macos"
 	}
-	return "linux"
+	return runtime.GOOS
 }
 
 func (c *Controller) initialize(ctx context.Context) error {
@@ -557,8 +556,8 @@ func (c *Controller) Close(ctx context.Context) error {
 			}
 			return
 		}
-		if c.terminateOnClose && c.cmd.PID() != 0 {
-			_ = syscall.Kill(-c.cmd.PID(), syscall.SIGTERM)
+		if !nativeprocess.TerminateEndsGroup && c.terminateOnClose && c.cmd.PID() != 0 {
+			_ = c.cmd.Terminate()
 		}
 		timer := time.NewTimer(c.closeGrace)
 		defer timer.Stop()
@@ -569,8 +568,18 @@ func (c *Controller) Close(ctx context.Context) error {
 		case <-ctx.Done():
 		case <-timer.C:
 		}
+		if nativeprocess.TerminateEndsGroup {
+			c.closeErr = c.cmd.Terminate()
+			timer.Reset(c.closeGrace)
+			select {
+			case <-c.wait:
+			case <-timer.C:
+				c.closeErr = errors.Join(c.closeErr, errors.New("App Server did not exit after SIGKILL"))
+			}
+			return
+		}
 		if c.cmd.PID() != 0 {
-			_ = syscall.Kill(-c.cmd.PID(), syscall.SIGTERM)
+			_ = c.cmd.Terminate()
 		}
 		timer.Reset(c.closeGrace)
 		select {
@@ -581,7 +590,7 @@ func (c *Controller) Close(ctx context.Context) error {
 		case <-timer.C:
 		}
 		if c.cmd.PID() != 0 {
-			_ = syscall.Kill(-c.cmd.PID(), syscall.SIGKILL)
+			_ = c.cmd.Kill()
 		}
 		select {
 		case err := <-c.wait:

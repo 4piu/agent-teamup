@@ -35,7 +35,7 @@ func TestStartReadsAgainWhenTheProvidersModelsAreStillMissingWhileSignedIn(t *te
 			f.reads = append(f.reads, partialCatalog)
 		}
 		f.reads = append(f.reads, fullCatalog)
-		a := fakeAdapter(f)
+		a := fakeAdapter(t, f)
 		_, err := a.Start(context.Background(), launch())
 		if err != nil {
 			t.Fatalf("%d partial re-reads: %v", partialReads, err)
@@ -52,7 +52,7 @@ func TestStartFailsAsBeforeWhenTheProviderStaysAbsentToTheBound(t *testing.T) {
 	fastProviderWait(t, 200*time.Millisecond)
 	f.models, f.credentialActive = partialCatalog, true
 	f.reads = [][]opencode.ModelOption{partialCatalog}
-	a := fakeAdapter(f)
+	a := fakeAdapter(t, f)
 	started := time.Now()
 	_, err := a.Start(context.Background(), launch())
 	if err == nil || err.Error() != "OpenCode's provider models are unavailable." || a.Classify(err) != adapter.Recoverable {
@@ -67,12 +67,12 @@ func TestStartDoesNotWaitWithoutAStoredSignInOrWhenTheProviderIsThere(t *testing
 	f := newFake()
 	fastProviderWait(t, 5*time.Second)
 	f.models, f.credentialActive = partialCatalog, false
-	a := fakeAdapter(f)
+	a := fakeAdapter(t, f)
 	if _, err := a.Start(context.Background(), launch()); a.Classify(err) != adapter.AuthRequired || f.readCalls != 0 {
 		t.Fatalf("no sign-in: error %v, %d re-reads", err, f.readCalls)
 	}
 	f = newFake() // the provider is in the settled catalog
-	a = fakeAdapter(f)
+	a = fakeAdapter(t, f)
 	if _, err := a.Start(context.Background(), launch()); err != nil || f.readCalls != 0 {
 		t.Fatalf("provider present: error %v, %d re-reads", err, f.readCalls)
 	}
@@ -83,7 +83,7 @@ func TestStartKeepsItsOldFailureWhenARereadFailsOrTheDeadlineIsNear(t *testing.T
 	f := newFake()
 	fastProviderWait(t, 5*time.Second)
 	f.models, f.credentialActive, f.readErr = partialCatalog, true, errors.New("OpenCode API request failed")
-	a := fakeAdapter(f)
+	a := fakeAdapter(t, f)
 	if _, err := a.Start(context.Background(), launch()); err == nil || err.Error() != "OpenCode's provider models are unavailable." {
 		t.Fatalf("re-read failure: %v", err)
 	}
@@ -91,7 +91,7 @@ func TestStartKeepsItsOldFailureWhenARereadFailsOrTheDeadlineIsNear(t *testing.T
 	f.models, f.credentialActive = partialCatalog, true
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
-	a = fakeAdapter(f)
+	a = fakeAdapter(t, f)
 	started := time.Now()
 	if _, err := a.Start(ctx, launch()); err == nil || time.Since(started) > time.Second {
 		t.Fatalf("near deadline: %v after %s", err, time.Since(started))
@@ -104,14 +104,14 @@ func TestCapabilitiesForModelReadsAgainForTheWorkersProvider(t *testing.T) {
 	fastProviderWait(t, 5*time.Second)
 	f.models, f.credentialActive = partialCatalog, true
 	f.reads = [][]opencode.ModelOption{partialCatalog, partialCatalog, fullCatalog}
-	a := fakeAdapter(f)
+	a := fakeAdapter(t, f)
 	caps, err := a.CapabilitiesForModel(context.Background(), "provider/model")
 	if err != nil || len(caps.Models) != 2 || f.readCalls != 3 {
 		t.Fatalf("models %v, %d re-reads, error %v", caps.Models, f.readCalls, err)
 	}
 	f = newFake() // plain Capabilities has no worker model, so it never waits
 	f.models, f.credentialActive = partialCatalog, true
-	if caps, err = fakeAdapter(f).Capabilities(context.Background()); err != nil || len(caps.Models) != 1 || f.readCalls != 0 {
+	if caps, err = fakeAdapter(t, f).Capabilities(context.Background()); err != nil || len(caps.Models) != 1 || f.readCalls != 0 {
 		t.Fatalf("plain: models %v, %d re-reads, error %v", caps.Models, f.readCalls, err)
 	}
 }

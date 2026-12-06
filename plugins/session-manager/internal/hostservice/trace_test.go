@@ -2,9 +2,12 @@ package hostservice
 
 import (
 	"errors"
+	"github.com/4piu/agent-teamup/internal/project"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter/adaptertest"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -13,6 +16,11 @@ import (
 // with the batch ID, and a refusal and a drop leave theirs.
 func TestDeliveryTraceRecordsEachHostHop(t *testing.T) {
 	root := t.TempDir()
+	if runtime.GOOS == "windows" {
+		if _, err := project.Init(t.Context(), root); err != nil {
+			t.Fatal(err)
+		}
+	}
 	tr := newDeliveryTrace(root)
 	tr.apps.Store("mem_a", "Codex")
 	tr.received("mem_a", "r1", "bat_1")
@@ -29,10 +37,7 @@ func TestDeliveryTraceRecordsEachHostHop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	info, _ := os.Stat(path)
-	if info.Mode().Perm() != 0600 {
-		t.Fatalf("mode %v", info.Mode())
-	}
+	adaptertest.CheckPrivateFile(t, path)
 	var texts []string
 	for _, l := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
 		_, text, _ := strings.Cut(l, " ")
@@ -51,6 +56,11 @@ func TestDeliveryTraceRecordsEachHostHop(t *testing.T) {
 // T-4: every shipping app's landing is traced under its own name.
 func TestDeliveryTraceNamesEachApp(t *testing.T) {
 	root := t.TempDir()
+	if runtime.GOOS == "windows" {
+		if _, err := project.Init(t.Context(), root); err != nil {
+			t.Fatal(err)
+		}
+	}
 	tr := newDeliveryTrace(root)
 	for id, name := range map[string]string{
 		config.ClaudeAdapterID: "Claude Code", config.CodexAdapterID: "Codex",
@@ -76,6 +86,11 @@ func TestDeliveryTraceNamesEachApp(t *testing.T) {
 // TF-5: the end of the turn that took a landing follows its "turn started" row.
 func TestDeliveryTraceRecordsHowEachTurnEnded(t *testing.T) {
 	root := t.TempDir()
+	if runtime.GOOS == "windows" {
+		if _, err := project.Init(t.Context(), root); err != nil {
+			t.Fatal(err)
+		}
+	}
 	tr := newDeliveryTrace(root)
 	tr.apps.Store("mem_a", "Codex")
 	for _, r := range []string{"r1", "r2"} {

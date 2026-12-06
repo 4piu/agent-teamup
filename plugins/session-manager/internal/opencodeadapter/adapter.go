@@ -11,7 +11,6 @@ import (
 	"log"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -116,7 +115,7 @@ func (a *Adapter) launch(ctx context.Context, folder, config string) (Native, er
 }
 
 // Struct field order fixes the launch config bytes, including the managed environment order.
-func (a *Adapter) launchConfig(l adapter.Launch) string {
+func (a *Adapter) launchConfig(l adapter.Launch, program string) string {
 	type environment struct {
 		Link    string `json:"TEAMUP_MANAGED_LINK"`
 		Member  string `json:"TEAMUP_MANAGED_MEMBER"`
@@ -143,7 +142,7 @@ func (a *Adapter) launchConfig(l adapter.Launch) string {
 		} `json:"mcp"`
 		Permission map[string]string `json:"permission"`
 	}{Permission: map[string]string{"*": "allow"}}
-	c.MCP.Teamup = server{"local", []string{filepath.Join(a.Project, ".teamup/programs/core/teamup-core"), "connector", "opencode", "mcp", "--managed", "--project", a.Project}, a.Project, environment{values["TEAMUP_MANAGED_LINK"], values["TEAMUP_MANAGED_MEMBER"], values["TEAMUP_MANAGED_NONCE"], values["TEAMUP_MANAGED_SUBJECT"]}, false}
+	c.MCP.Teamup = server{"local", []string{program, "connector", "opencode", "mcp", "--managed", "--project", a.Project}, a.Project, environment{values["TEAMUP_MANAGED_LINK"], values["TEAMUP_MANAGED_MEMBER"], values["TEAMUP_MANAGED_NONCE"], values["TEAMUP_MANAGED_SUBJECT"]}, false}
 	b, _ := json.Marshal(c)
 	return string(b)
 }
@@ -268,7 +267,11 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	if a.running() {
 		return nil, errors.New("OpenCode is already running.")
 	}
-	n, err := a.launch(ctx, l.Folder, a.launchConfig(l))
+	program, err := adapter.ManagedConnectorProgram(a.Project)
+	if err != nil {
+		return nil, err
+	}
+	n, err := a.launch(ctx, l.Folder, a.launchConfig(l, program))
 	if err != nil {
 		return nil, err
 	}

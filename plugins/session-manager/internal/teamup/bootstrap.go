@@ -11,7 +11,6 @@ import (
 	"os"
 	"regexp"
 	"runtime"
-	"strconv"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/localruntime"
@@ -80,13 +79,9 @@ func ReadBootstrap() (Bootstrap, error) {
 	// would have to repeat. Cost: a reader changes process-wide state, so the
 	// service calls it once, before building any runtime.
 	_ = os.Unsetenv(BootstrapFDEnv)
-	fd, err := strconv.Atoi(value)
-	if err != nil || fd < 3 {
-		return Bootstrap{}, fmt.Errorf("%s is missing or invalid", BootstrapFDEnv)
-	}
-	file := os.NewFile(uintptr(fd), "teamup-bootstrap")
-	if file == nil {
-		return Bootstrap{}, errors.New("bootstrap descriptor is unavailable")
+	file, err := openBootstrapPipe(value)
+	if err != nil {
+		return Bootstrap{}, err
 	}
 	defer file.Close()
 	return DecodeBootstrap(file)

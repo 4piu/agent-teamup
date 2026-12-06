@@ -7,14 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/usagepoll"
 )
 
@@ -40,10 +39,8 @@ func startQuota(done <-chan struct{}, read func(context.Context) ([]adapter.Limi
 // read, and is stopped and reaped on every path, including a valid answer.
 func readQuota(ctx context.Context, binary, project string) ([]adapter.LimitWindow, error) {
 	const request = `{"jsonrpc":"2.0","id":1,"method":"account.getQuota","params":{}}`
-	cmd := exec.CommandContext(ctx, binary, "--server", "--stdio")
+	cmd := nativeprocess.NewGroupProbe(ctx, binary, "--server", "--stdio")
 	cmd.Dir = project
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err

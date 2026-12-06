@@ -26,7 +26,7 @@ func TestCreateTimeoutUsesContractTextAcrossPhases(t *testing.T) {
 		t.Run(phase, func(t *testing.T) {
 			n := fake()
 			failure := &codex.ControllerError{Kind: codex.ErrorTimeout, Method: phase, Message: "context deadline exceeded", Cause: context.DeadlineExceeded}
-			a := testAdapter(n)
+			a := testAdapter(t, n)
 			switch phase {
 			case "launch":
 				a.Launch = func(context.Context, codex.LaunchOptions) (Native, error) { return nil, failure }

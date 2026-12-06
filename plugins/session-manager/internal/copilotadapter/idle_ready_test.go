@@ -29,14 +29,7 @@ func TestIdleMeansNextLandIsAdmitted(t *testing.T) {
 		}
 		cycles = n
 	}
-	project := t.TempDir()
-	bin := filepath.Join(project, ".teamup/programs/core/teamup-core")
-	if err := os.MkdirAll(filepath.Dir(bin), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\ntrap 'exit 0' TERM\nprintf '%s\\n' '{\"url\":\"http://127.0.0.1:12345/mcp\"}'\nwhile :; do sleep 0.1; done\n"), 0755); err != nil {
-		t.Fatal(err)
-	}
+	project := copilotToolsProject(t)
 	a := &Adapter{Project: project, Executable: "/fake", Launch: helperLauncher(t, true, filepath.Join(project, "acp.jsonl"))}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()

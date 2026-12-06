@@ -2,7 +2,6 @@ package copilotadapter
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -12,14 +11,7 @@ import (
 
 func startedAdapter(t *testing.T, hold bool) (*Adapter, <-chan adapter.Event, adapter.Subject) {
 	t.Helper()
-	project := t.TempDir()
-	bin := filepath.Join(project, ".teamup/programs/core/teamup-core")
-	if err := os.MkdirAll(filepath.Dir(bin), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\ntrap 'exit 0' TERM\nprintf '%s\\n' '{\"url\":\"http://127.0.0.1:12345/mcp\"}'\nwhile :; do sleep 0.1; done\n"), 0755); err != nil {
-		t.Fatal(err)
-	}
+	project := copilotToolsProject(t)
 	a := &Adapter{Project: project, Executable: "/fake", Launch: helperLauncher(t, hold, filepath.Join(project, "log"))}
 	subject := adapter.Subject{Namespace: "copilot", Value: ownedID}
 	events, err := a.Start(context.Background(), adapter.Launch{Subject: subject, Folder: project})

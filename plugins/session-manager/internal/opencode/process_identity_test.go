@@ -1,3 +1,7 @@
+//go:build !windows
+
+// The fixture uses /bin/sh and prints the Unix shell PID.
+
 package opencode
 
 import (

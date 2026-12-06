@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter/adaptertest"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 )
 
@@ -20,7 +21,7 @@ func TestBackgroundTasksCodexReplay(t *testing.T) {
 	const root = "01a23976-4914-7e31-8c97-901b1b06e9d7"
 	n := &notifyingNative{fakeNative: fake(), notices: make(chan codex.Notification, 32)}
 	n.thread.ID = root
-	a := &Adapter{Project: "/project", Launch: func(context.Context, codex.LaunchOptions) (Native, error) { return n, nil }}
+	a := &Adapter{Project: adaptertest.Project(t, "/project"), Launch: func(context.Context, codex.LaunchOptions) (Native, error) { return n, nil }}
 	subject := adapter.Subject{Namespace: "codex", Value: root}
 	events, err := a.Start(context.Background(), adapter.Launch{Subject: subject, Folder: "/folder"})
 	if err != nil {

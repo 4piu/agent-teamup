@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter/adaptertest"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 )
 
@@ -91,8 +93,8 @@ func (n *fakeNative) ListThreads(_ context.Context, _ string, _ *string) (codex.
 	return p, nil
 }
 func ptr(s string) *string { return &s }
-func testAdapter(n *fakeNative) *Adapter {
-	return &Adapter{Project: "/project", Launch: func(context.Context, codex.LaunchOptions) (Native, error) { return n, nil }}
+func testAdapter(t *testing.T, n *fakeNative) *Adapter {
+	return &Adapter{Project: adaptertest.Project(t, "/project"), Launch: func(context.Context, codex.LaunchOptions) (Native, error) { return n, nil }}
 }
 
 func TestLandRules(t *testing.T) {
@@ -124,7 +126,7 @@ func TestCreatePersistsOnboardingAndRollsBackFailures(t *testing.T) {
 	for _, step := range []string{"success", "start", "turn", "wait", "timeout"} {
 		t.Run(step, func(t *testing.T) {
 			n := fake()
-			a := testAdapter(n)
+			a := testAdapter(t, n)
 			failure := &codex.ControllerError{Message: "native refusal"}
 			switch step {
 			case "start":
@@ -177,7 +179,7 @@ func TestStartBuildsResumeConfigAndInitialBusy(t *testing.T) {
 	n := fake()
 	n.thread.Status.Type = "active"
 	n.thread.Turns = []codex.Turn{{ID: turnID, Status: "inProgress"}}
-	a := testAdapter(n)
+	a := testAdapter(t, n)
 	var launch codex.LaunchOptions
 	a.Launch = func(_ context.Context, o codex.LaunchOptions) (Native, error) { launch = o; return n, nil }
 	limit := int64(150000)
@@ -202,7 +204,11 @@ func TestStartBuildsResumeConfigAndInitialBusy(t *testing.T) {
 		t.Fatal(n.resume)
 	}
 	raw, _ := json.Marshal(n.resume.Config)
-	expected := `{"mcp_servers":{"teamup":{"args":["connector","codex","mcp","--managed","--project","/project"],"command":"/project/.teamup/programs/core/teamup-core","cwd":"/project","default_tools_approval_mode":"approve","env":{"TEAMUP_MANAGED_LINK":"/socket","TEAMUP_MANAGED_MEMBER":"member","TEAMUP_MANAGED_NONCE":"nonce","TEAMUP_MANAGED_SUBJECT":"codex:` + threadID + `"}}}}`
+	program, err := adapter.ManagedConnectorProgram(a.Project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := fmt.Sprintf(`{"mcp_servers":{"teamup":{"args":["connector","codex","mcp","--managed","--project",%q],"command":%q,"cwd":%q,"default_tools_approval_mode":"approve","env":{"TEAMUP_MANAGED_LINK":"/socket","TEAMUP_MANAGED_MEMBER":"member","TEAMUP_MANAGED_NONCE":"nonce","TEAMUP_MANAGED_SUBJECT":"codex:%s"}}}}`, a.Project, program, a.Project, threadID)
 	if string(raw) != expected {
 		t.Fatalf("%s", raw)
 	}
@@ -234,13 +240,13 @@ func TestClassifyUsesNativeShapes(t *testing.T) {
 func TestCapabilitiesFiltersModelsAndScansOnlyTwoHundredRows(t *testing.T) {
 	n := fake()
 	n.models = []codex.ModelOption{{Model: "hidden", Hidden: true}, {Model: "visible", ReasoningEfforts: []string{"low", "medium"}}}
+	a := testAdapter(t, n)
 	next := "next"
 	page := codex.ThreadListPage{NextCursor: &next}
 	for i := 0; i < 50; i++ {
-		page.Threads = append(page.Threads, codex.ThreadSummary{ID: threadID, SessionID: threadID, CWD: "/project", Name: "title", Source: json.RawMessage(`"appServer"`)})
+		page.Threads = append(page.Threads, codex.ThreadSummary{ID: threadID, SessionID: threadID, CWD: a.Project, Name: "title", Source: json.RawMessage(`"appServer"`)})
 	}
 	n.pages = []codex.ThreadListPage{page, page, page, page}
-	a := testAdapter(n)
 	caps, err := a.Capabilities(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -268,7 +274,7 @@ func (n *notifyingNative) WaitNotificationAfter(ctx context.Context, _ uint64) (
 }
 func TestNotificationsDriveBusyIdleAndProcessExit(t *testing.T) {
 	n := &notifyingNative{fakeNative: fake(), notices: make(chan codex.Notification)}
-	a := &Adapter{Project: "/project", Launch: func(context.Context, codex.LaunchOptions) (Native, error) { return n, nil }}
+	a := &Adapter{Project: adaptertest.Project(t, "/project"), Launch: func(context.Context, codex.LaunchOptions) (Native, error) { return n, nil }}
 	l := adapter.Launch{Subject: adapter.Subject{Namespace: "codex", Value: threadID}, Folder: "/folder"}
 	startCtx, cancelStart := context.WithCancel(context.Background())
 	events, err := a.Start(startCtx, l)
@@ -310,8 +316,8 @@ func TestNotificationsDriveBusyIdleAndProcessExit(t *testing.T) {
 
 func TestCandidatesUseShortLivedController(t *testing.T) {
 	n := fake()
-	n.pages = []codex.ThreadListPage{{Threads: []codex.ThreadSummary{{ID: threadID, SessionID: threadID, CWD: "/project", Source: json.RawMessage(`"vscode"`)}}}}
-	a := testAdapter(n)
+	a := testAdapter(t, n)
+	n.pages = []codex.ThreadListPage{{Threads: []codex.ThreadSummary{{ID: threadID, SessionID: threadID, CWD: a.Project, Source: json.RawMessage(`"vscode"`)}}}}
 	got, err := a.Candidates(context.Background())
 	if err != nil || len(got) != 1 || got[0].Conversation != threadID {
 		t.Fatal(got, err)
@@ -331,7 +337,7 @@ func TestStartMapsOnlyActiveWriterResumeError(t *testing.T) {
 			n := fake()
 			cause := &codex.ControllerError{Code: -32600, Message: message}
 			n.resumeErr = cause
-			a := testAdapter(n)
+			a := testAdapter(t, n)
 			events, err := a.Start(context.Background(), adapter.Launch{Subject: adapter.Subject{Namespace: "codex", Value: threadID}, Folder: "/worker"})
 			var action *adapter.UserActionError
 			mapped := errors.As(err, &action)

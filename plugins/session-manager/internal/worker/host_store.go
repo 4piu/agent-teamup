@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/storage"
 	_ "modernc.org/sqlite"
 )
 
@@ -69,23 +70,10 @@ func OpenHostStore(ctx context.Context, path, roomID, hostID string) (*HostStore
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
-	if err == nil {
-		err = f.Close()
-	} else if errors.Is(err, os.ErrExist) {
-		info, e := os.Lstat(path)
-		if e != nil {
-			return nil, e
-		}
-		if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
-			return nil, fmt.Errorf("host store must be a mode 0600 regular file: %s", path)
-		}
-		err = nil
-	}
-	if err != nil {
+	if err := prepareHostStore(path); err != nil {
 		return nil, err
 	}
-	location := &url.URL{Scheme: "file", Path: path}
+	location := storage.SQLiteFileURL(path)
 	parameters := url.Values{"mode": {"rw"}, "_pragma": {"foreign_keys(1)", "busy_timeout(5000)", "synchronous(FULL)"}}
 	location.RawQuery = parameters.Encode()
 	db, err := sql.Open("sqlite", location.String())

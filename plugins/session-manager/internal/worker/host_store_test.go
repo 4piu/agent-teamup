@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter/adaptertest"
 )
 
 func openActorStore(t *testing.T) (*HostStore, string) {
@@ -109,10 +111,7 @@ func TestHostStoreAtomicOutcomeAndReopen(t *testing.T) {
 	if err != nil || got.Outcome != "done" {
 		t.Fatalf("%+v %v", got, err)
 	}
-	info, err := os.Stat(path)
-	if err != nil || info.Mode().Perm() != 0600 {
-		t.Fatal(info, err)
-	}
+	adaptertest.CheckPrivateFile(t, path)
 }
 
 func TestHostStoreForeignKeysSurviveConnectionReplacement(t *testing.T) {

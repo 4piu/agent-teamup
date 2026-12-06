@@ -2,6 +2,8 @@
 // Process identity is lifecycle evidence, never conversation or member identity.
 package nativeprocess
 
+import "runtime"
+
 type Identity struct {
 	PID        int    `json:"pid"`
 	StartTicks uint64 `json:"start_ticks"`
@@ -10,5 +12,6 @@ type Identity struct {
 }
 
 func (identity Identity) Valid() bool {
-	return identity.PID > 0 && identity.StartTicks > 0 && identity.BootID != "" && identity.GroupID == identity.PID
+	return identity.PID > 0 && identity.StartTicks > 0 && (runtime.GOOS == "windows" ||
+		identity.BootID != "" && identity.GroupID == identity.PID)
 }

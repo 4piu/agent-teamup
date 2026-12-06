@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter/adaptertest"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claudeadapter"
 	"github.com/google/uuid"
@@ -88,7 +89,7 @@ func TestClaudeCreateUndoDeletesAfterExit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	app := &claudeadapter.Adapter{ConfigDir: t.TempDir(), Project: "/host-root"}
+	app := &claudeadapter.Adapter{ConfigDir: t.TempDir(), Project: adaptertest.Project(t, "/host-root")}
 	projectSlug := regexp.MustCompile(`[^a-zA-Z0-9]`).ReplaceAllString(w.Folder, "-")
 	targetDir := filepath.Join(app.ConfigDir, "projects", projectSlug)
 	otherDir := filepath.Join(app.ConfigDir, "projects", "-host-root")

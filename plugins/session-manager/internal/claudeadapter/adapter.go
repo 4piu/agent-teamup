@@ -298,6 +298,10 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	}
 	// Managed workers always use the project's installed core, even when the
 	// conversation folder has no connector installation of its own.
+	program, err := adapter.ManagedConnectorProgram(a.Project)
+	if err != nil {
+		return nil, err
+	}
 	mcpConfig, err := json.Marshal(struct {
 		Servers map[string]struct {
 			Command string   `json:"command"`
@@ -306,7 +310,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	}{Servers: map[string]struct {
 		Command string   `json:"command"`
 		Args    []string `json:"args"`
-	}{"teamup": {Command: filepath.Join(a.Project, ".teamup", "programs", "core", "teamup-core"), Args: []string{"connector", "claude", "mcp", "--managed", "--project", a.Project}}}})
+	}{"teamup": {Command: program, Args: []string{"connector", "claude", "mcp", "--managed", "--project", a.Project}}}})
 	if err != nil {
 		return nil, err
 	}

@@ -10,10 +10,12 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/toolchain"
 	"github.com/4piu/agent-teamup/testenv"
 )
 
@@ -28,8 +30,8 @@ func TestSubmitAndTerminalLifecycle(t *testing.T) {
 	controller := launchFixture(t, "happy", "")
 	defer controller.Close(context.Background())
 	pid := controller.ProcessID()
-	if group, err := syscall.Getpgid(pid); pid <= 0 || err != nil || group != pid {
-		t.Fatalf("native process %d group=%d: %v", pid, group, err)
+	if identity, err := nativeprocess.LocalObserver().Capture(pid); err != nil || !identity.Valid() {
+		t.Fatalf("native process %d identity=%+v: %v", pid, identity, err)
 	}
 	first := "11111111-1111-4111-8111-111111111111"
 	receipt, err := controller.Submit(testContext(t), first, "first prompt")
@@ -357,7 +359,7 @@ func fixtureBinary(t *testing.T) string {
 			return
 		}
 		source := filepath.Clean(filepath.Join(filepath.Dir(file), "../../../../conformance/fixture-claude-stream"))
-		fixtureBuild.path = filepath.Join(fixtureBuild.dir, "fixture-claude-stream")
+		fixtureBuild.path = filepath.Join(fixtureBuild.dir, toolchain.ProgramName("fixture-claude-stream"))
 		command := exec.Command("go", "build", "-o", fixtureBuild.path, ".")
 		command.Dir = source
 		if output, err := command.CombinedOutput(); err != nil {

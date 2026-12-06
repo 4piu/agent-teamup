@@ -3,7 +3,9 @@ package opencodeadapter
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter/adaptertest"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
 	"reflect"
 	"strings"
@@ -125,8 +127,8 @@ func (f *fakeNative) Close(context.Context) error {
 	return f.errorClose
 }
 func (f *fakeNative) Done() <-chan struct{} { return f.done }
-func fakeAdapter(f *fakeNative) *Adapter {
-	return &Adapter{Executable: "/fake/opencode", Project: "/project", Launch: func(context.Context, opencode.LaunchOptions) (Native, error) { return f, nil }}
+func fakeAdapter(t *testing.T, f *fakeNative) *Adapter {
+	return &Adapter{Executable: "/fake/opencode", Project: adaptertest.Project(t, "/project"), Launch: func(context.Context, opencode.LaunchOptions) (Native, error) { return f, nil }}
 }
 func launch() adapter.Launch {
 	return adapter.Launch{Subject: adapter.Subject{Namespace: "opencode", Value: sid}, Folder: "/project/work", Model: "provider/model", Env: []string{"TEAMUP_MANAGED_LINK=/socket", "TEAMUP_MANAGED_MEMBER=member", "TEAMUP_MANAGED_NONCE=nonce", "TEAMUP_MANAGED_SUBJECT=opencode:" + sid, "UNRELATED=hidden"}}
@@ -152,7 +154,7 @@ func event(t *testing.T, events <-chan adapter.Event, kind adapter.EventKind) {
 }
 func TestLandAndEventLifecycle(t *testing.T) {
 	f := newFake()
-	a := fakeAdapter(f)
+	a := fakeAdapter(t, f)
 	ctx := context.Background()
 	if err := a.Land(ctx, "r", "text"); err == nil || err.Error() != "OpenCode is not running." {
 		t.Fatal(err)
@@ -204,7 +206,7 @@ func TestStartReadinessAndClassification(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFake()
 			tc.setup(f)
-			a := fakeAdapter(f)
+			a := fakeAdapter(t, f)
 			_, err := a.Start(context.Background(), launch())
 			if err == nil || a.Classify(err) != tc.want || f.closes != 1 {
 				t.Fatal(err, f.closes)
@@ -217,7 +219,7 @@ func TestStartReadinessAndClassification(t *testing.T) {
 		defer func() { eventOpenTimeout = old }()
 		f := newFake()
 		f.ready = false
-		a := fakeAdapter(f)
+		a := fakeAdapter(t, f)
 		start := time.Now()
 		_, err := a.Start(context.Background(), launch())
 		if err != errEventOpen || time.Since(start) > time.Second || f.closes != 1 {
@@ -228,7 +230,7 @@ func TestStartReadinessAndClassification(t *testing.T) {
 		f := newFake()
 		f.ready = false
 		f.watchError <- errors.New("EOF")
-		a := fakeAdapter(f)
+		a := fakeAdapter(t, f)
 		_, err := a.Start(context.Background(), launch())
 		if err != errEventOpen || f.closes != 1 {
 			t.Fatal(err)
@@ -238,7 +240,7 @@ func TestStartReadinessAndClassification(t *testing.T) {
 		f := newFake()
 		f.active = true
 		f.session.Model = nil
-		a := fakeAdapter(f)
+		a := fakeAdapter(t, f)
 		es, err := a.Start(context.Background(), launch())
 		if err != nil {
 			t.Fatal(err)
@@ -260,9 +262,13 @@ func TestStartReadinessAndClassification(t *testing.T) {
 	})
 }
 func TestExactLaunchConfigAndTemporaryEnvironment(t *testing.T) {
-	a := fakeAdapter(newFake())
-	got := a.launchConfig(launch())
-	want := `{"mcp":{"teamup":{"type":"local","command":["/project/.teamup/programs/core/teamup-core","connector","opencode","mcp","--managed","--project","/project"],"cwd":"/project","environment":{"TEAMUP_MANAGED_LINK":"/socket","TEAMUP_MANAGED_MEMBER":"member","TEAMUP_MANAGED_NONCE":"nonce","TEAMUP_MANAGED_SUBJECT":"opencode:` + sid + `"},"disabled":false}},"permission":{"*":"allow"}}`
+	a := fakeAdapter(t, newFake())
+	program, err := adapter.ManagedConnectorProgram(a.Project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := a.launchConfig(launch(), program)
+	want := fmt.Sprintf(`{"mcp":{"teamup":{"type":"local","command":[%q,"connector","opencode","mcp","--managed","--project",%q],"cwd":%q,"environment":{"TEAMUP_MANAGED_LINK":"/socket","TEAMUP_MANAGED_MEMBER":"member","TEAMUP_MANAGED_NONCE":"nonce","TEAMUP_MANAGED_SUBJECT":"opencode:%s"},"disabled":false}},"permission":{"*":"allow"}}`, program, a.Project, a.Project, sid)
 	if got != want {
 		t.Fatalf("config=%s", got)
 	}
@@ -285,7 +291,7 @@ func TestCreateRollbackAndCapabilitiesCandidates(t *testing.T) {
 		if fail {
 			f.errorClose = errors.New("close failed")
 		}
-		a := fakeAdapter(f)
+		a := fakeAdapter(t, f)
 		s, err := a.Create(context.Background(), "/folder", nil, "provider/nested/model", nil)
 		if fail {
 			if err == nil || f.deletes != 1 {
@@ -299,13 +305,13 @@ func TestCreateRollbackAndCapabilitiesCandidates(t *testing.T) {
 		}
 	}
 	f := newFake()
+	a := fakeAdapter(t, f)
 	next := "next"
 	rows := []opencode.SessionSummary{}
 	for i := 0; i < 51; i++ {
-		rows = append(rows, opencode.SessionSummary{ID: sid, Directory: "/project"})
+		rows = append(rows, opencode.SessionSummary{ID: sid, Directory: a.Project})
 	}
 	f.pages = []opencode.SessionListPage{{Sessions: rows, NextCursor: &next}, {Sessions: rows, NextCursor: &next}, {Sessions: rows, NextCursor: &next}, {Sessions: rows, NextCursor: &next}, {Sessions: rows}}
-	a := fakeAdapter(f)
 	c, err := a.Capabilities(context.Background())
 	if err != nil || len(c.Candidates) != 200 || f.scanned != 4 || c.Autocompact != nil || !reflect.DeepEqual(c.RemoveOptions, []string{"keep", "delete"}) || !reflect.DeepEqual(c.Models, []adapter.ModelChoice{{Model: "provider/model", Efforts: []string{"low"}}}) {
 		t.Fatalf("caps=%+v scanned=%d err=%v", c, f.scanned, err)
@@ -317,7 +323,7 @@ func TestCreateRollbackAndCapabilitiesCandidates(t *testing.T) {
 
 func TestP63StartDoesNotWaitForMCPHandshake(t *testing.T) {
 	f := newFake()
-	a := fakeAdapter(f)
+	a := fakeAdapter(t, f)
 	_, err := a.Start(context.Background(), launch())
 	if err != nil {
 		t.Fatal(err)
@@ -350,7 +356,7 @@ func TestOCOFFLINEStartClassification(t *testing.T) {
 			}
 			f.credentialActive = tc.active
 			f.credentialErr = tc.credentialErr
-			a := fakeAdapter(f)
+			a := fakeAdapter(t, f)
 			_, err := a.Start(context.Background(), launch())
 			if err == nil {
 				defer a.Stop(context.Background(), launch().Subject)

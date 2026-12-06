@@ -1,15 +1,12 @@
-//go:build linux || darwin
-
 package nativeprocess
 
-import (
-	"os/exec"
-)
+import "os/exec"
 
 // Command exposes the native app PID even when another process reaps it.
 type Command struct {
 	*exec.Cmd
 	appPID int
+	commandState
 }
 
 func NewCommand(path string, args ...string) *Command {

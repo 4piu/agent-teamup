@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -119,10 +118,10 @@ func contextUsage(raw json.RawMessage, session string) *adapter.ContextUsage {
 	return &adapter.ContextUsage{UsedTokens: *frame.Update.Used, WindowTokens: size}
 }
 
-func (a *Adapter) stdioServer(l adapter.Launch) acp.StdioMCPServer {
+func (a *Adapter) stdioServer(l adapter.Launch, program string) acp.StdioMCPServer {
 	server := acp.StdioMCPServer{
 		Name:    "teamup",
-		Command: filepath.Join(a.Project, ".teamup/programs/core/teamup-core"),
+		Command: program,
 		Args:    []string{"connector", "antigravity", "mcp", "--managed", "--project", a.Project},
 		Env:     []acp.EnvVar{},
 	}
@@ -158,6 +157,10 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	defer a.mu.Unlock()
 	if a.runningLocked() {
 		return nil, errors.New("Antigravity is already running.")
+	}
+	program, err := adapter.ManagedConnectorProgram(a.Project)
+	if err != nil {
+		return nil, err
 	}
 	eventCtx, cancel := context.WithCancel(context.Background())
 	events, publish, relayDone := nativeEvents(eventCtx)
@@ -198,7 +201,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	if _, err = n.Initialize(ctx); err != nil {
 		return nil, err
 	}
-	loaded, err := n.LoadSessionStdio(ctx, l.Folder, session, []acp.StdioMCPServer{a.stdioServer(l)})
+	loaded, err := n.LoadSessionStdio(ctx, l.Folder, session, []acp.StdioMCPServer{a.stdioServer(l, program)})
 	if err != nil {
 		if a.Classify(err) == adapter.Recoverable {
 			// A signed-out app answers a load with a recoverable error; the

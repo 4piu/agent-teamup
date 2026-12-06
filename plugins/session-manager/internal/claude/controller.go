@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -186,10 +185,16 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	if len(options.Environment) > 0 {
 		cmd.Env = append([]string(nil), options.Environment...)
 	}
-	stdin, err := cmd.StdinPipe()
+	stdin, releaseInput, err := inputPipe(cmd.Cmd)
 	if err != nil {
 		return nil, err
 	}
+	defer releaseInput()
+	defer func() {
+		if !started {
+			_ = stdin.Close()
+		}
+	}()
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -233,6 +238,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		<-readComplete
 		<-stderrComplete
 		err := cmd.Wait()
+		_ = stdin.Close()
 		nativeprocess.PublishExit(c.done, c.wait, err)
 		if c.observe != nil {
 			c.observe("exited", errors.Join(err, c.NativeFailure()))
@@ -546,15 +552,24 @@ func (c *Controller) Close(ctx context.Context) error {
 		if c.waitForExit(ctx, c.closeGrace) {
 			return
 		}
+		if nativeprocess.TerminateEndsGroup {
+			c.terminated.Store(true)
+			if err := c.cmd.Terminate(); err != nil {
+				c.closeErr = err
+			} else if !c.waitForExit(context.Background(), c.closeGrace) {
+				c.closeErr = errors.New("Claude process did not exit after SIGKILL")
+			}
+			return
+		}
 		if c.cmd.PID() != 0 {
 			c.terminated.Store(true)
-			_ = syscall.Kill(-c.cmd.PID(), syscall.SIGTERM)
+			_ = c.cmd.Terminate()
 		}
 		if c.waitForExit(ctx, c.closeGrace) {
 			return
 		}
 		if c.cmd.PID() != 0 {
-			_ = syscall.Kill(-c.cmd.PID(), syscall.SIGKILL)
+			_ = c.cmd.Kill()
 		}
 		if !c.waitForExit(context.Background(), c.closeGrace) {
 			c.closeErr = errors.New("Claude process did not exit after SIGKILL")
@@ -572,7 +587,7 @@ func (c *Controller) waitForExit(ctx context.Context, duration time.Duration) bo
 			var exit *exec.ExitError
 			// A signal death is an error for Close, except when terminate ended the process on purpose: that exit is the
 			// confirmed end of a failed controller, not a failure to close it.
-			if (!errors.As(err, &exit) || !exit.Exited()) && !c.terminated.Load() {
+			if (!errors.As(err, &exit) || !exit.Exited() || nativeprocess.TerminateEndsGroup && exit.ExitCode() != 0) && !c.terminated.Load() {
 				c.closeErr = err
 			}
 		}
@@ -1114,13 +1129,16 @@ func (c *Controller) terminate() {
 		return
 	}
 	c.terminated.Store(true)
-	for _, signal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+	for _, stop := range []func() error{c.cmd.Terminate, c.cmd.Kill} {
 		select {
 		case <-c.done:
 			return
 		default:
 		}
-		_ = syscall.Kill(-c.cmd.PID(), signal)
+		_ = stop()
+		if nativeprocess.TerminateEndsGroup {
+			return
+		}
 		timer := time.NewTimer(c.closeGrace)
 		select {
 		case <-c.done:

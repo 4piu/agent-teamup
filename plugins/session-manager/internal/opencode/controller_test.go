@@ -16,26 +16,11 @@ import (
 func TestLaunchOwnsStdioLifetimeAndPinsEnvironment(t *testing.T) {
 	root := t.TempDir()
 	observed := filepath.Join(root, "observed.json")
-	executable := filepath.Join(root, "opencode")
-	script := `#!/bin/sh
-set -eu
-[ "$1" = serve ]
-[ "$2" = --stdio ]
-[ "$3" = --hostname ]
-[ "$4" = 127.0.0.1 ]
-[ "$5" = --port ]
-[ "$6" = 0 ]
-password=false
-legacy=false
-[ -n "${OPENCODE_PASSWORD-}" ] && password=true
-[ -n "${OPENCODE_SERVER_PASSWORD-}" ] && legacy=true
-printf '{"pwd":"%s","password":%s,"legacy":%s,"pid":%s}\n' "$PWD" "$password" "$legacy" "$$" > "$TEAMUP_TEST_OBSERVED"
-printf '%s\n' '{"url":"http://127.0.0.1:43123"}'
-while IFS= read -r line; do :; done
-`
-	if err := os.WriteFile(executable, []byte(script), 0o700); err != nil {
+	executable, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	controller, err := Launch(ctx, LaunchOptions{
@@ -80,6 +65,7 @@ while IFS= read -r line; do :; done
 }
 
 func TestControllerExactSessionAndAttachmentAPI(t *testing.T) {
+	moved := filepath.Join(t.TempDir(), "moved")
 	const sessionID = "ses_0123456789abcdefghijklmnop"
 	const workspace = "/tmp/opencode-work"
 	requests := make(chan *http.Request, 8)
@@ -108,7 +94,7 @@ func TestControllerExactSessionAndAttachmentAPI(t *testing.T) {
 			_, _ = writer.Write([]byte(`{"data":{"id":"` + sessionID + `","projectID":"project","location":{"directory":"` + workspace + `"}}}`))
 		case request.Method == http.MethodPost && request.URL.Path == "/api/session/"+sessionID+"/move":
 			var body map[string]string
-			if err := json.NewDecoder(request.Body).Decode(&body); err != nil || body["directory"] != "/tmp/opencode-moved" {
+			if err := json.NewDecoder(request.Body).Decode(&body); err != nil || body["directory"] != moved {
 				t.Fatalf("move body=%#v err=%v", body, err)
 			}
 			writer.WriteHeader(http.StatusNoContent)
@@ -132,7 +118,7 @@ func TestControllerExactSessionAndAttachmentAPI(t *testing.T) {
 	if err != nil || loaded.ID != sessionID {
 		t.Fatalf("get session=%#v err=%v", loaded, err)
 	}
-	if err := controller.MoveSession(context.Background(), sessionID, "/tmp/opencode-moved"); err != nil {
+	if err := controller.MoveSession(context.Background(), sessionID, moved); err != nil {
 		t.Fatalf("move session: %v", err)
 	}
 	if err := controller.DeleteSession(context.Background(), sessionID); err != nil {

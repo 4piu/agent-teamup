@@ -1,3 +1,7 @@
+//go:build !windows
+
+// The SDK peer fixtures and reaping assertion use POSIX shell and signals.
+
 package copilotadapter
 
 import (

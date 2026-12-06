@@ -15,7 +15,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -611,7 +610,11 @@ func (controller *Controller) Close(ctx context.Context) error {
 		case err := <-controller.wait:
 			controller.closeErr = normalizeExit(err)
 		case <-time.After(controller.closeGrace):
-			_ = syscall.Kill(-controller.cmd.PID(), syscall.SIGTERM)
+			if nativeprocess.TerminateEndsGroup {
+				controller.closeErr = controller.killAndWait(ctx)
+				return
+			}
+			_ = controller.cmd.Terminate()
 			select {
 			case err := <-controller.wait:
 				controller.closeErr = normalizeExit(err)
@@ -626,7 +629,7 @@ func (controller *Controller) Close(ctx context.Context) error {
 }
 
 func (controller *Controller) killAndWait(ctx context.Context) error {
-	if err := syscall.Kill(-controller.cmd.PID(), syscall.SIGKILL); err != nil {
+	if err := controller.cmd.Kill(); err != nil {
 		select {
 		case waitErr := <-controller.wait:
 			return errors.Join(ctx.Err(), err, normalizeExit(waitErr))

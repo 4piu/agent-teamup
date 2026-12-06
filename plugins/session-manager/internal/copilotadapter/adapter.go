@@ -17,11 +17,9 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -445,34 +443,17 @@ func (*Adapter) Classify(err error) adapter.Class {
 }
 
 type toolChild struct {
-	cmd  *exec.Cmd
+	cmd  *toolsCommand
 	done chan struct{}
 	once sync.Once
 }
 
-func (c *toolChild) stop() {
-	if c == nil {
-		return
-	}
-	c.once.Do(func() {
-		select {
-		case <-c.done:
-			return
-		default:
-		}
-		_ = c.cmd.Process.Signal(syscall.SIGTERM)
-		timer := time.NewTimer(5 * time.Second)
-		defer timer.Stop()
-		select {
-		case <-c.done:
-		case <-timer.C:
-			_ = c.cmd.Process.Kill()
-			<-c.done
-		}
-	})
-}
 func (a *Adapter) startTools(ctx context.Context, l adapter.Launch, token string) (*toolChild, string, error) {
-	cmd := exec.Command(filepath.Join(a.Project, ".teamup/programs/core/teamup-core"), "connector", "copilot", "mcp", "--managed", "--project", a.Project)
+	program, err := adapter.ManagedConnectorProgram(a.Project)
+	if err != nil {
+		return nil, "", err
+	}
+	cmd := newToolsCommand(program, "connector", "copilot", "mcp", "--managed", "--project", a.Project)
 	cmd.Dir = a.Project
 	cmd.Stderr = os.Stderr
 	for _, v := range os.Environ() {

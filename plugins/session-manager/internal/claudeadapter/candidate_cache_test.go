@@ -18,7 +18,7 @@ func TestCandidatesCacheFileIdentity(t *testing.T) {
 	p := filepath.Join(project, "12345678-1234-4234-8234-123456789abc.jsonl")
 	write := func(title string) {
 		t.Helper()
-		if e := os.WriteFile(p, []byte("{\"cwd\":\"/project\",\"type\":\"user\",\"message\":{\"content\":\""+title+"\"}}\n"), 0600); e != nil {
+		if e := os.WriteFile(p, []byte(fmt.Sprintf(`{"cwd":%q,"type":"user","message":{"content":%q}}`+"\n", dir, title)), 0600); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -76,7 +76,7 @@ func TestCandidatesCacheDropsOutsideNewest200(t *testing.T) {
 	old := ""
 	for i := 0; i < 201; i++ {
 		p := filepath.Join(project, fmt.Sprintf("%08x-1234-4234-8234-123456789abc.jsonl", i))
-		if e := os.WriteFile(p, []byte("{\"cwd\":\"/project\"}\n"), 0600); e != nil {
+		if e := os.WriteFile(p, []byte(fmt.Sprintf(`{"cwd":%q}`+"\n", dir)), 0600); e != nil {
 			t.Fatal(e)
 		}
 		mtime := stamp.Add(time.Duration(i) * time.Second)

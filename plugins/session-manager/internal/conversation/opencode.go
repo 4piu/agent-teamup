@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/storage"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	_ "modernc.org/sqlite"
 	"net/url"
@@ -31,7 +32,7 @@ func ReadOpenCode(ctx context.Context, path, subject string, q adapter.HistoryQu
 	if _, err = os.Stat(path); err != nil {
 		return p, err
 	}
-	u := url.URL{Scheme: "file", Path: path}
+	u := storage.SQLiteFileURL(path)
 	query := url.Values{"mode": {"ro"}}
 	u.RawQuery = query.Encode()
 	db, err := sql.Open("sqlite", u.String())

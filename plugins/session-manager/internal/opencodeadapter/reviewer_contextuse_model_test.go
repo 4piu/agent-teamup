@@ -31,7 +31,7 @@ func TestReviewerContextuseWindowFollowsModelChange(t *testing.T) {
 			}
 			f.models = append(f.models, opencode.ModelOption{Model: "provider/next", ContextWindow: nextWindow})
 			n := &reviewerContextModelNative{fakeNative: f}
-			a := fakeAdapter(f)
+			a := fakeAdapter(t, f)
 			a.Launch = func(context.Context, opencode.LaunchOptions) (Native, error) { return n, nil }
 			l := launch()
 			events, err := a.Start(context.Background(), l)

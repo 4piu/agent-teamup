@@ -448,13 +448,18 @@ func TestAppliedSettingsLeaveTheRuntimeUnchanged(t *testing.T) {
 type pipedClaude struct {
 	*Controller
 	input   *os.File
-	pipe    *os.File
+	pipe    testDeadlineWriter
 	answers io.WriteCloser
+}
+
+type testDeadlineWriter interface {
+	io.WriteCloser
+	SetWriteDeadline(time.Time) error
 }
 
 func newPipedClaude(t *testing.T, configure ...func(*Controller)) *pipedClaude {
 	t.Helper()
-	inputReader, inputWriter, err := os.Pipe()
+	inputReader, inputWriter, err := testInputPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -483,15 +488,9 @@ func newPipedClaude(t *testing.T, configure ...func(*Controller)) *pipedClaude {
 // fill saturates a real pipe and then reads back the requested space.
 func (p *pipedClaude) fill(t *testing.T, free int) int {
 	t.Helper()
-	if err := p.pipe.SetWriteDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
-		t.Fatal(err)
-	}
-	full, writeErr := p.pipe.Write(make([]byte, 1<<20))
-	if err := p.pipe.SetWriteDeadline(time.Time{}); err != nil {
-		t.Fatal(err)
-	}
-	if !errors.Is(writeErr, os.ErrDeadlineExceeded) || full <= free {
-		t.Fatalf("saturate pipe: %d bytes, %v (need %d bytes free)", full, writeErr, free)
+	full := fillTestPipe(t, p.pipe)
+	if full <= free {
+		t.Fatalf("pipe holds %d bytes; requested %d free", full, free)
 	}
 	if _, err := io.ReadFull(p.input, make([]byte, free)); err != nil {
 		t.Fatal(err)

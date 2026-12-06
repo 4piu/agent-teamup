@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
@@ -70,7 +69,7 @@ func runCommand(ctx context.Context, dir, binary string, args ...string) (Comman
 		}
 		return CommandResult{Stdout: stdout.String(), Stderr: stderr.String(), ExitCode: code}, nil
 	case <-ctx.Done():
-		_ = syscall.Kill(-cmd.PID(), syscall.SIGKILL)
+		_ = cmd.Kill()
 		<-exited
 		return CommandResult{}, ctx.Err()
 	}

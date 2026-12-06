@@ -174,11 +174,8 @@ func runTurn2(t *testing.T, home string) adapter.Event {
 }
 
 func TestALogThatCannotBeReadAfterThePromptIsJudgedByTheAnswer(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root reads any file")
-	}
 	before := nl(`{"type":"session.start","data":{}}`)
-	e := runTurn(t, &before, nl(userLine, rateLine), map[string]string{"P62B_CHMOD": "1"})
+	e := runTurn(t, &before, nl(userLine, rateLine), map[string]string{"P62B_UNREADABLE": "1"})
 	if e.Kind != adapter.Idle || e.TraceNote != unreadableLogNote {
 		t.Fatalf("%+v", e)
 	}

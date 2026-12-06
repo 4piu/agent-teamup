@@ -24,7 +24,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -486,8 +485,10 @@ func (controller *Controller) Close(ctx context.Context) error {
 		select {
 		case <-controller.done:
 		case <-time.After(500 * time.Millisecond):
-			_ = syscall.Kill(-controller.cmd.PID(), syscall.SIGKILL)
-			<-controller.done
+			if !nativeprocess.TerminateEndsGroup {
+				_ = controller.cmd.Kill()
+				<-controller.done
+			}
 		}
 	})
 	return controller.closeErr
@@ -497,7 +498,7 @@ func (controller *Controller) abort() {
 	if controller.cmd.PID() == 0 {
 		return
 	}
-	_ = syscall.Kill(-controller.cmd.PID(), syscall.SIGTERM)
+	_ = controller.cmd.Terminate()
 }
 
 func (controller *Controller) stopFailedLaunch() {
@@ -506,10 +507,12 @@ func (controller *Controller) stopFailedLaunch() {
 	select {
 	case <-controller.done:
 	case <-time.After(500 * time.Millisecond):
-		if controller.cmd.PID() != 0 {
-			_ = syscall.Kill(-controller.cmd.PID(), syscall.SIGKILL)
+		if !nativeprocess.TerminateEndsGroup {
+			if controller.cmd.PID() != 0 {
+				_ = controller.cmd.Kill()
+			}
+			<-controller.done
 		}
-		<-controller.done
 	}
 }
 

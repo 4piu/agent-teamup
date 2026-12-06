@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter/adaptertest"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 	"testing"
 	"time"
@@ -60,7 +61,7 @@ func (n *contextResumeNative) Resume(ctx context.Context, o codex.ResumeOptions)
 }
 func TestContextuseCodexResumeAlreadyQueuedFrame(t *testing.T) {
 	n := &contextResumeNative{&notifyingNative{fakeNative: fake(), notices: make(chan codex.Notification, 1)}}
-	a := &Adapter{Project: "/project", Launch: func(context.Context, codex.LaunchOptions) (Native, error) { return n, nil }}
+	a := &Adapter{Project: adaptertest.Project(t, "/project"), Launch: func(context.Context, codex.LaunchOptions) (Native, error) { return n, nil }}
 	l := adapter.Launch{Subject: adapter.Subject{Namespace: "codex", Value: threadID}, Folder: "/folder"}
 	events, err := a.Start(context.Background(), l)
 	if err != nil {

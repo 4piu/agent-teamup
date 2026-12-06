@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 )
 
 type controlledACPState struct {
@@ -49,6 +51,7 @@ func newControlledACPFixture(t *testing.T, overrides ...LaunchOptions) *controll
 		_ = os.Remove(directory)
 		t.Fatal(err)
 	}
+	workspace := t.TempDir()
 	fixture := &controlledACPFixture{}
 	t.Cleanup(func() {
 		if fixture.controller != nil {
@@ -67,7 +70,7 @@ func newControlledACPFixture(t *testing.T, overrides ...LaunchOptions) *controll
 		}
 	})
 	options := LaunchOptions{
-		Executable: os.Args[0], Args: []string{"-test.run=^TestControlledACPIdleHelperProcess$"}, Directory: t.TempDir(),
+		Executable: os.Args[0], Args: []string{"-test.run=^TestControlledACPIdleHelperProcess$"}, Directory: workspace,
 		Environment: append(os.Environ(), "TEAMUP_ACP_IDLE_HELPER=1", "TEAMUP_ACP_IDLE_CONTROL="+listener.Addr().String()),
 		// Leave race-instrumented binaries time to finish exit reporting rather
 		// than SIGTERM an already-exiting fixture during cleanup.
@@ -157,7 +160,7 @@ func (fixture *controlledACPFixture) assertAliveAndIdle(t *testing.T) {
 		t.Fatal("controller process stopped unexpectedly")
 	default:
 	}
-	if err := syscall.Kill(fixture.controller.ProcessID(), 0); err != nil {
+	if _, err := nativeprocess.LocalObserver().Capture(fixture.controller.ProcessID()); err != nil {
 		t.Fatalf("controller process is not alive: %v", err)
 	}
 	if !fixture.controller.Idle() {

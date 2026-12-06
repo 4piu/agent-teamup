@@ -15,6 +15,7 @@ import (
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter/adaptertest"
 )
 
 type notes struct {
@@ -53,7 +54,7 @@ func newRig(t *testing.T, settings map[string]string) *rig {
 	}
 	n := &notes{}
 	exe, _ := os.Executable()
-	return &rig{Adapter: &Adapter{Executable: exe, Project: project, TraceNote: n.add}, notes: n, log: log}
+	return &rig{Adapter: &Adapter{Executable: exe, Project: adaptertest.Project(t, project), TraceNote: n.add}, notes: n, log: log}
 }
 
 func (r *rig) logged() []string {
@@ -218,7 +219,7 @@ func listRows(project string, rows ...[2]string) string { // id suffix, folder|u
 func TestCandidatesAreTheProjectsRowsNewestFirst(t *testing.T) { // U-5
 	r := newRig(t, nil)
 	rows := listRows(r.Project,
-		[2]string{"a", "|2026-11-29T01:00:00Z"}, [2]string{"b", "/elsewhere|2026-11-29T05:00:00Z"},
+		[2]string{"a", "|2026-11-29T01:00:00Z"}, [2]string{"b", t.TempDir() + "|2026-11-29T05:00:00Z"},
 		[2]string{"c", "|2026-11-29T03:00:00Z"}, [2]string{"d", "|not a time"}, [2]string{"e", "|2026-11-29T02:00:00Z"})
 	t.Setenv("FAKE_AGY_LIST", rows)
 	cs, err := r.Candidates(ctx(t))
@@ -297,7 +298,11 @@ func TestStartLoadsWithTeamupToolsAndSetsModelAndMode(t *testing.T) { // U-7
 	}
 	log := r.logged()
 	load := log[1]
-	want := `"mcpServers":[{"name":"teamup","command":"` + r.Project + `/.teamup/programs/core/teamup-core","args":["connector","antigravity","mcp","--managed","--project","` + r.Project + `"],"env":[{"name":"TEAMUP_MANAGED_LINK","value":"/run/link.sock"},{"name":"TEAMUP_MANAGED_MEMBER","value":"mem_1"},{"name":"TEAMUP_MANAGED_NONCE","value":"n1"},{"name":"TEAMUP_MANAGED_SUBJECT","value":"antigravity:` + sessionUUID + `"}]}]`
+	program, err := adapter.ManagedConnectorProgram(r.Project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf(`"mcpServers":[{"name":"teamup","command":%q,"args":["connector","antigravity","mcp","--managed","--project",%q],"env":[{"name":"TEAMUP_MANAGED_LINK","value":"/run/link.sock"},{"name":"TEAMUP_MANAGED_MEMBER","value":"mem_1"},{"name":"TEAMUP_MANAGED_NONCE","value":"n1"},{"name":"TEAMUP_MANAGED_SUBJECT","value":"antigravity:%s"}]}]`, program, r.Project, sessionUUID)
 	if !strings.Contains(load, want) {
 		t.Fatalf("load=%s", load)
 	}

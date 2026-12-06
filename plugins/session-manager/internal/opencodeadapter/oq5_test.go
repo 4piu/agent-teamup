@@ -24,7 +24,7 @@ const (
 func landed(t *testing.T) (*fakeNative, *Adapter, <-chan adapter.Event) {
 	t.Helper()
 	f := newFake()
-	a := fakeAdapter(f)
+	a := fakeAdapter(t, f)
 	es, err := a.Start(context.Background(), launch())
 	if err != nil {
 		t.Fatal(err)

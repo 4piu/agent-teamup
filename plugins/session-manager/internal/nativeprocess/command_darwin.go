@@ -11,6 +11,9 @@ import (
 )
 
 func (command *Command) Start() error {
+	if command.groupProbe {
+		return command.startGroupProbe()
+	}
 	if command.Err != nil {
 		return command.Err
 	}

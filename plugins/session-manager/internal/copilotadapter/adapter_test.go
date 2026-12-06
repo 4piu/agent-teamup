@@ -170,8 +170,13 @@ func TestACPHelper(t *testing.T) {
 				if os.Getenv("P62B_TRUNCATE") == "1" {
 					_ = os.Truncate(to, 1)
 				}
-				if os.Getenv("P62B_CHMOD") == "1" {
-					_ = os.Chmod(to, 0)
+				if os.Getenv("P62B_UNREADABLE") == "1" {
+					if err := os.Rename(to, to+".original"); err != nil {
+						os.Exit(5)
+					}
+					if err := os.Mkdir(to, 0700); err != nil {
+						os.Exit(6)
+					}
 				}
 			}
 			if os.Getenv("P62B_UPDATE") == "1" {
@@ -228,14 +233,7 @@ func takeEvent(t *testing.T, events <-chan adapter.Event, want adapter.EventKind
 	}
 }
 func TestPromptLifecycle(t *testing.T) {
-	project := t.TempDir()
-	bin := filepath.Join(project, ".teamup/programs/core/teamup-core")
-	if err := os.MkdirAll(filepath.Dir(bin), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\ntrap 'exit 0' TERM\nprintf '%s\\n' '{\"url\":\"http://127.0.0.1:12345/mcp\"}'\nwhile :; do sleep 0.1; done\n"), 0755); err != nil {
-		t.Fatal(err)
-	}
+	project := copilotToolsProject(t)
 	log := filepath.Join(project, "acp.jsonl")
 	a := &Adapter{Project: project, Executable: "/fake", Launch: helperLauncher(t, true, log)}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

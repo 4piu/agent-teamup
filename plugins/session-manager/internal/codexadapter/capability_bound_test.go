@@ -3,6 +3,7 @@ package codexadapter
 import (
 	"context"
 	"errors"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter/adaptertest"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 	"testing"
 	"time"
@@ -22,7 +23,7 @@ func (n *boundedNative) ListModels(ctx context.Context) ([]codex.ModelOption, er
 func TestCapabilityNativeCallsAreBounded(t *testing.T) {
 	n := &boundedNative{fakeNative: fake(), t: t}
 	n.pages = []codex.ThreadListPage{{}}
-	a := &Adapter{Project: "/project", Launch: func(context.Context, codex.LaunchOptions) (Native, error) { return n, nil }}
+	a := &Adapter{Project: adaptertest.Project(t, "/project"), Launch: func(context.Context, codex.LaunchOptions) (Native, error) { return n, nil }}
 	if _, err := a.Capabilities(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +49,7 @@ func TestCapabilityExpiryClosesTemporaryNative(t *testing.T) {
 	for _, phase := range []string{"models", "threads"} {
 		t.Run(phase, func(t *testing.T) {
 			n := &stalledNative{fakeNative: fake(), phase: phase}
-			a := &Adapter{Project: "/project", Launch: func(context.Context, codex.LaunchOptions) (Native, error) { return n, nil }}
+			a := &Adapter{Project: adaptertest.Project(t, "/project"), Launch: func(context.Context, codex.LaunchOptions) (Native, error) { return n, nil }}
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 			defer cancel()
 			_, err := a.Capabilities(ctx)

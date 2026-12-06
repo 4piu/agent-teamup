@@ -3,7 +3,6 @@ package adapter
 import (
 	"bytes"
 	"context"
-	"os/exec"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -16,10 +15,7 @@ func ReadAppVersion(ctx context.Context, binary, project string) string {
 	// A version probe has a separate five-second budget from Start itself.
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, "--version")
-	cmd.Dir = project
-	cmd.WaitDelay = 100 * time.Millisecond
-	out, err := cmd.Output()
+	out, err := versionOutput(ctx, binary, project)
 	if err != nil || ctx.Err() != nil {
 		return ""
 	}

@@ -13,6 +13,7 @@ func TestHistoryReadsFullTranscriptWithoutLaunching(t *testing.T) {
 	r := newRig(t, nil)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	s := adapter.Subject{Namespace: SubjectNamespace, Value: sessionUUID}
 	dir := filepath.Join(home, ".gemini", "antigravity-cli", "brain", s.Value, ".system_generated", "logs")
 	if err := os.MkdirAll(dir, 0700); err != nil {

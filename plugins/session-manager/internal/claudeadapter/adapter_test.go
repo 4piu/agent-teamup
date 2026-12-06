@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter/adaptertest"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
 	"github.com/google/uuid"
 	"os"
@@ -63,7 +64,7 @@ func TestClaudeLifecycleHasNoCreateEffectAndAttachNeverLaunches(t *testing.T) {
 	config := t.TempDir()
 	var launches []claude.LaunchOptions
 	var natives []*fakeNative
-	a := &Adapter{Executable: "/fake/claude", Project: dir, ConfigDir: config, Launch: func(ctx context.Context, o claude.LaunchOptions) (Native, error) {
+	a := &Adapter{Executable: "/fake/claude", Project: adaptertest.Project(t, dir), ConfigDir: config, Launch: func(ctx context.Context, o claude.LaunchOptions) (Native, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -89,7 +90,12 @@ func TestClaudeLifecycleHasNoCreateEffectAndAttachNeverLaunches(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Stop(context.Background(), s)
-	args := append(streamArgs(), "--model", "model-a", "--effort", "high", "--permission-mode", "bypassPermissions", "--allow-dangerously-skip-permissions", "--append-system-prompt", "Keep evidence.", "--mcp-config", `{"mcpServers":{"teamup":{"command":"`+filepath.Join(dir, ".teamup", "programs", "core", "teamup-core")+`","args":["connector","claude","mcp","--managed","--project","`+dir+`"]}}}`, "--allowedTools", "mcp__teamup__*", "--session-id", s.Value)
+	program, err := adapter.ManagedConnectorProgram(a.Project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcpConfig := fmt.Sprintf(`{"mcpServers":{"teamup":{"command":%q,"args":["connector","claude","mcp","--managed","--project",%q]}}}`, program, dir)
+	args := append(streamArgs(), "--model", "model-a", "--effort", "high", "--permission-mode", "bypassPermissions", "--allow-dangerously-skip-permissions", "--append-system-prompt", "Keep evidence.", "--mcp-config", mcpConfig, "--allowedTools", "mcp__teamup__*", "--session-id", s.Value)
 	if !reflect.DeepEqual(launches[0].Args, args) || !reflect.DeepEqual(launches[0].Environment, l.Env) || !launches[0].Managed || launches[0].CloseGrace != 5*time.Second {
 		t.Fatal(launches[0])
 	}
@@ -150,7 +156,7 @@ func TestClaudeStartApprovalPolicy(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var args []string
 			launched := false
-			a := &Adapter{Project: t.TempDir(), ConfigDir: t.TempDir(), Launch: func(_ context.Context, o claude.LaunchOptions) (Native, error) {
+			a := &Adapter{Project: adaptertest.Project(t, t.TempDir()), ConfigDir: t.TempDir(), Launch: func(_ context.Context, o claude.LaunchOptions) (Native, error) {
 				launched = true
 				args = o.Args
 				return &fakeNative{done: make(chan struct{})}, nil
@@ -194,13 +200,13 @@ func TestClaudeStartApprovalPolicy(t *testing.T) {
 func TestCapabilityProbeAndCandidateEvidence(t *testing.T) {
 	dir := t.TempDir()
 	config := t.TempDir()
-	folder := filepath.Join(config, "projects", "-project")
+	folder := filepath.Join(config, "projects", folderSlug(dir))
 	os.MkdirAll(folder, 0700)
 	id := uuid.NewString()
-	raw, _ := json.Marshal(map[string]any{"type": "user", "cwd": "/project", "message": map[string]any{"role": "user", "content": strings.Repeat("é", 140)}})
+	raw, _ := json.Marshal(map[string]any{"type": "user", "cwd": dir, "message": map[string]any{"role": "user", "content": strings.Repeat("é", 140)}})
 	os.WriteFile(filepath.Join(folder, id+".jsonl"), append(raw, '\n'), 0600)
 	n := &fakeNative{done: make(chan struct{}), models: []claude.ModelOption{{Value: "model", Efforts: []string{"low", "high"}}}, settings: claude.AppliedSettings{Model: text("model"), Effort: text("high")}}
-	a := &Adapter{Executable: "claude", Project: dir, ConfigDir: config, Launch: func(ctx context.Context, o claude.LaunchOptions) (Native, error) {
+	a := &Adapter{Executable: "claude", Project: adaptertest.Project(t, dir), ConfigDir: config, Launch: func(ctx context.Context, o claude.LaunchOptions) (Native, error) {
 		deadline, ok := ctx.Deadline()
 		if !ok || time.Until(deadline) > 15*time.Second || !reflect.DeepEqual(o.Args, streamArgs()) || o.ExpectedSessionID != "" {
 			t.Fatal(o, deadline)
@@ -211,11 +217,11 @@ func TestCapabilityProbeAndCandidateEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(n.calls, []string{"list_models", "get_settings", "close"}) || !reflect.DeepEqual(caps.RemoveOptions, []string{"keep", "delete"}) || caps.Compact || !caps.AbortTurn || len(caps.Candidates) != 1 || len(caps.Candidates[0].Title) != 256 || caps.Candidates[0].Folder != "/project" {
+	if !reflect.DeepEqual(n.calls, []string{"list_models", "get_settings", "close"}) || !reflect.DeepEqual(caps.RemoveOptions, []string{"keep", "delete"}) || caps.Compact || !caps.AbortTurn || len(caps.Candidates) != 1 || len(caps.Candidates[0].Title) != 256 || caps.Candidates[0].Folder != dir {
 		t.Fatal(n.calls, caps)
 	}
 	s, got, err := a.Adopt(context.Background(), id)
-	if err != nil || s.Namespace != Namespace || s.Value != id || got != "/project" {
+	if err != nil || s.Namespace != Namespace || s.Value != id || got != dir {
 		t.Fatal(s, got, err)
 	}
 	os.Remove(filepath.Join(folder, id+".jsonl"))
@@ -237,7 +243,7 @@ func TestCandidateLimitKeepsOnlyNewestTwoHundred(t *testing.T) {
 	for i := 0; i < 201; i++ {
 		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
 		file := filepath.Join(folder, id+".jsonl")
-		if err := os.WriteFile(file, []byte(`{"type":"user","cwd":"/project","message":{"role":"user","content":"Hello"}}`+"\n"), 0600); err != nil {
+		if err := os.WriteFile(file, []byte(fmt.Sprintf(`{"type":"user","cwd":%q,"message":{"role":"user","content":"Hello"}}`+"\n", root)), 0600); err != nil {
 			t.Fatal(err)
 		}
 		stamp := time.Unix(int64(i), 0)
@@ -265,12 +271,12 @@ func TestMaxCandidatesBoundsTheListAndSkippedFilesDoNotCount(t *testing.T) {
 	}
 	for i := 0; i < 60; i++ {
 		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
-		cwd := "/project"
+		cwd := root
 		if i >= 55 {
 			cwd = "relative" // newest files are skipped: no absolute folder
 		}
 		file := filepath.Join(folder, id+".jsonl")
-		if err := os.WriteFile(file, []byte(`{"type":"user","cwd":"`+cwd+`","message":{"role":"user","content":"Hello"}}`+"\n"), 0600); err != nil {
+		if err := os.WriteFile(file, []byte(fmt.Sprintf(`{"type":"user","cwd":%q,"message":{"role":"user","content":"Hello"}}`+"\n", cwd)), 0600); err != nil {
 			t.Fatal(err)
 		}
 		stamp := time.Unix(int64(i), 0)
@@ -289,17 +295,15 @@ func TestMaxCandidatesBoundsTheListAndSkippedFilesDoNotCount(t *testing.T) {
 func TestClaudeStartRefusedWhenTranscriptUnreadable(t *testing.T) {
 	project, config := t.TempDir(), t.TempDir()
 	subject := adapter.Subject{Namespace: Namespace, Value: uuid.NewString()}
-	a := &Adapter{Executable: "/bin/true", Project: project, ConfigDir: config}
+	a := &Adapter{Executable: os.Args[0], Project: adaptertest.Project(t, project), ConfigDir: config}
 	path := a.transcriptPath(subject.Value, project)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("{}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(path, 0); err != nil {
-		t.Fatal(err)
-	}
+	lockTranscriptForTest(t, path)
 	_, err := a.Start(context.Background(), adapter.Launch{Subject: subject, Folder: project, Template: map[string]json.RawMessage{}})
 	var action *adapter.UserActionError
 	if !errors.As(err, &action) || action.Text != "Claude Code's conversation file couldn't be read. The details are in the host's log." {
@@ -315,7 +319,7 @@ func TestClaudeStartRefusedWhenTranscriptUnreadable(t *testing.T) {
 func TestClaudeTurnNoteReachesTheEvent(t *testing.T) {
 	var opts claude.LaunchOptions
 	project := t.TempDir()
-	a := &Adapter{Project: project, ConfigDir: t.TempDir(), Launch: func(_ context.Context, o claude.LaunchOptions) (Native, error) {
+	a := &Adapter{Project: adaptertest.Project(t, project), ConfigDir: t.TempDir(), Launch: func(_ context.Context, o claude.LaunchOptions) (Native, error) {
 		opts = o
 		return &fakeNative{done: make(chan struct{})}, nil
 	}}

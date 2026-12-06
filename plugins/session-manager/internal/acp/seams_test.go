@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -84,6 +85,7 @@ func (p *scriptedPeer) written() []string {
 const stdioSession = "7feb2913-9f4c-49f3-a328-1a8f1dc67fbd"
 
 func TestLoadSessionStdioWritesRecordedShapeAndCountsReplay(t *testing.T) {
+	working := t.TempDir()
 	var delivered int
 	peer := newScriptedPeer(func(json.RawMessage) { delivered++ }, nil, func(method string, _ json.RawMessage) (any, *rpcError, []string) {
 		frame := `{"sessionId":"` + stdioSession + `","update":{"sessionUpdate":"user_message_chunk"}}`
@@ -92,8 +94,9 @@ func TestLoadSessionStdioWritesRecordedShapeAndCountsReplay(t *testing.T) {
 			"modes":  map[string]any{"currentModeId": "default"},
 		}, nil, []string{frame, frame}
 	})
-	servers := []StdioMCPServer{{Name: "teamup", Command: "/p/.teamup/programs/core/teamup-core", Args: []string{"connector", "antigravity"}, Env: []EnvVar{{Name: "TEAMUP_MANAGED_SUBJECT", Value: "antigravity:x"}}}}
-	session, err := peer.LoadSessionStdio(testContext(t), "/p", stdioSession, servers)
+	program := filepath.Join(working, "teamup-core")
+	servers := []StdioMCPServer{{Name: "teamup", Command: program, Args: []string{"connector", "antigravity"}, Env: []EnvVar{{Name: "TEAMUP_MANAGED_SUBJECT", Value: "antigravity:x"}}}}
+	session, err := peer.LoadSessionStdio(testContext(t), working, stdioSession, servers)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +107,7 @@ func TestLoadSessionStdioWritesRecordedShapeAndCountsReplay(t *testing.T) {
 	if len(lines) != 1 {
 		t.Fatalf("lines=%v", lines)
 	}
-	want := `{"jsonrpc":"2.0","id":1,"method":"session/load","params":{"cwd":"/p","mcpServers":[{"name":"teamup","command":"/p/.teamup/programs/core/teamup-core","args":["connector","antigravity"],"env":[{"name":"TEAMUP_MANAGED_SUBJECT","value":"antigravity:x"}]}],"sessionId":"` + stdioSession + `"}}`
+	want := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"session/load","params":{"cwd":%q,"mcpServers":[{"name":"teamup","command":%q,"args":["connector","antigravity"],"env":[{"name":"TEAMUP_MANAGED_SUBJECT","value":"antigravity:x"}]}],"sessionId":"%s"}}`, working, program, stdioSession)
 	if lines[0] != want {
 		t.Fatalf("written:\n%s\nwant:\n%s", lines[0], want)
 	}
@@ -114,23 +117,26 @@ func TestLoadSessionStdioWritesRecordedShapeAndCountsReplay(t *testing.T) {
 }
 
 func TestLoadSessionStdioRefusesInvalidBeforeWriting(t *testing.T) {
+	working := t.TempDir()
+	program := filepath.Join(working, "app")
 	nine := make([]StdioMCPServer, 9)
 	for i := range nine {
-		nine[i] = StdioMCPServer{Name: fmt.Sprint("s", i), Command: "/bin/true"}
+		nine[i] = StdioMCPServer{Name: fmt.Sprint("s", i), Command: program}
 	}
+
 	for name, servers := range map[string][]StdioMCPServer{
 		"relative command": {{Name: "t", Command: "teamup-core"}},
-		"bad env name":     {{Name: "t", Command: "/bin/true", Env: []EnvVar{{Name: "lower", Value: "x"}}}},
-		"repeated env":     {{Name: "t", Command: "/bin/true", Env: []EnvVar{{Name: "A", Value: "x"}, {Name: "A", Value: "y"}}}},
-		"line break arg":   {{Name: "t", Command: "/bin/true", Args: []string{"a\nb"}}},
-		"line break env":   {{Name: "t", Command: "/bin/true", Env: []EnvVar{{Name: "A", Value: "a\rb"}}}},
+		"bad env name":     {{Name: "t", Command: program, Env: []EnvVar{{Name: "lower", Value: "x"}}}},
+		"repeated env":     {{Name: "t", Command: program, Env: []EnvVar{{Name: "A", Value: "x"}, {Name: "A", Value: "y"}}}},
+		"line break arg":   {{Name: "t", Command: program, Args: []string{"a\nb"}}},
+		"line break env":   {{Name: "t", Command: program, Env: []EnvVar{{Name: "A", Value: "a\rb"}}}},
 		"nine servers":     nine,
-		"duplicate name":   {{Name: "t", Command: "/bin/true"}, {Name: "t", Command: "/bin/true"}},
-		"empty name":       {{Name: "", Command: "/bin/true"}},
+		"duplicate name":   {{Name: "t", Command: program}, {Name: "t", Command: program}},
+		"empty name":       {{Name: "", Command: program}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			peer := newScriptedPeer(nil, nil, nil)
-			if _, err := peer.LoadSessionStdio(testContext(t), "/p", stdioSession, servers); err == nil {
+			if _, err := peer.LoadSessionStdio(testContext(t), working, stdioSession, servers); err == nil {
 				t.Fatal("invalid request succeeded")
 			}
 			if lines := peer.written(); len(lines) != 0 {
@@ -144,7 +150,7 @@ func TestLoadSessionStdioRemoteErrorIsOutcomeUnknown(t *testing.T) {
 	peer := newScriptedPeer(nil, nil, func(string, json.RawMessage) (any, *rpcError, []string) {
 		return nil, &rpcError{Code: -32002, Message: "Session not found: " + stdioSession}, nil
 	})
-	_, err := peer.LoadSessionStdio(testContext(t), "/p", stdioSession, nil)
+	_, err := peer.LoadSessionStdio(testContext(t), t.TempDir(), stdioSession, nil)
 	failure, ok := AsControllerError(err)
 	if !ok || failure.Kind != ErrorRemote || failure.Code != -32002 || !failure.OutcomeUnknown {
 		t.Fatalf("err=%#v", err)
@@ -192,46 +198,49 @@ func catalogRows(n int, folders ...string) []map[string]string {
 }
 
 func TestListSessionCatalogAcceptsRowsOfOtherFolders(t *testing.T) {
-	peer := newScriptedPeer(nil, nil, catalogAnswer(catalogRows(108, "/scratch/workspace", "/scratch/list-workspace")))
-	rows, err := peer.ListSessionCatalog(testContext(t), "/scratch/workspace")
-	if err != nil || len(rows) != 108 || rows[0].CWD != "/scratch/workspace" || rows[1].CWD != "/scratch/list-workspace" {
+	working, other := t.TempDir(), t.TempDir()
+	peer := newScriptedPeer(nil, nil, catalogAnswer(catalogRows(108, working, other)))
+	rows, err := peer.ListSessionCatalog(testContext(t), working)
+	if err != nil || len(rows) != 108 || rows[0].CWD != working || rows[1].CWD != other {
 		t.Fatalf("rows=%d err=%v", len(rows), err)
 	}
-	if lines := peer.written(); len(lines) != 1 || !strings.Contains(lines[0], `"params":{"cwd":"/scratch/workspace"}`) {
+	if lines := peer.written(); len(lines) != 1 || !strings.Contains(lines[0], fmt.Sprintf(`"params":{"cwd":%q}`, working)) {
 		t.Fatalf("written=%v", lines)
 	}
 }
 
 func TestForeignFolderRowIsRefusedByPageAndListButAcceptedByCatalog(t *testing.T) {
-	rows := catalogRows(2, "/scratch/workspace", "/scratch/other")
-	if got, err := newScriptedPeer(nil, nil, catalogAnswer(rows)).ListSessionCatalog(testContext(t), "/scratch/workspace"); err != nil || len(got) != 2 {
+	working := t.TempDir()
+	rows := catalogRows(2, working, t.TempDir())
+	if got, err := newScriptedPeer(nil, nil, catalogAnswer(rows)).ListSessionCatalog(testContext(t), working); err != nil || len(got) != 2 {
 		t.Fatalf("catalog rows=%d err=%v", len(got), err)
 	}
-	if _, err := newScriptedPeer(nil, nil, catalogAnswer(rows)).ListSessionPage(testContext(t), "/scratch/workspace", nil); err == nil {
+	if _, err := newScriptedPeer(nil, nil, catalogAnswer(rows)).ListSessionPage(testContext(t), working, nil); err == nil {
 		t.Fatal("ListSessionPage accepted a row of another folder")
 	}
-	if _, err := newScriptedPeer(nil, nil, catalogAnswer(rows)).ListSessions(testContext(t), "/scratch/workspace"); err == nil {
+	if _, err := newScriptedPeer(nil, nil, catalogAnswer(rows)).ListSessions(testContext(t), working); err == nil {
 		t.Fatal("ListSessions accepted a row of another folder")
 	}
 }
 
 func TestListSessionCatalogRefusesBadRows(t *testing.T) {
-	relative := catalogRows(2, "/a")
+	working := t.TempDir()
+	relative := catalogRows(2, working)
 	relative[1]["cwd"] = "relative/dir"
-	repeated := catalogRows(2, "/a")
+	repeated := catalogRows(2, working)
 	repeated[1]["sessionId"] = repeated[0]["sessionId"]
-	badID := catalogRows(1, "/a")
+	badID := catalogRows(1, working)
 	badID[0]["sessionId"] = "not-a-uuid"
 	for name, rows := range map[string][]map[string]string{"relative cwd": relative, "repeated id": repeated, "bad id": badID} {
 		t.Run(name, func(t *testing.T) {
 			peer := newScriptedPeer(nil, nil, catalogAnswer(rows))
-			if _, err := peer.ListSessionCatalog(testContext(t), "/a"); err == nil {
+			if _, err := peer.ListSessionCatalog(testContext(t), working); err == nil {
 				t.Fatal("bad catalog accepted")
 			}
 		})
 	}
-	peer := newScriptedPeer(nil, nil, catalogAnswer(catalogRows(10001, "/a")))
-	if _, err := peer.ListSessionCatalog(testContext(t), "/a"); err == nil {
+	peer := newScriptedPeer(nil, nil, catalogAnswer(catalogRows(10001, working)))
+	if _, err := peer.ListSessionCatalog(testContext(t), working); err == nil {
 		t.Fatal("over-bound catalog accepted")
 	}
 	if _, err := peer.ListSessionCatalog(testContext(t), "relative"); err == nil {

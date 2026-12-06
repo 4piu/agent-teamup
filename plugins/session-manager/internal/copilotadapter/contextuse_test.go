@@ -5,20 +5,12 @@ import (
 	"encoding/json"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
-	"os"
 	"path/filepath"
 	"testing"
 )
 
 func TestContextuseCopilotRecordedUpdates(t *testing.T) {
-	project := t.TempDir()
-	bin := filepath.Join(project, ".teamup/programs/core/teamup-core")
-	if err := os.MkdirAll(filepath.Dir(bin), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\ntrap 'exit 0' TERM\nprintf '%s\\n' '{\"url\":\"http://127.0.0.1:12345/mcp\"}'\nwhile :; do sleep 0.1; done\n"), 0755); err != nil {
-		t.Fatal(err)
-	}
+	project := copilotToolsProject(t)
 	var options acp.LaunchOptions
 	helper := helperLauncher(t, false, filepath.Join(project, "log"))
 	a := &Adapter{Project: project, Executable: "/fake", Launch: func(ctx context.Context, o acp.LaunchOptions) (Native, error) { options = o; return helper(ctx, o) }}

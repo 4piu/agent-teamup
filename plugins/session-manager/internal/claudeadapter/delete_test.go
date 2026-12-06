@@ -5,10 +5,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter/adaptertest"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
 	"github.com/google/uuid"
 )
@@ -47,7 +49,7 @@ func TestDeleteSessionRequiresStop(t *testing.T) {
 	project := t.TempDir()
 	config := t.TempDir()
 	native := &fakeNative{done: make(chan struct{})}
-	a := &Adapter{Project: project, ConfigDir: config, Launch: func(_ context.Context, _ claude.LaunchOptions) (Native, error) {
+	a := &Adapter{Project: adaptertest.Project(t, project), ConfigDir: config, Launch: func(_ context.Context, _ claude.LaunchOptions) (Native, error) {
 		return native, nil
 	}}
 	subject := adapter.Subject{Namespace: Namespace, Value: uuid.NewString()}
@@ -105,6 +107,9 @@ func TestDeleteSessionFallbackAndAlreadyGone(t *testing.T) {
 }
 
 func TestDeleteSessionKeepsFallbackTranscriptOnPartialFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses Unix directory write permission bits to inject removal failure")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("requires directory write permissions to be enforced")
 	}

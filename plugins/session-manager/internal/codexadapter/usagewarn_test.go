@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter/adaptertest"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 	"sync"
 	"testing"
@@ -13,7 +14,7 @@ import (
 func TestUsageWarnCodexReadsAndPushesShareBucketMerge(t *testing.T) {
 	n := &notifyingNative{fakeNative: fake(), notices: make(chan codex.Notification)}
 	var read func([]codex.RuntimeLimitWindow)
-	a := &Adapter{Project: "/project", Launch: func(_ context.Context, o codex.LaunchOptions) (Native, error) { read = o.Usage; return n, nil }}
+	a := &Adapter{Project: adaptertest.Project(t, "/project"), Launch: func(_ context.Context, o codex.LaunchOptions) (Native, error) { read = o.Usage; return n, nil }}
 	l := adapter.Launch{Subject: adapter.Subject{Namespace: "codex", Value: threadID}, Folder: "/folder"}
 	events, err := a.Start(context.Background(), l)
 	if err != nil {

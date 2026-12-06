@@ -9,12 +9,11 @@ import (
 	"io"
 	"log"
 	"os"
-	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 )
 
 const deleteTimeout = 15 * time.Second
@@ -54,11 +53,9 @@ func (a *Adapter) DeleteSession(ctx context.Context, subject adapter.Subject) er
 }
 
 func deleteSession(ctx context.Context, binary, project, sessionID string) (_ json.RawMessage, err error) {
-	cmd := exec.CommandContext(ctx, binary, "--no-auto-update", "--sync-session=off", "--headless", "--stdio")
+	cmd := nativeprocess.NewGroupProbe(ctx, binary, "--no-auto-update", "--sync-session=off", "--headless", "--stdio")
 	cmd.Dir = project
 	cmd.Stderr = os.Stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -82,7 +79,7 @@ func deleteSession(ctx context.Context, binary, project, sessionID string) (_ js
 		waitErr := cmd.Wait()
 		if ctx.Err() != nil {
 			err = ctx.Err()
-		} else if exit := cmd.ProcessState; err != nil && waitErr != nil && (naturalExit || exit.ExitCode() >= 0) {
+		} else if exit := cmd.ProcessState; err != nil && waitErr != nil && (naturalExit || !nativeprocess.TerminateEndsGroup && exit.ExitCode() >= 0) {
 			err = errors.Join(err, waitErr)
 		}
 	}()

@@ -1,0 +1,42 @@
+package codex
+
+import (
+	"net"
+	"os"
+	"testing"
+
+	"github.com/4piu/agent-teamup/internal/project"
+	"golang.org/x/sys/windows"
+)
+
+func TestWindowsCodexSocketDirectory(t *testing.T) {
+	directory, socket, err := createUnixRuntimeDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(directory) })
+	if err := validatePrivateSocketDirectory(directory); err != nil {
+		t.Fatal(err)
+	}
+
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if err := validatePrivateUnixSocket(socket); err != nil {
+		t.Fatal(err)
+	}
+
+	user, err := project.CurrentUserSID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptor, err := windows.SecurityDescriptorFromString("O:SYD:P(A;OICI;FA;;;" + user.String() + ")")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateSocketDirectoryAccess(descriptor, user); err == nil {
+		t.Fatal("accepted a socket directory owned by another account")
+	}
+}

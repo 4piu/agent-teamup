@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter/adaptertest"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 )
 
@@ -74,7 +75,7 @@ func TestCreateWithFailedSetupTurn(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			n := fake()
 			n.waitTurn = &codex.Turn{ID: turnID, Status: "failed", Error: json.RawMessage(failedError(c.info))}
-			a := testAdapter(n)
+			a := testAdapter(t, n)
 			_, err := a.Create(context.Background(), "/folder", nil, "model", ptr("low"))
 			if err == nil {
 				t.Fatal("Create succeeded")
@@ -100,7 +101,7 @@ func TestCreateWithFailedSetupTurn(t *testing.T) {
 func TestUsageReadSignInRefusalIsAnAuthError(t *testing.T) {
 	n := &limitNative{notifyingNative: &notifyingNative{fakeNative: fake(), notices: make(chan codex.Notification)}}
 	var options codex.LaunchOptions
-	a := &Adapter{Project: "/project", Launch: func(_ context.Context, o codex.LaunchOptions) (Native, error) { options = o; return n, nil }}
+	a := &Adapter{Project: adaptertest.Project(t, "/project"), Launch: func(_ context.Context, o codex.LaunchOptions) (Native, error) { options = o; return n, nil }}
 	l := adapter.Launch{Subject: adapter.Subject{Namespace: "codex", Value: threadID}, Folder: "/folder"}
 	events, err := a.Start(context.Background(), l)
 	if err != nil {

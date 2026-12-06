@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter/adaptertest"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
 	"testing"
 )
 
 func TestContextuseClaudeRecordedFrames(t *testing.T) {
 	var options claude.LaunchOptions
-	a := &Adapter{ConfigDir: t.TempDir(), Project: t.TempDir(), Launch: func(_ context.Context, o claude.LaunchOptions) (Native, error) {
+	a := &Adapter{ConfigDir: t.TempDir(), Project: adaptertest.Project(t, t.TempDir()), Launch: func(_ context.Context, o claude.LaunchOptions) (Native, error) {
 		options = o
 		return &fakeNative{done: make(chan struct{})}, nil
 	}}

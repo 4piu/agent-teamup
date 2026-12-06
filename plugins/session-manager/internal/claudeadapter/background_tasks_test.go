@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter/adaptertest"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
 	"github.com/google/uuid"
 )
@@ -28,7 +29,7 @@ func TestBackgroundTasksClaudeReplay(t *testing.T) {
 		t.Run(fixture.path, func(t *testing.T) {
 			project := t.TempDir()
 			var opts claude.LaunchOptions
-			a := &Adapter{Project: project, ConfigDir: t.TempDir(), Launch: func(_ context.Context, o claude.LaunchOptions) (Native, error) {
+			a := &Adapter{Project: adaptertest.Project(t, project), ConfigDir: t.TempDir(), Launch: func(_ context.Context, o claude.LaunchOptions) (Native, error) {
 				opts = o
 				return &fakeNative{done: make(chan struct{})}, nil
 			}}
