@@ -9,11 +9,13 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/managedlink"
+	"github.com/4piu/agent-teamup/internal/parentexit"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"io"
 	"net"
 	"net/http"
 	"regexp"
+	"runtime"
 	"sync"
 	"time"
 )
@@ -169,6 +171,14 @@ func RunManagedMCP(parent context.Context, stdout io.Writer, launch managedlink.
 	if !managedTokenPattern.MatchString(token) {
 		return errors.New("Managed Copilot needs the agent manager's launch environment.")
 	}
+	if runtime.GOOS == "windows" {
+		watched, stop, err := parentexit.Notify(parent)
+		if err != nil {
+			return err
+		}
+		defer stop()
+		parent = watched
+	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -198,6 +208,9 @@ func RunManagedMCP(parent context.Context, stdout io.Writer, launch managedlink.
 	defer httpServer.Close()
 	link, err := managedlink.Open(ctx, launch)
 	if err != nil {
+		if runtime.GOOS == "windows" && ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return err
 	}
 	defer link.Close()

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"log"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -156,7 +155,7 @@ func serviceFixture(t *testing.T) (teamup.Bootstrap, *serviceRoom, *serviceApp) 
 	if err = os.MkdirAll(active, 0700); err != nil {
 		t.Fatal(err)
 	}
-	b := teamup.Bootstrap{SocketPath: filepath.Join(project, "room.sock"), DataPath: active, ProjectID: "room", ServiceID: "host", HeartbeatIntervalMS: 100}
+	b := teamup.Bootstrap{SocketPath: testRoomEndpoint(t, project), DataPath: active, ProjectID: "room", ServiceID: "host", HeartbeatIntervalMS: 100}
 	room := &serviceRoom{service: teamup.ServiceContext{ServiceID: "host", LaunchPurpose: "requested", Config: &teamup.PluginConfig{Sections: map[string]json.RawMessage{"templates": json.RawMessage(`{"template":{"adapter":"claude-stream-json"}}`)}}}, reports: make(chan teamup.WorkerReport, 64), results: make(chan teamup.WorkerCommandResult, 64), watch: make(chan func(teamup.Event), 1), fetches: make(chan int, 16)}
 	app := &serviceApp{launches: make(chan adapter.Launch, 8), events: make(chan adapter.Event, 8)}
 	return b, room, app
@@ -202,7 +201,7 @@ func TestExecutableServiceUsesHostStoreNativePairAndCurrentNonce(t *testing.T) {
 	if len(nonce) != 64 || path != wantPath {
 		t.Fatal("launch authority missing")
 	}
-	c, err := net.Dial("unix", path)
+	c, err := dialTestLink(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,13 +245,8 @@ func TestExecutableServiceUsesHostStoreNativePairAndCurrentNonce(t *testing.T) {
 	if err = receive(t, done); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = os.Stat(path); !os.IsNotExist(err) {
-		t.Fatal("managed socket retained", err)
-	}
-	info, err := os.Stat(filepath.Join(project, ".teamup", "data", "host", "host.sqlite3"))
-	if err != nil || info.Mode().Perm() != 0600 {
-		t.Fatal(info, err)
-	}
+	checkTestLinkClosed(t, path)
+	checkTestHostStore(t, filepath.Join(project, ".teamup", "data", "host", "host.sqlite3"))
 	app.mu.Lock()
 	defer app.mu.Unlock()
 	if app.stops != 1 {
@@ -520,7 +514,7 @@ func TestServiceHelloRefusesStaleAndUnknownWithExactFrameAndClose(t *testing.T) 
 		}
 	}
 	for _, tc := range []struct{ member, reason string }{{"member", "stale_launch"}, {"absent", "unknown_member"}} {
-		c, err := net.Dial("unix", socket)
+		c, err := dialTestLink(t, socket)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -563,7 +557,10 @@ func TestHelloOperationalFailureClosesSocketWithoutFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	socket := filepath.Join(dir, "link.sock")
+	socket, err := managedlink.SocketPath(dir, testRoomEndpoint(t, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
 	server, err := managedlink.Listen(context.Background(), socket, func(ctx context.Context, f managedlink.Frame) managedlink.Frame {
 		return helloResponse(ctx, func(context.Context, string, worker.ActorEvent) (worker.ActorView, error) {
 			return worker.ActorView{}, errors.New("worker actor is closed")
@@ -573,7 +570,7 @@ func TestHelloOperationalFailureClosesSocketWithoutFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer server.Close()
-	c, err := net.Dial("unix", socket)
+	c, err := dialTestLink(t, socket)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -620,7 +617,7 @@ func TestCapabilityRefreshFailureKeepsRunningWorkerAlive(t *testing.T) {
 			socket = v
 		}
 	}
-	c, err := net.Dial("unix", socket)
+	c, err := dialTestLink(t, socket)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -47,7 +46,7 @@ func FromEnvironment(getenv func(string) string, namespace string, validSubject 
 	}
 	ns, subject, ok := strings.Cut(values[3], ":")
 	launch := &Launch{Socket: values[0], Member: values[1], Nonce: values[2], Namespace: ns, Subject: subject}
-	if !ok || ns != namespace || validSubject == nil || !validSubject(subject) || identity.Validate(launch.Member, "mem") != nil || !managedNoncePattern.MatchString(launch.Nonce) || !filepath.IsAbs(launch.Socket) || filepath.Clean(launch.Socket) != launch.Socket {
+	if !ok || ns != namespace || validSubject == nil || !validSubject(subject) || identity.Validate(launch.Member, "mem") != nil || !managedNoncePattern.MatchString(launch.Nonce) || !validDriverPath(launch.Socket) {
 		return nil, errors.New("Managed start has invalid launch variables.")
 	}
 	return launch, nil
@@ -79,7 +78,7 @@ type pendingLanding struct {
 // managedLink has one reader and serializes writes. A single in-flight landing
 // belongs to the shared delivery actor; this transport keeps no delivery ledger.
 type Link struct {
-	conn             *net.UnixConn
+	conn             net.Conn
 	writeMu          sync.Mutex
 	mu               sync.Mutex
 	pending          *pendingLanding
@@ -97,14 +96,10 @@ type Link struct {
 }
 
 func Open(ctx context.Context, launch Launch) (*Link, error) {
-	if err := validateDriverSocket(launch.Socket); err != nil {
-		return nil, err
-	}
-	connection, err := (&net.Dialer{}).DialContext(ctx, "unix", launch.Socket)
+	conn, err := dialDriver(ctx, launch.Socket)
 	if err != nil {
 		return nil, err
 	}
-	conn := connection.(*net.UnixConn)
 	link := &Link{routeID: localroom.NewRouteID("managed-link"), conn: conn, done: make(chan struct{}), readerDone: make(chan struct{})}
 	link.stopCancellation = context.AfterFunc(ctx, func() { link.close("stopped") })
 	failed := true
@@ -114,9 +109,6 @@ func Open(ctx context.Context, launch Launch) (*Link, error) {
 			link.stopCancellation()
 		}
 	}()
-	if err = validateDriverPeerUID(conn); err != nil {
-		return nil, err
-	}
 	helloCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if _, err = link.write(helloCtx, managedLinkFrame{Type: "hello", Protocol: 1, MemberID: launch.Member, LaunchNonce: launch.Nonce}); err != nil {

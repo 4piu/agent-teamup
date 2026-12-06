@@ -1,4 +1,4 @@
-//go:build !darwin
+//go:build !darwin && !windows
 
 package managedlink
 
@@ -14,7 +14,7 @@ func SocketPath(workspace, _ string) (string, error) {
 	return filepath.Join(workspace, ".teamup", "runtime", "host-link.sock"), nil
 }
 
-func listenSocket(path string) (*net.UnixListener, error) {
+func listenUnixSocket(path string) (*net.UnixListener, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}

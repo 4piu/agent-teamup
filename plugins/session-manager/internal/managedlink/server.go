@@ -11,7 +11,6 @@ import (
 	"github.com/google/uuid"
 	"io"
 	"net"
-	"path/filepath"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -35,7 +34,7 @@ type Frame struct {
 type Handler func(context.Context, Frame) Frame
 type LinkLostHandler func(context.Context, string, string)
 type Server struct {
-	listener    *net.UnixListener
+	listener    net.Listener
 	path        string
 	ctx         context.Context
 	cancel      context.CancelFunc
@@ -43,7 +42,7 @@ type Server struct {
 	lost        LinkLostHandler
 	wg          sync.WaitGroup
 	mu          sync.Mutex
-	connections map[*net.UnixConn]struct{}
+	connections map[net.Conn]struct{}
 	members     map[string]*session
 	once        sync.Once
 }
@@ -52,7 +51,7 @@ type Server struct {
 // landing's started or dropped frame is held back until its land_result has
 // been written (host.md §8: only after `queued`).
 type session struct {
-	conn     *net.UnixConn
+	conn     net.Conn
 	writeMu  sync.Mutex
 	mu       sync.Mutex
 	landings map[string]*landing
@@ -140,7 +139,7 @@ func (s *Server) notify(member string, f Frame) {
 }
 
 func Listen(ctx context.Context, path string, handle Handler, lost LinkLostHandler) (*Server, error) {
-	if ctx == nil || handle == nil || !filepath.IsAbs(path) {
+	if ctx == nil || handle == nil || !validLinkPath(path) {
 		return nil, errors.New("managed link dependencies are required")
 	}
 	l, err := listenSocket(path)
@@ -148,7 +147,7 @@ func Listen(ctx context.Context, path string, handle Handler, lost LinkLostHandl
 		return nil, err
 	}
 	lifetime, cancel := context.WithCancel(ctx)
-	s := &Server{listener: l, path: path, ctx: lifetime, cancel: cancel, handler: handle, lost: lost, connections: map[*net.UnixConn]struct{}{}, members: map[string]*session{}}
+	s := &Server{listener: l, path: path, ctx: lifetime, cancel: cancel, handler: handle, lost: lost, connections: map[net.Conn]struct{}{}, members: map[string]*session{}}
 	s.wg.Add(1)
 	go s.accept()
 	return s, nil
@@ -174,7 +173,7 @@ func (s *Server) Close() error {
 func (s *Server) accept() {
 	defer s.wg.Done()
 	for {
-		c, err := s.listener.AcceptUnix()
+		c, err := s.listener.Accept()
 		if err != nil {
 			return
 		}
@@ -190,11 +189,11 @@ func (s *Server) accept() {
 		go s.serve(c)
 	}
 }
-func (s *Server) serve(c *net.UnixConn) {
+func (s *Server) serve(c net.Conn) {
 	defer s.wg.Done()
 	defer c.Close()
 	defer func() { s.mu.Lock(); delete(s.connections, c); s.mu.Unlock() }()
-	if validatePeerUID(c) != nil {
+	if validateLinkPeer(c) != nil {
 		return
 	}
 	link := &session{conn: c, landings: map[string]*landing{}}

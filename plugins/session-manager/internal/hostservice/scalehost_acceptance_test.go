@@ -109,7 +109,7 @@ func TestSCALEHOSTA5BlockedReadCoalescesAndKeepsThirtyWorkerReports(t *testing.T
 				member = v
 			}
 		}
-		c, e := net.Dial("unix", path)
+		c, e := dialTestLink(t, path)
 		if e != nil {
 			t.Fatal(e)
 		}

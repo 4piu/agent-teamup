@@ -21,6 +21,23 @@ func Endpoint(projectID string, _ int) (string, error) {
 	return pipePrefix + sid.String() + "-" + projectID, nil
 }
 
+// ManagedLinkPipeName derives the link name from this user's room pipe.
+func ManagedLinkPipeName(roomPipe string) (string, error) {
+	if err := ValidateSocketPath(roomPipe); err != nil {
+		return "", err
+	}
+	return roomPipe + "-link", nil
+}
+
+// ValidateManagedLinkPipeName checks the local user and project in the link name.
+func ValidateManagedLinkPipeName(path string) error {
+	roomPipe, ok := strings.CutSuffix(path, "-link")
+	if !ok {
+		return fmt.Errorf("local runtime: invalid managed link pipe name %q", path)
+	}
+	return ValidateSocketPath(roomPipe)
+}
+
 func ValidateEndpoint(projectID string, _ int, path string) error {
 	expected, err := Endpoint(projectID, 0)
 	if err != nil {

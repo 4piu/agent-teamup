@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,7 +29,7 @@ func signalServer(t *testing.T, receipt string, onLand func(*Server, Frame)) *si
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	var server *Server
-	path := filepath.Join(dir, "host-link.sock")
+	path := testLinkPath(t, filepath.Join(dir, "host-link.sock"))
 	server, err = Listen(context.Background(), path, func(_ context.Context, f Frame) Frame {
 		if f.Type == "hello" {
 			return Frame{Type: "welcome", Protocol: 1}
@@ -48,7 +47,7 @@ func signalServer(t *testing.T, receipt string, onLand func(*Server, Frame)) *si
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { server.Close() })
-	c, err := net.Dial("unix", path)
+	c, err := dialTestLink(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}

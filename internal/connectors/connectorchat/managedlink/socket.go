@@ -3,7 +3,9 @@
 package managedlink
 
 import (
+	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -27,4 +29,23 @@ func validateDriverSocket(path string) error {
 		return errors.New("driver endpoint is not a private Unix socket")
 	}
 	return nil
+}
+
+func validDriverPath(path string) bool {
+	return filepath.IsAbs(path) && filepath.Clean(path) == path
+}
+
+func dialDriver(ctx context.Context, path string) (net.Conn, error) {
+	if err := validateDriverSocket(path); err != nil {
+		return nil, err
+	}
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateDriverPeerUID(conn.(*net.UnixConn)); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }

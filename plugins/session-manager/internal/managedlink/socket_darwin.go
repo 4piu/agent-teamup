@@ -31,7 +31,7 @@ func SocketPath(workspace, roomSocket string) (string, error) {
 	return path, nil
 }
 
-func listenSocket(path string) (*net.UnixListener, error) {
+func listenUnixSocket(path string) (*net.UnixListener, error) {
 	if err := removeStaleSocket(path); err != nil {
 		return nil, err
 	}

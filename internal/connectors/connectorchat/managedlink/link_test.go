@@ -1,6 +1,3 @@
-//go:build !windows
-
-// Unix-socket fixture; the Windows transport is AT-526.
 package managedlink
 
 import (
@@ -9,8 +6,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -26,7 +21,7 @@ const testManagedMember = "mem_00000000000000000000000000"
 
 func TestFromEnvironment(t *testing.T) {
 	valid := map[string]string{
-		"TEAMUP_MANAGED_LINK":    "/var/tmp/link.sock",
+		"TEAMUP_MANAGED_LINK":    testLinkAddress(t),
 		"TEAMUP_MANAGED_MEMBER":  testManagedMember,
 		"TEAMUP_MANAGED_NONCE":   strings.Repeat("a", 64),
 		"TEAMUP_MANAGED_SUBJECT": "example:" + testSubjectID,
@@ -56,7 +51,7 @@ func TestFromEnvironment(t *testing.T) {
 		})
 	}
 	for key, value := range map[string]string{
-		"TEAMUP_MANAGED_LINK":    "/var/tmp/../link.sock",
+		"TEAMUP_MANAGED_LINK":    testInvalidLinkAddress(),
 		"TEAMUP_MANAGED_MEMBER":  "invalid",
 		"TEAMUP_MANAGED_NONCE":   strings.Repeat("A", 64),
 		"TEAMUP_MANAGED_SUBJECT": "other:" + testSubjectID,
@@ -72,27 +67,19 @@ func TestFromEnvironment(t *testing.T) {
 	}
 }
 
-func managedLinkServer(t *testing.T, serve func(*net.UnixConn)) Launch {
+func managedLinkServer(t *testing.T, serve func(net.Conn)) Launch {
 	t.Helper()
-	dir, err := os.MkdirTemp(os.TempDir(), "ml-")
+	path := testLinkAddress(t)
+	listener, err := listenTestLink(path)
 	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	path := filepath.Join(dir, "link.sock")
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.Chmod(path, 0600); err != nil {
 		t.Fatal(err)
 	}
 	var mu sync.Mutex
-	var conn *net.UnixConn
+	var conn net.Conn
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		c, err := listener.AcceptUnix()
+		c, err := listener.Accept()
 		if err != nil {
 			return
 		}
@@ -141,7 +128,7 @@ func acceptManagedHello(t *testing.T, c net.Conn, welcome string) (*json.Decoder
 func TestManagedLinkProtocolAndLandingReceipt(t *testing.T) {
 	prompt := connectorchat.Prompt{BatchID: "bat_00000000000000000000000000", Text: strings.Repeat("mail \"内容\"\n", 30000)}
 	frames := make(chan map[string]any, 5)
-	launch := managedLinkServer(t, func(c *net.UnixConn) {
+	launch := managedLinkServer(t, func(c net.Conn) {
 		decoder, encoder := acceptManagedHello(t, c, `{"type":"welcome","protocol":1}`)
 		if decoder == nil {
 			return
@@ -212,7 +199,7 @@ func TestManagedLinkRefusalsAndUncertainty(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			attempts := make(chan struct{}, 1)
-			launch := managedLinkServer(t, func(c *net.UnixConn) {
+			launch := managedLinkServer(t, func(c net.Conn) {
 				d, _ := acceptManagedHello(t, c, `{"type":"welcome","protocol":1}`)
 				if d == nil {
 					return
@@ -241,14 +228,14 @@ func TestManagedLinkRefusalsAndUncertainty(t *testing.T) {
 }
 
 func TestManagedLinkRefusedHelloNeverAttaches(t *testing.T) {
-	launch := managedLinkServer(t, func(c *net.UnixConn) { _, _ = acceptManagedHello(t, c, `{"type":"refused","reason":"stale_launch"}`) })
+	launch := managedLinkServer(t, func(c net.Conn) { _, _ = acceptManagedHello(t, c, `{"type":"refused","reason":"stale_launch"}`) })
 	if link, err := Open(context.Background(), launch); link != nil || err == nil || strings.Contains(err.Error(), launch.Nonce) {
 		t.Fatalf("link=%v err=%v", link, err)
 	}
 }
 
 func TestManagedLinkUnknownFrameClosesWhileIdle(t *testing.T) {
-	launch := managedLinkServer(t, func(c *net.UnixConn) {
+	launch := managedLinkServer(t, func(c net.Conn) {
 		d, _ := acceptManagedHello(t, c, `{"type":"welcome","protocol":1}`)
 		if d == nil {
 			return
@@ -272,7 +259,7 @@ func TestManagedLinkUnknownFrameClosesWhileIdle(t *testing.T) {
 func TestManagedLinkLandingCancellationClosesWithoutRetry(t *testing.T) {
 	seen := make(chan struct{})
 	closed := make(chan struct{})
-	launch := managedLinkServer(t, func(c *net.UnixConn) {
+	launch := managedLinkServer(t, func(c net.Conn) {
 		d, _ := acceptManagedHello(t, c, `{"type":"welcome","protocol":1}`)
 		if d == nil {
 			return
@@ -316,8 +303,8 @@ func TestManagedLinkLandingCancellationClosesWithoutRetry(t *testing.T) {
 
 // takeInServer answers each landing with `queued`, then runs after(c, encoder,
 // requestID) so a test chooses what the host does next.
-func takeInServer(t *testing.T, after func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string)) Launch {
-	return managedLinkServer(t, func(c *net.UnixConn) {
+func takeInServer(t *testing.T, after func(c net.Conn, enc *json.Encoder, d *json.Decoder, id string)) Launch {
+	return managedLinkServer(t, func(c net.Conn) {
 		d, enc := acceptManagedHello(t, c, `{"type":"welcome","protocol":1}`)
 		if d == nil {
 			return
@@ -352,7 +339,7 @@ func submitAsync(t *testing.T, launch Launch) (*Link, <-chan localroom.DeliveryR
 // the landing is accepted when the host reports it taken into a turn.
 func TestManagedLandingIsAcceptedOnlyWhenTheAppTakesItIn(t *testing.T) {
 	release := make(chan struct{})
-	launch := takeInServer(t, func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string) {
+	launch := takeInServer(t, func(c net.Conn, enc *json.Encoder, d *json.Decoder, id string) {
 		<-release
 		// A start for another request is ignored; the right one settles.
 		_ = enc.Encode(map[string]any{"type": "land_started", "request_id": "00000000-0000-4000-8000-000000000000"})
@@ -382,15 +369,15 @@ func TestManagedLandingIsAcceptedOnlyWhenTheAppTakesItIn(t *testing.T) {
 func TestManagedLandingDroppedOrLostLinkIsNeverAccepted(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		after  func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string)
+		after  func(c net.Conn, enc *json.Encoder, d *json.Decoder, id string)
 		reason string
 		want   localroom.DeliveryOutcome
 	}{
-		{"dropped", func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string) {
+		{"dropped", func(c net.Conn, enc *json.Encoder, d *json.Decoder, id string) {
 			_ = enc.Encode(map[string]any{"type": "land_dropped", "request_id": id, "reason": "Example needs you."})
 			time.Sleep(200 * time.Millisecond)
 		}, "Example needs you.", localroom.DeliveryNotTaken},
-		{"link closed after queued", func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string) { c.Close() }, "", localroom.DeliveryUncertain},
+		{"link closed after queued", func(c net.Conn, enc *json.Encoder, d *json.Decoder, id string) { c.Close() }, "", localroom.DeliveryUncertain},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, done, _ := submitAsync(t, takeInServer(t, tc.after))
@@ -412,7 +399,7 @@ func TestManagedLandingWaitsPastTheReceiptWindowUntilCancelled(t *testing.T) {
 	window := managedLinkTimeout
 	managedLinkTimeout = 100 * time.Millisecond
 	t.Cleanup(func() { managedLinkTimeout = window })
-	launch := takeInServer(t, func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string) { time.Sleep(2 * time.Second) })
+	launch := takeInServer(t, func(c net.Conn, enc *json.Encoder, d *json.Decoder, id string) { time.Sleep(2 * time.Second) })
 	link, done, cancel := submitAsync(t, launch)
 	select {
 	case r := <-done:
@@ -442,7 +429,7 @@ func TestManagedLinkRejectsMalformedTakeInFrames(t *testing.T) {
 		"dropped without a reason": {"type": "land_dropped", "request_id": "x"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			launch := takeInServer(t, func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string) {
+			launch := takeInServer(t, func(c net.Conn, enc *json.Encoder, d *json.Decoder, id string) {
 				frame["request_id"] = id
 				_ = enc.Encode(frame)
 				time.Sleep(200 * time.Millisecond)
@@ -473,7 +460,7 @@ func expectUnsettled(t *testing.T, done <-chan localroom.DeliveryResult, why str
 // right one does, and a repeat for it is ignored without closing the link.
 func TestManagedLandingIgnoresTakeInForAnotherRequest(t *testing.T) {
 	release := make(chan struct{})
-	launch := takeInServer(t, func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string) {
+	launch := takeInServer(t, func(c net.Conn, enc *json.Encoder, d *json.Decoder, id string) {
 		other := "00000000-0000-4000-8000-000000000000"
 		_ = enc.Encode(map[string]any{"type": "land_started", "request_id": other})
 		_ = enc.Encode(map[string]any{"type": "land_dropped", "request_id": other, "reason": "not ours"})
@@ -503,7 +490,7 @@ func TestManagedLandingIgnoresTakeInForAnotherRequest(t *testing.T) {
 // B-1/I-1: a take-in frame that arrives before `queued` is ignored.
 func TestManagedLandingIgnoresTakeInBeforeQueued(t *testing.T) {
 	release := make(chan struct{})
-	launch := managedLinkServer(t, func(c *net.UnixConn) {
+	launch := managedLinkServer(t, func(c net.Conn) {
 		d, enc := acceptManagedHello(t, c, `{"type":"welcome","protocol":1}`)
 		if d == nil {
 			return
@@ -536,7 +523,7 @@ func TestManagedLandingIgnoresTakeInBeforeQueued(t *testing.T) {
 // settled request is dropped, so it can never fill the verdict slot.
 func TestManagedLinkTakesOnlyTheFirstVerdictPerRequest(t *testing.T) {
 	armed := make(chan struct{})
-	launch := managedLinkServer(t, func(c *net.UnixConn) {
+	launch := managedLinkServer(t, func(c net.Conn) {
 		d, enc := acceptManagedHello(t, c, `{"type":"welcome","protocol":1}`)
 		if d == nil {
 			return

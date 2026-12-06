@@ -5,12 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -122,25 +118,10 @@ func TestManagedURLPublishedBeforeHostLink(t *testing.T) {
 }
 
 func TestManagedCatalogServedBeforeHostWelcome(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the managed-link fixture uses the Unix transport; Windows managed links belong to AT-526")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	directory, err := os.MkdirTemp("", "cp-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(directory) })
-	socket := filepath.Join(directory, "s")
-	listener, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
+	socket, listener := listenManagedMCPTestLink(t)
 	defer listener.Close()
-	if err := os.Chmod(socket, 0600); err != nil {
-		t.Fatal(err)
-	}
 	hello := make(chan struct{})
 	peerDone := make(chan struct{})
 	go func() {

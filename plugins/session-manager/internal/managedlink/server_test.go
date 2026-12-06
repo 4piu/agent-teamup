@@ -20,7 +20,7 @@ func TestManagedLinkProtocolAndCleanup(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	frames := make(chan Frame, 8)
-	path := filepath.Join(dir, "host-link.sock")
+	path := testLinkPath(t, filepath.Join(dir, "host-link.sock"))
 	s, err := Listen(context.Background(), path, func(_ context.Context, f Frame) Frame {
 		frames <- f
 		if f.Type == "hello" {
@@ -35,11 +35,8 @@ func TestManagedLinkProtocolAndCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	info, err := os.Stat(path)
-	if err != nil || info.Mode().Perm() != 0600 {
-		t.Fatal(info, err)
-	}
-	c, err := net.Dial("unix", path)
+	checkTestLink(t, path)
+	c, err := dialTestLink(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,9 +69,7 @@ func TestManagedLinkProtocolAndCleanup(t *testing.T) {
 	if err = s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = os.Stat(path); !os.IsNotExist(err) {
-		t.Fatal("socket survived cleanup", err)
-	}
+	checkTestLinkClosed(t, path)
 }
 
 func TestManagedLinkFrameByteBoundary(t *testing.T) {
@@ -83,7 +78,7 @@ func TestManagedLinkFrameByteBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	socket := filepath.Join(dir, "link.sock")
+	socket := testLinkPath(t, filepath.Join(dir, "link.sock"))
 	s, err := Listen(context.Background(), socket, func(_ context.Context, f Frame) Frame {
 		if f.Type == "hello" {
 			return Frame{Type: "welcome", Protocol: 1}
@@ -96,7 +91,7 @@ func TestManagedLinkFrameByteBoundary(t *testing.T) {
 	defer s.Close()
 	for _, size := range []int{524288, 524289} {
 		t.Run(string(rune(size-524288+'0')), func(t *testing.T) {
-			c, err := net.Dial("unix", socket)
+			c, err := dialTestLink(t, socket)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,7 +16,7 @@ func TestWelcomedLinkLossNotifiesExactlyOnce(t *testing.T) {
 		t.Run(cause, func(t *testing.T) {
 			lost := make(chan string, 4)
 			joined := make(chan struct{}, 1)
-			s, err := Listen(context.Background(), filepath.Join(linkLossDir(t), "l.sock"), func(_ context.Context, f Frame) Frame {
+			s, err := Listen(context.Background(), testLinkPath(t, filepath.Join(linkLossDir(t), "l.sock")), func(_ context.Context, f Frame) Frame {
 				if f.Type == "hello" {
 					return Frame{Type: "welcome", Protocol: 1}
 				}
@@ -30,7 +29,7 @@ func TestWelcomedLinkLossNotifiesExactlyOnce(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer s.Close()
-			c, err := net.Dial("unix", s.Path())
+			c, err := dialTestLink(t, s.Path())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -92,12 +91,12 @@ func TestWelcomedLinkLossNotifiesExactlyOnce(t *testing.T) {
 }
 func TestRefusedLinkDoesNotNotifyLoss(t *testing.T) {
 	lost := make(chan string, 1)
-	s, err := Listen(context.Background(), filepath.Join(linkLossDir(t), "l.sock"), func(context.Context, Frame) Frame { return Frame{Type: "refused", Reason: "stale_launch"} }, func(_ context.Context, member, nonce string) { lost <- member })
+	s, err := Listen(context.Background(), testLinkPath(t, filepath.Join(linkLossDir(t), "l.sock")), func(context.Context, Frame) Frame { return Frame{Type: "refused", Reason: "stale_launch"} }, func(_ context.Context, member, nonce string) { lost <- member })
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	c, err := net.Dial("unix", s.Path())
+	c, err := dialTestLink(t, s.Path())
 	if err != nil {
 		t.Fatal(err)
 	}

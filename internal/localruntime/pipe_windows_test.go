@@ -155,6 +155,16 @@ func TestWindowsPipeRefusesDifferentAccount(t *testing.T) {
 				return listenPipe(id, address, read)
 			}
 		}},
+		{"managed link", func(t *testing.T) (string, func(pipeAccountReader) (net.Listener, error)) {
+			_, room := testPipeAddress(t)
+			address, err := ManagedLinkPipeName(room)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return address, func(read pipeAccountReader) (net.Listener, error) {
+				return listenUserPipe(address, read, "pipe")
+			}
+		}},
 		{"connector", func(t *testing.T) (string, func(pipeAccountReader) (net.Listener, error)) {
 			id, _ := testPipeAddress(t)
 			address := localNamedPipePrefix + "teamup-agy-v1-fixture-" + id
@@ -258,6 +268,37 @@ func TestWindowsConnectorPipeRefusesDifferentServerAccount(t *testing.T) {
 	var peer *PipePeerError
 	if pid != 0 || !errors.As(err, &peer) || peer.Error() != "local runtime: pipe peer belongs to another account" {
 		t.Fatalf("connector pipe did not refuse the other account: %v", err)
+	}
+}
+
+func TestWindowsManagedLinkRefusesDifferentServerAccount(t *testing.T) {
+	_, room := testPipeAddress(t)
+	path, err := ManagedLinkPipeName(room)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := ListenUserPipe(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	other, err := windows.StringToSid("S-1-5-21-1-2-3-1001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, pid, err := dialUserPipe(t.Context(), path, func(peerPID uint32) (*windows.SID, error) {
+		if peerPID != uint32(os.Getpid()) {
+			t.Errorf("server PID = %d, want %d", peerPID, os.Getpid())
+		}
+		return other, nil
+	}, "pipe")
+	if conn != nil {
+		_ = conn.Close()
+		t.Fatal("managed link returned a connection to a different account")
+	}
+	var peer *PipePeerError
+	if pid != 0 || !errors.As(err, &peer) || peer.Error() != "local runtime: pipe peer belongs to another account" {
+		t.Fatalf("managed link dial = PID %d, %v", pid, err)
 	}
 }
 
