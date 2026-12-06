@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"debug/elf"
 	"debug/macho"
+	"debug/pe"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -29,7 +31,7 @@ type releaseVersion struct {
 	BuildTime string `json:"build_time"`
 }
 
-var requiredReleasePlatforms = []string{"linux_amd64", "darwin_arm64"}
+var requiredReleasePlatforms = []string{"linux_amd64", "darwin_arm64", "windows_amd64"}
 
 type releaseAssets struct {
 	output    string
@@ -52,6 +54,15 @@ func TestR8BaseReleaseIsReproducible(t *testing.T) {
 
 	const version = "0.0.0-conformance"
 	platforms := releasePlatforms(t, repository)
+	if !t.Run("Notices", func(t *testing.T) {
+		assertReleaseNotices(t, filepath.Join(repository, "internal", "notices", "THIRD_PARTY_NOTICES.txt"), repository, platforms, "./cmd/teamup", "./cmd/teamup-core")
+		for _, spec := range releasePluginSpecs {
+			moduleDir := filepath.Join(repository, "plugins", spec.name)
+			assertReleaseNotices(t, filepath.Join(moduleDir, "THIRD_PARTY_NOTICES.txt"), moduleDir, platforms, "./cmd/"+spec.binary)
+		}
+	}) {
+		return
+	}
 	first := buildReleaseFromExport(t, repository, version, commit, epochText)
 	second := buildReleaseFromExport(t, repository, version, commit, epochText)
 
@@ -61,17 +72,18 @@ func TestR8BaseReleaseIsReproducible(t *testing.T) {
 	for _, platform := range platforms {
 		for _, binary := range []string{"teamup", "teamup-core"} {
 			archiveName := fmt.Sprintf("%s_%s_%s.tar.gz", binary, version, platform)
+			executable := releaseExecutableName(binary, platform)
 			checksum, ok := first.checksums[archiveName]
 			if !ok {
 				t.Fatalf("SHA256SUMS lacks %s", archiveName)
 			}
 			_, files, headers := readReleaseArchive(t, filepath.Join(first.output, archiveName), checksum)
-			if len(files) != 1 || files[binary] == nil {
-				t.Fatalf("%s file list = %v, want only %s", archiveName, headers, binary)
+			if len(files) != 1 || files[executable] == nil {
+				t.Fatalf("%s file list = %v, want only %s", archiveName, headers, executable)
 			}
-			header, ok := headers[binary]
+			header, ok := headers[executable]
 			if !ok || header.Typeflag != tar.TypeReg {
-				t.Fatalf("%s lacks regular file %s", archiveName, binary)
+				t.Fatalf("%s lacks regular file %s", archiveName, executable)
 			}
 			if header.Mode != 0o755 || header.Uid != 0 || header.Gid != 0 {
 				t.Fatalf("%s metadata mode=%#o uid=%d gid=%d", archiveName, header.Mode, header.Uid, header.Gid)
@@ -79,13 +91,13 @@ func TestR8BaseReleaseIsReproducible(t *testing.T) {
 			if header.ModTime.Unix() != epoch {
 				t.Fatalf("%s mtime=%d, want %d", archiveName, header.ModTime.Unix(), epoch)
 			}
-			assertReleaseBinaryPlatform(t, archiveName, files[binary], platform)
+			assertReleaseBinaryPlatform(t, archiveName, files[executable], platform)
 			if platform == "linux_amd64" {
 				switch binary {
 				case "teamup":
-					manager = files[binary]
+					manager = files[executable]
 				case "teamup-core":
-					core = files[binary]
+					core = files[executable]
 				}
 			}
 		}
@@ -311,6 +323,67 @@ func assertReleaseAssetsEqual(t *testing.T, first, second releaseAssets) {
 	}
 }
 
+func releaseExecutableName(binary, platform string) string {
+	if platform == "windows_amd64" {
+		return binary + ".exe"
+	}
+	return binary
+}
+
+func assertReleaseNotices(t *testing.T, noticePath, moduleDir string, platforms []string, packages ...string) {
+	t.Helper()
+	notices, err := os.ReadFile(noticePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]bool{}
+	for line := range strings.SplitSeq(string(notices), "\n") {
+		if name, ok := strings.CutPrefix(line, "Component: "); ok {
+			listed[name] = true
+		}
+	}
+	required := map[string]bool{}
+	repository := gitOutputAt(t, moduleDir, "rev-parse", "--show-toplevel")
+	for _, platform := range platforms {
+		goos, goarch, ok := strings.Cut(platform, "_")
+		if !ok {
+			t.Fatalf("invalid release platform %q", platform)
+		}
+		// The plugins can link this repository's own code through a local replacement.
+		const format = `{{with .Module}}{{if not .Main}}{{.Path}}{{with .Replace}} {{.Dir}}{{end}}{{end}}{{end}}`
+		args := []string{"list", "-deps", "-f", format}
+		cmd := exec.Command("go", append(args, packages...)...)
+		cmd.Dir = moduleDir
+		cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=0", "GOWORK=off", "GOFLAGS=")
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		output, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("list %s dependencies for %s: %v\n%s", moduleDir, platform, err, &stderr)
+		}
+		for line := range strings.SplitSeq(string(output), "\n") {
+			module, replacement, _ := strings.Cut(line, " ")
+			if module == "" {
+				continue
+			}
+			if module == "github.com/4piu/agent-teamup" && replacement == repository {
+				continue
+			}
+			required[module] = true
+		}
+	}
+	var missing []string
+	for module := range required {
+		if !listed[module] {
+			missing = append(missing, module)
+		}
+	}
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		t.Errorf("%s lacks required modules: %s", noticePath, strings.Join(missing, ", "))
+	}
+}
+
 func assertReleaseBinaryPlatform(t *testing.T, name string, data []byte, platform string) {
 	t.Helper()
 	switch platform {
@@ -331,6 +404,15 @@ func assertReleaseBinaryPlatform(t *testing.T, name string, data []byte, platfor
 		defer binary.Close()
 		if binary.Magic != macho.Magic64 || binary.Cpu != macho.CpuArm64 {
 			t.Fatalf("%s is Mach-O magic %#x cpu %s, want 64-bit arm64", name, binary.Magic, binary.Cpu)
+		}
+	case "windows_amd64":
+		binary, err := pe.NewFile(bytes.NewReader(data))
+		if err != nil {
+			t.Fatalf("%s is not PE: %v", name, err)
+		}
+		defer binary.Close()
+		if _, ok := binary.OptionalHeader.(*pe.OptionalHeader64); !ok || binary.Machine != pe.IMAGE_FILE_MACHINE_AMD64 {
+			t.Fatalf("%s has PE optional header %T and machine %#x, want PE32+ amd64", name, binary.OptionalHeader, binary.Machine)
 		}
 	default:
 		t.Fatalf("no binary oracle for release platform %q", platform)

@@ -145,6 +145,7 @@ func TestR8PluginReleasesAreReproducibleAndLocallyInstallable(t *testing.T) {
 func assertPluginReleaseArchive(t *testing.T, release builtPluginRelease, spec pluginReleaseSpec, version, platform string, epoch int64) (string, map[string]pluginReleaseEntry) {
 	t.Helper()
 	bundle := fmt.Sprintf("%s_%s_%s", spec.binary, version, platform)
+	executable := releaseExecutableName(spec.binary, platform)
 	wantNames := []string{
 		bundle + "/",
 		bundle + "/THIRD_PARTY_NOTICES.txt",
@@ -154,7 +155,7 @@ func assertPluginReleaseArchive(t *testing.T, release builtPluginRelease, spec p
 		// The builder ships the plugin's schemas folder when it has one.
 		wantNames = append(wantNames, bundle+"/schemas/", bundle+"/schemas/plugin.schema.json", bundle+"/schemas/templates.schema.json")
 	}
-	wantNames = append(wantNames, bundle+"/"+spec.binary)
+	wantNames = append(wantNames, bundle+"/"+executable)
 	gotNames := make([]string, 0, len(release.entries))
 	for _, entry := range release.entries {
 		gotNames = append(gotNames, entry.header.Name)
@@ -179,11 +180,11 @@ func assertPluginReleaseArchive(t *testing.T, release builtPluginRelease, spec p
 			t.Fatalf("data entry %s has type=%d mode=%#o bytes=%d", name, entry.header.Typeflag, entry.header.Mode, len(entry.data))
 		}
 	}
-	binaryEntry := entries[bundle+"/"+spec.binary]
+	binaryEntry := entries[bundle+"/"+executable]
 	if binaryEntry.header.Typeflag != tar.TypeReg || binaryEntry.header.Mode != 0o755 || len(binaryEntry.data) == 0 {
 		t.Fatalf("binary entry has type=%d mode=%#o bytes=%d", binaryEntry.header.Typeflag, binaryEntry.header.Mode, len(binaryEntry.data))
 	}
-	assertReleaseBinaryPlatform(t, bundle+"/"+spec.binary, binaryEntry.data, platform)
+	assertReleaseBinaryPlatform(t, bundle+"/"+executable, binaryEntry.data, platform)
 
 	var manifest pluginReleaseManifest
 	if err := json.Unmarshal(entries[bundle+"/manifest.json"].data, &manifest); err != nil {
@@ -191,7 +192,7 @@ func assertPluginReleaseArchive(t *testing.T, release builtPluginRelease, spec p
 	}
 	if manifest.ManifestVersion != 2 || manifest.PluginID != spec.pluginID || manifest.ComponentKind != spec.kind ||
 		manifest.PluginVersion != version || manifest.Protocol.Min != 2 || manifest.Protocol.Max != 2 ||
-		manifest.Entrypoint.Executable != spec.binary || manifest.Entrypoint.Arguments == nil {
+		manifest.Entrypoint.Executable != executable || manifest.Entrypoint.Arguments == nil {
 		t.Fatalf("unexpected release manifest: %#v", manifest)
 	}
 	return bundle, entries
