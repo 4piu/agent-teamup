@@ -6,11 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
-	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
-	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/managedlink"
-	"github.com/4piu/agent-teamup/internal/parentexit"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"io"
 	"net"
 	"net/http"
@@ -18,6 +13,12 @@ import (
 	"runtime"
 	"sync"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/managedlink"
+	"github.com/4piu/agent-teamup/internal/parentexit"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func managedServer(room *copilotRoom) *mcp.Server {
@@ -171,14 +172,38 @@ func RunManagedMCP(parent context.Context, stdout io.Writer, launch managedlink.
 	if !managedTokenPattern.MatchString(token) {
 		return errors.New("Managed Copilot needs the agent manager's launch environment.")
 	}
-	if runtime.GOOS == "windows" {
-		watched, stop, err := parentexit.Notify(parent)
-		if err != nil {
-			return err
-		}
-		defer stop()
-		parent = watched
+	if runtime.GOOS != "windows" {
+		return runManagedMCP(parent, stdout, launch, token, projectRoot)
 	}
+
+	watched, stop, err := parentexit.Notify(parent)
+	if err != nil {
+		return err
+	}
+	defer stop()
+	done := make(chan error, 1)
+	go func() {
+		done <- runManagedMCP(watched, stdout, launch, token, projectRoot)
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-watched.Done():
+	}
+
+	// Give the room a chance to close its session, then let the helper process
+	// exit even if teardown is still blocked. Reserve time for process exit
+	// within the two-second parent EOF budget.
+	grace := time.NewTimer(time.Second)
+	defer grace.Stop()
+	select {
+	case <-done:
+	case <-grace.C:
+	}
+	return watched.Err()
+}
+
+func runManagedMCP(parent context.Context, stdout io.Writer, launch managedlink.Launch, token, projectRoot string) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
