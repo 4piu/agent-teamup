@@ -241,6 +241,9 @@ func (launcher *launcher) start() (<-chan error, error) {
 			release()
 		}
 	}()
+	if err := validateProjectAfterServerLock(launcher.bootstrap); err != nil {
+		return nil, err
+	}
 	if err := launcher.loadTrust(); err != nil {
 		return nil, err
 	}

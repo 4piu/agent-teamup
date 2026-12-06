@@ -38,3 +38,5 @@ func acquireServerLock(directory, _ string) (func(), error) {
 		file.Close()
 	}), nil
 }
+
+func validateProjectAfterServerLock(ClientBootstrap) error { return nil }

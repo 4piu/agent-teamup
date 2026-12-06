@@ -1,9 +1,13 @@
 package webui
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"golang.org/x/sys/windows"
@@ -51,4 +55,42 @@ func lockProjectFile(projectID, name string, flags uint32) (func(), error) {
 		_ = windows.UnlockFileEx(handle, 0, 1, 0, &offset)
 		_ = file.Close()
 	}), nil
+}
+
+// Delete takes the same server lock. Check the binding with the lock held
+// before opening any project state for writing.
+func validateProjectAfterServerLock(bootstrap ClientBootstrap) error {
+	path := filepath.Join(bootstrap.ProjectRoot, ".teamup", "project.json")
+	const invalid = "Web UI project binding is missing or no longer matches the launcher"
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return fmt.Errorf("%s: %w", invalid, err)
+	}
+	if !strings.EqualFold(path, resolved) {
+		return errors.New(invalid)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("%s: %w", invalid, err)
+	}
+	defer file.Close()
+	const maxBindingBytes = 4096
+	info, err := file.Stat()
+	if err != nil {
+		return fmt.Errorf("%s: %w", invalid, err)
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxBindingBytes {
+		return errors.New(invalid)
+	}
+	var binding struct {
+		FormatVersion int    `json:"format_version"`
+		ProjectID     string `json:"project_id"`
+	}
+	decoder := json.NewDecoder(io.LimitReader(file, maxBindingBytes+1))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&binding); err != nil || requireJSONEOF(decoder) != nil ||
+		binding.FormatVersion != 1 || binding.ProjectID != bootstrap.ProjectID {
+		return errors.New(invalid)
+	}
+	return nil
 }

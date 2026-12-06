@@ -45,6 +45,58 @@ func prepareTestProjectLocks(t *testing.T, projectID string) {
 	}
 }
 
+func prepareTestProject(t *testing.T, root, projectID string) {
+	t.Helper()
+	prepareTestProjectLocks(t, projectID)
+	state := filepath.Join(root, ".teamup")
+	if err := os.Mkdir(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	binding := fmt.Sprintf(`{"format_version":1,"project_id":%q}`, projectID)
+	if err := os.WriteFile(filepath.Join(state, "project.json"), []byte(binding), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWindowsLauncherRefusesStaleBinding(t *testing.T) {
+	for _, scenario := range []string{"removed", "replaced"} {
+		t.Run(scenario, func(t *testing.T) {
+			bootstrap := testBootstrap(t, "unused")
+			state := filepath.Join(bootstrap.ProjectRoot, ".teamup")
+			if err := os.RemoveAll(state); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "replaced" {
+				prepareTestProject(t, bootstrap.ProjectRoot, "prj_00000000000000000000000004")
+			}
+			instance, err := newLauncher(bootstrap, Options{Listen: "127.0.0.1:0"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			done, err := instance.start()
+			if done != nil {
+				_ = instance.shutdown()
+			}
+			if err == nil || !strings.Contains(err.Error(), "project binding") {
+				t.Fatalf("stale launcher startup = %v", err)
+			}
+			if _, err := os.Stat(*bootstrap.ConfigPath); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("stale launcher created config state: %v", err)
+			}
+			if scenario == "removed" {
+				if _, err := os.Stat(state); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("stale launcher recreated .teamup: %v", err)
+				}
+			}
+			release, err := acquireServerLock(*bootstrap.ConfigPath, bootstrap.ProjectID)
+			if err != nil {
+				t.Fatalf("stale launcher kept the server lock: %v", err)
+			}
+			release()
+		})
+	}
+}
+
 func TestWindowsProjectLockDirectory(t *testing.T) {
 	if base := os.Getenv("TEAMUP_TEST_LOCK_BASE"); base != "" {
 		t.Setenv("LOCALAPPDATA", base)

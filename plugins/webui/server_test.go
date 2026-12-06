@@ -257,7 +257,7 @@ func testBootstrap(t *testing.T, socketPath string) ClientBootstrap {
 func testBootstrapFor(t *testing.T, socketPath, projectID string) ClientBootstrap {
 	t.Helper()
 	root := t.TempDir()
-	prepareTestProjectLocks(t, projectID)
+	prepareTestProject(t, root, projectID)
 	config := filepath.Join(root, ".teamup", "data", "plugins", webUIPluginID)
 	return ClientBootstrap{
 		ConfigPath:      &config,

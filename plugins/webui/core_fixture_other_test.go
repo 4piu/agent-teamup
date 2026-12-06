@@ -24,4 +24,4 @@ func listenTestCore(address string) (net.Listener, error) {
 	return net.Listen("unix", address)
 }
 
-func prepareTestProjectLocks(t *testing.T, _ string) { t.Helper() }
+func prepareTestProject(t *testing.T, _, _ string) { t.Helper() }
