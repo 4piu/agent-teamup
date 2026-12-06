@@ -11,7 +11,7 @@ import (
 func TestReviewerDelivtraceAlphabeticReasonPrivacy(t *testing.T) {
 	for _, mode := range []string{"refused", "dropped", "dropped-first"} {
 		t.Run(mode, func(t *testing.T) {
-			root := t.TempDir()
+			root := traceTestWorkspace(t)
 			tr := newDeliveryTrace(root)
 			tr.apps.Store("mem_a", "Codex")
 			tr.received("mem_a", "req", "bat_one")
@@ -39,7 +39,7 @@ func TestReviewerDelivtraceAlphabeticReasonPrivacy(t *testing.T) {
 func TestReviewerDelivtraceCausalOrder(t *testing.T) {
 	for _, first := range []bool{false, true} {
 		t.Run(map[bool]string{false: "sent-first", true: "settled-first"}[first], func(t *testing.T) {
-			root := t.TempDir()
+			root := traceTestWorkspace(t)
 			tr := newDeliveryTrace(root)
 			tr.apps.Store("mem_a", "Codex")
 			tr.received("mem_a", "req", "bat_one")

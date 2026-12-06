@@ -15,12 +15,7 @@ import (
 // T-2/T-4 (host half): a landing leaves received, sent and turn-started rows
 // with the batch ID, and a refusal and a drop leave theirs.
 func TestDeliveryTraceRecordsEachHostHop(t *testing.T) {
-	root := t.TempDir()
-	if runtime.GOOS == "windows" {
-		if _, err := project.Init(t.Context(), root); err != nil {
-			t.Fatal(err)
-		}
-	}
+	root := traceTestWorkspace(t)
 	tr := newDeliveryTrace(root)
 	tr.apps.Store("mem_a", "Codex")
 	tr.received("mem_a", "r1", "bat_1")
@@ -55,12 +50,7 @@ func TestDeliveryTraceRecordsEachHostHop(t *testing.T) {
 
 // T-4: every shipping app's landing is traced under its own name.
 func TestDeliveryTraceNamesEachApp(t *testing.T) {
-	root := t.TempDir()
-	if runtime.GOOS == "windows" {
-		if _, err := project.Init(t.Context(), root); err != nil {
-			t.Fatal(err)
-		}
-	}
+	root := traceTestWorkspace(t)
 	tr := newDeliveryTrace(root)
 	for id, name := range map[string]string{
 		config.ClaudeAdapterID: "Claude Code", config.CodexAdapterID: "Codex",
@@ -85,12 +75,7 @@ func TestDeliveryTraceNamesEachApp(t *testing.T) {
 
 // TF-5: the end of the turn that took a landing follows its "turn started" row.
 func TestDeliveryTraceRecordsHowEachTurnEnded(t *testing.T) {
-	root := t.TempDir()
-	if runtime.GOOS == "windows" {
-		if _, err := project.Init(t.Context(), root); err != nil {
-			t.Fatal(err)
-		}
-	}
+	root := traceTestWorkspace(t)
 	tr := newDeliveryTrace(root)
 	tr.apps.Store("mem_a", "Codex")
 	for _, r := range []string{"r1", "r2"} {
@@ -112,4 +97,16 @@ func TestDeliveryTraceRecordsHowEachTurnEnded(t *testing.T) {
 	if strings.Join(texts, "|") != want {
 		t.Fatalf("got:\n%s", strings.Join(texts, "\n"))
 	}
+}
+
+// The Windows log writer requires a real, private .teamup directory.
+func traceTestWorkspace(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if runtime.GOOS == "windows" {
+		if _, err := project.Init(t.Context(), root); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
 }

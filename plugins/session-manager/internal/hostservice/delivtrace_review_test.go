@@ -15,7 +15,7 @@ func TestReviewerDelivtraceCompletionOrders(t *testing.T) {
 			name = "settlement-first"
 		}
 		t.Run(name, func(t *testing.T) {
-			root := t.TempDir()
+			root := traceTestWorkspace(t)
 			tr := newDeliveryTrace(root)
 			tr.apps.Store("mem_a", "Codex")
 			tr.received("mem_a", "req", "bat_one")
@@ -41,7 +41,7 @@ func TestReviewerDelivtraceCompletionOrders(t *testing.T) {
 }
 
 func TestReviewerDelivtraceHostReasonPrivacy(t *testing.T) {
-	root := t.TempDir()
+	root := traceTestWorkspace(t)
 	tr := newDeliveryTrace(root)
 	tr.apps.Store("mem_a", "Codex")
 	tr.received("mem_a", "req", "bat_one")

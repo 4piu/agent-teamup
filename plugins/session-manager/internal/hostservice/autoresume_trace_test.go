@@ -12,7 +12,7 @@ import (
 )
 
 func TestLimitedTurnTracePreservesFrameAndIdentifiesRequest(t *testing.T) {
-	root := t.TempDir()
+	root := traceTestWorkspace(t)
 	tr := newDeliveryTrace(root)
 	frame := json.RawMessage(`{ "type": "result", "result": "line\nline" }`)
 	tr.limited("member", "request", []json.RawMessage{frame})
@@ -44,7 +44,7 @@ func TestLimitedTurnTracePreservesFrameAndIdentifiesRequest(t *testing.T) {
 func TestTurnNoteTracePreservesDiagnosticAndIdentity(t *testing.T) {
 	for _, request := range []string{"request", ""} {
 		t.Run("request="+request, func(t *testing.T) {
-			root := t.TempDir()
+			root := traceTestWorkspace(t)
 			tr := newDeliveryTrace(root)
 			note := "conversation file: permission denied\nforged line"
 			tr.turnNote("member", request, "")
@@ -81,7 +81,7 @@ func TestUsageFailureTraceThrottlesPerWorkerAndError(t *testing.T) {
 	old := clock
 	clock = func() time.Time { return now }
 	t.Cleanup(func() { clock = old })
-	root := t.TempDir()
+	root := traceTestWorkspace(t)
 	tr := newDeliveryTrace(root)
 	failure := errors.New("HTTP 503")
 	tr.usageFailure("worker-a", "OpenCode", failure)
