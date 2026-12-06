@@ -479,7 +479,7 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		// Classify by name first: a recognized name must have its expected
 		// type, so owned state replaced by another type stops destroy.
 		knownDir := allowedDirs[rel]
-		knownFile := allowedFiles[rel] || filepath.Dir(rel) == filepath.Join("logs", "plugins") && plugins.IsServiceLogFile(filepath.Base(rel)) || ownedRotatedLog(rel) ||
+		knownFile := allowedFiles[rel] || ownedLog(rel) ||
 			filepath.Dir(rel) == filepath.Join("run", "dismissed-connector-logs") && strings.HasPrefix(filepath.Base(rel), "mem_")
 		if !knownDir && !knownFile {
 			plan.Retained = append(plan.Retained, path)
@@ -771,28 +771,39 @@ func claimOwnedTree(state, folder string, dirs, files map[string]bool) error {
 	return nil
 }
 
-func ownedRotatedLog(rel string) bool {
+func ownedLog(rel string) bool {
 	base := filepath.Base(rel)
+	directory := filepath.Dir(rel)
+	if directory == filepath.Join("logs", "plugins") {
+		id, trace := traceLogID(base)
+		return plugins.IsServiceLogFile(base) || trace && plugins.ValidatePluginID(id) == nil
+	}
 	if rotated, ok := logrotate.IsRotation(base); ok {
 		base = rotated
 	}
-	if filepath.Dir(rel) == "logs" {
+	if directory == "logs" {
 		return base == "server.log"
 	}
-	if filepath.Dir(rel) != filepath.Join("logs", "connectors") {
+	if directory != filepath.Join("logs", "connectors") {
 		return false
 	}
 	if strings.HasSuffix(base, ".log") {
 		return base == "unattached.log" || strings.HasPrefix(base, "mem_")
 	}
-	member, suffix, trace := strings.Cut(base, ".trace")
-	if !trace || identity.Validate(member, "mem") != nil {
-		return false
+	id, trace := traceLogID(base)
+	return trace && identity.Validate(id, "mem") == nil
+}
+
+func traceLogID(name string) (string, bool) {
+	index := strings.LastIndex(name, ".trace")
+	if index < 0 {
+		return "", false
 	}
+	id, suffix := name[:index], name[index+len(".trace"):]
 	if suffix == "" {
-		return true
+		return id, true
 	}
 	number, rotated := strings.CutPrefix(suffix, ".")
 	n, err := strconv.Atoi(number)
-	return rotated && err == nil && n > 0 && strconv.Itoa(n) == number
+	return id, rotated && err == nil && n > 0 && strconv.Itoa(n) == number
 }

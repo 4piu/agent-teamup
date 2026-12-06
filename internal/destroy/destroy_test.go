@@ -208,6 +208,62 @@ func TestDestroyRemovesDeliveryTraces(t *testing.T) {
 		})
 	}
 }
+func TestDestroyRemovesPluginDeliveryTraces(t *testing.T) {
+	for _, keepForeign := range []bool{false, true} {
+		name := "only generated traces"
+		if keepForeign {
+			name = "with foreign files"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := testRoot(t)
+			state := filepath.Join(root, ".teamup")
+			logs := filepath.Join(state, "logs", "plugins")
+			owned := []string{
+				filepath.Join(logs, "teamup.session-manager.trace"),
+				filepath.Join(logs, "teamup.session-manager.trace.1"),
+			}
+			for _, path := range owned {
+				writeTestFile(t, path, "delivery trace")
+			}
+			var retained []string
+			if keepForeign {
+				retained = []string{
+					filepath.Join(logs, "personal notes.trace"),
+					filepath.Join(logs, "teamup.session-manager.trace.0"),
+				}
+				for _, path := range retained {
+					writeTestFile(t, path, "keep")
+				}
+			}
+			plan, err := Preview(t.Context(), root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(plan.Retained, retained) {
+				t.Fatalf("retained = %v, want %v", plan.Retained, retained)
+			}
+			if err := Execute(t.Context(), plan); err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range owned {
+				if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("plugin delivery trace %s remains: %v", path, err)
+				}
+			}
+			if !keepForeign {
+				if _, err := os.Lstat(state); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("state remains after deleting plugin delivery traces: %v", err)
+				}
+			}
+			for _, path := range retained {
+				if data, err := os.ReadFile(path); err != nil || string(data) != "keep" {
+					t.Fatalf("foreign file %s = %q, %v", path, data, err)
+				}
+			}
+		})
+	}
+}
+
 func TestDestroyRemovesServiceLogsButRejectsForeignFilesAndSymlinks(t *testing.T) {
 	root := testRoot(t)
 	directory := filepath.Join(root, ".teamup", "logs", "plugins")
