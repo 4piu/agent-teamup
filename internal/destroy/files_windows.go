@@ -25,6 +25,7 @@ func stageStateDirectory(ctx context.Context, source, destination string) error 
 	deadline := time.Now().Add(2 * time.Second)
 	timeout := time.NewTimer(time.Until(deadline))
 	defer timeout.Stop()
+	final := false
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -36,15 +37,16 @@ func stageStateDirectory(ctx context.Context, source, destination string) error 
 		if !errors.Is(err, windows.ERROR_ACCESS_DENIED) && !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
 			return fmt.Errorf("destroy: stage state directory: %w", err)
 		}
+		if final {
+			return ErrStateInUse
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-timeout.C:
-			return ErrStateInUse
+			final = true
 		case <-ticker.C:
-			if !time.Now().Before(deadline) {
-				return ErrStateInUse
-			}
+			final = !time.Now().Before(deadline)
 		}
 	}
 }

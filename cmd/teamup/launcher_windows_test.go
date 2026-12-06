@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"os/exec"
@@ -8,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/project"
+	"golang.org/x/sys/windows"
 )
 
 func TestWindowsConnectorReachesProjectDispatch(t *testing.T) {
@@ -85,5 +89,51 @@ func TestWindowsReplaceRunningLauncher(t *testing.T) {
 	old, err := os.Stat(filepath.Join(root, "teamup.old.exe"))
 	if err != nil || old.Size() != int64(len(original)) {
 		t.Fatalf("old launcher was not retained: %v, %v", old, err)
+	}
+}
+
+func TestWindowsStandaloneDeleteStateInUse(t *testing.T) {
+	const marker = "TEAMUP_TEST_STANDALONE_DELETE"
+	if os.Getenv(marker) != "" {
+		os.Exit(runCommand([]string{"delete", "--yes"}))
+	}
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	fixture, err := project.Init(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := filepath.Join(fixture.Root, ".teamup", "project.json")
+	before, err := os.ReadFile(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, err := windows.UTF16PtrFromString(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(handle)
+
+	cmd := exec.CommandContext(t.Context(), executable, "-test.run=^TestWindowsStandaloneDeleteStateInUse$")
+	cmd.Dir = fixture.Root
+	cmd.Env = append(os.Environ(), marker+"=1")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	const refusal = "destroy: a file under .teamup is in use; close the apps using this project and try again"
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || stderr.String() != refusal+"\n" {
+		t.Fatalf("delete = %v, stderr = %q, stdout = %q", err, stderr.String(), out)
+	}
+	after, err := os.ReadFile(binding)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("project binding changed after refused delete: %v", err)
 	}
 }

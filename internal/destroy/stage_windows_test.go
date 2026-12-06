@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/localruntime"
@@ -75,5 +76,42 @@ func TestWindowsDeleteRetriesBlockedStagingRename(t *testing.T) {
 				t.Fatalf("staged state remains: %v", err)
 			}
 		})
+	}
+}
+
+func TestWindowsStagingRetriesAtDeadline(t *testing.T) {
+	root := testRoot(t)
+	state := filepath.Join(root, ".teamup")
+	path := filepath.Join(state, "config.json")
+	writeTestFile(t, path, "held until after the 1.9-second attempt")
+	tombstone := filepath.Join(root, "staged")
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocker := os.NewFile(uintptr(handle), path)
+	defer blocker.Close()
+
+	synctest.Test(t, func(t *testing.T) {
+		go func() {
+			time.Sleep(1950 * time.Millisecond)
+			if err := blocker.Close(); err != nil {
+				t.Error(err)
+			}
+		}()
+		started := time.Now()
+		if err := stageStateDirectory(t.Context(), state, tombstone); err != nil {
+			t.Fatalf("staging at the deadline: %v", err)
+		}
+		if elapsed := time.Since(started); elapsed != 2*time.Second {
+			t.Fatalf("staging finished after %s, want the 2-second attempt", elapsed)
+		}
+	})
+	if _, err := os.Stat(filepath.Join(tombstone, "config.json")); err != nil {
+		t.Fatalf("staged file: %v", err)
 	}
 }

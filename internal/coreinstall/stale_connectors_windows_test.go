@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/project"
+	"golang.org/x/sys/windows"
 )
 
 func TestWindowsStaleConnectorUsesRunCopyAndStartTime(t *testing.T) {
@@ -61,7 +62,7 @@ func TestWindowsStaleConnectorUsesRunCopyAndStartTime(t *testing.T) {
 		}
 	}
 	pid := start(run, older, false)
-	_ = start(other, older, false)
+	unreadable := uint32(start(other, older, false))
 	_ = start(run, "teamup-core-1111111111111111.exe", true)
 	upgraded := time.Now().UTC()
 	_ = start(run, newer, false)
@@ -78,5 +79,15 @@ func TestWindowsStaleConnectorUsesRunCopyAndStartTime(t *testing.T) {
 		!strings.Contains(report.String(), fmt.Sprintf("  pid %d, started ", pid)) {
 		t.Fatalf("report = %s", report.String())
 	}
-
+	denied := false
+	got, err = staleWindowsRunConnectors(run, upgraded, func(access uint32, inherit bool, pid uint32) (windows.Handle, error) {
+		if pid == unreadable {
+			denied = true
+			return 0, windows.ERROR_ACCESS_DENIED
+		}
+		return windows.OpenProcess(access, inherit, pid)
+	})
+	if err != nil || !denied || len(got) != 1 || got[0].PID != pid {
+		t.Fatalf("stale connectors with inaccessible candidate = %+v, err = %v, denied = %t; want only PID %d", got, err, denied, pid)
+	}
 }

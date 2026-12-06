@@ -29,10 +29,12 @@ func staleExternalConnectors(_ string, core string, upgraded time.Time) ([]stale
 		return nil, err
 	}
 	run := filepath.Join(filepath.Dir(filepath.Dir(locks)), "run", binding.ProjectID)
-	return staleWindowsRunConnectors(run, upgraded)
+	return staleWindowsRunConnectors(run, upgraded, windows.OpenProcess)
 }
 
-func staleWindowsRunConnectors(run string, upgraded time.Time) ([]staleConnector, error) {
+type connectorProcessOpener func(access uint32, inherit bool, pid uint32) (windows.Handle, error)
+
+func staleWindowsRunConnectors(run string, upgraded time.Time, openProcess connectorProcessOpener) ([]staleConnector, error) {
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return nil, err
@@ -46,7 +48,7 @@ func staleWindowsRunConnectors(run string, upgraded time.Time) ([]staleConnector
 		if !windowsCoreCopyName.MatchString(name) {
 			continue
 		}
-		connector, err := inspectConnector(entry.ProcessID, run, name)
+		connector, err := inspectConnector(entry.ProcessID, run, name, openProcess)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -64,23 +66,22 @@ func staleWindowsRunConnectors(run string, upgraded time.Time) ([]staleConnector
 	return stale, nil
 }
 
-func inspectConnector(pid uint32, run, name string) (*staleConnector, error) {
-	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
-		return nil, os.ErrNotExist
+func inspectConnector(pid uint32, run, name string, openProcess connectorProcessOpener) (*staleConnector, error) {
+	process, err := openProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) || errors.Is(err, os.ErrPermission) {
+		// A matching basename alone does not establish project ownership.
+		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	defer windows.CloseHandle(process)
-	ticks, err := localruntime.ProcessCreationTime(process)
-	if err != nil {
-		return nil, err
-	}
-	started := time.Unix(0, (int64(ticks)-116444736000000000)*100).UTC()
 	path := make([]uint16, 32768)
 	size := uint32(len(path))
 	if err = windows.QueryFullProcessImageName(process, 0, &path[0], &size); err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			return nil, nil
+		}
 		if _, identityErr := localruntime.ProcessCreationTime(process); errors.Is(identityErr, os.ErrNotExist) {
 			return nil, identityErr
 		}
@@ -90,6 +91,11 @@ func inspectConnector(pid uint32, run, name string) (*staleConnector, error) {
 	if !strings.EqualFold(image, filepath.Join(run, name)) {
 		return nil, nil
 	}
+	ticks, err := localruntime.ProcessCreationTime(process)
+	if err != nil {
+		return nil, err
+	}
+	started := time.Unix(0, (int64(ticks)-116444736000000000)*100).UTC()
 	// A command line is at most 32767 UTF-16 code units. The query returns
 	// a UNICODE_STRING followed by the string, in caller-owned memory.
 	buffer := make([]byte, 65536+int(unsafe.Sizeof(windows.NTUnicodeString{})))

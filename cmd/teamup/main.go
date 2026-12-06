@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/4piu/agent-teamup/internal/cli/commandset"
+	"github.com/4piu/agent-teamup/internal/destroy"
 	"github.com/4piu/agent-teamup/internal/management"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
@@ -23,6 +24,10 @@ func runCommand(args []string) int {
 	if err := run(args); err != nil {
 		if len(args) > 0 && args[0] == "update" {
 			_, _ = fmt.Fprintf(os.Stderr, "teamup: %v\n", err)
+			return 1
+		}
+		if errors.Is(err, destroy.ErrStateInUse) {
+			_, _ = fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
 		var child childExit
