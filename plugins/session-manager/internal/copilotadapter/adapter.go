@@ -168,7 +168,9 @@ func (a *Adapter) Create(ctx context.Context, folder string, _ map[string]json.R
 	if err != nil {
 		return adapter.Subject{}, err
 	}
-	if !offersModel(s.Models, model) {
+	// Without a catalog, auto leaves model selection to Copilot.
+	nativeDefault := s.Models == nil && model == "auto"
+	if !nativeDefault && !offersModel(s.Models, model) {
 		text := fmt.Sprintf("Copilot doesn't offer the model %s.", model)
 		return adapter.Subject{}, &adapter.UserActionError{Text: text, Err: errors.New(text)}
 	}

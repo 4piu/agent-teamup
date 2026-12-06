@@ -135,6 +135,8 @@ func TestACPHelper(t *testing.T) {
 			res := map[string]any{"sessionId": ownedID}
 			switch v := os.Getenv("P62B_MODELS"); v {
 			case "none":
+			case "null":
+				res["models"] = nil
 			case "empty":
 				res["models"] = map[string]any{"availableModels": []any{}, "currentModelId": "auto"}
 			default:
@@ -323,7 +325,7 @@ func countPrompts(log string) int {
 	return bytes.Count(data, []byte(`"method":"session/prompt"`))
 }
 
-// AT-171 U-1 to U-4: Create checks the model against Copilot's own list.
+// Create uses Copilot's own list when present and allows its default when omitted.
 func TestCreateChecksCopilotModelList(t *testing.T) {
 	const refused = "Copilot doesn't offer the model %s."
 	for _, c := range []struct {
@@ -333,7 +335,10 @@ func TestCreateChecksCopilotModelList(t *testing.T) {
 	}{
 		{name: "auto listed twice", model: "auto", ok: true},
 		{name: "unlisted model", model: "gpt-5-mini"},
-		{name: "no models object", models: "none", model: "auto"},
+		{name: "auto with models omitted", models: "none", model: "auto", ok: true},
+		{name: "non-auto with models omitted", models: "none", model: "gpt-5-mini"},
+		{name: "present list without auto", models: "gpt-5-mini", model: "auto"},
+		{name: "null models field", models: "null", model: "auto"},
 		{name: "empty list", models: "empty", model: "auto"},
 		{name: "listed non-auto", models: "auto,gpt-5-mini", model: "gpt-5-mini", ok: true},
 		{name: "case sensitive", models: "auto", model: "Auto"},

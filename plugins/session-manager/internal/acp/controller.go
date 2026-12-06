@@ -263,6 +263,20 @@ func (controller *Controller) Authenticate(ctx context.Context, methodID string)
 	return controller.call(ctx, "authenticate", map[string]string{"methodId": methodID}, &result, true)
 }
 
+// A nil catalog means session/new omitted models. An explicit null still
+// carries a models field and is checked as an empty catalog.
+type sessionModelCatalog map[string]any
+
+func (catalog *sessionModelCatalog) UnmarshalJSON(data []byte) error {
+	if err := json.Unmarshal(data, (*map[string]any)(catalog)); err != nil {
+		return err
+	}
+	if *catalog == nil {
+		*catalog = make(sessionModelCatalog)
+	}
+	return nil
+}
+
 func (controller *Controller) NewSession(ctx context.Context, cwd string, servers []MCPServer) (Session, error) {
 	if err := validateSessionRequest(cwd, servers); err != nil {
 		return Session{}, err
@@ -271,10 +285,10 @@ func (controller *Controller) NewSession(ctx context.Context, cwd string, server
 		servers = []MCPServer{}
 	}
 	var result struct {
-		SessionID     string           `json:"sessionId"`
-		ConfigOptions []map[string]any `json:"configOptions"`
-		Modes         map[string]any   `json:"modes"`
-		Models        map[string]any   `json:"models"`
+		SessionID     string              `json:"sessionId"`
+		ConfigOptions []map[string]any    `json:"configOptions"`
+		Modes         map[string]any      `json:"modes"`
+		Models        sessionModelCatalog `json:"models"`
 	}
 	if err := controller.call(ctx, "session/new", map[string]any{"cwd": cwd, "mcpServers": servers}, &result, true); err != nil {
 		return Session{}, err
