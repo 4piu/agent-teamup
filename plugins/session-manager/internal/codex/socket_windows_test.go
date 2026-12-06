@@ -32,7 +32,7 @@ func TestWindowsCodexSocketDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	descriptor, err := windows.SecurityDescriptorFromString("O:SYD:P(A;OICI;FA;;;" + user.String() + ")")
+	descriptor, err := windows.SecurityDescriptorFromString("O:S-1-5-21-1-2-3-1001D:P(A;OICI;FA;;;" + user.String() + ")")
 	if err != nil {
 		t.Fatal(err)
 	}
