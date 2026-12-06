@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -276,7 +277,12 @@ func (encoder *Encoder) EncodeContext(ctx context.Context, frame Frame) error {
 	if encoder.failed != nil {
 		return encoder.failed
 	}
-	if ctx.Done() != nil {
+	write := encoder.writer.Write
+	if writer, ok := encoder.writer.(interface {
+		WriteContext(context.Context, []byte) (int, error)
+	}); ok {
+		write = func(data []byte) (int, error) { return writer.WriteContext(ctx, data) }
+	} else if ctx.Done() != nil {
 		writer, ok := encoder.writer.(interface{ SetWriteDeadline(time.Time) error })
 		if !ok {
 			return errors.New("Copilot bridge writer does not support cancellation")
@@ -300,7 +306,7 @@ func (encoder *Encoder) EncodeContext(ctx context.Context, frame Frame) error {
 		}()
 	}
 	for len(encoded) > 0 {
-		written, err := encoder.writer.Write(encoded)
+		written, err := write(encoded)
 		if err == nil && (written <= 0 || written > len(encoded)) {
 			err = io.ErrShortWrite
 		}
@@ -405,10 +411,10 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) (resultEr
 		return fmt.Errorf("resolve Copilot bridge project root: %w", err)
 	}
 	helloRoot, err := filepath.EvalSymlinks(hello.ProjectRoot)
-	if err != nil || filepath.Clean(helloRoot) != filepath.Clean(workingDirectory) {
+	if err != nil || !bridgeDirectoriesMatch(helloRoot, workingDirectory) {
 		return errors.New("Copilot bridge project root does not match its working directory")
 	}
-	if hello.ExtensionPID != os.Getppid() {
+	if !connectorchat.BridgeParentMatches(hello.ExtensionPID) {
 		return errors.New("Copilot bridge launcher does not match the extension process")
 	}
 	bridgeCtx, cancelBridge := context.WithCancel(ctx)
@@ -656,4 +662,12 @@ func passiveBridgeOperation(method string) bool {
 		return true
 	}
 	return false
+}
+
+func bridgeDirectoriesMatch(left, right string) bool {
+	left, right = filepath.Clean(left), filepath.Clean(right)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(left, right)
+	}
+	return left == right
 }

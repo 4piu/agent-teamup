@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -47,11 +47,6 @@ func TestSweepRemovesRecordsOfSessionsThatAreNotLive(t *testing.T) {
 	root := statusLineProject(t)
 	config := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", config)
-	process := exec.Command("sleep", "60")
-	if err := process.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = process.Process.Kill(); _ = process.Wait() })
 	if err := os.MkdirAll(filepath.Join(config, "sessions"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +57,7 @@ func TestSweepRemovesRecordsOfSessionsThatAreNotLive(t *testing.T) {
 		}
 	}
 	const dead = 2147483000 // no such process
-	register("live.json", process.Process.Pid, sessionIDNumber(1))
+	register("live.json", os.Getpid(), sessionIDNumber(1))
 	register("gone.json", dead, sessionIDNumber(2))
 	for n := 1; n <= 60; n++ {
 		writeSessionRecords(t, root, sessionIDNumber(n))
@@ -148,15 +143,10 @@ func TestSessionRecordRemovalIncludesLeftoverTemporaryFiles(t *testing.T) {
 	}
 	config := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", config)
-	process := exec.Command("sleep", "60")
-	if err := process.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = process.Process.Kill(); _ = process.Wait() })
 	if err := os.MkdirAll(filepath.Join(config, "sessions"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	body := fmt.Sprintf(`{"pid":%d,"sessionId":%q}`, process.Process.Pid, sessionIDNumber(2))
+	body := fmt.Sprintf(`{"pid":%d,"sessionId":%q}`, os.Getpid(), sessionIDNumber(2))
 	if err := os.WriteFile(filepath.Join(config, "sessions", "live.json"), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -179,6 +169,9 @@ func TestSessionRecordRemovalIncludesLeftoverTemporaryFiles(t *testing.T) {
 // One registry entry that can't be read means the list is unknown: nothing is
 // removed, even though the other entries read fine (R-10).
 func TestSweepRemovesNothingWhenOneRegistryEntryIsUnreadable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod 000 does not revoke Windows read access")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("file permissions do not stop root")
 	}

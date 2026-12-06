@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -34,7 +36,7 @@ func TestCodexBootstrapPreservesUnrelatedConfigurationAndIsIdempotent(t *testing
 		t.Fatal(err)
 	}
 
-	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "/opt/codex/bin/codex", "prj_00000000000000000000000000")
+	plan, err := PlanBootstrap(root, connectortest.NativeFixturePath("/opt/teamup/bin/teamup"), codexFixtureProgram("/opt/codex/bin/codex"), "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,11 +55,11 @@ func TestCodexBootstrapPreservesUnrelatedConfigurationAndIsIdempotent(t *testing
 	}
 	configInfo, _ := os.Stat(configPath)
 	hooksInfo, _ := os.Stat(hooksPath)
-	if configInfo.Mode().Perm() != 0o640 || hooksInfo.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && (configInfo.Mode().Perm() != 0o640 || hooksInfo.Mode().Perm() != 0o600) {
 		t.Fatalf("modes = %o %o", configInfo.Mode().Perm(), hooksInfo.Mode().Perm())
 	}
 
-	second, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "/opt/codex/bin/codex", "prj_00000000000000000000000000")
+	second, err := PlanBootstrap(root, connectortest.NativeFixturePath("/opt/teamup/bin/teamup"), codexFixtureProgram("/opt/codex/bin/codex"), "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +89,7 @@ func TestCodexBootstrapCanonicalLaunchDirectory(t *testing.T) {
 	if err := os.Symlink(root, alias); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	plan, err := PlanBootstrap(alias, "/opt/teamup", "/opt/codex", "prj_00000000000000000000000000")
+	plan, err := PlanBootstrap(alias, connectortest.NativeFixturePath("/opt/teamup"), codexFixtureProgram("/opt/codex"), "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +104,7 @@ func TestCodexBootstrapCanonicalLaunchDirectory(t *testing.T) {
 	}
 	for _, coreRoot := range []string{root, alias} {
 		core := filepath.Join(coreRoot, ".teamup", "programs", "core", "teamup-core")
-		if _, err := PlanBootstrap(alias, core, "/opt/codex", "prj_00000000000000000000000000"); err == nil {
+		if _, err := PlanBootstrap(alias, core, codexFixtureProgram("/opt/codex"), "prj_00000000000000000000000000"); err == nil {
 			t.Fatalf("project-local core accepted through symlink: %s", core)
 		}
 	}
@@ -115,7 +117,7 @@ func TestCodexBootstrapRefreshesLaunchDirectoryAfterMove(t *testing.T) {
 	if err := os.Mkdir(before, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := PlanBootstrap(before, "/opt/teamup", "/opt/codex", "prj_00000000000000000000000000")
+	plan, err := PlanBootstrap(before, connectortest.NativeFixturePath("/opt/teamup"), codexFixtureProgram("/opt/codex"), "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +130,7 @@ func TestCodexBootstrapRefreshesLaunchDirectoryAfterMove(t *testing.T) {
 	if state := InspectBootstrap(after); state != InstallInvalid {
 		t.Fatalf("stale launch directory was not detected: %q", state)
 	}
-	refresh, err := PlanBootstrap(after, "/opt/teamup", "/opt/codex", "prj_00000000000000000000000000")
+	refresh, err := PlanBootstrap(after, connectortest.NativeFixturePath("/opt/teamup"), codexFixtureProgram("/opt/codex"), "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,11 +144,11 @@ func TestCodexBootstrapRefreshesLaunchDirectoryAfterMove(t *testing.T) {
 
 func TestCodexBootstrapUpdatesOwnedExecutableAndUninstallsOnlyOwnedEntries(t *testing.T) {
 	root := t.TempDir()
-	first, err := PlanBootstrap(root, "/old/teamup", "/old/codex", "prj_00000000000000000000000000")
+	first, err := PlanBootstrap(root, connectortest.NativeFixturePath("/old/teamup"), codexFixtureProgram("/old/codex"), "prj_00000000000000000000000000")
 	if err != nil || ApplyBootstrap(first) != nil {
 		t.Fatalf("first install: %v", err)
 	}
-	update, err := PlanBootstrap(root, "/new/teamup", "/new/codex", "prj_00000000000000000000000000")
+	update, err := PlanBootstrap(root, connectortest.NativeFixturePath("/new/teamup"), codexFixtureProgram("/new/codex"), "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +227,14 @@ func TestCodexBootstrapEscapesExecutableAsTOMLString(t *testing.T) {
 func TestCodexBootstrapRejectsProjectLocalCoreLauncher(t *testing.T) {
 	root := t.TempDir()
 	core := filepath.Join(root, ".teamup", "programs", "core", "teamup-core")
-	if _, err := PlanBootstrap(root, core, "/opt/codex/bin/codex", "prj_00000000000000000000000000"); err == nil {
+	if _, err := PlanBootstrap(root, core, codexFixtureProgram("/opt/codex/bin/codex"), "prj_00000000000000000000000000"); err == nil {
 		t.Fatal("project-local core accepted as connector launcher")
 	}
+}
+
+func codexFixtureProgram(path string) string {
+	if runtime.GOOS == "windows" {
+		return connectortest.NativeFixturePath(path) + ".exe"
+	}
+	return path
 }

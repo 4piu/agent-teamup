@@ -41,8 +41,10 @@ func (l *hookListener) serve(conversation string, euid int, port *port, peerUID 
 			go func() {
 				defer l.wg.Done()
 				defer connection.Close()
-				if uid, ok := peerUID(connection); !ok || uid != uint32(euid) {
-					return
+				if peerUID != nil {
+					if uid, ok := peerUID(connection); !ok || uid != uint32(euid) {
+						return
+					}
 				}
 				serveHookConnection(connection, conversation, port)
 			}()

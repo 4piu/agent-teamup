@@ -10,23 +10,23 @@ import (
 	"time"
 )
 
-func TestWindowsConnectorRefusal(t *testing.T) {
+func TestWindowsConnectorReachesProjectDispatch(t *testing.T) {
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	const marker = "TEAMUP_TEST_CONNECTOR_REFUSAL"
+	const marker = "TEAMUP_TEST_CONNECTOR_DISPATCH"
 	if name := os.Getenv(marker); name != "" {
 		os.Exit(runCommand(strings.Fields(name)))
 	}
 	for _, args := range []string{"connector", "connector claude install", "connector codex mcp", "connector copilot hook"} {
 		t.Run(args, func(t *testing.T) {
-			cmd := exec.CommandContext(t.Context(), executable, "-test.run=^TestWindowsConnectorRefusal$")
+			cmd := exec.CommandContext(t.Context(), executable, "-test.run=^TestWindowsConnectorReachesProjectDispatch$")
 			cmd.Dir = t.TempDir()
 			cmd.Env = append(os.Environ(), marker+"="+args)
 			out, err := cmd.CombinedOutput()
 			var exit *exec.ExitError
-			if !errors.As(err, &exit) || exit.ExitCode() != 1 || strings.TrimRight(string(out), "\r\n") != "Teamup's connectors don't run on Windows in this version." {
+			if !errors.As(err, &exit) || exit.ExitCode() != 4 || !strings.Contains(string(out), "teamup: project core is unavailable: project: no binding found") {
 				t.Fatalf("%q returned %v, output %q", args, err, out)
 			}
 		})

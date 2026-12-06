@@ -58,7 +58,13 @@ func RenameExclusive(source, destination string) error {
 	return moveFile(source, destination, 0)
 }
 
+// replaceDescriptor publishes a flushed descriptor through a write-through rename.
 func replaceDescriptor(source, destination string) error {
+	return ReplaceFile(source, destination)
+}
+
+// ReplaceFile publishes a flushed file through a write-through rename.
+func ReplaceFile(source, destination string) error {
 	return moveFile(source, destination, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
 }
 

@@ -329,7 +329,7 @@ func acceptHello(ctx context.Context, decoder *bridgeDecoder, requireRoomPin boo
 	if err != nil || helloRoot != workingRoot {
 		return bridgeHello{}, "", errors.New("OpenCode bridge project root does not match its working directory")
 	}
-	if hello.PluginPID != os.Getppid() {
+	if !connectorchat.BridgeParentMatches(hello.PluginPID) {
 		return bridgeHello{}, "", errors.New("OpenCode bridge launcher does not match the plugin process")
 	}
 	if requireRoomPin {

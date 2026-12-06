@@ -11,6 +11,7 @@ import (
 
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 	"github.com/4piu/agent-teamup/internal/storage"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
 func inProject(t *testing.T) (root, projectID string) {
@@ -96,7 +97,7 @@ func TestConnectorInstallPrintsTheAbsoluteLauncherPathOrThePATHText(t *testing.T
 	inProject(t)
 	t.Setenv("TEAMUP_MANAGER_EXECUTABLE", "")
 	bin := t.TempDir()
-	launcher := filepath.Join(bin, "teamup")
+	launcher := filepath.Join(bin, toolchain.ProgramName("teamup"))
 	if err := os.WriteFile(launcher, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}

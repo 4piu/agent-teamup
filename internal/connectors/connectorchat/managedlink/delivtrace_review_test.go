@@ -1,3 +1,6 @@
+//go:build !windows
+
+// Unix-socket fixture; the Windows transport is AT-526.
 package managedlink
 
 import (

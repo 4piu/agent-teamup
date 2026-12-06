@@ -84,7 +84,7 @@ func TestCodexRoomIntentReinstallsAfterTeamupOnlyMove(t *testing.T) {
 	if err != nil || selected.Binding.ProjectID != installed.Binding.ProjectID {
 		t.Fatalf("moved room identity = %+v, %v", selected, err)
 	}
-	plan, err := PlanBootstrap(newRoot, "teamup", "/opt/codex/bin/codex", selected.Binding.ProjectID)
+	plan, err := PlanBootstrap(newRoot, "teamup", codexFixtureProgram("/opt/codex/bin/codex"), selected.Binding.ProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}

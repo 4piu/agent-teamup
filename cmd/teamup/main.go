@@ -20,10 +20,6 @@ func main() {
 }
 
 func runCommand(args []string) int {
-	if commandset.RefuseConnector(args) {
-		_, _ = fmt.Fprintln(os.Stderr, commandset.WindowsConnectorRefusal)
-		return 1
-	}
 	if err := run(args); err != nil {
 		if len(args) > 0 && args[0] == "update" {
 			_, _ = fmt.Fprintf(os.Stderr, "teamup: %v\n", err)

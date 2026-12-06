@@ -3,13 +3,13 @@ package codex
 import (
 	"context"
 	"errors"
-	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
@@ -44,13 +44,13 @@ func TestCodexConstructorsRetryEnsureUntilCanceled(t *testing.T) {
 							err = errors.New("failed managed constructor returned a room")
 						}
 					case "prepared-passive":
-						room, e := newPreparedRoom(connectorchat.Passive(ctx), ctx, testThreadID, "true", "")
+						room, e := newPreparedRoom(connectorchat.Passive(ctx), ctx, testThreadID, codexTestQueueProgram(), "")
 						err = e
 						if room != nil {
 							err = errors.New("failed prepared constructor returned a room")
 						}
 					case "byoc":
-						room, e := newLocalRoom(ctx, testThreadID, "true", "")
+						room, e := newLocalRoom(ctx, testThreadID, codexTestQueueProgram(), "")
 						err = e
 						if room != nil {
 							err = errors.New("failed BYOC constructor returned a room")

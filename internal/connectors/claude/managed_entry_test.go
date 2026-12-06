@@ -5,16 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/managedlink"
 	"io"
 	"net"
 	"net/http"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/managedlink"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/roomtest"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 	"github.com/4piu/agent-teamup/internal/settings"
@@ -140,6 +141,9 @@ func TestManagedEntryAttachesBeforeAnyToolCall(t *testing.T) {
 }
 
 func TestManagedLaunchRequiresHostSubjectNamespace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the managed-link fixture uses the Unix transport; Windows managed links belong to AT-526")
+	}
 	values := map[string]string{"TEAMUP_MANAGED_LINK": "/tmp/host-link.sock", "TEAMUP_MANAGED_MEMBER": testManagedMember, "TEAMUP_MANAGED_NONCE": strings.Repeat("a", 64), "TEAMUP_MANAGED_SUBJECT": managedSubjectNamespace + ":" + testSessionID}
 	get := func(key string) string { return values[key] }
 	if launch, err := managedlink.FromEnvironment(get, managedSubjectNamespace, func(s string) bool { v, e := canonicalSubject(s); return e == nil && v == s }); err != nil || launch.Subject != testSessionID {

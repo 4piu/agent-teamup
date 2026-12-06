@@ -1,3 +1,5 @@
+//go:build !windows
+
 package connectorchat
 
 // ProcessDescendsFrom reports whether process is ancestor itself or has it in its parent chain.

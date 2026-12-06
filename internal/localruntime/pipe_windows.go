@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -13,6 +14,8 @@ import (
 	"github.com/4piu/agent-teamup/internal/project"
 	"golang.org/x/sys/windows"
 )
+
+const localNamedPipePrefix = "\\\\.\\pipe\\"
 
 type pipeAddress string
 
@@ -46,6 +49,13 @@ func (c *pipeConnection) deadlineError(op string, err error) error {
 	return &net.OpError{Op: op, Net: c.address.Network(), Addr: c.address, Err: os.ErrDeadlineExceeded}
 }
 
+// PipePeerError means a local pipe opened but its server identity could not
+// be verified. The connection was closed without writing to it.
+type PipePeerError struct{ Err error }
+
+func (e *PipePeerError) Error() string { return e.Err.Error() }
+func (e *PipePeerError) Unwrap() error { return e.Err }
+
 type pipeAccountReader func(uint32) (*windows.SID, error)
 
 func DialVerified(ctx context.Context, address string) (net.Conn, error) {
@@ -56,35 +66,49 @@ func dialVerified(ctx context.Context, address string, accountReader pipeAccount
 	if err := ValidateSocketPath(address); err != nil {
 		return nil, err
 	}
+	connection, _, err := dialUserPipe(ctx, address, accountReader, "room pipe")
+	return connection, err
+}
+
+// DialUserPipe opens a local named pipe and returns the server PID after
+// verifying the server's account.
+func DialUserPipe(ctx context.Context, address string) (net.Conn, uint32, error) {
+	if err := validateLocalPipeName(address); err != nil {
+		return nil, 0, err
+	}
+	return dialUserPipe(ctx, address, processSID, "pipe")
+}
+
+func dialUserPipe(ctx context.Context, address string, accountReader pipeAccountReader, label string) (net.Conn, uint32, error) {
 	name, err := windows.UTF16PtrFromString(address)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	retry := time.NewTicker(10 * time.Millisecond)
 	defer retry.Stop()
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		handle, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OVERLAPPED|windows.SECURITY_SQOS_PRESENT|windows.SECURITY_IDENTIFICATION, 0)
 		if err == nil {
 			var pid uint32
 			err = windows.GetNamedPipeServerProcessId(handle, &pid)
 			if err == nil {
-				err = verifyPipeAccount(pid, accountReader)
+				err = verifyPipeAccount(pid, accountReader, label)
 			}
 			if err != nil {
 				windows.CloseHandle(handle)
-				return nil, err
+				return nil, 0, &PipePeerError{Err: err}
 			}
-			return &pipeConnection{File: os.NewFile(uintptr(handle), address), address: pipeAddress(address)}, nil
+			return &pipeConnection{File: os.NewFile(uintptr(handle), address), address: pipeAddress(address)}, pid, nil
 		}
 		if !errors.Is(err, windows.ERROR_PIPE_BUSY) {
-			return nil, &os.PathError{Op: "dial", Path: address, Err: err}
+			return nil, 0, &os.PathError{Op: "dial", Path: address, Err: err}
 		}
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, 0, ctx.Err()
 		case <-retry.C:
 		}
 	}
@@ -108,7 +132,7 @@ func processSID(pid uint32) (*windows.SID, error) {
 	return user.User.Sid, nil
 }
 
-func verifyPipeAccount(pid uint32, readSID pipeAccountReader) error {
+func verifyPipeAccount(pid uint32, readSID pipeAccountReader, label string) error {
 	own, err := project.CurrentUserSID()
 	if err != nil {
 		return err
@@ -118,7 +142,7 @@ func verifyPipeAccount(pid uint32, readSID pipeAccountReader) error {
 		return err
 	}
 	if peer == nil || !peer.Equals(own) {
-		return errors.New("local runtime: room pipe peer belongs to another account")
+		return fmt.Errorf("local runtime: %s peer belongs to another account", label)
 	}
 	return nil
 }
@@ -132,6 +156,7 @@ type pipeListener struct {
 	closing       windows.Handle
 	security      windows.SecurityAttributes
 	accountReader pipeAccountReader
+	label         string
 	active        bool
 	closed        bool
 }
@@ -145,6 +170,25 @@ func listenPipe(projectID, path string, accountReader pipeAccountReader) (net.Li
 	if err := ValidateEndpoint(projectID, 0, path); err != nil {
 		return nil, err
 	}
+	return listenUserPipe(path, accountReader, "room pipe")
+}
+
+// ListenUserPipe binds a local named pipe restricted to the current SID.
+func ListenUserPipe(path string) (net.Listener, error) {
+	if err := validateLocalPipeName(path); err != nil {
+		return nil, err
+	}
+	return listenUserPipe(path, processSID, "pipe")
+}
+
+func validateLocalPipeName(path string) error {
+	if !strings.HasPrefix(path, localNamedPipePrefix) || len(path) <= len(localNamedPipePrefix) || len(path) > 256 {
+		return fmt.Errorf("local runtime: invalid local named pipe %q", path)
+	}
+	return nil
+}
+
+func listenUserPipe(path string, accountReader pipeAccountReader, label string) (net.Listener, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, err
@@ -162,13 +206,16 @@ func listenPipe(projectID, path string, accountReader pipeAccountReader) (net.Li
 	if err != nil {
 		return nil, err
 	}
-	listener := &pipeListener{address: pipeAddress(path), name: name, closing: closing, security: security, accountReader: accountReader}
+	listener := &pipeListener{address: pipeAddress(path), name: name, closing: closing, security: security, accountReader: accountReader, label: label}
 	handle, err := listener.instance(windows.FILE_FLAG_FIRST_PIPE_INSTANCE)
 	if err != nil {
 		_ = windows.CloseHandle(closing)
 	}
 	if errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_PIPE_BUSY) {
-		return nil, fmt.Errorf("local runtime: another process holds the room's pipe name %s", path)
+		if label == "room pipe" {
+			return nil, fmt.Errorf("local runtime: another process holds the room's pipe name %s", path)
+		}
+		return nil, fmt.Errorf("local runtime: another process holds the pipe name %s", path)
 	}
 	if err != nil {
 		return nil, err
@@ -210,7 +257,7 @@ func (l *pipeListener) Accept() (net.Conn, error) {
 		var pid uint32
 		err = windows.GetNamedPipeClientProcessId(handle, &pid)
 		if err == nil {
-			err = verifyPipeAccount(pid, l.accountReader)
+			err = verifyPipeAccount(pid, l.accountReader, l.label)
 		}
 		if err == nil {
 			return &pipeConnection{File: os.NewFile(uintptr(handle), l.address.String()), address: l.address}, nil

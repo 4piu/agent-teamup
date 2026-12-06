@@ -6,13 +6,24 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
 
+func hookFixtureCWD() string {
+	if runtime.GOOS == "windows" {
+		return `C:\work\space`
+	}
+	return "/work/space"
+}
+func hookFixtureCWDJSON() string {
+	data, _ := json.Marshal(hookFixtureCWD())
+	return string(data)
+}
 func hookInput(event, extra string) string {
-	return `{"artifactDirectoryPath":"/x/brain/` + convoID + `","conversationId":"` + convoID + `","cwd":"/work/space","hookEventName":"` + event + `"` + extra + `}`
+	return `{"artifactDirectoryPath":"/x/brain/` + convoID + `","conversationId":"` + convoID + `","cwd":` + hookFixtureCWDJSON() + `,"hookEventName":"` + event + `"` + extra + `}`
 }
 
 func TestBuildHookRequestFromRecordedInputs(t *testing.T) {
@@ -49,7 +60,7 @@ func TestBuildHookRequestFromRecordedInputs(t *testing.T) {
 	}
 	for _, c := range cases {
 		request, cwd, ok := buildHookRequest([]byte(c.input), observed)
-		if !ok || cwd != "/work/space" || request.V != 1 || request.ConversationID != convoID ||
+		if !ok || cwd != hookFixtureCWD() || request.V != 1 || request.ConversationID != convoID ||
 			request.ObservedAt != "2026-11-30T10:00:00.123Z" || !c.check(request) {
 			t.Fatalf("%s: %+v ok=%v", c.name, request, ok)
 		}
@@ -82,7 +93,7 @@ func TestBuildHookRequestRefusesOtherInput(t *testing.T) {
 		"empty": "", "not json": "x", "array": "[]", "PreToolUse": hookInput("PreToolUse", ``),
 		"unknown event":    hookInput("Notification", ``),
 		"bad conversation": strings.Replace(hookInput("Stop", ``), convoID, "nope", 2),
-		"relative cwd":     strings.Replace(hookInput("Stop", ``), "/work/space", "work", 1),
+		"relative cwd":     strings.Replace(hookInput("Stop", ``), hookFixtureCWDJSON(), `"work"`, 1),
 		"upper case id":    strings.Replace(hookInput("Stop", ``), convoID, strings.ToUpper(convA), 2),
 	} {
 		if _, _, ok := buildHookRequest([]byte(input), time.Now()); ok {

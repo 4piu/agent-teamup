@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,9 @@ import (
 )
 
 func ownQueueScript(t *testing.T, body string) string {
+	if runtime.GOOS == "windows" {
+		t.Skip("the queue fixture and exec error oracle use POSIX shell scripts and errno")
+	}
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "codex")
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
@@ -67,6 +71,9 @@ exit 5`
 }
 
 func TestP4cOwnQueueExecFailureIsRefusedWithDiagnostic(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the queue fixture and exec error oracle use POSIX shell scripts and errno")
+	}
 	path := filepath.Join(t.TempDir(), "absent")
 	got := runNativeQueue(context.Background(), path, testThreadID, "mail")
 	if got.state != "failed" || !strings.HasPrefix(got.summary, "Codex couldn't be started: ") || !strings.Contains(got.summary, "no such file") || !strings.HasSuffix(got.summary, ".") {

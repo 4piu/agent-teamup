@@ -3,23 +3,28 @@ package claude
 import (
 	"context"
 	"encoding/json"
-	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
-	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
-	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/managedlink"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/managedlink"
 )
 
 const testManagedMember = "mem_00000000000000000000000000"
 
 func managedLinkServer(t *testing.T, serve func(*net.UnixConn)) managedlink.Launch {
+	if runtime.GOOS == "windows" {
+		t.Skip("the managed-link fixture uses the Unix transport; Windows managed links belong to AT-526")
+	}
 	t.Helper()
 	dir, err := os.MkdirTemp(os.TempDir(), "ml-")
 	if err != nil {

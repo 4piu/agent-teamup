@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -85,6 +86,10 @@ func runDestroy(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err := destroy.ExecuteWithStop(ctx, plan, stop); err != nil {
 		if stopErr != nil {
 			return commandError(stderr, "stop server before destruction", stopErr)
+		}
+		if errors.Is(err, destroy.ErrStateInUse) {
+			_, _ = fmt.Fprintln(stderr, err)
+			return ExitFailure
 		}
 		return commandError(stderr, "destroy project", err)
 	}

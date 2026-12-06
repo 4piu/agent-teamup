@@ -159,6 +159,9 @@ func tombstonePath(root, projectID string) string {
 	return filepath.Join(root, ".teamup.destroying-"+projectID)
 }
 
+// ErrStateInUse is the Windows staging refusal after a full retry window.
+var ErrStateInUse = errors.New("destroy: a file under .teamup is in use; close the apps using this project and try again")
+
 // Execute removes only targets that still match the preview. The caller must
 // have stopped the project server through its normal graceful lifecycle first.
 // Connector changes happen before project state; the binding is retained until
@@ -652,8 +655,8 @@ func removeState(ctx context.Context, plan Plan) (returnErr error) {
 		}
 	}()
 	stage := func() error {
-		if err := localruntime.RenameExclusive(state, tombstone); err != nil {
-			return fmt.Errorf("destroy: stage state directory: %w", err)
+		if err := stageStateDirectory(ctx, state, tombstone); err != nil {
+			return err
 		}
 		staged = true
 		return nil

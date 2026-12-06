@@ -5,13 +5,22 @@ package destroy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"syscall"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
+
+func stageStateDirectory(_ context.Context, source, destination string) error {
+	if err := localruntime.RenameExclusive(source, destination); err != nil {
+		return fmt.Errorf("destroy: stage state directory: %w", err)
+	}
+	return nil
+}
 
 func acquireToolchainLock(ctx context.Context, path string) (func(), error) {
 	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_CREAT|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0o600)

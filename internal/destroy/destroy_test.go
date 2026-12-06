@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -47,28 +46,35 @@ func writeTestFile(t *testing.T, path, contents string) {
 }
 
 func TestPreviewAndExecutePreserveForeignHarnessConfiguration(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the fixture installs or checks connector state that Windows does not support")
-	}
 	root := testRoot(t)
+	launcher := filepath.Join(root, toolchain.ProgramName("teamup"))
+	codexProgram := filepath.Join(root, toolchain.ProgramName("codex"))
+	roomID := "prj_00000000000000000000000000"
+	agy, err := antigravity.PlanInstall(root, t.TempDir(), launcher, roomID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := antigravity.ApplySetup(agy); err != nil {
+		t.Fatal(err)
+	}
 	foreign := filepath.Join(root, ".claude", "notes.txt")
 	writeTestFile(t, foreign, "keep native conversation information")
 	foreignMCP := filepath.Join(root, ".mcp.json")
 	writeTestFile(t, foreignMCP, `{"mcpServers":{"foreign":{"command":"/bin/true"}}}`)
 	writeTestFile(t, filepath.Join(root, ".teamup", "data", "room.sqlite3"), "room data")
-	if p, err := amp.PlanBootstrap(root, "/opt/teamup", "prj_00000000000000000000000000"); err != nil || amp.ApplyBootstrap(root, p) != nil {
+	if p, err := amp.PlanBootstrap(root, launcher, roomID); err != nil || amp.ApplyBootstrap(root, p) != nil {
 		t.Fatalf("amp install: %v", err)
 	}
-	if p, err := claude.PlanBootstrap(root, "/opt/teamup", "prj_00000000000000000000000000"); err != nil || claude.ApplyBootstrap(p) != nil {
+	if p, err := claude.PlanBootstrap(root, launcher, roomID); err != nil || claude.ApplyBootstrap(p) != nil {
 		t.Fatalf("claude install: %v", err)
 	}
-	if p, err := codex.PlanBootstrap(root, "/opt/teamup", "/opt/codex", "prj_00000000000000000000000000"); err != nil || codex.ApplyBootstrap(p) != nil {
+	if p, err := codex.PlanBootstrap(root, launcher, codexProgram, roomID); err != nil || codex.ApplyBootstrap(p) != nil {
 		t.Fatalf("codex install: %v", err)
 	}
-	if p, err := copilot.PlanBootstrap(root, "/opt/teamup", "prj_00000000000000000000000000"); err != nil || copilot.ApplyBootstrap(root, p) != nil {
+	if p, err := copilot.PlanBootstrap(root, launcher, roomID); err != nil || copilot.ApplyBootstrap(root, p) != nil {
 		t.Fatalf("copilot install: %v", err)
 	}
-	if p, err := opencode.PlanBootstrap(root, "/opt/teamup", "prj_00000000000000000000000000"); err != nil || opencode.ApplyBootstrap(root, p) != nil {
+	if p, err := opencode.PlanBootstrap(root, launcher, roomID); err != nil || opencode.ApplyBootstrap(root, p) != nil {
 		t.Fatalf("opencode install: %v", err)
 	}
 	plan, err := Preview(context.Background(), root)
@@ -92,6 +98,12 @@ func TestPreviewAndExecutePreserveForeignHarnessConfiguration(t *testing.T) {
 	}
 	if contents, err := os.ReadFile(foreignMCP); err != nil || !strings.Contains(string(contents), `"foreign"`) || strings.Contains(string(contents), `"teamup"`) {
 		t.Fatalf("foreign MCP configuration changed incorrectly: %q, %v", contents, err)
+	}
+	for _, rel := range []string{".claude/settings.json", ".codex/config.toml", ".codex/hooks.json", ".agents/hooks.json", ".agents/mcp_config.json"} {
+		data, err := os.ReadFile(filepath.Join(root, rel))
+		if err == nil && strings.Contains(string(data), "teamup") || err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("owned connector entries remain in %s: %q, %v", rel, data, err)
+		}
 	}
 	for _, rel := range []string{".amp/plugins/teamup.ts", ".github/extensions/teamup/extension.mjs", ".opencode/plugins/teamup.js"} {
 		if _, err := os.Lstat(filepath.Join(root, rel)); !errors.Is(err, os.ErrNotExist) {
@@ -702,7 +714,7 @@ func TestDestroyRejectsPluginConfigSymlinkAndUnknownPlugin(t *testing.T) {
 
 func testManagedBundle(t *testing.T, version string) string {
 	t.Helper()
-	bundle := filepath.Join(t.TempDir(), "bundle")
+	bundle := filepath.Join(testRoot(t), ".teamup", "bundle")
 	if err := os.Mkdir(bundle, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -753,9 +765,6 @@ func TestSymlinkInsideStateIsNeverFollowed(t *testing.T) {
 }
 
 func TestUnownedConnectorBlocksWholePlan(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the fixture installs or checks connector state that Windows does not support")
-	}
 	root := testRoot(t)
 	path := filepath.Join(root, ".opencode", "plugins", "teamup.js")
 	writeTestFile(t, path, "// user plugin")
@@ -839,15 +848,12 @@ func TestDestroyRemovesClaudeEventRecords(t *testing.T) {
 // U-9 (AT-348): destroy plans and removes the two Antigravity workspace entries
 // as uninstall does, keeps foreign entries and never touches the user rule.
 func TestDestroyRemovesAntigravityWorkspaceEntriesAndKeepsForeignOnes(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the fixture installs or checks connector state that Windows does not support")
-	}
 	root := testRoot(t)
 	home := t.TempDir()
 	mcp, hooks := filepath.Join(root, ".agents", "mcp_config.json"), filepath.Join(root, ".agents", "hooks.json")
 	writeTestFile(t, mcp, `{"mcpServers":{"mine":{"command":"/bin/true"}}}`)
 	writeTestFile(t, hooks, `{"mine":{"Stop":[]}}`)
-	install, err := antigravity.PlanInstall(root, home, "/opt/teamup", "prj_00000000000000000000000000")
+	install, err := antigravity.PlanInstall(root, home, filepath.Join(root, toolchain.ProgramName("teamup")), "prj_00000000000000000000000000")
 	if err != nil || antigravity.ApplySetup(install) != nil {
 		t.Fatalf("antigravity install: %v", err)
 	}
@@ -885,9 +891,6 @@ func TestDestroyRemovesAntigravityWorkspaceEntriesAndKeepsForeignOnes(t *testing
 }
 
 func TestDestroyRefusesAForeignAntigravityEntry(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the fixture installs or checks connector state that Windows does not support")
-	}
 	root := testRoot(t)
 	writeTestFile(t, filepath.Join(root, ".agents", "mcp_config.json"), `{"mcpServers":{"teamup":{"command":"other"}}}`)
 	if _, err := Preview(context.Background(), root); err == nil || !strings.Contains(err.Error(), "Antigravity") {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -198,7 +199,7 @@ func TestSessionContextRecordsS3Items(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	base := `"session_id":"` + testSessionID + `","cwd":"` + root + `"`
+	base := `"session_id":"` + testSessionID + `","cwd":` + strconv.Quote(root)
 	run(`{` + base + `,"hook_event_name":"SessionStart","source":"startup","session_title":"Named"}`)
 	run(`{` + base + `,"hook_event_name":"SubagentStart","agent_id":"sub-1","agent_type":"Explore"}`)
 	run(`{` + base + `,"hook_event_name":"PreCompact","trigger":"auto"}`)

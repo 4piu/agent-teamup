@@ -367,7 +367,7 @@ func hooksFile(t *testing.T, root string) string {
 func planFor(t *testing.T, root string, install bool) (BootstrapPlan, error) {
 	t.Helper()
 	if install {
-		return PlanBootstrap(root, "teamup", "/usr/bin/codex", "prj_00000000000000000000000000")
+		return PlanBootstrap(root, "teamup", codexFixtureProgram("/usr/bin/codex"), "prj_00000000000000000000000000")
 	}
 	return PlanUnbootstrap(root)
 }

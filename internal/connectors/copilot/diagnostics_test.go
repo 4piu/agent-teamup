@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 )
 
 func TestEvidenceReturnsExactIndependentProfile(t *testing.T) {
@@ -100,7 +102,7 @@ func TestInspectBootstrapClassifiesCopilotOwnership(t *testing.T) {
 
 func installCopilotDiagnosticBootstrap(t *testing.T, root string) {
 	t.Helper()
-	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
+	plan, err := PlanBootstrap(root, connectortest.NativeFixturePath("/opt/teamup/bin/teamup"), "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 )
 
 const testCopilotSession = "db75235b-866a-4541-b93a-2858b8306a24"
@@ -37,7 +39,7 @@ func TestRetiredReplyReturnsReinstallErrorWithoutRoomUse(t *testing.T) {
 
 func TestBridgeFrameRoundTrip(t *testing.T) {
 	hello, err := json.Marshal(Hello{ChildGeneration: 1,
-		SessionID: testCopilotSession, ProjectRoot: "/tmp/teamup-project", ExtensionPID: 42,
+		SessionID: testCopilotSession, ProjectRoot: filepath.Clean(connectortest.NativeFixturePath("/tmp/teamup-project")), ExtensionPID: 42,
 		ExpectedRoomID: "prj_00000000000000000000000000",
 	})
 	if err != nil {
@@ -197,7 +199,7 @@ func TestRunBridgeRejectsHelloProjectMismatch(t *testing.T) {
 	var input bytes.Buffer
 	inputEncoder := NewEncoder(&input)
 	helloPayload, _ := json.Marshal(Hello{ChildGeneration: 1,
-		SessionID: testCopilotSession, ProjectRoot: "/tmp/teamup-project", ExtensionPID: 42,
+		SessionID: testCopilotSession, ProjectRoot: filepath.Clean(connectortest.NativeFixturePath("/tmp/teamup-project")), ExtensionPID: 42,
 		ExpectedRoomID: "prj_00000000000000000000000000",
 	})
 	if err := inputEncoder.Encode(Frame{Version: 2, Kind: "hello", Payload: helloPayload}); err != nil {
@@ -261,7 +263,7 @@ func TestRunBridgeRejectsIdentityConflictAndUnexpectedFrames(t *testing.T) {
 
 func TestRunBridgeEOFAndCancellation(t *testing.T) {
 	helloPayload, _ := json.Marshal(Hello{ChildGeneration: 1,
-		SessionID: testCopilotSession, ProjectRoot: "/tmp/teamup-project", ExtensionPID: 42,
+		SessionID: testCopilotSession, ProjectRoot: filepath.Clean(connectortest.NativeFixturePath("/tmp/teamup-project")), ExtensionPID: 42,
 		ExpectedRoomID: "prj_00000000000000000000000000",
 	})
 	var input bytes.Buffer

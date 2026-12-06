@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 )
 
 func TestInspectBootstrapClassifiesCodexOwnership(t *testing.T) {
@@ -105,7 +107,7 @@ func TestInspectBootstrapClassifiesCodexOwnership(t *testing.T) {
 func installCodexDiagnosticBootstrap(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "/opt/codex/bin/codex", "prj_00000000000000000000000000")
+	plan, err := PlanBootstrap(root, connectortest.NativeFixturePath("/opt/teamup/bin/teamup"), codexFixtureProgram("/opt/codex/bin/codex"), "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}

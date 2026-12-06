@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 )
 
 // CR-1 (P8 R-23a) for Codex: the owner's real .codex files from the live
@@ -75,12 +77,12 @@ func crSessionStart(t *testing.T, data []byte) []any {
 
 func TestCR1OwnerFilesInstallIdempotently(t *testing.T) {
 	root := crProject(t, "owner-config.toml", crOwnerHooks(t))
-	plan, err := PlanBootstrap(root, crExecutable, crCodex, crRoom)
+	plan, err := PlanBootstrap(root, connectortest.NativeFixturePath(crExecutable), codexFixtureProgram(crCodex), crRoom)
 	if err != nil {
 		t.Fatalf("owner files refused: %v", err)
 	}
 	config := string(crChange(t, plan, "config.toml").After)
-	if !strings.Contains(config, "model_auto_compact_token_limit = 200000") || !strings.Contains(config, `command = "`+crExecutable+`"`) || strings.Contains(config, "/old/release/") {
+	if !strings.Contains(config, "model_auto_compact_token_limit = 200000") || !strings.Contains(config, `command = "`+connectortest.NativeFixturePath(crExecutable)+`"`) || strings.Contains(config, "/old/release/") {
 		t.Fatalf("config = %s", config)
 	}
 	hooks := crSessionStart(t, crChange(t, plan, "hooks.json").After)
@@ -92,7 +94,7 @@ func TestCR1OwnerFilesInstallIdempotently(t *testing.T) {
 	if err := ApplyBootstrap(plan); err != nil {
 		t.Fatal(err)
 	}
-	again, err := PlanBootstrap(root, crExecutable, crCodex, crRoom)
+	again, err := PlanBootstrap(root, connectortest.NativeFixturePath(crExecutable), codexFixtureProgram(crCodex), crRoom)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +109,7 @@ func TestCR1OlderAttachShapeIsRefreshedInPlaceAndOthersKept(t *testing.T) {
 	other := `{"matcher":"^startup$","hooks":[{"type":"command","command":"my-startup","timeout":5}]}`
 	older := `{"matcher":"startup","hooks":[{"type":"mcp_tool","server":"teamup","tool":"attach","input":{"native_subject":"${session_id}"},"timeout":10}]}`
 	root := crProject(t, "", `{"theme":"x","hooks":{"SessionStart":[`+other+`,`+older+`],"Stop":[{"hooks":[{"type":"command","command":"bye"}]}]}}`)
-	plan, err := PlanBootstrap(root, crExecutable, crCodex, crRoom)
+	plan, err := PlanBootstrap(root, connectortest.NativeFixturePath(crExecutable), codexFixtureProgram(crCodex), crRoom)
 	if err != nil {
 		t.Fatalf("older shape refused: %v", err)
 	}
@@ -145,7 +147,7 @@ func TestCR1MixedAttachGroupIsRefusedNamingEventAndFile(t *testing.T) {
 	root := crProject(t, "", `{"hooks":{"SessionStart":[{"hooks":[{"type":"mcp_tool","server":"teamup","tool":"attach","input":{}},{"type":"command","command":"x"}]}]}}`)
 	path := filepath.Join(root, ".codex", "hooks.json")
 	want := "conflicting Teamup Codex SessionStart hook already exists in " + path
-	if _, err := PlanBootstrap(root, crExecutable, crCodex, crRoom); err == nil || err.Error() != want {
+	if _, err := PlanBootstrap(root, connectortest.NativeFixturePath(crExecutable), codexFixtureProgram(crCodex), crRoom); err == nil || err.Error() != want {
 		t.Fatalf("install error = %v", err)
 	}
 	if _, err := PlanUnbootstrap(root); err == nil || err.Error() != want {

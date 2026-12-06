@@ -145,69 +145,120 @@ func TestWindowsPipeRefusesDifferentAccount(t *testing.T) {
 			t.Fatalf("dial accepted a different SID: %v", err)
 		}
 	})
-	t.Run("accept", func(t *testing.T) {
-		id, address := testPipeAddress(t)
-		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-		defer cancel()
-		attempts := 0
-		firstDialed := make(chan struct{})
-		listener, err := listenPipe(id, address, func(pid uint32) (*windows.SID, error) {
-			if pid != uint32(os.Getpid()) {
-				t.Errorf("client PID = %d, want %d", pid, os.Getpid())
+	for _, test := range []struct {
+		name    string
+		prepare func(*testing.T) (string, func(pipeAccountReader) (net.Listener, error))
+	}{
+		{"room", func(t *testing.T) (string, func(pipeAccountReader) (net.Listener, error)) {
+			id, address := testPipeAddress(t)
+			return address, func(read pipeAccountReader) (net.Listener, error) {
+				return listenPipe(id, address, read)
 			}
-			attempts++
-			if attempts == 1 {
-				select {
-				case <-firstDialed:
-				case <-ctx.Done():
-					return nil, ctx.Err()
+		}},
+		{"connector", func(t *testing.T) (string, func(pipeAccountReader) (net.Listener, error)) {
+			id, _ := testPipeAddress(t)
+			address := localNamedPipePrefix + "teamup-agy-v1-fixture-" + id
+			return address, func(read pipeAccountReader) (net.Listener, error) {
+				return listenUserPipe(address, read, "pipe")
+			}
+		}},
+	} {
+		t.Run("accept "+test.name, func(t *testing.T) {
+			address, listen := test.prepare(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			attempts := 0
+			firstDialed := make(chan struct{})
+			listener, err := listen(func(pid uint32) (*windows.SID, error) {
+				if pid != uint32(os.Getpid()) {
+					t.Errorf("client PID = %d, want %d", pid, os.Getpid())
 				}
-				return other, nil
-			}
-			return project.CurrentUserSID()
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer listener.Close()
-		type result struct {
-			connection net.Conn
-			err        error
-		}
-		accepted := make(chan result)
-		go func() {
-			connection, err := listener.Accept()
-			select {
-			case accepted <- result{connection, err}:
-			case <-ctx.Done():
-				if connection != nil {
-					connection.Close()
+				attempts++
+				if attempts == 1 {
+					select {
+					case <-firstDialed:
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+					return other, nil
 				}
-			}
-		}()
-		for i := 0; i < 2; i++ {
-			peer, err := DialVerified(ctx, address)
+				return project.CurrentUserSID()
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer peer.Close()
-			if i == 0 {
-				close(firstDialed)
+			defer listener.Close()
+			type result struct {
+				connection net.Conn
+				err        error
 			}
+			accepted := make(chan result)
+			go func() {
+				connection, err := listener.Accept()
+				select {
+				case accepted <- result{connection, err}:
+				case <-ctx.Done():
+					if connection != nil {
+						connection.Close()
+					}
+				}
+			}()
+			for i := 0; i < 2; i++ {
+				peer, pid, err := DialUserPipe(ctx, address)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer peer.Close()
+				if pid != uint32(os.Getpid()) {
+					t.Fatalf("verified server PID = %d, want %d", pid, os.Getpid())
+				}
+				if i == 0 {
+					close(firstDialed)
+				}
+			}
+			select {
+			case result := <-accepted:
+				if result.err != nil {
+					t.Fatal(result.err)
+				}
+				defer result.connection.Close()
+				if attempts != 2 {
+					t.Fatalf("accept handed off the wrong client after %d SID checks", attempts)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		})
+	}
+}
+
+func TestWindowsConnectorPipeRefusesDifferentServerAccount(t *testing.T) {
+	id, _ := testPipeAddress(t)
+	address := localNamedPipePrefix + "teamup-agy-v1-fixture-" + id
+	listener, err := ListenUserPipe(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if second, err := ListenUserPipe(address); second != nil || err == nil ||
+		err.Error() != "local runtime: another process holds the pipe name "+address {
+		if second != nil {
+			second.Close()
 		}
-		select {
-		case result := <-accepted:
-			if result.err != nil {
-				t.Fatal(result.err)
-			}
-			defer result.connection.Close()
-			if attempts != 2 {
-				t.Fatalf("accept handed off the wrong client after %d SID checks", attempts)
-			}
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		}
-	})
+		t.Fatalf("second connector listener: %v", err)
+	}
+	other, err := windows.CreateWellKnownSid(windows.WinWorldSid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, pid, err := dialUserPipe(t.Context(), address, func(uint32) (*windows.SID, error) { return other, nil }, "pipe")
+	if connection != nil {
+		connection.Close()
+	}
+	var peer *PipePeerError
+	if pid != 0 || !errors.As(err, &peer) || peer.Error() != "local runtime: pipe peer belongs to another account" {
+		t.Fatalf("connector pipe did not refuse the other account: %v", err)
+	}
 }
 
 func testPipeAddress(t *testing.T) (string, string) {

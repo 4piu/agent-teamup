@@ -9,8 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/identity"
 )
 
@@ -50,7 +52,7 @@ func PlanBootstrap(projectRoot, executable, expectedRoomID string) (BootstrapPla
 	if !filepath.IsAbs(projectRoot) || (executable != "teamup" && !filepath.IsAbs(executable)) {
 		return BootstrapPlan{}, errors.New("project root must be absolute; Teamup command must be teamup or an absolute manager path")
 	}
-	if executable == filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core") {
+	if runtime.GOOS == "windows" && strings.EqualFold(filepath.Base(executable), "teamup-core.exe") || executable == filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core") {
 		return BootstrapPlan{}, errors.New("project-local teamup-core cannot be installed as the connector launcher")
 	}
 	if err := identity.Validate(expectedRoomID, "prj"); err != nil {
@@ -715,13 +717,5 @@ func atomicWriteBootstrap(path string, data []byte, mode os.FileMode) error {
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(temporaryPath, path); err != nil {
-		return err
-	}
-	directory, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer directory.Close()
-	return directory.Sync()
+	return connectorchat.PublishConfigFile(temporaryPath, path)
 }

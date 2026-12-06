@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 	"github.com/4piu/agent-teamup/opencodebootstrap"
 )
 
@@ -41,7 +42,7 @@ func TestOpenCodeRefreshRewritesOnlyAStaleOwnedPlugin(t *testing.T) {
 	if _, err := os.Stat(plugin); err == nil {
 		t.Fatal("refresh wrote a plugin into a project that had none")
 	}
-	plan, err := opencodebootstrap.PlanBootstrap(root, "/opt/teamup/bin/teamup", project.Binding.ProjectID)
+	plan, err := opencodebootstrap.PlanBootstrap(root, filepath.Join(root, toolchain.ProgramName("teamup")), project.Binding.ProjectID)
 	if err != nil || opencodebootstrap.ApplyBootstrap(root, plan) != nil {
 		t.Fatalf("bootstrap: %v", err)
 	}

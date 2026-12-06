@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 )
 
 // CR-1 (P8 R-23a): the owner's real settings from the older release, as
@@ -15,10 +17,9 @@ import (
 // carry agent_id/event/native_subject inputs and no prompt, and every command
 // hook names the older release's executable path. Unrelated hooks and
 // settings are added so "kept unchanged" is observable.
-const (
-	crRoom    = "prj_00000000000000000000000000"
-	crNewExec = "/new/release/bin/teamup"
-)
+const crRoom = "prj_00000000000000000000000000"
+
+var crNewExec = connectortest.NativeFixturePath("/new/release/bin/teamup")
 
 // crOwnedHandlers is the test's own reading of "every handler is Teamup's".
 func crOwnedHandlers(group any, teamup func(map[string]any) bool) (bool, bool) {
@@ -61,7 +62,7 @@ func crOwnerSettings(t *testing.T) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return data
+	return bytes.ReplaceAll(data, []byte("/old/release/bin/teamup"), []byte(connectortest.NativeFixturePath("/old/release/bin/teamup")))
 }
 
 func crDecode(t *testing.T, data []byte) map[string]any {
@@ -156,7 +157,7 @@ func TestCR1MixedGroupIsRefusedNamingEventAndFile(t *testing.T) {
 		for _, teamup := range []string{
 			`{"type":"mcp_tool","server":"teamup","tool":"session_event","input":{}}`,
 			`{"type":"mcp_tool","server":"teamup","tool":"session_check","input":{}}`,
-			`{"type":"command","command":"'/old/release/bin/teamup' connector claude session-context","timeout":10}`,
+			`{"type":"command","command":"'` + connectortest.NativeFixturePath("/old/release/bin/teamup") + `' connector claude session-context","timeout":10}`,
 		} {
 			settings := `{"hooks":{"` + event + `":[{"hooks":[` + teamup + `,{"type":"command","command":"my-hook"}]}]}}`
 			root, path := crProject(t, []byte(settings))
@@ -218,7 +219,7 @@ func TestCR1GroupOfOnlyTeamupHandlersOfBothKinds(t *testing.T) {
 	foreign := `{"matcher":"Bash","hooks":[{"type":"command","command":"my-linter"}]}`
 	combined := `{"matcher":"^startup$","hooks":[` +
 		`{"type":"mcp_tool","server":"teamup","tool":"session_check","input":{},"timeout":5},` +
-		`{"type":"command","command":"'/old/release/bin/teamup' connector claude session-context","timeout":3}]}`
+		`{"type":"command","command":"'` + connectortest.NativeFixturePath("/old/release/bin/teamup") + `' connector claude session-context","timeout":3}]}`
 	root, path := crProject(t, []byte(`{"hooks":{"SessionStart":[`+foreign+`,`+combined+`]}}`))
 	plan, err := PlanBootstrap(root, crNewExec, crRoom)
 	if err != nil {

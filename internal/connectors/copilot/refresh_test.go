@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 )
 
 // CR-1 (P8 R-23a) for Copilot: the extension the older release wrote (c7d27ec9,
@@ -29,6 +32,9 @@ func crProject(t *testing.T) (root, path string) {
 }
 
 func TestCR1OlderReleaseExtensionIsRefreshedInPlace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the captured older Linux release contains a Unix executable path and checksum")
+	}
 	root, path := crProject(t)
 	other := filepath.Join(filepath.Dir(path), "..", "mine", "extension.mjs")
 	if err := os.MkdirAll(filepath.Dir(other), 0o755); err != nil {
@@ -37,11 +43,11 @@ func TestCR1OlderReleaseExtensionIsRefreshedInPlace(t *testing.T) {
 	if err := os.WriteFile(other, []byte("export {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := PlanBootstrap(root, "/new/release/bin/teamup", crRoom)
+	plan, err := PlanBootstrap(root, connectortest.NativeFixturePath("/new/release/bin/teamup"), crRoom)
 	if err != nil {
 		t.Fatalf("older extension refused: %v", err)
 	}
-	want, err := renderExtension("/new/release/bin/teamup", crRoom)
+	want, err := renderExtension(connectortest.NativeFixturePath("/new/release/bin/teamup"), crRoom)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +57,7 @@ func TestCR1OlderReleaseExtensionIsRefreshedInPlace(t *testing.T) {
 	if err := ApplyBootstrap(root, plan); err != nil {
 		t.Fatal(err)
 	}
-	again, err := PlanBootstrap(root, "/new/release/bin/teamup", crRoom)
+	again, err := PlanBootstrap(root, connectortest.NativeFixturePath("/new/release/bin/teamup"), crRoom)
 	if err != nil || !bytes.Equal(again.Changes[0].Before, again.Changes[0].After) {
 		t.Fatalf("second install would change the extension: %v", err)
 	}
@@ -69,7 +75,7 @@ func TestCR1ForeignExtensionIsStillRefused(t *testing.T) {
 	if err := os.WriteFile(path, []byte("export {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PlanBootstrap(root, "/new/release/bin/teamup", crRoom); err == nil {
+	if _, err := PlanBootstrap(root, connectortest.NativeFixturePath("/new/release/bin/teamup"), crRoom); err == nil {
 		t.Fatal("foreign extension replaced")
 	}
 	if _, err := PlanUnbootstrap(root); err == nil {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"testing"
 	"time"
@@ -13,7 +12,7 @@ import (
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
-// Server publishes a real test-owned Unix endpoint and process/nonce-verified
+// Server publishes a real test-owned local endpoint and process/nonce-verified
 // descriptor. Adapters exercise the public room constructor without exporting
 // core session handles, private locks or a production discovery override.
 type Server struct {
@@ -38,7 +37,7 @@ func NewServer(t *testing.T, handler http.Handler) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listener, err := net.Listen("unix", paths.SocketPath)
+	listener, err := listenEndpoint(project.Binding.ProjectID, paths.SocketPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +60,7 @@ func NewServer(t *testing.T, handler http.Handler) *Server {
 	go func() { defer close(done); _ = server.Serve(listener) }()
 	t.Cleanup(func() {
 		_ = server.Close()
-		Await(t, done, "fixture Unix server")
+		Await(t, done, "fixture local server")
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -80,7 +79,7 @@ func NewServer(t *testing.T, handler http.Handler) *Server {
 	return &Server{ProjectRoot: root, ProjectID: descriptor.ProjectID}
 }
 
-// NewWireServer bridges the in-memory contract fixture to the real Unix
+// NewWireServer bridges the in-memory contract fixture to the real local
 // transport. An otherwise empty successful event stream stays open until the
 // client closes, avoiding artificial reconnects unrelated to the test.
 func NewWireServer(t *testing.T, wire *Wire, role string) *Server {

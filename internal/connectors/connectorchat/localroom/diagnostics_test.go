@@ -1,6 +1,7 @@
 package localroom
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,11 +11,12 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 func TestConnectorDiagnosticSinkAppendsPrivateUTCLogAndKeepsLastTen(t *testing.T) {
-	root := t.TempDir()
+	root := diagnosticProject(t)
 	r := &Room{options: Options{ProjectRoot: root}, attachment: connectorchat.Attachment{MemberID: "mem_00000000000000000000000004"}}
 	defer r.closeDiagnosticLog()
 	for i := 0; i < 12; i++ {
@@ -26,7 +28,7 @@ func TestConnectorDiagnosticSinkAppendsPrivateUTCLogAndKeepsLastTen(t *testing.T
 		t.Fatal(err)
 	}
 	info, err := os.Stat(path)
-	if err != nil || info.Mode().Perm() != 0o600 {
+	if err != nil || !privateDiagnosticFile(path, info) {
 		t.Fatalf("log mode = %v, %v", info, err)
 	}
 	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
@@ -47,7 +49,7 @@ func TestConnectorDiagnosticSinkAppendsPrivateUTCLogAndKeepsLastTen(t *testing.T
 }
 
 func TestConnectorDiagnosticSinkUsesSharedUnattachedBeforeIdentity(t *testing.T) {
-	root := t.TempDir()
+	root := diagnosticProject(t)
 	r := &Room{options: Options{ProjectRoot: root}}
 	defer r.closeDiagnosticLog()
 	r.noteDeliverySchemaViolation("before attach")
@@ -84,7 +86,7 @@ func TestRecentProblemsKeepsRepeatedHistoryAlongsideActiveWarning(t *testing.T) 
 }
 
 func TestConnectorLogFailureWarnsOnceUntilRecovery(t *testing.T) {
-	root := t.TempDir()
+	root := diagnosticProject(t)
 	cmd := exec.Command(os.Args[0], "-test.run=^TestConnectorLogFailureHelper$")
 	cmd.Env = append(os.Environ(), "TEAMUP_DIAGNOSTIC_HELPER="+root)
 	out, err := cmd.CombinedOutput()
@@ -123,7 +125,7 @@ func TestConnectorLogFailureHelper(t *testing.T) {
 }
 
 func TestUnattachedDiagnosticsKeepDefaultsUntilFirstAttachment(t *testing.T) {
-	root := t.TempDir()
+	root := diagnosticProject(t)
 	r := &Room{options: Options{ProjectRoot: root}}
 	defer r.closeDiagnosticLog()
 	p := settings.Defaults()
@@ -134,4 +136,13 @@ func TestUnattachedDiagnosticsKeepDefaultsUntilFirstAttachment(t *testing.T) {
 	if _, err := os.Stat(path + ".1"); !os.IsNotExist(err) {
 		t.Fatalf("unattached used room policy: %v", err)
 	}
+}
+
+func diagnosticProject(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if _, err := project.Init(context.Background(), root); err != nil {
+		t.Fatal(err)
+	}
+	return root
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -39,6 +40,9 @@ func TestOwnRouteSelectionDoesNotFallBack(t *testing.T) {
 }
 
 func TestOwnRouteTmuxNeedsOnlyPaneAndIsSelectedOnce(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("this tmux fixture uses executable POSIX shell scripts")
+	}
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(fmt.Sprintf("#!/bin/sh\nprintf '%%s %%s\\n' \"$4\" %d\n", os.Getppid())), 0700); err != nil {
 		t.Fatal(err)
@@ -53,6 +57,9 @@ func TestOwnRouteTmuxNeedsOnlyPaneAndIsSelectedOnce(t *testing.T) {
 }
 
 func TestOwnRouteTmuxChecksPaneAncestor(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("this tmux fixture uses executable POSIX shell scripts")
+	}
 	for _, tc := range []struct {
 		name, paneOutput, parentOutput string
 		missing                        bool

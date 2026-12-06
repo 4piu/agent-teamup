@@ -77,6 +77,10 @@ func (w *Writer) writeLine(line []byte, policy Policy) {
 	w.outage.mu.Lock()
 	defer w.outage.mu.Unlock()
 	err := w.line(line, policy)
+	if closeLogAfterLine && !w.stderr && w.file != nil {
+		err = errors.Join(err, w.file.Close())
+		w.file = nil
+	}
 	if err != nil && !w.outage.failed && w.warnings != nil {
 		fmt.Fprintf(w.warnings, "Couldn't write %s: %v.\n", w.path, err)
 	}
@@ -148,7 +152,7 @@ func (w *Writer) open() error {
 			return fmt.Errorf("unsafe log directory %s", dir)
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(w.path), 0700); err != nil {
+	if err := makeLogDirectory(filepath.Dir(w.path)); err != nil {
 		return err
 	}
 	// Refuse symlinks and non-private paths instead of following them.

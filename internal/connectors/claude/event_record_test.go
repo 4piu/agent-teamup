@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -100,7 +101,7 @@ func TestSessionContextHookRecordsTheLifecycle(t *testing.T) {
 		return output.String()
 	}
 	hook := func(event, extra string) string {
-		return `{"session_id":"` + testSessionID + `","hook_event_name":"` + event + `","cwd":"` + root + `"` + extra + `}`
+		return `{"session_id":"` + testSessionID + `","hook_event_name":"` + event + `","cwd":` + strconv.Quote(root) + extra + `}`
 	}
 	if output := run(hook("SessionStart", `,"source":"startup"`)); !strings.Contains(output, "Teamup session_id: "+testSessionID) {
 		t.Fatalf("SessionStart output = %q", output)
@@ -123,7 +124,7 @@ func TestSessionContextHookRecordsTheLifecycle(t *testing.T) {
 		t.Fatalf("root Stop did not retain its prompt identity: %+v", record)
 	}
 	outside := t.TempDir()
-	run(`{"session_id":"` + testSessionID + `","hook_event_name":"Stop","cwd":"` + outside + `"}`)
+	run(`{"session_id":"` + testSessionID + `","hook_event_name":"Stop","cwd":` + strconv.Quote(outside) + `}`)
 	if _, err := os.Stat(filepath.Join(outside, ".teamup")); !os.IsNotExist(err) {
 		t.Fatalf("a hook outside a project wrote state: %v", err)
 	}
@@ -212,7 +213,7 @@ func TestUnusableEventRecordIsKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output, diagnostics bytes.Buffer
-	input := `{"session_id":"` + testSessionID + `","hook_event_name":"Stop","cwd":"` + root + `"}`
+	input := `{"session_id":"` + testSessionID + `","hook_event_name":"Stop","cwd":` + strconv.Quote(root) + `}`
 	if err := RunSessionContext(strings.NewReader(input), &output, &diagnostics); err != nil || output.Len() != 0 {
 		t.Fatalf("hook = %v, output %q", err, output.String())
 	}

@@ -4,11 +4,15 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
 
 func TestNativeQueueOutcomeBoundaries(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the queue fixture is an executable POSIX shell script")
+	}
 	root := t.TempDir()
 	subject := testThreadID
 	writeQueueScript := func(name, script string) string {
@@ -72,6 +76,9 @@ func TestQueueReceiptParserRequiresAnIDOnItsOwnLine(t *testing.T) {
 // The mailbox wake tests pin summary-only native arguments instead.
 
 func TestNativeQueueCancellationAfterStartIsUnknown(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the queue fixture is an executable POSIX shell script")
+	}
 	root := t.TempDir()
 	path := filepath.Join(root, "wait")
 	if err := os.WriteFile(path, []byte("#!/bin/sh\nexec sleep 5\n"), 0o700); err != nil {

@@ -66,7 +66,11 @@ func RunStatusLine(ctx context.Context, inner string, input io.Reader, output, d
 	// Claude cancels an in-flight status script on a new update. The inner
 	// command runs in its own process group, which is killed when ctx ends
 	// (the wrapper got a catchable signal); see isolateStatusLineCommand.
-	command := exec.CommandContext(ctx, "sh", "-c", inner)
+	command, err := innerStatusLineCommand(ctx, inner)
+	if err != nil {
+		fmt.Fprintf(diagnostics, "teamup: status-line command failed: %v\n", err)
+		return 1
+	}
 	command.Stdout, command.Stderr = output, diagnostics
 	stdin, err := command.StdinPipe()
 	if err != nil {
@@ -75,11 +79,12 @@ func RunStatusLine(ctx context.Context, inner string, input io.Reader, output, d
 	}
 	runtime.LockOSThread() // the parent-death signal follows the starting thread
 	defer runtime.UnlockOSThread()
-	isolateStatusLineCommand(command)
-	if err := command.Start(); err != nil {
+	release, err := startStatusLineCommand(command)
+	if err != nil {
 		fmt.Fprintf(diagnostics, "teamup: status-line command failed: %v\n", err)
 		return 1
 	}
+	defer release()
 	// The inner command receives the input exactly, including any part past
 	// the recording bound. This copy is not waited for: Wait closes the pipe
 	// once the command exits, and a copy still blocked reading open input

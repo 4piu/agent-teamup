@@ -7,6 +7,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
@@ -308,6 +309,21 @@ func TestBYOCSessionTransitionMismatchFailsClosed(t *testing.T) {
 	}
 }
 
+// Distinct hook calls may observe the same wall time on Windows.
+func waitForNextSessionEventTime(t *testing.T, connector *Connector) {
+	t.Helper()
+	connector.statusMu.Lock()
+	last := connector.statusAt
+	connector.statusMu.Unlock()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().UTC().Compare(last) <= 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("session event clock did not advance")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func TestBYOCRootSessionEventsPublishStructuredStatus(t *testing.T) {
 	room := &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude_byoc", NativeSubject: testSessionID}}
 	connector, err := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) {
@@ -324,6 +340,7 @@ func TestBYOCRootSessionEventsPublishStructuredStatus(t *testing.T) {
 		{"native_subject": testSessionID, "event": "stop"},
 		{"native_subject": testSessionID, "event": "stop_failure", "error": "rate_limit"},
 	} {
+		waitForNextSessionEventTime(t, connector)
 		result := callTool(t, client, "session_event", event)
 		if result.IsError {
 			t.Fatalf("event %#v = %+v", event, result)
@@ -559,6 +576,7 @@ func TestBYOCPreToolUseRepublishesBusyAfterStop(t *testing.T) {
 	}
 	client := connectTestMCP(t, connector)
 	for _, event := range []string{"stop", "pre_tool_use"} {
+		waitForNextSessionEventTime(t, connector)
 		if result := callTool(t, client, "session_event", map[string]any{"native_subject": testSessionID, "event": event}); result.IsError {
 			t.Fatalf("%s = %+v", event, result)
 		}

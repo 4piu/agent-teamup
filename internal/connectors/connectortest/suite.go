@@ -4,7 +4,10 @@
 // denominator production abstraction.
 package connectortest
 
-import "testing"
+import (
+	"runtime"
+	"testing"
+)
 
 // BootstrapAdapter exposes only the observable lifecycle shared by project
 // connector installers. State returns a stable representation of Teamup-owned
@@ -32,7 +35,7 @@ func RunBootstrapLifecycle(t *testing.T, adapter BootstrapAdapter) {
 		}
 	}
 
-	if err := adapter.Install(root, "/opt/teamup-v1/bin/teamup"); err != nil {
+	if err := adapter.Install(root, NativeFixturePath("/opt/teamup-v1/bin/teamup")); err != nil {
 		t.Fatalf("initial install: %v", err)
 	}
 	initial, err := adapter.State(root)
@@ -44,7 +47,7 @@ func RunBootstrapLifecycle(t *testing.T, adapter BootstrapAdapter) {
 	}
 	check("initial install")
 
-	if err := adapter.Install(root, "/opt/teamup-v1/bin/teamup"); err != nil {
+	if err := adapter.Install(root, NativeFixturePath("/opt/teamup-v1/bin/teamup")); err != nil {
 		t.Fatalf("idempotent reinstall: %v", err)
 	}
 	reinstalled, err := adapter.State(root)
@@ -56,7 +59,7 @@ func RunBootstrapLifecycle(t *testing.T, adapter BootstrapAdapter) {
 	}
 	check("same-version reinstall")
 
-	if err := adapter.Install(root, "/opt/teamup-v2/bin/teamup"); err != nil {
+	if err := adapter.Install(root, NativeFixturePath("/opt/teamup-v2/bin/teamup")); err != nil {
 		t.Fatalf("executable update: %v", err)
 	}
 	updated, err := adapter.State(root)
@@ -147,4 +150,12 @@ func RunDeliveryOutcomeContract(t *testing.T, run func(*testing.T, DeliveryScena
 			}
 		})
 	}
+}
+
+// NativeFixturePath maps a synthetic absolute Unix path to an absolute Windows path.
+func NativeFixturePath(path string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + path
+	}
+	return path
 }

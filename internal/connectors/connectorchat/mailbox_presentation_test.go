@@ -1,6 +1,7 @@
 package connectorchat
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -36,7 +37,8 @@ func TestAttachmentLineWithoutDirectory(t *testing.T) {
 	}
 	text.Reset()
 	writeRenderedAttachments(&text, message, "/p/.teamup/data/attachments")
-	if got := text.String(); !strings.HasSuffix(got, " · /p/.teamup/data/attachments/att_00000000000000000000000000]\n") {
+	wantPath := filepath.Join("/p/.teamup/data/attachments", "att_00000000000000000000000000")
+	if got := text.String(); !strings.HasSuffix(got, " · "+wantPath+"]\n") {
 		t.Fatalf("line = %q", got)
 	}
 }

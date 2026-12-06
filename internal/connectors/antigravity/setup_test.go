@@ -1,10 +1,14 @@
 package antigravity
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 )
 
 const testRoom = "prj_00000000000000000000000000"
@@ -44,26 +48,28 @@ func readText(t *testing.T, path string) string {
 
 func TestInstallIntoEmptyWritesThreeFilesWithModes(t *testing.T) {
 	project, home := setupDirs(t)
-	installSetup(t, project, home, "/opt/teamup/bin/teamup")
+	launcher := connectortest.NativeFixturePath("/opt/teamup/bin/teamup")
+	installSetup(t, project, home, launcher)
 	for path, want := range map[string]os.FileMode{
 		workspaceMCPPath(project): 0o644, workspaceHooksPath(project): 0o644, UserSettingsPath(home): 0o600,
 	} {
 		info, err := os.Stat(path)
-		if err != nil || info.Mode().Perm() != want {
+		if err != nil || !info.Mode().IsRegular() || runtime.GOOS != "windows" && info.Mode().Perm() != want {
 			t.Fatalf("%s mode = %v, %v; want %v", path, info, err, want)
 		}
 	}
-	if info, _ := os.Stat(filepath.Dir(UserSettingsPath(home))); info.Mode().Perm() != 0o700 {
+	if info, _ := os.Stat(filepath.Dir(UserSettingsPath(home))); runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
 		t.Fatalf("settings folder mode = %v", info.Mode().Perm())
 	}
-	if info, _ := os.Stat(filepath.Join(project, ".agents")); info.Mode().Perm() != 0o755 {
+	if info, _ := os.Stat(filepath.Join(project, ".agents")); runtime.GOOS != "windows" && info.Mode().Perm() != 0o755 {
 		t.Fatalf(".agents mode = %v", info.Mode().Perm())
 	}
 	mcp := readText(t, workspaceMCPPath(project))
+	encodedLauncher, _ := json.Marshal(launcher)
 	want := `{
   "mcpServers": {
     "teamup": {
-      "command": "/opt/teamup/bin/teamup",
+      "command": ` + string(encodedLauncher) + `,
       "args": [
         "connector",
         "antigravity",
@@ -89,7 +95,12 @@ func TestInstallIntoEmptyWritesThreeFilesWithModes(t *testing.T) {
 			t.Fatalf("missing %s in %s", event, hooks)
 		}
 	}
-	if !strings.Contains(hooks, `"command": "'/opt/teamup/bin/teamup' connector antigravity hook"`) ||
+	hookCommand := "'" + launcher + "' connector antigravity hook"
+	if runtime.GOOS == "windows" {
+		hookCommand = `"` + launcher + `" connector antigravity hook`
+	}
+	encodedHook, _ := json.Marshal(hookCommand)
+	if !strings.Contains(hooks, `"command": `+string(encodedHook)) ||
 		!strings.Contains(hooks, `"matcher": "*"`) {
 		t.Fatalf("hooks.json:\n%s", hooks)
 	}
@@ -117,13 +128,13 @@ func TestInstallKeepsOtherEntriesAndOrderAndRewritesOlderShape(t *testing.T) {
 	mustWrite(t, workspaceMCPPath(project), `{"zeta":1,"mcpServers":{"other":{"command":"x"},"teamup":{"command":"teamup","args":["connector","antigravity","mcp"],"env":{"TEAMUP_ANTIGRAVITY_CONNECTOR":"byoc-v1"},"disabled":true}},"alpha":[1,2]}`)
 	mustWrite(t, workspaceHooksPath(project), `{"mine":{"Stop":[{"type":"command","command":"echo hi"}]},"teamup":{"Stop":[{"type":"command","command":"teamup connector antigravity hook","timeout":3}]}}`)
 	mustWrite(t, UserSettingsPath(home), `{"b":1,"permissions":{"deny":["x"],"allow":["mcp(other/*)"]},"a":2}`)
-	installSetup(t, project, home, "/usr/local/bin/teamup")
+	installSetup(t, project, home, connectortest.NativeFixturePath("/usr/local/bin/teamup"))
 	mcp := readText(t, workspaceMCPPath(project))
 	if strings.Index(mcp, `"zeta"`) > strings.Index(mcp, `"mcpServers"`) || strings.Index(mcp, `"mcpServers"`) > strings.Index(mcp, `"alpha"`) ||
 		strings.Index(mcp, `"other"`) > strings.Index(mcp, `"teamup"`) {
 		t.Fatalf("order not kept:\n%s", mcp)
 	}
-	if !strings.Contains(mcp, `"disabled": true`) || !strings.Contains(mcp, `"/usr/local/bin/teamup"`) || !strings.Contains(mcp, testRoom) {
+	if !strings.Contains(mcp, `"disabled": true`) || !strings.Contains(mcp, `"`+connectortest.NativeFixturePath("/usr/local/bin/teamup")+`"`) || !strings.Contains(mcp, testRoom) {
 		t.Fatalf("older shape not rewritten:\n%s", mcp)
 	}
 	hooks := readText(t, workspaceHooksPath(project))
@@ -183,7 +194,7 @@ func TestInstallRefusals(t *testing.T) {
 
 func TestUninstallRemovesOwnedEntriesKeepsRuleAndPrintsNote(t *testing.T) {
 	project, home := setupDirs(t)
-	installSetup(t, project, home, "/opt/teamup")
+	installSetup(t, project, home, connectortest.NativeFixturePath("/opt/teamup"))
 	plan, err := PlanUninstall(project, home)
 	if err != nil {
 		t.Fatal(err)
@@ -247,56 +258,56 @@ func TestUninstallRefusesForeignEntries(t *testing.T) {
 
 func TestInspectSetupStates(t *testing.T) {
 	project, home := setupDirs(t)
-	got := InspectSetup(project, home, "/opt/teamup", testRoom)
+	got := InspectSetup(project, home, connectortest.NativeFixturePath("/opt/teamup"), testRoom)
 	if got.State != InstallNotInstalled || got.RulePresent ||
 		got.RuleLocationLine() != "  Permission rule: missing from "+UserSettingsPath(home) {
 		t.Fatalf("empty = %+v", got)
 	}
-	installSetup(t, project, home, "/opt/teamup")
-	got = InspectSetup(project, home, "/opt/teamup", testRoom)
+	installSetup(t, project, home, connectortest.NativeFixturePath("/opt/teamup"))
+	got = InspectSetup(project, home, connectortest.NativeFixturePath("/opt/teamup"), testRoom)
 	if got.State != InstallInstalled || got.RuleLocationLine() != "  Permission rule: mcp(teamup/*) in "+UserSettingsPath(home) {
 		t.Fatalf("installed = %+v", got)
 	}
 	// Rule removed: the workspace entries remain, so the setup is invalid.
 	mustWrite(t, UserSettingsPath(home), `{}`)
-	if got = InspectSetup(project, home, "/opt/teamup", testRoom); got.State != InstallInvalid || got.RulePresent {
+	if got = InspectSetup(project, home, connectortest.NativeFixturePath("/opt/teamup"), testRoom); got.State != InstallInvalid || got.RulePresent {
 		t.Fatalf("no rule = %+v", got)
 	}
-	installSetup(t, project, home, "/opt/teamup")
+	installSetup(t, project, home, connectortest.NativeFixturePath("/opt/teamup"))
 	// One entry only.
 	mustWrite(t, workspaceHooksPath(project), `{}`)
-	if got = InspectSetup(project, home, "/opt/teamup", testRoom); got.State != InstallInvalid {
+	if got = InspectSetup(project, home, connectortest.NativeFixturePath("/opt/teamup"), testRoom); got.State != InstallInvalid {
 		t.Fatalf("half = %+v", got)
 	}
 	// A hook set that was edited is invalid.
-	installSetup(t, project, home, "/opt/teamup")
+	installSetup(t, project, home, connectortest.NativeFixturePath("/opt/teamup"))
 	mustWrite(t, workspaceHooksPath(project), strings.Replace(readText(t, workspaceHooksPath(project)), `"timeout": 10`, `"timeout": 99`, 1))
-	if got = InspectSetup(project, home, "/opt/teamup", testRoom); got.State != InstallInvalid {
+	if got = InspectSetup(project, home, connectortest.NativeFixturePath("/opt/teamup"), testRoom); got.State != InstallInvalid {
 		t.Fatalf("edited = %+v", got)
 	}
 	// Another launcher or another project's room reads invalid (review finding 5).
-	installSetup(t, project, home, "/opt/teamup")
-	if got = InspectSetup(project, home, "/usr/bin/teamup", testRoom); got.State != InstallInvalid {
+	installSetup(t, project, home, connectortest.NativeFixturePath("/opt/teamup"))
+	if got = InspectSetup(project, home, connectortest.NativeFixturePath("/usr/bin/teamup"), testRoom); got.State != InstallInvalid {
 		t.Fatalf("stale launcher = %+v", got)
 	}
-	if got = InspectSetup(project, home, "/opt/teamup", "prj_11111111111111111111111111"); got.State != InstallInvalid {
+	if got = InspectSetup(project, home, connectortest.NativeFixturePath("/opt/teamup"), "prj_11111111111111111111111111"); got.State != InstallInvalid {
 		t.Fatalf("other room = %+v", got)
 	}
 	// A `disabled` value the person set does not make it invalid.
 	mustWrite(t, workspaceMCPPath(project), strings.Replace(readText(t, workspaceMCPPath(project)), `"command"`, `"disabled": false,
       "command"`, 1))
-	if got = InspectSetup(project, home, "/opt/teamup", testRoom); got.State != InstallInstalled {
+	if got = InspectSetup(project, home, connectortest.NativeFixturePath("/opt/teamup"), testRoom); got.State != InstallInstalled {
 		t.Fatalf("disabled kept = %+v", got)
 	}
 	// Plain uninstall: not installed, rule line follows the file.
 	mustWrite(t, workspaceHooksPath(project), `{}`)
 	mustWrite(t, workspaceMCPPath(project), `{}`)
-	if got = InspectSetup(project, home, "/opt/teamup", testRoom); got.State != InstallNotInstalled || !got.RulePresent {
+	if got = InspectSetup(project, home, connectortest.NativeFixturePath("/opt/teamup"), testRoom); got.State != InstallNotInstalled || !got.RulePresent {
 		t.Fatalf("uninstalled = %+v", got)
 	}
 	// Foreign entry.
 	mustWrite(t, workspaceMCPPath(project), `{"mcpServers":{"teamup":{"command":"other"}}}`)
-	if got = InspectSetup(project, home, "/opt/teamup", testRoom); got.State != InstallInvalid {
+	if got = InspectSetup(project, home, connectortest.NativeFixturePath("/opt/teamup"), testRoom); got.State != InstallInvalid {
 		t.Fatalf("foreign = %+v", got)
 	}
 }

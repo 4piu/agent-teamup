@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/4piu/agent-teamup/internal/toolchain"
 	"io"
 	"os"
 	"os/exec"
@@ -27,6 +26,7 @@ import (
 	teamupopencode "github.com/4piu/agent-teamup/internal/connectors/opencode"
 	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 	"github.com/4piu/agent-teamup/opencodebootstrap"
 	"github.com/google/uuid"
 )
@@ -93,10 +93,6 @@ func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stder
 	case "inbox", "send", "history", "channels", "show", "seen", "members", "presence", "watch", "snapshot", "attachments", "remove-attachment", "delete-channel", "dismiss":
 		return runChat(args, stdin, stdout, stderr)
 	case "connector":
-		if commandset.RefuseConnector(args) {
-			_, _ = fmt.Fprintln(stderr, commandset.WindowsConnectorRefusal)
-			return ExitFailure
-		}
 		return runConnector(args[1:], stdin, stdout, stderr)
 	case "plugin":
 		return runPlugin(args[1:], stdin, stdout, stderr)
@@ -266,6 +262,10 @@ func runCodexConnector(args []string, projectRoot string, stdin io.Reader, stdou
 		} else if len(args) == 5 && args[1] == "--codex-bin" && args[3] == "--expected-room-id" {
 			codexBinary = args[2]
 			expectedRoomID = args[4]
+			if err := codex.CheckProgram(codexBinary); err != nil {
+				fmt.Fprintf(stderr, "connector codex mcp: %s\n", err)
+				return ExitUsage
+			}
 		} else {
 			return usageError(stderr, "usage: teamup connector codex mcp --codex-bin PATH --expected-room-id ID")
 		}
@@ -406,6 +406,11 @@ func runAntigravitySetup(install, dryRun bool, stdout, stderr io.Writer) int {
 	verb, past := "install", "installed"
 	if !install {
 		verb, past = "uninstall", "removed"
+	}
+	var invalidProgram *teamupantigravity.InvalidHookProgramError
+	if errors.As(err, &invalidProgram) {
+		fmt.Fprintf(stderr, "connector antigravity install: %s\n", invalidProgram)
+		return ExitUsage
 	}
 	if err != nil {
 		return commandError(stderr, "prepare Antigravity connector", err)
@@ -587,6 +592,10 @@ func runCodexBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 		codexExecutable, err = filepath.Abs(codexExecutable)
 		if err != nil {
 			return commandError(stderr, "resolve Codex executable", err)
+		}
+		if err := codex.CheckProgram(codexExecutable); err != nil {
+			fmt.Fprintf(stderr, "connector codex install: %s\n", err)
+			return ExitUsage
 		}
 		plan, err = codex.PlanBootstrap(selected.Root, executable, codexExecutable, selected.Binding.ProjectID)
 	} else {

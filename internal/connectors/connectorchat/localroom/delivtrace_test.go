@@ -3,14 +3,15 @@ package localroom
 import (
 	"context"
 	"errors"
-	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
-	"github.com/4piu/agent-teamup/internal/settings"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 func (f *actorFixture) traced() *[]string {
@@ -199,7 +200,7 @@ func TestDeliveryTraceNamesBatchHolds(t *testing.T) {
 // and never in Recent problems (A-4's connector half).
 func TestRoomTraceWritesPrivateRotatingFile(t *testing.T) {
 	f := newActorFixture(t)
-	root := t.TempDir()
+	root := diagnosticProject(t)
 	f.room.options.ProjectRoot = root
 	line := strings.Repeat("x", 1000)
 	for i := 0; i < 1500; i++ {
@@ -207,7 +208,7 @@ func TestRoomTraceWritesPrivateRotatingFile(t *testing.T) {
 	}
 	dir := filepath.Join(root, ".teamup", "logs", "connectors")
 	info, err := os.Stat(filepath.Join(dir, "own.trace"))
-	if err != nil || info.Mode().Perm() != 0600 {
+	if err != nil || !privateDiagnosticFile(filepath.Join(dir, "own.trace"), info) {
 		t.Fatal(err, info)
 	}
 	if info.Size() > 1<<20 {

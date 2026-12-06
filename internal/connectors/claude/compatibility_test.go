@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 )
@@ -28,6 +29,9 @@ func (submitter *fakeTerminalSubmitter) Submit(_ context.Context, prompt string)
 }
 
 func TestTmuxSubmitterBindsInheritedPaneAndPreservesEffectBoundary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("this fixture exercises the Unix tmux pane and socket")
+	}
 	directory := t.TempDir()
 	executable := filepath.Join(directory, "tmux")
 	logPath := filepath.Join(directory, "calls.log")

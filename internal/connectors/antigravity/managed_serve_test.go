@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,9 @@ import (
 // host cannot answer the link's hello until that load returns. RunManagedMCP
 // must therefore list its 24 tools while the hello is unanswered.
 func TestRunManagedMCPListsToolsWhileTheLinkIsUnanswered(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the managed-link fixture uses the Unix transport; Windows managed links belong to AT-526")
+	}
 	dir, err := os.MkdirTemp("", "ag")
 	if err != nil {
 		t.Fatal(err)

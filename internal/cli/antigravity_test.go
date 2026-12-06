@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
 // AG-3 / U-16: the managed route needs the host's complete launch variables.
@@ -65,11 +67,12 @@ func TestAntigravityHookAlwaysPrintsAnEmptyAnswerAndExitsZero(t *testing.T) {
 }
 
 func TestManagedConnectorProjectAcceptsAntigravity(t *testing.T) {
-	root, managed, err := ManagedConnectorProject([]string{"connector", "antigravity", "mcp", "--managed", "--project", "/p"})
-	if err != nil || !managed || root != "/p" {
+	project := t.TempDir()
+	root, managed, err := ManagedConnectorProject([]string{"connector", "antigravity", "mcp", "--managed", "--project", project})
+	if err != nil || !managed || root != project {
 		t.Fatalf("root=%q managed=%v err=%v", root, managed, err)
 	}
-	if _, managed, _ = ManagedConnectorProject([]string{"connector", "antigravity", "mcp", "--project", "/p"}); managed {
+	if _, managed, _ = ManagedConnectorProject([]string{"connector", "antigravity", "mcp", "--project", project}); managed {
 		t.Fatal("a route without --managed was managed")
 	}
 }
@@ -79,8 +82,9 @@ func TestAntigravityInstallAndUninstallOutput(t *testing.T) {
 	root, _ := inProject(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	bin := t.TempDir()
-	launcher := filepath.Join(bin, "teamup")
+	launcher := filepath.Join(bin, toolchain.ProgramName("teamup"))
 	if err := os.WriteFile(launcher, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}

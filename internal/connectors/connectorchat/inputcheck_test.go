@@ -1,6 +1,7 @@
 package connectorchat
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,18 +33,22 @@ func TestLocalInputCheck(t *testing.T) {
 			}
 		})
 	}
-	good := `{"idempotency_key":"key","channel_id":"chn_test","recipient_member_ids":["mem_test"],"text":"hello","attachment_paths":["PATH"]}`
+	good := `{"idempotency_key":"key","channel_id":"chn_test","recipient_member_ids":["mem_test"],"text":"hello","attachment_paths":[PATH]}`
 	dir := t.TempDir()
 	regular := filepath.Join(dir, "file")
 	if err := os.WriteFile(regular, []byte("data"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	withPath := func(path string) []byte {
+		encoded, _ := json.Marshal(path)
+		return []byte(strings.Replace(good, "PATH", string(encoded), 1))
+	}
 	for _, path := range []string{"relative", filepath.Join(dir, "missing"), dir} {
-		if err := validateOneCallInput("send", []byte(strings.Replace(good, "PATH", path, 1))); err == nil || !strings.Contains(err.Error(), "attachment") {
+		if err := validateOneCallInput("send", withPath(path)); err == nil || !strings.Contains(err.Error(), "attachment") {
 			t.Errorf("attachment %q: %v", path, err)
 		}
 	}
-	if err := validateOneCallInput("send", []byte(strings.Replace(good, "PATH", regular, 1))); err != nil {
+	if err := validateOneCallInput("send", withPath(regular)); err != nil {
 		t.Fatal(err)
 	}
 	for _, raw := range []string{`null`, `[]`, `{} {}`, `{"unexpected":true}`} {

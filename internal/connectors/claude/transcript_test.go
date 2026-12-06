@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -95,7 +96,7 @@ func TestTranscriptBackwardReadAcrossChunks(t *testing.T) {
 func TestStopHookRecordsTranscriptRuntime(t *testing.T) {
 	root := statusLineProject(t)
 	transcript := writeTranscript(t, transcriptAssistantLine("2026-10-12T02:01:00Z", "claude-opus-5-5", "main", false)+"\n")
-	hook := `{"session_id":"` + testSessionID + `","hook_event_name":"Stop","cwd":"` + root + `","transcript_path":"` + transcript + `"}`
+	hook := `{"session_id":"` + testSessionID + `","hook_event_name":"Stop","cwd":` + strconv.Quote(root) + `,"transcript_path":` + strconv.Quote(transcript) + `}`
 	if err := RunSessionContext(strings.NewReader(hook), io.Discard, io.Discard); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +105,7 @@ func TestStopHookRecordsTranscriptRuntime(t *testing.T) {
 		t.Fatalf("record = %+v %v %v", patch, found, err)
 	}
 	other := statusLineProject(t)
-	missing := `{"session_id":"` + testSessionID + `","hook_event_name":"SessionStart","source":"resume","cwd":"` + other + `","transcript_path":"` + filepath.Join(other, "none.jsonl") + `"}`
+	missing := `{"session_id":"` + testSessionID + `","hook_event_name":"SessionStart","source":"resume","cwd":` + strconv.Quote(other) + `,"transcript_path":` + strconv.Quote(filepath.Join(other, "none.jsonl")) + `}`
 	var diagnostics strings.Builder
 	if err := RunSessionContext(strings.NewReader(missing), io.Discard, &diagnostics); err != nil {
 		t.Fatal(err)
@@ -164,7 +165,7 @@ func TestTranscriptAndStatusLineOrdering(t *testing.T) {
 	stop := func(minute int, model string) {
 		t.Helper()
 		transcript := writeTranscript(t, transcriptAssistantLine(at(minute).Format(time.RFC3339), model, "main", false)+"\n")
-		hook := `{"session_id":"` + testSessionID + `","hook_event_name":"Stop","cwd":"` + root + `","transcript_path":"` + transcript + `"}`
+		hook := `{"session_id":"` + testSessionID + `","hook_event_name":"Stop","cwd":` + strconv.Quote(root) + `,"transcript_path":` + strconv.Quote(transcript) + `}`
 		if err := RunSessionContext(strings.NewReader(hook), io.Discard, io.Discard); err != nil {
 			t.Fatal(err)
 		}

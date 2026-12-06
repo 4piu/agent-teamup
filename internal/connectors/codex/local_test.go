@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +37,7 @@ func awaitCodexInitialStream(t *testing.T, room *localRoom) {
 func testSharedCodexRoom(t *testing.T, wire *roomtest.Wire) *localRoom {
 	t.Helper()
 	server := roomtest.NewWireServer(t, wire, "room")
-	room, err := newCodexRoom(context.Background(), connectorchat.Passive(context.Background()), "true", localroom.Options{
+	room, err := newCodexRoom(context.Background(), connectorchat.Passive(context.Background()), codexTestQueueProgram(), localroom.Options{
 		Profile: codexBYOCProfile(), Subject: testThreadID,
 		ProjectRoot: server.ProjectRoot, ExpectedRoomID: server.ProjectID,
 		DormantProbeInterval: 5 * time.Millisecond,
@@ -148,7 +151,7 @@ func TestPreparedCodexConstructorOutlivesSetupAndWaitsForPromotion(t *testing.T)
 	t.Chdir(server.ProjectRoot)
 	setup, cancel := context.WithCancel(connectorchat.Passive(context.Background()))
 	defer cancel()
-	prepared, err := newPreparedRoom(setup, context.Background(), testThreadID, "true", server.ProjectID)
+	prepared, err := newPreparedRoom(setup, context.Background(), testThreadID, codexTestQueueProgram(), server.ProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,4 +195,12 @@ func TestCodexBackgroundReattachUsesSharedPinAndPassiveIntent(t *testing.T) {
 			}
 		}
 	}
+}
+
+// These room fixtures check connector state without submitting a native turn.
+func codexTestQueueProgram() string {
+	if runtime.GOOS == "windows" {
+		return filepath.Join(os.Getenv("SystemRoot"), "System32", "where.exe")
+	}
+	return "true"
 }

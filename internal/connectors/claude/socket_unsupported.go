@@ -1,15 +1,10 @@
-//go:build !linux && !darwin
+//go:build !linux && !darwin && !windows
 
 package claude
 
 import (
 	"context"
 	"errors"
-)
-
-const (
-	claudeMessagingSocketEnvironment = "CLAUDE_CODE_MESSAGING_SOCKET"
-	claudeMessagingTokenEnvironment  = "CLAUDE_CODE_MESSAGING_TOKEN"
 )
 
 type SocketSubmitter struct{}

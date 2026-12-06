@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -14,6 +15,9 @@ import (
 )
 
 func TestOwnQueueIdleDiagnosticOncePerProcess(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the queue fixture is an executable POSIX shell script")
+	}
 	const diagnostic = "Codex reads new Teamup messages at once while this conversation is open in Codex. While it isn't open, they wait until you next send it a message there."
 	// A child process gives the process-lifetime diagnostic its own lifetime,
 	// independent of other queue tests and repeated test runs.
@@ -42,7 +46,7 @@ func TestOwnQueueIdleDiagnosticOncePerProcess(t *testing.T) {
 	server := roomtest.NewWireServer(t, wire, "room")
 	newRoom := func() *localRoom {
 		t.Helper()
-		room, err := newCodexRoom(context.Background(), connectorchat.Passive(context.Background()), "true", localroom.Options{
+		room, err := newCodexRoom(context.Background(), connectorchat.Passive(context.Background()), codexTestQueueProgram(), localroom.Options{
 			Profile: codexBYOCProfile(), Subject: testThreadID,
 			ProjectRoot: server.ProjectRoot, ExpectedRoomID: server.ProjectID,
 		}, true)

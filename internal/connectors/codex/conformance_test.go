@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +17,7 @@ func TestCodexSharedConnectorConformance(t *testing.T) {
 	t.Run("bootstrap lifecycle", func(t *testing.T) {
 		connectortest.RunBootstrapLifecycle(t, connectortest.BootstrapAdapter{
 			Install: func(root, executable string) error {
-				plan, err := PlanBootstrap(root, executable, "/opt/codex/bin/codex", "prj_00000000000000000000000000")
+				plan, err := PlanBootstrap(root, executable, codexFixtureProgram("/opt/codex/bin/codex"), "prj_00000000000000000000000000")
 				if err != nil {
 					return err
 				}
@@ -81,6 +82,9 @@ func TestCodexSharedConnectorConformance(t *testing.T) {
 	})
 
 	t.Run("delivery outcome state machine", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("the queue fixture is an executable POSIX shell script")
+		}
 		// Codex crosses its effect-start boundary by launching the native queue
 		// subprocess. Exact command and receipt parsing remain profile tests.
 		root := t.TempDir()

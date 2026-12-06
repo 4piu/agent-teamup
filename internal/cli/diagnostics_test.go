@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
 	teamupopencode "github.com/4piu/agent-teamup/internal/connectors/opencode"
 	"github.com/4piu/agent-teamup/internal/project"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 	"github.com/4piu/agent-teamup/opencodebootstrap"
 )
 
@@ -29,6 +31,7 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", configRoot)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	configPath := filepath.Join(initialized.Root, ".teamup", "config", "settings.json")
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
 		t.Fatal(err)
@@ -37,28 +40,30 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	codexPlan, err := codex.PlanBootstrap(root, "/opt/teamup/bin/teamup", "/opt/codex/bin/codex", "prj_00000000000000000000000000")
+	manager := filepath.Join(t.TempDir(), toolchain.ProgramName("teamup"))
+	codexPath := filepath.Join(t.TempDir(), toolchain.ProgramName("codex"))
+	codexPlan, err := codex.PlanBootstrap(root, manager, codexPath, "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := codex.ApplyBootstrap(codexPlan); err != nil {
 		t.Fatal(err)
 	}
-	claudePlan, err := claude.PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
+	claudePlan, err := claude.PlanBootstrap(root, manager, "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := claude.ApplyBootstrap(claudePlan); err != nil {
 		t.Fatal(err)
 	}
-	copilotPlan, err := copilot.PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
+	copilotPlan, err := copilot.PlanBootstrap(root, manager, "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := copilot.ApplyBootstrap(root, copilotPlan); err != nil {
 		t.Fatal(err)
 	}
-	opencodePlan, err := opencodebootstrap.PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
+	opencodePlan, err := opencodebootstrap.PlanBootstrap(root, manager, "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +71,7 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	launcher := filepath.Join(t.TempDir(), "teamup")
+	launcher := filepath.Join(t.TempDir(), toolchain.ProgramName("teamup"))
 	if err := os.WriteFile(launcher, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -294,6 +299,22 @@ func snapshotTrees(t *testing.T, roots ...string) map[string]treeEntry {
 			if err != nil {
 				return err
 			}
+			if runtime.GOOS == "windows" && entry.IsDir() {
+				// A parent directory's index can cache the previous time for
+				// a child. Read the child's own metadata through its handle.
+				dir, err := os.Open(path)
+				if err != nil {
+					return err
+				}
+				info, err = dir.Stat()
+				closeErr := dir.Close()
+				if err != nil {
+					return err
+				}
+				if closeErr != nil {
+					return closeErr
+				}
+			}
 			value := treeEntry{Mode: info.Mode(), Size: info.Size(), ModTime: info.ModTime().UnixNano()}
 			if info.Mode().IsRegular() {
 				data, err := os.ReadFile(path)
@@ -320,6 +341,7 @@ func TestDiagnosticsAntigravityStatesAndRuleLine(t *testing.T) {
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 	t.Setenv("TEAMUP_MANAGER_EXECUTABLE", "")
 	t.Setenv("PATH", t.TempDir()) // no launcher on PATH: the setup points to `teamup`

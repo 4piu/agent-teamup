@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 )
 
 func TestBootstrapPreservesForeignMCPServersAndIsReversible(t *testing.T) {
@@ -23,7 +25,7 @@ func TestBootstrapPreservesForeignMCPServersAndIsReversible(t *testing.T) {
 	if err := os.WriteFile(settingsPath, []byte(`{"other":"keep","hooks":{"Stop":[{"hooks":[{"type":"command","command":"true"}]}]}}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
+	plan, err := PlanBootstrap(root, connectortest.NativeFixturePath("/opt/teamup/bin/teamup"), "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +50,7 @@ func TestBootstrapPreservesForeignMCPServersAndIsReversible(t *testing.T) {
 	if InspectBootstrap(root) != InstallInstalled {
 		t.Fatalf("install state = %s", InspectBootstrap(root))
 	}
-	repeat, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
+	repeat, err := PlanBootstrap(root, connectortest.NativeFixturePath("/opt/teamup/bin/teamup"), "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +58,7 @@ func TestBootstrapPreservesForeignMCPServersAndIsReversible(t *testing.T) {
 	if command, err := os.ReadFile(commandPath); err != nil || string(command) != joinCommandContent {
 		t.Fatalf("/teamup-join command = %q, %v", command, err)
 	}
-	if !bytes.Contains(settings, []byte(`"'/opt/teamup/bin/teamup' connector claude session-context"`)) {
+	if !bytes.Contains(settings, []byte(`"'`+connectortest.NativeFixturePath("/opt/teamup/bin/teamup")+`' connector claude session-context"`)) {
 		t.Fatalf("session-context hook missing: %s", settings)
 	}
 	if len(repeat.Changes) != 3 {
@@ -100,7 +102,7 @@ func TestBootstrapPreservesForeignMCPServersAndIsReversible(t *testing.T) {
 func TestBootstrapRejectsForeignOrUnsafeTeamupEntry(t *testing.T) {
 	for name, content := range map[string]string{
 		"foreign": `{"mcpServers":{"teamup":{"command":"foreign"}}}`,
-		"foreign-environment": `{"mcpServers":{"teamup":{"type":"stdio","command":"/opt/teamup/bin/teamup",` +
+		"foreign-environment": `{"mcpServers":{"teamup":{"type":"stdio","command":connectortest.NativeFixturePath("/opt/teamup/bin/teamup"),` +
 			`"args":["connector","claude","mcp"],"env":{"TEAMUP_CLAUDE_CONNECTOR":"byoc-v1","FOREIGN_SETTING":"1"}}}}`,
 		"malformed": `{not-json`,
 	} {
@@ -109,7 +111,7 @@ func TestBootstrapRejectsForeignOrUnsafeTeamupEntry(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(root, ".mcp.json"), []byte(content), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000"); err == nil {
+			if _, err := PlanBootstrap(root, connectortest.NativeFixturePath("/opt/teamup/bin/teamup"), "prj_00000000000000000000000000"); err == nil {
 				t.Fatal("unsafe bootstrap unexpectedly accepted")
 			}
 			if InspectBootstrap(root) != InstallInvalid {
@@ -122,14 +124,14 @@ func TestBootstrapRejectsForeignOrUnsafeTeamupEntry(t *testing.T) {
 	if err := os.Symlink(filepath.Join(t.TempDir(), "target"), path); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000"); err == nil {
+	if _, err := PlanBootstrap(root, connectortest.NativeFixturePath("/opt/teamup/bin/teamup"), "prj_00000000000000000000000000"); err == nil {
 		t.Fatal("symlinked bootstrap unexpectedly accepted")
 	}
 	unsafeRoot := t.TempDir()
 	if err := os.Symlink(t.TempDir(), filepath.Join(unsafeRoot, ".claude")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PlanBootstrap(unsafeRoot, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000"); err == nil {
+	if _, err := PlanBootstrap(unsafeRoot, connectortest.NativeFixturePath("/opt/teamup/bin/teamup"), "prj_00000000000000000000000000"); err == nil {
 		t.Fatal("symlinked Claude settings directory unexpectedly accepted")
 	}
 }
@@ -143,7 +145,7 @@ func TestBootstrapRejectsConflictingSessionCheckHook(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".claude", "settings.json"), []byte(settings), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000"); err == nil {
+	if _, err := PlanBootstrap(root, connectortest.NativeFixturePath("/opt/teamup/bin/teamup"), "prj_00000000000000000000000000"); err == nil {
 		t.Fatal("conflicting session-check hook unexpectedly accepted")
 	}
 	if InspectBootstrap(root) != InstallInvalid {
@@ -160,7 +162,7 @@ func TestBootstrapRejectsConflictingSessionEventHook(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".claude", "settings.json"), []byte(settings), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000"); err == nil {
+	if _, err := PlanBootstrap(root, connectortest.NativeFixturePath("/opt/teamup/bin/teamup"), "prj_00000000000000000000000000"); err == nil {
 		t.Fatal("conflicting session-event hook unexpectedly accepted")
 	}
 	if InspectBootstrap(root) != InstallInvalid {
@@ -170,14 +172,14 @@ func TestBootstrapRejectsConflictingSessionEventHook(t *testing.T) {
 
 func TestBootstrapCanReplaceOwnedExecutablePath(t *testing.T) {
 	root := t.TempDir()
-	first, err := PlanBootstrap(root, "/old/teamup", "prj_00000000000000000000000000")
+	first, err := PlanBootstrap(root, connectortest.NativeFixturePath("/old/teamup"), "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := ApplyBootstrap(first); err != nil {
 		t.Fatal(err)
 	}
-	second, err := PlanBootstrap(root, "/new/teamup", "prj_00000000000000000000000000")
+	second, err := PlanBootstrap(root, connectortest.NativeFixturePath("/new/teamup"), "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +190,7 @@ func TestBootstrapCanReplaceOwnedExecutablePath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(data, []byte("/old/teamup")) || !bytes.Contains(data, []byte("/new/teamup")) {
+	if bytes.Contains(data, []byte(connectortest.NativeFixturePath("/old/teamup"))) || !bytes.Contains(data, []byte(connectortest.NativeFixturePath("/new/teamup"))) {
 		t.Fatalf("updated config = %s", data)
 	}
 }
@@ -206,7 +208,7 @@ func TestBootstrapTreatsLegacyPartialHookSetAsRepairableInvalid(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, ".claude"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	mcp, err := renderMCPConfig(nil, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000", true)
+	mcp, err := renderMCPConfig(nil, connectortest.NativeFixturePath("/opt/teamup/bin/teamup"), "prj_00000000000000000000000000", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +227,7 @@ func TestBootstrapTreatsLegacyPartialHookSetAsRepairableInvalid(t *testing.T) {
 	if state := InspectBootstrap(root); state != InstallInvalid {
 		t.Fatalf("legacy partial state = %s", state)
 	}
-	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
+	plan, err := PlanBootstrap(root, connectortest.NativeFixturePath("/opt/teamup/bin/teamup"), "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +247,7 @@ func TestBootstrapRepairsInstallMissingPreToolUseHook(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, ".claude"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	mcp, err := renderMCPConfig(nil, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000", true)
+	mcp, err := renderMCPConfig(nil, connectortest.NativeFixturePath("/opt/teamup/bin/teamup"), "prj_00000000000000000000000000", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +272,7 @@ func TestBootstrapRepairsInstallMissingPreToolUseHook(t *testing.T) {
 	if state := InspectBootstrap(root); state != InstallInvalid {
 		t.Fatalf("install without PreToolUse state = %s", state)
 	}
-	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
+	plan, err := PlanBootstrap(root, connectortest.NativeFixturePath("/opt/teamup/bin/teamup"), "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +306,7 @@ func TestBootstrapRepairsInstallMissingPreToolUseHook(t *testing.T) {
 	for event, groups := range before.Hooks {
 		want := groups
 		if slices.Contains(commandHookEvents, event) {
-			ownedJSON, _ := json.Marshal(sessionContextGroup(sessionContextCommand("/opt/teamup/bin/teamup")))
+			ownedJSON, _ := json.Marshal(sessionContextGroup(sessionContextCommand(connectortest.NativeFixturePath("/opt/teamup/bin/teamup"))))
 			var decoded any
 			_ = json.Unmarshal(ownedJSON, &decoded)
 			want = append(append([]any{}, groups...), decoded)
@@ -344,7 +346,7 @@ func TestSessionContextHookFollowsTheExecutableAndKeepsUserFiles(t *testing.T) {
 	if err := os.WriteFile(settingsPath, []byte(userHook+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, executable := range []string{"/opt/a b/teamup", "/opt/it's/teamup", "teamup"} {
+	for _, executable := range []string{connectortest.NativeFixturePath("/opt/a b/teamup"), connectortest.NativeFixturePath("/opt/it's/teamup"), "teamup"} {
 		plan, err := PlanBootstrap(root, executable, "prj_00000000000000000000000000")
 		if err != nil {
 			t.Fatal(err)
@@ -381,8 +383,8 @@ func TestSessionContextHookFollowsTheExecutableAndKeepsUserFiles(t *testing.T) {
 			t.Fatalf("user /teamup-join overwritten: %q", got)
 		}
 	}
-	if sessionContextCommand("/opt/it's/teamup") != `'/opt/it'\''s/teamup' connector claude session-context` {
-		t.Fatalf("quoting = %s", sessionContextCommand("/opt/it's/teamup"))
+	if sessionContextCommand(connectortest.NativeFixturePath("/opt/it's/teamup")) != `'`+connectortest.NativeFixturePath(`/opt/it'\''s/teamup`)+`' connector claude session-context` {
+		t.Fatalf("quoting = %s", sessionContextCommand(connectortest.NativeFixturePath("/opt/it's/teamup")))
 	}
 	uninstall, err := PlanUnbootstrap(root)
 	if err != nil {
@@ -401,7 +403,7 @@ func TestSessionContextHookFollowsTheExecutableAndKeepsUserFiles(t *testing.T) {
 }
 
 func TestSessionContextOwnershipIsStrict(t *testing.T) {
-	for _, executable := range []string{"teamup", "/opt/teamup/bin/teamup", "/opt/a b/teamup", "/opt/it's/teamup"} {
+	for _, executable := range []string{"teamup", connectortest.NativeFixturePath("/opt/teamup/bin/teamup"), connectortest.NativeFixturePath("/opt/a b/teamup"), connectortest.NativeFixturePath("/opt/it's/teamup")} {
 		if !ownedSessionContextCommand(sessionContextCommand(executable)) {
 			t.Errorf("own command for %q not recognized", executable)
 		}
@@ -411,7 +413,7 @@ func TestSessionContextOwnershipIsStrict(t *testing.T) {
 		`echo connector claude session-context`,
 		`'relative/teamup' connector claude session-context`,
 		`'/opt/teamup' ; rm -rf ~ ; ' connector claude session-context`,
-		`"/opt/teamup/bin/teamup" connector claude session-context`,
+		`connectortest.NativeFixturePath("/opt/teamup/bin/teamup") connector claude session-context`,
 		`/opt/teamup/bin/teamup connector claude session-context`,
 		`'/opt/teamup/bin/teamup' connector claude session-context --extra`,
 	} {
@@ -433,7 +435,7 @@ func TestLookalikeSessionContextHookIsPreserved(t *testing.T) {
 	}
 	for _, plan := range []func() (BootstrapPlan, error){
 		func() (BootstrapPlan, error) {
-			return PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
+			return PlanBootstrap(root, connectortest.NativeFixturePath("/opt/teamup/bin/teamup"), "prj_00000000000000000000000000")
 		},
 		func() (BootstrapPlan, error) { return PlanUnbootstrap(root) },
 	} {

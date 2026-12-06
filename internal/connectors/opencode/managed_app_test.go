@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -163,6 +164,9 @@ func serveFirstClient(t *testing.T, run func(ctx context.Context, in io.Reader, 
 // ServeFirst connector answers initialize and tools/list while the link is
 // still unanswered.
 func TestServeFirstConnectorAnswersMCPBeforeTheLinkOpens(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the managed-link fixture uses the Unix transport; Windows managed links belong to AT-526")
+	}
 	session, hello := serveFirstClient(t, func(ctx context.Context, in io.Reader, out io.Writer, launch managedlink.Launch, root string) error {
 		return RunManagedMCPFor(ctx, in, out, launch, root, ManagedApp{ServerName: "teamup-antigravity", AdapterID: "antigravity-acp", AdapterVersion: "1", SubjectNamespace: "antigravity", AppName: "Antigravity", ServeFirst: true})
 	})
@@ -180,6 +184,9 @@ func TestServeFirstConnectorAnswersMCPBeforeTheLinkOpens(t *testing.T) {
 // A tool called before the link and the room are up waits a bounded time and
 // then says why it has no room yet.
 func TestServeFirstToolCallWaitsThenNamesTheCause(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the managed-link fixture uses the Unix transport; Windows managed links belong to AT-526")
+	}
 	old := roomWaitBound
 	roomWaitBound = 300 * time.Millisecond
 	t.Cleanup(func() { roomWaitBound = old })

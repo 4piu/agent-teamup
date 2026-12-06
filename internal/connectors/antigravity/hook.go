@@ -162,9 +162,7 @@ func hookExchange(ctx context.Context, stdin io.Reader, deps HookDeps, entry tim
 	}
 	dial := deps.Dial
 	if dial == nil {
-		dial = func(ctx context.Context, address string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", address)
-		}
+		dial = dialHook
 	}
 	dialCtx, cancelDial := context.WithTimeout(ctx, hookConnectTimeout)
 	defer cancelDial()

@@ -19,8 +19,35 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func (plan *Plan) planConnectors() error { return nil }
-func (plan Plan) applyConnectors() error { return nil }
+func stageStateDirectory(ctx context.Context, source, destination string) error {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	deadline := time.Now().Add(2 * time.Second)
+	timeout := time.NewTimer(time.Until(deadline))
+	defer timeout.Stop()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := localruntime.RenameExclusive(source, destination)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, windows.ERROR_ACCESS_DENIED) && !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+			return fmt.Errorf("destroy: stage state directory: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timeout.C:
+			return ErrStateInUse
+		case <-ticker.C:
+			if !time.Now().Before(deadline) {
+				return ErrStateInUse
+			}
+		}
+	}
+}
 
 func unboundEndpoint(err error) bool {
 	return errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND)

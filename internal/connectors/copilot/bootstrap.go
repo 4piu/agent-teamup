@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
@@ -748,7 +749,7 @@ func validatePlannedPath(projectRoot, path string) error {
 
 func ensureExtensionDirectories(projectRoot string) error {
 	current := projectRoot
-	for _, name := range strings.Split(filepath.Dir(extensionRelativePath), "/") {
+	for _, name := range strings.Split(filepath.ToSlash(filepath.Dir(extensionRelativePath)), "/") {
 		current = filepath.Join(current, name)
 		info, err := os.Lstat(current)
 		if errors.Is(err, os.ErrNotExist) {
@@ -789,13 +790,13 @@ func atomicWriteExtension(path string, data []byte, mode os.FileMode) error {
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(temporaryPath, path); err != nil {
-		return err
-	}
-	return syncDirectory(filepath.Dir(path))
+	return connectorchat.PublishConfigFile(temporaryPath, path)
 }
 
 func syncDirectory(path string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
 	directory, err := os.Open(path)
 	if err != nil {
 		return err

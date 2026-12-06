@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 )
 
 func settingsStatusLine(t *testing.T, data []byte) map[string]any {
@@ -23,9 +25,9 @@ func settingsStatusLine(t *testing.T, data []byte) map[string]any {
 func TestStatusLineCommandRoundTrip(t *testing.T) {
 	for _, test := range []struct{ executable, inner string }{
 		{"teamup", ""},
-		{"/opt/team up/teamup", ""},
-		{"/usr/bin/teamup", "~/.claude/status.sh"},
-		{"/it's/teamup", `printf '%s\n' "it's"; echo "$(date)"`},
+		{connectortest.NativeFixturePath("/opt/team up/teamup"), ""},
+		{connectortest.NativeFixturePath("/usr/bin/teamup"), "~/.claude/status.sh"},
+		{connectortest.NativeFixturePath("/it's/teamup"), `printf '%s\n' "it's"; echo "$(date)"`},
 		{"teamup", "line one\nline two"},
 	} {
 		command := statusLineCommand(test.executable, test.inner)
@@ -48,18 +50,18 @@ func TestStatusLineCommandRoundTrip(t *testing.T) {
 
 func TestBootstrapInstallsAndRemovesTheStatusLine(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	installed, err := renderClaudeSettings(nil, true, "/usr/bin/teamup")
+	installed, err := renderClaudeSettings(nil, true, connectortest.NativeFixturePath("/usr/bin/teamup"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if object := settingsStatusLine(t, installed); object["type"] != "command" || object["command"] != statusLineCommand("/usr/bin/teamup", "") || len(object) != 2 {
+	if object := settingsStatusLine(t, installed); object["type"] != "command" || object["command"] != statusLineCommand(connectortest.NativeFixturePath("/usr/bin/teamup"), "") || len(object) != 2 {
 		t.Fatalf("installed statusLine = %v", object)
 	}
-	moved, err := renderClaudeSettings(installed, true, "/opt/teamup")
+	moved, err := renderClaudeSettings(installed, true, connectortest.NativeFixturePath("/opt/teamup"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if object := settingsStatusLine(t, moved); object["command"] != statusLineCommand("/opt/teamup", "") {
+	if object := settingsStatusLine(t, moved); object["command"] != statusLineCommand(connectortest.NativeFixturePath("/opt/teamup"), "") {
 		t.Fatalf("rewritten statusLine = %v", object)
 	}
 	removed, err := renderClaudeSettings(moved, false, "")
@@ -81,19 +83,19 @@ func TestBootstrapWrapsAndRestoresAProjectStatusLine(t *testing.T) {
 		"other":      true,
 	}, "", "  ")
 	before = append(before, '\n')
-	installed, err := renderClaudeSettings(before, true, "/usr/bin/teamup")
+	installed, err := renderClaudeSettings(before, true, connectortest.NativeFixturePath("/usr/bin/teamup"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	object := settingsStatusLine(t, installed)
-	if object["command"] != statusLineCommand("/usr/bin/teamup", original) || object["padding"] != json.Number("2") || object["refreshInterval"] != json.Number("5") {
+	if object["command"] != statusLineCommand(connectortest.NativeFixturePath("/usr/bin/teamup"), original) || object["padding"] != json.Number("2") || object["refreshInterval"] != json.Number("5") {
 		t.Fatalf("wrapped statusLine = %v", object)
 	}
-	again, _ := renderClaudeSettings(installed, true, "/usr/bin/teamup")
+	again, _ := renderClaudeSettings(installed, true, connectortest.NativeFixturePath("/usr/bin/teamup"))
 	if string(again) != string(installed) {
 		t.Fatal("reinstall changed an installed wrapper")
 	}
-	moved, _ := renderClaudeSettings(installed, true, "/opt/teamup")
+	moved, _ := renderClaudeSettings(installed, true, connectortest.NativeFixturePath("/opt/teamup"))
 	removed, err := renderClaudeSettings(moved, false, "")
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +136,7 @@ func TestBootstrapWarnsAboutALocalStatusLine(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, ".claude"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := PlanBootstrap(root, "/usr/bin/teamup", "prj_00000000000000000000000000")
+	plan, err := PlanBootstrap(root, connectortest.NativeFixturePath("/usr/bin/teamup"), "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +146,7 @@ func TestBootstrapWarnsAboutALocalStatusLine(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".claude", "settings.local.json"), []byte(`{"statusLine":{"type":"command","command":"x"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	plan, err = PlanBootstrap(root, "/usr/bin/teamup", "prj_00000000000000000000000000")
+	plan, err = PlanBootstrap(root, connectortest.NativeFixturePath("/usr/bin/teamup"), "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}

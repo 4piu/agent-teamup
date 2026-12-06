@@ -1,7 +1,9 @@
+//go:build !windows
+
+// Unix-socket fixture; the Windows transport is AT-526.
 package managedlink
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -312,41 +314,6 @@ func TestManagedLinkLandingCancellationClosesWithoutRetry(t *testing.T) {
 	}
 }
 
-func TestManagedLinkFrameBoundsAndUTF8(t *testing.T) {
-	for _, raw := range []string{
-		`{"type":"welcome","protocol":1,"extra":true}` + "\n",
-		`{"type":"welcome","protocol":1} {}` + "\n",
-		"{\"type\":\"\xff\"}\n",
-		strings.Repeat(" ", managedLinkMaximumFrame) + "{}\n",
-	} {
-		if _, err := readManagedLinkFrame(bufio.NewReaderSize(strings.NewReader(raw), managedLinkMaximumFrame+2)); err == nil {
-			t.Fatal("invalid frame accepted")
-		}
-	}
-}
-
-type managedMemberRoom struct{ member connectorchat.Member }
-
-func (r *managedMemberRoom) OwnMember() connectorchat.Member { return r.member }
-func TestManagedDeliveryGateUsesHostWorkerState(t *testing.T) {
-	idle, busy := "idle", "busy"
-	room := &managedMemberRoom{}
-	port := &managedDeliveryPort{room: room}
-	for _, test := range []struct {
-		worker *connectorchat.MemberWorker
-		busy   bool
-	}{
-		{nil, true}, {&connectorchat.MemberWorker{State: "starting"}, true},
-		{&connectorchat.MemberWorker{State: "running", SubState: &busy}, true},
-		{&connectorchat.MemberWorker{State: "running", SubState: &idle}, false},
-	} {
-		room.member.Worker = test.worker
-		if state := port.State(); state.Busy != test.busy || state.CanSteer {
-			t.Fatalf("state=%+v", state)
-		}
-	}
-}
-
 // takeInServer answers each landing with `queued`, then runs after(c, encoder,
 // requestID) so a test chooses what the host does next.
 func takeInServer(t *testing.T, after func(c *net.UnixConn, enc *json.Encoder, d *json.Decoder, id string)) Launch {
@@ -465,13 +432,6 @@ func TestManagedLandingWaitsPastTheReceiptWindowUntilCancelled(t *testing.T) {
 	case <-link.Done():
 		t.Fatal("cancelling the wait closed the link")
 	default:
-	}
-}
-
-// B-5: the same batch is landed again, with its next attempt.
-func TestManagedPortReplaysTheSameBatchID(t *testing.T) {
-	if (&managedDeliveryPort{}).ReplayMode() != localroom.ReplaySameID {
-		t.Fatal("a re-landing must keep the batch ID")
 	}
 }
 

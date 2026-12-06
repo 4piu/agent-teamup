@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 )
 
 const (
@@ -45,7 +47,7 @@ type BootstrapChange struct {
 type BootstrapPlan struct{ Changes []BootstrapChange }
 
 func PlanBootstrap(projectRoot, executable, roomID string) (BootstrapPlan, error) {
-	if executable == managedCoreExecutable || executable == filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core") {
+	if runtime.GOOS == "windows" && strings.EqualFold(filepath.Base(executable), "teamup-core.exe") || executable == managedCoreExecutable || executable == filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core") {
 		return BootstrapPlan{}, errors.New("BYOC bootstrap requires the Teamup manager, not the project-local core")
 	}
 	if err := validateRoomID(roomID); err != nil {

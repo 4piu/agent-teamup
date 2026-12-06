@@ -4,17 +4,19 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/managedlink"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/managedlink"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestManagedHTTPAuthBoundary(t *testing.T) {
@@ -120,6 +122,9 @@ func TestManagedURLPublishedBeforeHostLink(t *testing.T) {
 }
 
 func TestManagedCatalogServedBeforeHostWelcome(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the managed-link fixture uses the Unix transport; Windows managed links belong to AT-526")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	directory, err := os.MkdirTemp("", "cp-")

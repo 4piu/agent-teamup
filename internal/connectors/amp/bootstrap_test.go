@@ -25,7 +25,8 @@ func TestBootstrapInstallIdempotentAndUninstall(t *testing.T) {
 		t.Fatal("installed plugin was not recognized")
 	}
 	installed, err := os.ReadFile(plan.Changes[0].Path)
-	if err != nil || !bytes.Contains(installed, []byte(executable)) || !bytes.Contains(installed, []byte("appendUserMessage")) {
+	escaped, _ := json.Marshal(executable)
+	if err != nil || !bytes.Contains(installed, escaped) || !bytes.Contains(installed, []byte("appendUserMessage")) {
 		t.Fatalf("installed plugin incomplete: %v", err)
 	}
 	again, err := PlanBootstrap(root, executable, "prj_00000000000000000000000000")

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +40,9 @@ func TestOwnMembershipStopBoundary(t *testing.T) {
 }
 
 func testOwnPinModes(t *testing.T, modes []string) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the Node bridge fixture launches an executable POSIX shell script and sends POSIX signals")
+	}
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal(err)

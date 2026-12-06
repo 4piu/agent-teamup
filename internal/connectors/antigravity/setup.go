@@ -8,8 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/identity"
 )
 
@@ -70,8 +72,11 @@ func PlanInstall(projectRoot, home, executable, roomID string) (SetupPlan, error
 	if !filepath.IsAbs(projectRoot) || !filepath.IsAbs(home) || (executable != "teamup" && !filepath.IsAbs(executable)) {
 		return SetupPlan{}, errors.New("project root and home must be absolute; Teamup command must be teamup or an absolute manager path")
 	}
-	if executable == filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core") {
+	if runtime.GOOS == "windows" && strings.EqualFold(filepath.Base(executable), "teamup-core.exe") || executable == filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core") {
 		return SetupPlan{}, errors.New("project-local teamup-core cannot be installed as the connector launcher")
+	}
+	if runtime.GOOS == "windows" && strings.Contains(executable, "%") {
+		return SetupPlan{}, &InvalidHookProgramError{Path: executable}
 	}
 	if err := identity.Validate(roomID, "prj"); err != nil {
 		return SetupPlan{}, fmt.Errorf("invalid expected Teamup room ID: %w", err)
@@ -351,10 +356,20 @@ func ownedMCPEntry(value any) bool {
 	return ok && reflect.DeepEqual(args, []any{"connector", "antigravity", "mcp"})
 }
 
-// HookCommand is the one POSIX-quoted word Teamup's hooks run (AB-5).
+// InvalidHookProgramError identifies a path that cmd.exe would expand.
+type InvalidHookProgramError struct{ Path string }
+
+func (err *InvalidHookProgramError) Error() string {
+	return "Teamup's program path can't contain %: " + err.Path
+}
+
+// HookCommand quotes Teamup's executable for the app's hook shell.
 func HookCommand(executable string) string {
 	if executable == "teamup" {
 		return "teamup " + hookCommandArgs
+	}
+	if runtime.GOOS == "windows" {
+		return "\"" + executable + "\" " + hookCommandArgs
 	}
 	return "'" + strings.ReplaceAll(executable, "'", `'\''`) + "' " + hookCommandArgs
 }
@@ -364,6 +379,13 @@ func ownedHookCommand(command string) bool {
 		return true
 	}
 	quoted, found := strings.CutSuffix(command, " "+hookCommandArgs)
+	if runtime.GOOS == "windows" {
+		if !found || len(quoted) < 2 || quoted[0] != '"' || quoted[len(quoted)-1] != '"' {
+			return false
+		}
+		path := quoted[1 : len(quoted)-1]
+		return filepath.IsAbs(path) && !strings.ContainsAny(path, "\"%\r\n")
+	}
 	if !found || len(quoted) < 2 || quoted[0] != '\'' {
 		return false
 	}
@@ -572,15 +594,7 @@ func atomicWriteSetup(path string, data []byte, mode, dirMode os.FileMode) error
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(temporaryPath, path); err != nil {
-		return err
-	}
-	directory, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer directory.Close()
-	return directory.Sync()
+	return connectorchat.PublishConfigFile(temporaryPath, path)
 }
 
 // SetupInspection is what `teamup check` shows about the setup (AB-20).

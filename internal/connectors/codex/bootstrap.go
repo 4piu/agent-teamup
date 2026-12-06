@@ -9,8 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -38,6 +40,9 @@ type BootstrapPlan struct {
 // PlanBootstrap prepares idempotent MCP and hook changes while preserving
 // unrelated project Codex configuration.
 func PlanBootstrap(projectRoot, executable, codexExecutable, expectedRoomID string) (BootstrapPlan, error) {
+	if err := CheckProgram(codexExecutable); err != nil {
+		return BootstrapPlan{}, err
+	}
 	if !filepath.IsAbs(projectRoot) || (executable != "teamup" && !filepath.IsAbs(executable)) || !filepath.IsAbs(codexExecutable) {
 		return BootstrapPlan{}, errors.New("project root and Codex executable must be absolute paths; Teamup command must be teamup or an absolute manager path")
 	}
@@ -46,7 +51,7 @@ func PlanBootstrap(projectRoot, executable, codexExecutable, expectedRoomID stri
 	if err != nil {
 		return BootstrapPlan{}, fmt.Errorf("resolve Codex connector launch directory: %w", err)
 	}
-	if executable == filepath.Join(installedRoot, ".teamup", "programs", "core", "teamup-core") || executable == filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core") {
+	if runtime.GOOS == "windows" && strings.EqualFold(filepath.Base(executable), "teamup-core.exe") || executable == filepath.Join(installedRoot, ".teamup", "programs", "core", "teamup-core") || executable == filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core") {
 		return BootstrapPlan{}, errors.New("project-local teamup-core cannot be installed as the connector launcher")
 	}
 	if err := identity.Validate(expectedRoomID, "prj"); err != nil {
@@ -408,13 +413,28 @@ func atomicWriteBootstrap(path string, data []byte, mode os.FileMode) error {
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(temporaryPath, path); err != nil {
-		return err
+	return connectorchat.PublishConfigFile(temporaryPath, path)
+}
+
+// ScriptProgramError identifies a Windows batch script selected as Codex.
+type ScriptProgramError struct{ Path string }
+
+func (err *ScriptProgramError) Error() string {
+	return "Codex's program must be an .exe; " + err.Path + " is a script. Install Codex's Windows program."
+}
+
+// CheckProgram checks the executable type on Windows. Prompt text is passed
+// as a process argument, so it must never go through a batch script.
+func CheckProgram(path string) error {
+	if runtime.GOOS != "windows" {
+		return nil
 	}
-	directory, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".exe":
+		return nil
+	case ".cmd", ".bat":
+		return &ScriptProgramError{Path: path}
+	default:
+		return errors.New("Codex's program must be an .exe. Install Codex's Windows program.")
 	}
-	defer directory.Close()
-	return directory.Sync()
 }

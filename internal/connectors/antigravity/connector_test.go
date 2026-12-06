@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"net"
 	"os"
 	"strings"
 	"sync"
@@ -230,7 +229,7 @@ func TestJoinStartsDeliveryAndTheHookCommandRoundTripsOverTheSocket(t *testing.T
 		return strings.TrimSpace(out.String())
 	}
 	input := func(event string, extra string) string {
-		return `{"hookEventName":"` + event + `","conversationId":"` + convA + `","cwd":"/work"` + extra + `}`
+		return `{"hookEventName":"` + event + `","conversationId":"` + convA + `","cwd":` + hookFixtureCWDJSON() + extra + `}`
 	}
 	// No offer: everything answers {}.
 	if got := hook(input("PreInvocation", `,"invocationNum":0,"lastUserInput":"hi"`)); got != "{}" {
@@ -275,7 +274,7 @@ func TestSocketRefusesMalformedRequestsWithoutAnAnswer(t *testing.T) {
 	call(t, session, convA, "join", map[string]any{"idempotency_key": "k1"})
 	address := HookAddress(os.Geteuid(), f.roomID, convA)
 	waitFor(t, "listener", func() bool {
-		c, err := net.Dial("unix", address)
+		c, err := dialHook(context.Background(), address)
 		if err == nil {
 			c.Close()
 		}
@@ -293,7 +292,7 @@ func TestSocketRefusesMalformedRequestsWithoutAnAnswer(t *testing.T) {
 		"duplicate":  strings.Replace(valid, `"batch_ids":[]`, `"batch_ids":["`+batchA+`","`+batchA+`"]`, 1),
 		"too long":   valid[:len(valid)-1] + `,"pad":"` + strings.Repeat("x", 5000) + `"}`,
 	} {
-		c, err := net.Dial("unix", address)
+		c, err := dialHook(context.Background(), address)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -306,7 +305,7 @@ func TestSocketRefusesMalformedRequestsWithoutAnAnswer(t *testing.T) {
 			t.Fatalf("%s answered %q", name, buf[:n])
 		}
 	}
-	c, err := net.Dial("unix", address)
+	c, err := dialHook(context.Background(), address)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +328,7 @@ func TestSwitchingConversationClosesTheOldSessionAndListenerAndLogsTheChange(t *
 	roomA := f.lastRoom(convA)
 	addrA := HookAddress(os.Geteuid(), f.roomID, convA)
 	waitFor(t, "A listener", func() bool {
-		c, err := net.Dial("unix", addrA)
+		c, err := dialHook(context.Background(), addrA)
 		if err == nil {
 			c.Close()
 		}
@@ -341,7 +340,7 @@ func TestSwitchingConversationClosesTheOldSessionAndListenerAndLogsTheChange(t *
 	roomB := f.lastRoom(convB)
 	waitFor(t, "A closed", func() bool { roomA.mu.Lock(); defer roomA.mu.Unlock(); return roomA.closed > 0 })
 	waitFor(t, "A listener gone", func() bool {
-		c, err := net.Dial("unix", addrA)
+		c, err := dialHook(context.Background(), addrA)
 		if err == nil {
 			c.Close()
 		}
@@ -377,7 +376,7 @@ func TestListenerFailureLogsOnceAndTheNextAttemptSucceeds(t *testing.T) {
 	f := newFixture(t, convA)
 	// Another holder of the address.
 	address := HookAddress(os.Geteuid(), f.roomID, convA)
-	blocker, err := net.Listen("unix", address)
+	blocker, err := listenHook(address, convA, os.Geteuid(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

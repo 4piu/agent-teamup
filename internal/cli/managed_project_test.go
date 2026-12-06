@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,7 +17,7 @@ func TestManagedConnectorProjectRefusals(t *testing.T) {
 				code := runConnector(args, strings.NewReader(""), &out, &stderr)
 				want := "Managed connectors need --project <absolute project root>."
 				if len(tail) == 2 && filepath.IsAbs(tail[1]) {
-					want = "no binding found from \"" + tail[1] + "\""
+					want = fmt.Sprintf("no binding found from %q", tail[1])
 				}
 				if code != ExitUnavailable || !strings.Contains(stderr.String(), want) || out.Len() != 0 {
 					t.Fatalf("code=%d stdout=%q stderr=%q; want exit4 containing %q", code, out.String(), stderr.String(), want)

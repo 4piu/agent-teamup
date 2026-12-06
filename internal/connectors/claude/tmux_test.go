@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,6 +17,9 @@ import (
 )
 
 func TestTmuxCancelledPasteSettleCleansBuffer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake tmux executable is a POSIX shell script")
+	}
 	dir := t.TempDir()
 	log := filepath.Join(dir, "calls")
 	executable := filepath.Join(dir, "tmux")
@@ -106,6 +110,9 @@ func TestTmuxHungCleanupIsBoundedAndReleasesSubmitter(t *testing.T) {
 }
 
 func TestTmuxCommandFailureOutcomesAndCleanup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake tmux executable is a POSIX shell script")
+	}
 	for _, command := range []string{"load-buffer", "paste-buffer", "send-keys"} {
 		t.Run(command, func(t *testing.T) {
 			dir := t.TempDir()
