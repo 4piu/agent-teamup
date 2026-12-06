@@ -337,7 +337,9 @@ namespace Teamup.Installer {
 
         function Assert-TeamupSuccess($Result) {
             if ($Result.Code -eq 0) { return }
-            $reason = $Result.Stderr -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -Last 1
+            $reason = $Result.Stderr -split '\r?\n' |
+                Where-Object { $_.Trim() -and $_ -cnotmatch 'update did not finish\z' } |
+                Select-Object -Last 1
             if (!$reason) { $reason = 'it failed.' }
             throw $reason
         }
