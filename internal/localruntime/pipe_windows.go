@@ -27,6 +27,25 @@ type pipeConnection struct {
 func (c *pipeConnection) LocalAddr() net.Addr  { return c.address }
 func (c *pipeConnection) RemoteAddr() net.Addr { return c.address }
 
+func (c *pipeConnection) Read(buffer []byte) (int, error) {
+	n, err := c.File.Read(buffer)
+	return n, c.deadlineError("read", err)
+}
+
+func (c *pipeConnection) Write(buffer []byte) (int, error) {
+	n, err := c.File.Write(buffer)
+	return n, c.deadlineError("write", err)
+}
+
+func (c *pipeConnection) deadlineError(op string, err error) error {
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		return err
+	}
+	// net/http checks the error directly to distinguish interrupted
+	// background reads from a closed connection.
+	return &net.OpError{Op: op, Net: c.address.Network(), Addr: c.address, Err: os.ErrDeadlineExceeded}
+}
+
 type pipeAccountReader func(uint32) (*windows.SID, error)
 
 func DialVerified(ctx context.Context, address string) (net.Conn, error) {

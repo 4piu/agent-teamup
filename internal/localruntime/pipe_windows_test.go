@@ -7,15 +7,18 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unsafe"
 
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/project"
+	"github.com/4piu/agent-teamup/internal/storage"
 	"golang.org/x/sys/windows"
 )
 
@@ -218,6 +221,139 @@ func testPipeAddress(t *testing.T) (string, string) {
 		t.Fatal(err)
 	}
 	return id, address
+}
+
+func TestWindowsPipeDeadlineErrors(t *testing.T) {
+	id, address := testPipeAddress(t)
+	listener, err := ListenPipe(id, address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	dialled, err := DialVerified(t.Context(), address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dialled.Close()
+	accepted, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer accepted.Close()
+
+	for _, end := range []struct {
+		name string
+		conn net.Conn
+		peer net.Conn
+	}{{"accepted", accepted, dialled}, {"dialled", dialled, accepted}} {
+		t.Run(end.name, func(t *testing.T) {
+			t.Run("read", func(t *testing.T) {
+				if err := end.conn.SetReadDeadline(time.Now().Add(-time.Second)); err != nil {
+					t.Fatal(err)
+				}
+				var data [1]byte
+				_, err := end.conn.Read(data[:])
+				if clearErr := end.conn.SetReadDeadline(time.Time{}); clearErr != nil {
+					t.Fatal(clearErr)
+				}
+				checkPipeDeadlineError(t, err)
+
+				result := make(chan error, 1)
+				go func() {
+					_, err := io.ReadFull(end.conn, data[:])
+					result <- err
+				}()
+				select {
+				case err := <-result:
+					t.Fatalf("read returned before its peer wrote: %v", err)
+				case <-time.After(20 * time.Millisecond):
+				}
+				if _, err := end.peer.Write([]byte{'x'}); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case err := <-result:
+					if err != nil || data[0] != 'x' {
+						t.Fatalf("read after clearing deadline: %v, byte = %q", err, data[0])
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("read stayed blocked after its peer wrote")
+				}
+			})
+			t.Run("write", func(t *testing.T) {
+				if err := end.conn.SetWriteDeadline(time.Now().Add(-time.Second)); err != nil {
+					t.Fatal(err)
+				}
+				_, err := end.conn.Write([]byte{'x'})
+				if clearErr := end.conn.SetWriteDeadline(time.Time{}); clearErr != nil {
+					t.Fatal(clearErr)
+				}
+				checkPipeDeadlineError(t, err)
+			})
+		})
+	}
+}
+
+func checkPipeDeadlineError(t *testing.T, err error) {
+	t.Helper()
+	netErr, ok := err.(net.Error)
+	if !ok || !netErr.Timeout() || !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("pipe deadline error = %T %v, want a network timeout", err, err)
+	}
+}
+
+func TestWindowsPipeHTTPKeepAlivePreservesRequestContext(t *testing.T) {
+	id, address := testPipeAddress(t)
+	dir := filepath.Join(t.TempDir(), "db")
+	if err := project.MakePrivateDirectory(dir); err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.Open(id, filepath.Join(dir, "room.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.DB().Exec("CREATE TABLE pipe_test (request INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := ListenPipe(id, address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := store.DB().ExecContext(r.Context(), "INSERT INTO pipe_test VALUES (1)"); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})}
+	go func() { _ = server.Serve(listener) }()
+	defer server.Close()
+	var dials atomic.Int32
+	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		dials.Add(1)
+		return DialVerified(ctx, address)
+	}}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+	for request := 1; request <= 3; request++ {
+		response, err := client.Get("http://teamup/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if err != nil || response.StatusCode != http.StatusOK {
+			t.Fatalf("request %d: status = %s, body = %q, read error = %v", request, response.Status, body, err)
+		}
+	}
+	var writes int
+	if err := store.DB().QueryRow("SELECT COUNT(*) FROM pipe_test").Scan(&writes); err != nil {
+		t.Fatal(err)
+	}
+	if writes != 3 || dials.Load() != 1 {
+		t.Fatalf("database writes = %d, pipe dials = %d, want 3 writes over 1 pipe", writes, dials.Load())
+	}
 }
 
 func TestWindowsExclusiveRenameKeepsExistingTarget(t *testing.T) {
