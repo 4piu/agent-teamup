@@ -64,6 +64,38 @@ func TestBuildPluginRejectsWrongSourceEntrypointOnWindows(t *testing.T) {
 	}
 }
 
+func TestBuildPluginRejectsAmbiguousSourceEntrypointOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows source manifest naming")
+	}
+	const executable = `"executable": "teamup-fixture"`
+	for _, test := range []struct {
+		field, before, after string
+	}{
+		{
+			field: "entrypoint", before: `"operations":`,
+			after: `"Entrypoint": {"executable": "other-program", "arguments": []}, "operations":`,
+		},
+		{
+			field: "executable", before: executable,
+			after: executable + `, "Executable": "other-program"`,
+		},
+	} {
+		t.Run(test.field, func(t *testing.T) {
+			root, manifest := sourceBundleFixture(t, executable)
+			path := filepath.Join(root, "plugins", "fixture", "manifest.json")
+			manifest = strings.Replace(manifest, test.before, test.after, 1)
+			if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := buildPlugin(t.Context(), root, filepath.Join(root, "bundles"), "fixture")
+			if !errors.Is(err, pluginmanifest.ErrInvalidManifest) {
+				t.Errorf("buildPlugin error = %v, want invalid plugin manifest", err)
+			}
+		})
+	}
+}
+
 func sourceBundleFixture(t *testing.T, executable string) (root, manifest string) {
 	t.Helper()
 	root = t.TempDir()

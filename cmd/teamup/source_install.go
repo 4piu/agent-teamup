@@ -718,6 +718,8 @@ func sourcePluginManifestField(data []byte, name string) (json.RawMessage, int, 
 	if token != json.Delim('{') {
 		return nil, 0, errors.New("expected JSON object")
 	}
+	var field json.RawMessage
+	var start int
 	for decoder.More() {
 		key, err := decoder.Token()
 		if err != nil {
@@ -727,11 +729,20 @@ func sourcePluginManifestField(data []byte, name string) (json.RawMessage, int, 
 		if err := decoder.Decode(&value); err != nil {
 			return nil, 0, err
 		}
-		if key == name {
-			return value, int(decoder.InputOffset()) - len(value), nil
+		// The manifest loader's typed decoder also matches case variants.
+		if !strings.EqualFold(key.(string), name) {
+			continue
 		}
+		if key != name || field != nil {
+			return nil, 0, fmt.Errorf("ambiguous field %q", name)
+		}
+		field = value
+		start = int(decoder.InputOffset()) - len(value)
 	}
-	return nil, 0, fmt.Errorf("required field %q is missing", name)
+	if field == nil {
+		return nil, 0, fmt.Errorf("required field %q is missing", name)
+	}
+	return field, start, nil
 }
 
 func copyTree(source, destination string) error {
