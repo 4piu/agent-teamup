@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -21,4 +22,35 @@ func fillTestPipe(t *testing.T, pipe testDeadlineWriter) int {
 		t.Fatal(err)
 	}
 	return count
+}
+
+func TestWindowsInputCloseCancelsAnUnboundedWrite(t *testing.T) {
+	reader, writer, err := newInputPipe(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	defer writer.Close()
+	fillTestPipe(t, writer)
+	result := make(chan error, 1)
+	go func() {
+		_, err := writer.Write([]byte("blocked"))
+		result <- err
+	}()
+	waitFor(t, func() bool {
+		writer.mu.Lock()
+		defer writer.mu.Unlock()
+		return writer.pending != nil
+	})
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-result:
+		if !errors.Is(err, os.ErrClosed) {
+			t.Fatalf("pending write returned %v, want closed", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("pending write survived close")
+	}
 }

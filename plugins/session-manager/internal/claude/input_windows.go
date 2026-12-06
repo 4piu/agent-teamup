@@ -69,8 +69,11 @@ const inputCapacity = 8192
 
 type deadlinePipe struct {
 	mu       sync.Mutex
+	writing  sync.Mutex
 	handle   windows.Handle
 	deadline time.Time
+	pending  *windows.Overlapped
+	closed   bool
 }
 
 func (p *deadlinePipe) SetWriteDeadline(deadline time.Time) error {
@@ -83,25 +86,32 @@ func (p *deadlinePipe) SetWriteDeadline(deadline time.Time) error {
 func (p *deadlinePipe) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.handle == 0 {
+	if p.closed {
 		return nil
 	}
-	err := windows.CloseHandle(p.handle)
-	p.handle = 0
-	return err
+	p.closed = true
+	if p.pending != nil {
+		// Write owns the handle until the pending operation has completed.
+		err := windows.CancelIoEx(p.handle, p.pending)
+		if errors.Is(err, windows.ERROR_NOT_FOUND) {
+			return nil
+		}
+		return err
+	}
+	return windows.CloseHandle(p.handle)
 }
 
 func (p *deadlinePipe) Write(frame []byte) (int, error) {
+	p.writing.Lock()
+	defer p.writing.Unlock()
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.handle == 0 {
-		return 0, os.ErrClosed
-	}
+	deadline := p.deadline
+	p.mu.Unlock()
 	total := 0
 	for len(frame) != 0 {
 		timeout := uint32(windows.INFINITE)
-		if !p.deadline.IsZero() {
-			remaining := time.Until(p.deadline)
+		if !deadline.IsZero() {
+			remaining := time.Until(deadline)
 			if remaining <= 0 {
 				return total, os.ErrDeadlineExceeded
 			}
@@ -135,14 +145,34 @@ func (p *deadlinePipe) writeMessage(frame []byte, timeout uint32) (int, error) {
 	pinned.Pin(&operation)
 	defer pinned.Unpin()
 	var count uint32
-	if err = windows.WriteFile(p.handle, frame, &count, &operation); !errors.Is(err, windows.ERROR_IO_PENDING) {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return 0, os.ErrClosed
+	}
+	handle := p.handle
+	if err = windows.WriteFile(handle, frame, &count, &operation); !errors.Is(err, windows.ERROR_IO_PENDING) {
+		p.mu.Unlock()
 		return int(count), err
 	}
+	p.pending = &operation
+	p.mu.Unlock()
+
 	status, waitErr := windows.WaitForSingleObject(event, timeout)
 	if status != windows.WAIT_OBJECT_0 || waitErr != nil {
-		_ = windows.CancelIoEx(p.handle, &operation)
+		_ = windows.CancelIoEx(handle, &operation)
 	}
-	err = windows.GetOverlappedResult(p.handle, &operation, &count, true)
+	err = windows.GetOverlappedResult(handle, &operation, &count, true)
+	p.mu.Lock()
+	p.pending = nil
+	if p.closed {
+		closeErr := windows.CloseHandle(handle)
+		if errors.Is(err, windows.ERROR_OPERATION_ABORTED) {
+			err = os.ErrClosed
+		}
+		err = errors.Join(err, closeErr)
+	}
+	p.mu.Unlock()
 	if errors.Is(err, windows.ERROR_OPERATION_ABORTED) && status == uint32(windows.WAIT_TIMEOUT) {
 		err = os.ErrDeadlineExceeded
 	}
