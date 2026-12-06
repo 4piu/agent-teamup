@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -74,23 +75,73 @@ func validateProjectAfterServerLock(bootstrap ClientBootstrap) error {
 		return fmt.Errorf("%s: %w", invalid, err)
 	}
 	defer file.Close()
-	const maxBindingBytes = 4096
 	info, err := file.Stat()
 	if err != nil {
 		return fmt.Errorf("%s: %w", invalid, err)
 	}
-	if !info.Mode().IsRegular() || info.Size() > maxBindingBytes {
+	if !info.Mode().IsRegular() {
 		return errors.New(invalid)
 	}
-	var binding struct {
-		FormatVersion int    `json:"format_version"`
-		ProjectID     string `json:"project_id"`
+	if err := checkBindingProject(file, bootstrap.ProjectID); err != nil {
+		return fmt.Errorf("%s: %w", invalid, err)
 	}
-	decoder := json.NewDecoder(io.LimitReader(file, maxBindingBytes+1))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&binding); err != nil || requireJSONEOF(decoder) != nil ||
-		binding.FormatVersion != 1 || binding.ProjectID != bootstrap.ProjectID {
-		return errors.New(invalid)
+	return nil
+}
+
+func checkBindingProject(reader io.Reader, projectID string) error {
+	const maxBindingBytes = 4096
+	data, err := io.ReadAll(io.LimitReader(reader, maxBindingBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > maxBindingBytes {
+		return errors.New("binding exceeds size limit")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	open, err := decoder.Token()
+	if err != nil || open != json.Delim('{') {
+		return errors.New("binding must be one JSON object")
+	}
+
+	var formatVersion int
+	var boundProjectID string
+	fields := map[json.Token]any{
+		"format_version": &formatVersion,
+		"project_id":     &boundProjectID,
+	}
+	seen := make(map[json.Token]bool, len(fields))
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		destination, known := fields[key]
+		if !known {
+			return fmt.Errorf("unknown binding field %q", key)
+		}
+		if seen[key] {
+			return fmt.Errorf("duplicate binding field %q", key)
+		}
+		if err := decoder.Decode(destination); err != nil {
+			return fmt.Errorf("decode binding field %q: %w", key, err)
+		}
+		seen[key] = true
+	}
+	close, err := decoder.Token()
+	if err != nil || close != json.Delim('}') {
+		return errors.New("binding object is not closed")
+	}
+	if len(seen) != len(fields) {
+		return errors.New("binding is missing required fields")
+	}
+	if err := requireJSONEOF(decoder); err != nil {
+		return err
+	}
+	if formatVersion != 1 {
+		return fmt.Errorf("unsupported binding format version %d", formatVersion)
+	}
+	if boundProjectID != projectID {
+		return errors.New("binding project ID does not match")
 	}
 	return nil
 }

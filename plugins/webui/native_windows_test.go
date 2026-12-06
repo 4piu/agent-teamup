@@ -59,15 +59,26 @@ func prepareTestProject(t *testing.T, root, projectID string) {
 }
 
 func TestWindowsLauncherRefusesStaleBinding(t *testing.T) {
-	for _, scenario := range []string{"removed", "replaced"} {
-		t.Run(scenario, func(t *testing.T) {
+	for _, scenario := range []struct {
+		name    string
+		binding string
+		reason  string
+	}{
+		{name: "removed"},
+		{name: "replaced", binding: `{"format_version":1,"project_id":"prj_00000000000000000000000004"}`},
+		{name: "duplicate key", binding: fmt.Sprintf(`{"format_version":1,"project_id":"prj_00000000000000000000000004","project_id":%q}`, testLockProjectID), reason: "duplicate binding field"},
+		{name: "mis-cased key", binding: fmt.Sprintf(`{"FORMAT_VERSION":1,"project_id":%q}`, testLockProjectID), reason: "unknown binding field"},
+		{name: "unknown key", binding: fmt.Sprintf(`{"format_version":1,"project_id":%q,"extra":true}`, testLockProjectID), reason: "unknown binding field"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
 			bootstrap := testBootstrap(t, "unused")
 			state := filepath.Join(bootstrap.ProjectRoot, ".teamup")
-			if err := os.RemoveAll(state); err != nil {
+			if scenario.binding == "" {
+				if err := os.RemoveAll(state); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(filepath.Join(state, "project.json"), []byte(scenario.binding), 0o600); err != nil {
 				t.Fatal(err)
-			}
-			if scenario == "replaced" {
-				prepareTestProject(t, bootstrap.ProjectRoot, "prj_00000000000000000000000004")
 			}
 			instance, err := newLauncher(bootstrap, Options{Listen: "127.0.0.1:0"})
 			if err != nil {
@@ -77,13 +88,13 @@ func TestWindowsLauncherRefusesStaleBinding(t *testing.T) {
 			if done != nil {
 				_ = instance.shutdown()
 			}
-			if err == nil || !strings.Contains(err.Error(), "project binding") {
+			if err == nil || !strings.Contains(err.Error(), "project binding") || !strings.Contains(err.Error(), scenario.reason) {
 				t.Fatalf("stale launcher startup = %v", err)
 			}
 			if _, err := os.Stat(*bootstrap.ConfigPath); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("stale launcher created config state: %v", err)
 			}
-			if scenario == "removed" {
+			if scenario.binding == "" {
 				if _, err := os.Stat(state); !errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("stale launcher recreated .teamup: %v", err)
 				}
