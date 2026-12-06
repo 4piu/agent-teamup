@@ -681,13 +681,7 @@ func bootstrapEnvironment(environment []string) []string {
 		"CLAUDE_CONFIG_DIR": {}, "CODEX_HOME": {}, "COPILOT_HOME": {},
 		"XDG_CONFIG_HOME": {}, "XDG_DATA_HOME": {}, "XDG_CACHE_HOME": {}, "XDG_RUNTIME_DIR": {},
 	}
-	result := make([]string, 0, len(allowed)+1)
-	for _, value := range environment {
-		name, _, present := strings.Cut(value, "=")
-		if _, accepted := allowed[name]; present && accepted {
-			result = append(result, value)
-		}
-	}
+	result := filterBootstrapEnvironment(environment, allowed)
 	// Test seam (AT-310): only a room started with test commands enabled lets the host see them.
 	if slices.Contains(environment, "TEAMUP_ENABLE_TEST_COMMANDS=1") {
 		result = append(result, "TEAMUP_ENABLE_TEST_COMMANDS=1")

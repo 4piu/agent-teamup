@@ -260,13 +260,8 @@ func clientBootstrapEnvironment(environment []string) []string {
 		"HOME": {}, "PATH": {}, "LANG": {}, "LC_ALL": {}, "LC_CTYPE": {}, "TZ": {}, "TMPDIR": {},
 		"XDG_CONFIG_HOME": {}, "XDG_DATA_HOME": {}, "XDG_CACHE_HOME": {}, "XDG_STATE_HOME": {}, "XDG_RUNTIME_DIR": {},
 		"DISPLAY": {}, "WAYLAND_DISPLAY": {}, "XAUTHORITY": {}, "DBUS_SESSION_BUS_ADDRESS": {}, "BROWSER": {},
+		"TEAMUP_WEBUI_NO_BROWSER": {},
 	}
-	result := make([]string, 0, len(allowed)+1)
-	for _, value := range environment {
-		name, _, present := strings.Cut(value, "=")
-		if _, accepted := allowed[name]; present && accepted {
-			result = append(result, value)
-		}
-	}
+	result := filterBootstrapEnvironment(environment, allowed)
 	return append(result, ClientBootstrapFDEnvironment+"=3")
 }
