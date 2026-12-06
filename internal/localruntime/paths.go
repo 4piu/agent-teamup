@@ -46,25 +46,19 @@ func AttachmentsDir(projectRoot string) string {
 
 // ResolvePaths validates the project binding and creates project-local state.
 func ResolvePaths(projectRoot, projectID string) (Paths, error) {
+	return resolvePaths(projectRoot, projectID, true)
+}
+
+func resolvePaths(projectRoot, projectID string, createState bool) (Paths, error) {
 	root, err := validateProjectRoot(projectRoot, projectID)
 	if err != nil {
 		return Paths{}, err
 	}
 	teamup := filepath.Join(root, ".teamup")
 	euid := os.Geteuid()
-	for _, directory := range []string{
-		filepath.Join(teamup, "config"),
-		filepath.Join(teamup, "data"),
-		filepath.Join(teamup, "data", "plugins"),
-		filepath.Join(teamup, "programs"),
-		filepath.Join(teamup, "programs", "core"),
-		filepath.Join(teamup, "programs", "plugins"),
-		filepath.Join(teamup, "logs"),
-		filepath.Join(teamup, "run"),
-		filepath.Join(teamup, "run", "exchange"),
-	} {
-		if err := ensureSecureDirectory(directory, euid); err != nil {
-			return Paths{}, fmt.Errorf("local runtime: secure project directory %q: %w", directory, err)
+	if createState {
+		if err := ensureProjectDirectories(teamup, euid); err != nil {
+			return Paths{}, err
 		}
 	}
 	lockDir, err := PrepareProjectLocks(root, projectID)
@@ -83,6 +77,25 @@ func ResolvePaths(projectRoot, projectID string) (Paths, error) {
 		LifecycleLock:   filepath.Join(lockDir, "lifecycle.lock"),
 		DescriptorPath:  filepath.Join(teamup, "run", "runtime.json"), SocketPath: endpoint,
 	}, nil
+}
+
+func ensureProjectDirectories(teamup string, euid int) error {
+	for _, directory := range []string{
+		filepath.Join(teamup, "config"),
+		filepath.Join(teamup, "data"),
+		filepath.Join(teamup, "data", "plugins"),
+		filepath.Join(teamup, "programs"),
+		filepath.Join(teamup, "programs", "core"),
+		filepath.Join(teamup, "programs", "plugins"),
+		filepath.Join(teamup, "logs"),
+		filepath.Join(teamup, "run"),
+		filepath.Join(teamup, "run", "exchange"),
+	} {
+		if err := ensureSecureDirectory(directory, euid); err != nil {
+			return fmt.Errorf("local runtime: secure project directory %q: %w", directory, err)
+		}
+	}
+	return nil
 }
 
 func validateProjectRoot(projectRoot, projectID string) (string, error) {

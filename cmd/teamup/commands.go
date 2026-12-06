@@ -257,7 +257,7 @@ func runInstall(args []string) error {
 // acquireProject takes the project's acquisition lock, which stays held until
 // the returned release runs, after the caller's staged downloads are cleaned.
 func acquireProject(selected project.Project) (func(), error) {
-	paths, err := localruntime.ResolvePaths(selected.Root, selected.Binding.ProjectID)
+	paths, err := localruntime.ResolvePathsForLock(selected.Root, selected.Binding.ProjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -266,7 +266,7 @@ func acquireProject(selected project.Project) (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("acquire project acquisition lock: %w", err)
 	}
-	if err := localruntime.CheckProjectAfterLock(selected.Root, selected.Binding.ProjectID); err != nil {
+	if err := localruntime.PreparePathsAfterLock(paths); err != nil {
 		acquisition.Release()
 		return nil, err
 	}

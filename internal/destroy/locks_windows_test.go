@@ -23,7 +23,7 @@ func TestWindowsDeleteStagesStateAndSerializesStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	paths, err := localruntime.ResolvePaths(selected.Root, selected.Binding.ProjectID)
+	lockDir, err := localruntime.PrepareProjectLocks(selected.Root, selected.Binding.ProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestWindowsDeleteStagesStateAndSerializesStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lockDir := filepath.Dir(paths.LifecycleLock)
+	lifecycleLock := filepath.Join(lockDir, "lifecycle.lock")
 	toolchainLock, err := localruntime.AcquireLifecycleLock(ctx, filepath.Join(lockDir, "toolchain.lock"))
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +42,7 @@ func TestWindowsDeleteStagesStateAndSerializesStart(t *testing.T) {
 	go func() { deleted <- Execute(ctx, plan) }()
 	// Delete takes lifecycle before waiting on the toolchain lock held above.
 	for {
-		probe, err := localruntime.TryAcquireLifecycleLock(paths.LifecycleLock)
+		probe, err := localruntime.TryAcquireLifecycleLock(lifecycleLock)
 		if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
 			break
 		}

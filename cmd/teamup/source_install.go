@@ -243,7 +243,7 @@ func installFrom(selected project.Project, o fromOptions) error {
 		bundles[p] = b
 	}
 	dirty := source.dirty
-	paths, err := localruntime.ResolvePaths(selected.Root, selected.Binding.ProjectID)
+	paths, err := localruntime.ResolvePathsForLock(selected.Root, selected.Binding.ProjectID)
 	if err != nil {
 		return err
 	}
@@ -254,6 +254,9 @@ func installFrom(selected project.Project, o fromOptions) error {
 		return err
 	}
 	defer lifecycle.Release()
+	if err := localruntime.PreparePathsAfterLock(paths); err != nil {
+		return err
+	}
 	pending, err := toolchain.Read(selected.Root)
 	if errors.Is(err, os.ErrNotExist) {
 		pending = toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform, Plugins: map[string]toolchain.Plugin{}, PluginRevisions: map[string]int64{}}

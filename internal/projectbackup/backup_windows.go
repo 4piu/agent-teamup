@@ -7,6 +7,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/project"
+	"github.com/4piu/agent-teamup/internal/storage"
 	"golang.org/x/sys/windows"
 )
 
@@ -40,4 +41,8 @@ func makeBackupParent(path string, isDefault bool) error {
 		}
 	}
 	return nil
+}
+
+func attachmentSnapshotDSN(path string) string {
+	return storage.SQLiteFileURL(path).String() + "?mode=ro"
 }

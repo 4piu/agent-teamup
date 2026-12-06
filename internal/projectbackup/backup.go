@@ -302,7 +302,7 @@ func CreateWithSettings(ctx context.Context, projectRoot, projectID, target stri
 }
 
 func referencedAttachments(ctx context.Context, snapshot string) ([]string, error) {
-	db, err := sql.Open("sqlite", storage.SQLiteFileURL(snapshot).String()+"?mode=ro")
+	db, err := sql.Open("sqlite", attachmentSnapshotDSN(snapshot))
 	if err != nil {
 		return nil, err
 	}

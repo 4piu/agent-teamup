@@ -28,3 +28,5 @@ func acquire(path string) (func(), error) {
 }
 
 func makeBackupParent(path string, _ bool) error { return os.MkdirAll(path, 0o700) }
+
+func attachmentSnapshotDSN(path string) string { return "file:" + path + "?mode=ro" }

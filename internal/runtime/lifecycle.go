@@ -158,7 +158,7 @@ func Init(ctx context.Context, path string) (project.Project, error) {
 	if err != nil {
 		return project.Project{}, err
 	}
-	paths, err := localruntime.ResolvePaths(selected.Root, selected.Binding.ProjectID)
+	paths, err := localruntime.ResolvePathsForLock(selected.Root, selected.Binding.ProjectID)
 	if err != nil {
 		return project.Project{}, err
 	}
@@ -167,6 +167,9 @@ func Init(ctx context.Context, path string) (project.Project, error) {
 		return project.Project{}, err
 	}
 	defer lock.Release()
+	if err := localruntime.PreparePathsAfterLock(paths); err != nil {
+		return project.Project{}, err
+	}
 	// The built-in room instructions are written once, for a new room. A
 	// room that is initialized again keeps whatever was done with the file.
 	if newRoom {
@@ -426,7 +429,7 @@ func resolveLifecycle(ctx context.Context, start string) (resolvedProject, error
 	if err != nil {
 		return resolvedProject{}, err
 	}
-	paths, err := localruntime.ResolvePaths(selected.Root, selected.Binding.ProjectID)
+	paths, err := localruntime.ResolvePathsForLock(selected.Root, selected.Binding.ProjectID)
 	if err != nil {
 		return resolvedProject{}, err
 	}
@@ -457,7 +460,7 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 		return Status{}, nil, err
 	}
 	defer lock.Release()
-	if err := localruntime.CheckProjectAfterLock(resolved.project.Root, resolved.project.Binding.ProjectID); err != nil {
+	if err := localruntime.PreparePathsAfterLock(resolved.paths); err != nil {
 		return Status{}, nil, err
 	}
 	status, descriptor, err := inspectDescriptorLocked(ctx, resolved, true)

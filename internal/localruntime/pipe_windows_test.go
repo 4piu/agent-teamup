@@ -2,9 +2,11 @@ package localruntime
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -120,15 +122,102 @@ func TestWindowsPipeRefusesDifferentAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = verifyPipeAccount(123, func(pid uint32) (*windows.SID, error) {
-		if pid != 123 {
-			t.Fatalf("searched PID %d", pid)
+	t.Run("dial", func(t *testing.T) {
+		id, address := testPipeAddress(t)
+		listener, err := ListenPipe(id, address)
+		if err != nil {
+			t.Fatal(err)
 		}
-		return other, nil
+		defer listener.Close()
+		connection, err := dialVerified(t.Context(), address, func(pid uint32) (*windows.SID, error) {
+			if pid != uint32(os.Getpid()) {
+				t.Errorf("server PID = %d, want %d", pid, os.Getpid())
+			}
+			return other, nil
+		})
+		if connection != nil {
+			connection.Close()
+		}
+		if err == nil || err.Error() != "local runtime: room pipe peer belongs to another account" {
+			t.Fatalf("dial accepted a different SID: %v", err)
+		}
 	})
-	if err == nil {
-		t.Fatal("peer with another SID was accepted")
+	t.Run("accept", func(t *testing.T) {
+		id, address := testPipeAddress(t)
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		attempts := 0
+		firstDialed := make(chan struct{})
+		listener, err := listenPipe(id, address, func(pid uint32) (*windows.SID, error) {
+			if pid != uint32(os.Getpid()) {
+				t.Errorf("client PID = %d, want %d", pid, os.Getpid())
+			}
+			attempts++
+			if attempts == 1 {
+				select {
+				case <-firstDialed:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				return other, nil
+			}
+			return project.CurrentUserSID()
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer listener.Close()
+		type result struct {
+			connection net.Conn
+			err        error
+		}
+		accepted := make(chan result)
+		go func() {
+			connection, err := listener.Accept()
+			select {
+			case accepted <- result{connection, err}:
+			case <-ctx.Done():
+				if connection != nil {
+					connection.Close()
+				}
+			}
+		}()
+		for i := 0; i < 2; i++ {
+			peer, err := DialVerified(ctx, address)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer peer.Close()
+			if i == 0 {
+				close(firstDialed)
+			}
+		}
+		select {
+		case result := <-accepted:
+			if result.err != nil {
+				t.Fatal(result.err)
+			}
+			defer result.connection.Close()
+			if attempts != 2 {
+				t.Fatalf("accept handed off the wrong client after %d SID checks", attempts)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	})
+}
+
+func testPipeAddress(t *testing.T) (string, string) {
+	t.Helper()
+	id, err := identity.Generate("prj")
+	if err != nil {
+		t.Fatal(err)
 	}
+	address, err := Endpoint(id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id, address
 }
 
 func TestWindowsExclusiveRenameKeepsExistingTarget(t *testing.T) {

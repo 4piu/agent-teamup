@@ -145,6 +145,9 @@ func setStoppedValue(ctx context.Context, start, key string, value any) (project
 		return projectConfig{}, localruntime.Paths{}, err
 	}
 	defer lock.Release()
+	if err := localruntime.PreparePathsAfterLock(resolved.paths); err != nil {
+		return projectConfig{}, localruntime.Paths{}, err
+	}
 	encoded, err := json.Marshal(value)
 	if err != nil {
 		return projectConfig{}, localruntime.Paths{}, err

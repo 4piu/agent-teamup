@@ -157,7 +157,7 @@ func Install(options Options) error {
 	if err != nil {
 		return fmt.Errorf("project must be initialized: %w", err)
 	}
-	paths, err := localruntime.ResolvePaths(*projectRoot, binding.ProjectID)
+	paths, err := localruntime.ResolvePathsForLock(*projectRoot, binding.ProjectID)
 	if err != nil {
 		return err
 	}
@@ -170,7 +170,7 @@ func Install(options Options) error {
 		}
 		defer lock.Release()
 	}
-	if err := localruntime.CheckProjectAfterLock(*projectRoot, binding.ProjectID); err != nil {
+	if err := localruntime.PreparePathsAfterLock(paths); err != nil {
 		return err
 	}
 	if err := requireQuiescent(paths.DescriptorPath); err != nil {
@@ -203,7 +203,7 @@ func Install(options Options) error {
 		return fmt.Errorf("existing toolchain: %w", err)
 	}
 
-	stage, err := os.CreateTemp(binDir, ".teamup-stage-")
+	stage, err := os.CreateTemp(binDir, toolchain.ProgramName(".teamup-stage-*"))
 	if err != nil {
 		return err
 	}

@@ -35,7 +35,7 @@ func CleanupSuperseded(ctx context.Context, projectRoot string) (CleanupResult, 
 	if err != nil {
 		return CleanupResult{}, err
 	}
-	paths, err := localruntime.ResolvePaths(projectRoot, binding.ProjectID)
+	paths, err := localruntime.ResolvePathsForLock(projectRoot, binding.ProjectID)
 	if err != nil {
 		return CleanupResult{}, err
 	}
@@ -44,6 +44,9 @@ func CleanupSuperseded(ctx context.Context, projectRoot string) (CleanupResult, 
 		return CleanupResult{}, err
 	}
 	defer lock.Release()
+	if err := localruntime.PreparePathsAfterLock(paths); err != nil {
+		return CleanupResult{}, err
+	}
 	return cleanupSupersededLocked(ctx, projectRoot, paths.DescriptorPath, paths.SocketPath)
 }
 

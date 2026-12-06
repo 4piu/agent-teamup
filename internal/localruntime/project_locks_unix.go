@@ -13,3 +13,12 @@ func PrepareProjectLocks(root, projectID string) (string, error) {
 }
 
 func CheckProjectAfterLock(string, string) error { return nil }
+
+// ResolvePathsForLock prepares lock paths. On Windows it leaves the project
+// state untouched until the caller has acquired its external lock.
+func ResolvePathsForLock(root, projectID string) (Paths, error) {
+	return resolvePaths(root, projectID, true)
+}
+
+// PreparePathsAfterLock is a no-op because Unix locks are in project state.
+func PreparePathsAfterLock(Paths) error { return nil }

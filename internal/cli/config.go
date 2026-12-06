@@ -255,6 +255,10 @@ func stoppedConfigLock(ctx context.Context) (localruntime.Paths, *localruntime.L
 	if err != nil {
 		return localruntime.Paths{}, nil, err
 	}
+	if err := localruntime.PreparePathsAfterLock(paths); err != nil {
+		lock.Release()
+		return localruntime.Paths{}, nil, err
+	}
 	return paths, lock, nil
 }
 

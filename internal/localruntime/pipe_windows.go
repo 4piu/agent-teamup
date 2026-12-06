@@ -27,7 +27,13 @@ type pipeConnection struct {
 func (c *pipeConnection) LocalAddr() net.Addr  { return c.address }
 func (c *pipeConnection) RemoteAddr() net.Addr { return c.address }
 
+type pipeAccountReader func(uint32) (*windows.SID, error)
+
 func DialVerified(ctx context.Context, address string) (net.Conn, error) {
+	return dialVerified(ctx, address, processSID)
+}
+
+func dialVerified(ctx context.Context, address string, accountReader pipeAccountReader) (net.Conn, error) {
 	if err := ValidateSocketPath(address); err != nil {
 		return nil, err
 	}
@@ -46,7 +52,7 @@ func DialVerified(ctx context.Context, address string) (net.Conn, error) {
 			var pid uint32
 			err = windows.GetNamedPipeServerProcessId(handle, &pid)
 			if err == nil {
-				err = verifyPipeAccount(pid, processSID)
+				err = verifyPipeAccount(pid, accountReader)
 			}
 			if err != nil {
 				windows.CloseHandle(handle)
@@ -83,7 +89,7 @@ func processSID(pid uint32) (*windows.SID, error) {
 	return user.User.Sid, nil
 }
 
-func verifyPipeAccount(pid uint32, readSID func(uint32) (*windows.SID, error)) error {
+func verifyPipeAccount(pid uint32, readSID pipeAccountReader) error {
 	own, err := project.CurrentUserSID()
 	if err != nil {
 		return err
@@ -99,19 +105,24 @@ func verifyPipeAccount(pid uint32, readSID func(uint32) (*windows.SID, error)) e
 }
 
 type pipeListener struct {
-	address  pipeAddress
-	name     *uint16
-	accept   sync.Mutex
-	mu       sync.Mutex
-	pending  windows.Handle
-	closing  windows.Handle
-	security windows.SecurityAttributes
-	active   bool
-	closed   bool
+	address       pipeAddress
+	name          *uint16
+	accept        sync.Mutex
+	mu            sync.Mutex
+	pending       windows.Handle
+	closing       windows.Handle
+	security      windows.SecurityAttributes
+	accountReader pipeAccountReader
+	active        bool
+	closed        bool
 }
 
 // ListenPipe binds the first instance while its caller holds the lifecycle lock.
 func ListenPipe(projectID, path string) (net.Listener, error) {
+	return listenPipe(projectID, path, processSID)
+}
+
+func listenPipe(projectID, path string, accountReader pipeAccountReader) (net.Listener, error) {
 	if err := ValidateEndpoint(projectID, 0, path); err != nil {
 		return nil, err
 	}
@@ -132,7 +143,7 @@ func ListenPipe(projectID, path string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	listener := &pipeListener{address: pipeAddress(path), name: name, closing: closing, security: security}
+	listener := &pipeListener{address: pipeAddress(path), name: name, closing: closing, security: security, accountReader: accountReader}
 	handle, err := listener.instance(windows.FILE_FLAG_FIRST_PIPE_INSTANCE)
 	if err != nil {
 		_ = windows.CloseHandle(closing)
@@ -180,7 +191,7 @@ func (l *pipeListener) Accept() (net.Conn, error) {
 		var pid uint32
 		err = windows.GetNamedPipeClientProcessId(handle, &pid)
 		if err == nil {
-			err = verifyPipeAccount(pid, processSID)
+			err = verifyPipeAccount(pid, l.accountReader)
 		}
 		if err == nil {
 			return &pipeConnection{File: os.NewFile(uintptr(handle), l.address.String()), address: l.address}, nil

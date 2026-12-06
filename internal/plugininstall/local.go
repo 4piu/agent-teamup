@@ -86,7 +86,7 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	if err != nil {
 		return Result{}, err
 	}
-	paths, err := localruntime.ResolvePaths(projectRoot, binding.ProjectID)
+	paths, err := localruntime.ResolvePathsForLock(projectRoot, binding.ProjectID)
 	if err != nil {
 		return Result{}, err
 	}
@@ -98,6 +98,9 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 			return Result{}, err
 		}
 		defer lock.Release()
+	}
+	if err := localruntime.PreparePathsAfterLock(paths); err != nil {
+		return Result{}, err
 	}
 	var selection toolchain.Document
 	if deferred != nil {
