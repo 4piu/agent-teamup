@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -15,9 +17,86 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/cli/commandset"
+	pluginmanifest "github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
+
+func TestBuildPluginSourceBundle(t *testing.T) {
+	const executable = `"executable" : "teamup-fixture"`
+	root, manifest := sourceBundleFixture(t, executable)
+
+	bundle, err := buildPlugin(t.Context(), root, filepath.Join(root, "bundles"), "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	binary := "teamup-fixture"
+	want := manifest
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+		want = strings.Replace(want, executable, `"executable" : "teamup-fixture.exe"`, 1)
+	}
+	if _, err := os.Stat(filepath.Join(bundle, binary)); err != nil {
+		t.Error(err)
+	}
+	got, err := os.ReadFile(filepath.Join(bundle, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, []byte(want)) {
+		t.Errorf("staged manifest = %q, want %q", got, want)
+	}
+}
+
+func TestBuildPluginRejectsWrongSourceEntrypointOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows source manifest naming")
+	}
+	for _, binary := range []string{"other-program", "teamup-fixture.exe"} {
+		t.Run(binary, func(t *testing.T) {
+			root, _ := sourceBundleFixture(t, fmt.Sprintf(`"executable": %q`, binary))
+			_, err := buildPlugin(t.Context(), root, filepath.Join(root, "bundles"), "fixture")
+			if !errors.Is(err, pluginmanifest.ErrInvalidManifest) {
+				t.Errorf("buildPlugin error = %v, want invalid plugin manifest", err)
+			}
+		})
+	}
+}
+
+func sourceBundleFixture(t *testing.T, executable string) (root, manifest string) {
+	t.Helper()
+	root = t.TempDir()
+	module := filepath.Join(root, "plugins", "fixture")
+	program := filepath.Join(module, "cmd", "teamup-fixture")
+	if err := os.MkdirAll(program, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manifest = `{
+  "manifest_version": 2,
+  "plugin_id": "teamup.fixture",
+  "component_kind": "client",
+  "display_name": "teamup-fixture",
+  "plugin_version": "0.1.0-dev",
+  "protocol": {"min": 2, "max": 2},
+  "entrypoint": {
+    "arguments": ["teamup-fixture"],
+    ` + executable + `
+  },
+  "operations": []
+}
+`
+	for path, data := range map[string]string{
+		filepath.Join(module, "go.mod"):        "module example.com/fixture\n\ngo 1.26.0\n",
+		filepath.Join(module, "manifest.json"): manifest,
+		filepath.Join(program, "main.go"):      "package main\nfunc main() {}\n",
+	} {
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root, manifest
+}
 
 func TestParseInstallFromSelectors(t *testing.T) {
 	got, ok, err := parseFrom([]string{"--from", "/checkout", "--core", "--plugin", "webui"})

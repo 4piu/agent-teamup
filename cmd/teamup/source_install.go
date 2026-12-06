@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -614,10 +616,18 @@ func buildPlugin(ctx context.Context, root, outRoot, name string) (string, error
 	if err := os.MkdirAll(bundle, 0o700); err != nil {
 		return "", err
 	}
+	binary := "teamup-" + name
+	program := toolchain.ProgramName(binary)
 	for _, f := range []string{"manifest.json", "THIRD_PARTY_NOTICES.txt"} {
-		if st, e := os.Stat(filepath.Join(module, f)); e == nil {
-			if e = copyFile(filepath.Join(module, f), filepath.Join(bundle, f), st.Mode()); e != nil {
-				return "", e
+		source, destination := filepath.Join(module, f), filepath.Join(bundle, f)
+		if st, err := os.Stat(source); err == nil {
+			if f == "manifest.json" && program != binary {
+				err = stageSourcePluginManifest(source, destination, binary, program, st.Mode())
+			} else {
+				err = copyFile(source, destination, st.Mode())
+			}
+			if err != nil {
+				return "", err
 			}
 		}
 	}
@@ -644,11 +654,84 @@ func buildPlugin(ctx context.Context, root, outRoot, name string) (string, error
 			return "", err
 		}
 	}
-	binary := "teamup-" + name
-	if err := runBuild(ctx, module, name, []string{"go", "build", "-o", filepath.Join(bundle, binary), "./cmd/" + binary}); err != nil {
+	if err := runBuild(ctx, module, name, []string{"go", "build", "-o", filepath.Join(bundle, program), "./cmd/" + binary}); err != nil {
 		return "", err
 	}
 	return bundle, nil
+}
+
+func stageSourcePluginManifest(source, destination, binary, program string, mode os.FileMode) error {
+	file, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, pluginmanifest.MaxManifestBytes+1))
+	if err != nil {
+		return err
+	}
+	stamped, err := stampSourcePluginEntrypoint(data, binary, program)
+	if err != nil {
+		return fmt.Errorf("%w: plugin manifest %q: %w", pluginmanifest.ErrInvalidManifest, source, err)
+	}
+	out, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode.Perm())
+	if err != nil {
+		return err
+	}
+	_, err = out.Write(stamped)
+	return errors.Join(err, out.Close())
+}
+
+func stampSourcePluginEntrypoint(data []byte, binary, program string) ([]byte, error) {
+	if len(data) > pluginmanifest.MaxManifestBytes {
+		return nil, fmt.Errorf("plugin manifest exceeds %d bytes", pluginmanifest.MaxManifestBytes)
+	}
+	entrypoint, entrypointStart, err := sourcePluginManifestField(data, "entrypoint")
+	if err != nil {
+		return nil, err
+	}
+	executable, executableStart, err := sourcePluginManifestField(entrypoint, "executable")
+	if err != nil {
+		return nil, fmt.Errorf("entrypoint: %w", err)
+	}
+	var declared string
+	if err := json.Unmarshal(executable, &declared); err != nil {
+		return nil, fmt.Errorf("entrypoint.executable: %w", err)
+	}
+	if declared != binary {
+		return nil, fmt.Errorf("entrypoint executable is %q, want %q", declared, binary)
+	}
+
+	// Keep the rest of the original document for strict manifest validation.
+	// Re-encoding an object would erase duplicate fields before validation.
+	start := entrypointStart + executableStart
+	replacement, _ := json.Marshal(program)
+	return slices.Concat(data[:start], replacement, data[start+len(executable):]), nil
+}
+
+func sourcePluginManifestField(data []byte, name string) (json.RawMessage, int, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	token, err := decoder.Token()
+	if err != nil {
+		return nil, 0, err
+	}
+	if token != json.Delim('{') {
+		return nil, 0, errors.New("expected JSON object")
+	}
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return nil, 0, err
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return nil, 0, err
+		}
+		if key == name {
+			return value, int(decoder.InputOffset()) - len(value), nil
+		}
+	}
+	return nil, 0, fmt.Errorf("required field %q is missing", name)
 }
 
 func copyTree(source, destination string) error {
