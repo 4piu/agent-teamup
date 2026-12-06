@@ -1,6 +1,7 @@
 package project
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -23,20 +24,23 @@ func TestCheckStableDirectoryWindowsAncestors(t *testing.T) {
 	}
 }
 
-func TestCheckStableDirectoryWindowsModifyACE(t *testing.T) {
+func TestCheckStableDirectoryWindowsAllowACE(t *testing.T) {
 	user, err := CurrentUserSID()
 	if err != nil {
 		t.Fatal(err)
 	}
+	const modifyRights = 0x1301bf
 	for _, test := range []struct {
 		name    string
 		trustee string
 		flags   string
+		rights  uint32
 		allow   bool
 	}{
-		{name: "applies to folder", trustee: "AU", flags: "OICI"},
-		{name: "inherit only", trustee: "AU", flags: "OICIIO", allow: true},
-		{name: "TrustedInstaller", trustee: "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", flags: "OICI", allow: true},
+		{name: "applies to folder", trustee: "AU", flags: "OICI", rights: modifyRights},
+		{name: "inherit only", trustee: "AU", flags: "OICIIO", rights: modifyRights, allow: true},
+		{name: "TrustedInstaller", trustee: "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", flags: "OICI", rights: modifyRights, allow: true},
+		{name: "delete child only", trustee: "AU", rights: 0x0040}, // FILE_DELETE_CHILD
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "ancestor")
@@ -44,8 +48,7 @@ func TestCheckStableDirectoryWindowsModifyACE(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// The second ACE grants Modify (0x1301bf).
-			sddl := "O:" + user.String() + "D:P(A;;FA;;;" + user.String() + ")(A;" + test.flags + ";0x1301bf;;;" + test.trustee + ")"
+			sddl := fmt.Sprintf("O:%sD:P(A;;FA;;;%s)(A;%s;0x%x;;;%s)", user, user, test.flags, test.rights, test.trustee)
 			descriptor, err := windows.SecurityDescriptorFromString(sddl)
 			if err != nil {
 				t.Fatal(err)
