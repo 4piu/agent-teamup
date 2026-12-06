@@ -794,5 +794,5 @@ func ownedRotatedLog(rel string) bool {
 	}
 	number, rotated := strings.CutPrefix(suffix, ".")
 	n, err := strconv.Atoi(number)
-	return rotated && err == nil && n > 0
+	return rotated && err == nil && n > 0 && strconv.Itoa(n) == number
 }

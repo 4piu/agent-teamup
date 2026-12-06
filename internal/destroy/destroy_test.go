@@ -164,6 +164,8 @@ func TestDestroyRemovesDeliveryTraces(t *testing.T) {
 		{name: "only delivery traces"},
 		{name: "foreign trace", foreign: "mem_notes.trace"},
 		{name: "invalid rotation", foreign: member + ".trace.0"},
+		{name: "rotation with plus sign", foreign: member + ".trace.+1"},
+		{name: "rotation with leading zero", foreign: member + ".trace.01"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := testRoot(t)
