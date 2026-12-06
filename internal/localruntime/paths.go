@@ -56,10 +56,8 @@ func resolvePaths(projectRoot, projectID string, createState bool) (Paths, error
 	}
 	teamup := filepath.Join(root, ".teamup")
 	euid := os.Geteuid()
-	if createState {
-		if err := ensureProjectDirectories(teamup, euid); err != nil {
-			return Paths{}, err
-		}
+	if err := prepareProjectDirectories(teamup, euid, createState); err != nil {
+		return Paths{}, err
 	}
 	lockDir, err := PrepareProjectLocks(root, projectID)
 	if err != nil {
@@ -79,7 +77,11 @@ func resolvePaths(projectRoot, projectID string, createState bool) (Paths, error
 	}, nil
 }
 
-func ensureProjectDirectories(teamup string, euid int) error {
+func prepareProjectDirectories(teamup string, euid int, createState bool) error {
+	check := ensureSecureDirectory
+	if !createState {
+		check = validateSecureDirectory
+	}
 	for _, directory := range []string{
 		filepath.Join(teamup, "config"),
 		filepath.Join(teamup, "data"),
@@ -91,7 +93,11 @@ func ensureProjectDirectories(teamup string, euid int) error {
 		filepath.Join(teamup, "run"),
 		filepath.Join(teamup, "run", "exchange"),
 	} {
-		if err := ensureSecureDirectory(directory, euid); err != nil {
+		err := check(directory, euid)
+		if !createState && errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
 			return fmt.Errorf("local runtime: secure project directory %q: %w", directory, err)
 		}
 	}

@@ -40,8 +40,8 @@ func CheckProjectAfterLock(root, projectID string) error {
 	return err
 }
 
-// ResolvePathsForLock prepares lock paths. On Windows it leaves the project
-// state untouched until the caller has acquired its external lock.
+// ResolvePathsForLock validates existing project directories and prepares
+// external lock paths without creating project state.
 func ResolvePathsForLock(root, projectID string) (Paths, error) {
 	return resolvePaths(root, projectID, false)
 }
@@ -51,5 +51,5 @@ func PreparePathsAfterLock(paths Paths) error {
 	if err := CheckProjectAfterLock(paths.ProjectRoot, paths.ProjectID); err != nil {
 		return err
 	}
-	return ensureProjectDirectories(paths.ConfigDir, os.Geteuid())
+	return prepareProjectDirectories(paths.ConfigDir, os.Geteuid(), true)
 }
