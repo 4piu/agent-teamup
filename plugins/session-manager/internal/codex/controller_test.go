@@ -675,6 +675,9 @@ func launchFixture(t *testing.T, state, scenario string) *Controller {
 }
 func fixtureBinary(t *testing.T) string {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the conformance stdio fixture requires Unix file locks; Windows managed Codex uses the Unix-domain WebSocket")
+	}
 	fixtureBuild.Do(func() {
 		fixtureBuild.dir, fixtureBuild.err = os.MkdirTemp("", "teamup-codex-controller-test.")
 		if fixtureBuild.err != nil {
