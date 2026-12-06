@@ -42,4 +42,22 @@ func TestWindowsCodexSocketDirectory(t *testing.T) {
 	if socketAccessIsPrivate(descriptor, user) {
 		t.Fatal("accepted a socket file owned by another account")
 	}
+	administrator, err := windows.SecurityDescriptorFromString("O:BAD:P(A;;FA;;;" + user.String() + ")")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !socketAccessIsPrivate(administrator, user) {
+		t.Fatal("refused a private socket file owned by Administrators")
+	}
+	if err := validateSocketDirectoryAccess(administrator, user); err == nil {
+		t.Fatal("accepted a socket directory owned by Administrators")
+	}
+
+	shared, err := windows.SecurityDescriptorFromString("O:" + user.String() + "D:P(A;;FR;;;WD)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if socketAccessIsPrivate(shared, user) {
+		t.Fatal("accepted a socket file that grants Everyone access")
+	}
 }

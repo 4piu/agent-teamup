@@ -115,7 +115,7 @@ func protectSocketWhenReady(path string) error {
 
 func socketAccessIsPrivate(descriptor *windows.SECURITY_DESCRIPTOR, user *windows.SID) bool {
 	owner, _, err := descriptor.Owner()
-	if err != nil || owner == nil || !owner.Equals(user) {
+	if err != nil || owner == nil || (!owner.Equals(user) && !owner.IsWellKnown(windows.WinBuiltinAdministratorsSid)) {
 		return false
 	}
 	acl, _, err := descriptor.DACL()
