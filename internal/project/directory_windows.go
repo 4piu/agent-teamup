@@ -85,12 +85,30 @@ func CheckStableDirectory(path string) error {
 	return checkPathAccess(path, handle, true, true)
 }
 
+const trustedInstallerSID = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+
+func trustedPathOwnerSID(owner, user *windows.SID, sharedAncestor bool) bool {
+	if sharedAncestor {
+		return trustedPathAccessSID(owner, user, true)
+	}
+	return owner.Equals(user) || owner.IsWellKnown(windows.WinBuiltinAdministratorsSid)
+}
+
+func trustedPathAccessSID(sid, user *windows.SID, sharedAncestor bool) bool {
+	return sid.Equals(user) || sid.IsWellKnown(windows.WinLocalSystemSid) ||
+		sid.IsWellKnown(windows.WinBuiltinAdministratorsSid) ||
+		(sharedAncestor && sid.String() == trustedInstallerSID)
+}
+
 func checkPathAccess(path string, handle windows.Handle, directory, sharedAncestor bool) error {
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
 		return &os.PathError{Op: "stat", Path: path, Err: err}
 	}
 	refusal := fmt.Errorf("local runtime: %s must be private to you (owner you or Administrators; access only you, SYSTEM and Administrators)", path)
+	if sharedAncestor {
+		refusal = fmt.Errorf("plugin ancestor %s can be changed by another account", path)
+	}
 	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 || (info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != directory {
 		return refusal
 	}
@@ -103,15 +121,7 @@ func checkPathAccess(path string, handle windows.Handle, directory, sharedAncest
 		return err
 	}
 	owner, _, err := descriptor.Owner()
-	if err != nil || owner == nil {
-		return refusal
-	}
-	trustedOwner := owner.Equals(user) || owner.IsWellKnown(windows.WinBuiltinAdministratorsSid)
-	if sharedAncestor {
-		refusal = fmt.Errorf("plugin ancestor %s can be changed by another account", path)
-		trustedOwner = trustedOwner || owner.IsWellKnown(windows.WinLocalSystemSid)
-	}
-	if !trustedOwner {
+	if err != nil || owner == nil || !trustedPathOwnerSID(owner, user, sharedAncestor) {
 		return refusal
 	}
 	acl, _, err := descriptor.DACL()
@@ -135,7 +145,7 @@ func checkPathAccess(path string, handle windows.Handle, directory, sharedAncest
 				}
 			}
 			sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-			if !sid.Equals(user) && !sid.IsWellKnown(windows.WinLocalSystemSid) && !sid.IsWellKnown(windows.WinBuiltinAdministratorsSid) {
+			if !trustedPathAccessSID(sid, user, sharedAncestor) {
 				return refusal
 			}
 		default:
