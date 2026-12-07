@@ -44,7 +44,7 @@ func TestRetiredRestartKey(t *testing.T) {
 	f.down()
 	f.up()
 	if f.socket() == "" {
-		t.Fatal("the room did not start with a retired key in settings.json (A9: warn and start)")
+		t.Fatal("the room did not start with a retired key in settings.json")
 	}
 	if !strings.Contains(f.diagnostics(), retiredRestartLine) {
 		t.Fatalf("after start, neither `config show` nor the logs carry the exact line %q:\n%s", retiredRestartLine, f.diagnostics())
@@ -271,7 +271,7 @@ func TestBrokenSchemaDoesNotRefuseStart(t *testing.T) {
 	}
 	f.up()
 	if f.socket() == "" {
-		t.Fatal("a broken bundle schema refused the start (A26: per-bundle problems never refuse)")
+		t.Fatal("a broken bundle schema refused the start despite independent bundle validation")
 	}
 	pattern := regexp.MustCompile(`fu\.changes: config_schemas \S+: .+; the host is not loaded\.`)
 	if !pattern.MatchString(f.diagnostics()) {
@@ -371,7 +371,7 @@ func TestBrokenBundleAtReloadIsIsolated(t *testing.T) {
 }
 
 // servedPluginKey reads GET /v1/config as the operator and reports whether the
-// served configuration carries key in plugin id's section (T1: a state oracle).
+// served configuration carries key in plugin id's section.
 func (f *fixture) servedPluginKey(id, key string) bool {
 	f.t.Helper()
 	r := f.do("GET", "/v1/config", f.operator(), nil)

@@ -13,15 +13,15 @@ const origin = () => new URL(test.info().project.use.baseURL as string).origin;
 
 /*
 failure-notices cases, in the owner's words:
-T-1 A failed read mark is visible and its one explicit retry saves the same mark.
-T-2 Each stale read (inbox count, reaction, sidebar order and question) shows one shared warning; Retry clears it.
-T-3 A refused agent check replaces the waiting state, and Check again makes one request.
-T-4 A failed exact-request retry keeps the one uncertain-send notice beside that retry.
-T-5 Browser-denied notifications are visibly off and unavailable in Settings.
-T-6 A turn whose room actions cannot be read shows an inline Retry which restores the list.
-T-7 Every visible room-action failure uses the reviewed plain sentence and exposes no raw code or browser text.
-T-8 Disconnection and re-activation hide unresolved shared notices without forgetting them.
-T-9 With desktop and phone networks throttled and made flaky for ten minutes, every attempted action has visible progress,
+A failed read mark is visible and its one explicit retry saves the same mark.
+Each stale read (inbox count, reaction, sidebar order and question) shows one shared warning; Retry clears it.
+A refused agent check replaces the waiting state, and Check again makes one request.
+A failed exact-request retry keeps the one uncertain-send notice beside that retry.
+Browser-denied notifications are visibly off and unavailable in Settings.
+A turn whose room actions cannot be read shows an inline Retry which restores the list.
+Every visible room-action failure uses the reviewed plain sentence and exposes no raw code or browser text.
+Disconnection and re-activation hide unresolved shared notices without forgetting them.
+With desktop and phone networks throttled and made flaky for ten minutes, every attempted action has visible progress,
     success, or a plain failure with its next step. This is the post-build exploratory gate rather than a timed CI case.
 */
 

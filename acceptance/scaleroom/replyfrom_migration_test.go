@@ -24,7 +24,7 @@ import (
 func TestReplyFromMigration(t *testing.T) {
 	pre := os.Getenv("SR_A16_PRE")
 	if pre == "" {
-		t.Skip("SR_A16_PRE not set: A-9 is the live-snapshot rehearsal")
+		t.Skip("SR_A16_PRE not set: the live snapshot is required for the reply-target migration rehearsal")
 	}
 	f := newFixture(t)
 	root := f.teamup()

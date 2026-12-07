@@ -45,7 +45,7 @@ for (const mode of ["create", "add_existing"] as const) {
             if (state === "ready")
                 await page.setViewportSize(page.viewportSize()!.width < 640 ? { width: 390, height: 844 } : { width: 1280, height: 800 });
             else {
-                test.skip(page.viewportSize()!.width < 640, "R-46a error-state geometry is specified at desktop width");
+                test.skip(page.viewportSize()!.width < 640, "error-state geometry is specified at desktop width");
                 await page.setViewportSize({ width: 1280, height: 800 });
             }
             const fixture = await p6Fixture(page);
@@ -62,7 +62,7 @@ for (const mode of ["create", "add_existing"] as const) {
                 reads.push(new URL(route.request().url()).pathname.split("/").at(-1)!);
                 await gate;
                 if (state === "failed" && new URL(route.request().url()).pathname.endsWith("/config"))
-                    await route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "R-46a injected config read failure" } } });
+                    await route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "injected config read failure" } } });
                 else
                     await route.fallback();
             });

@@ -179,7 +179,7 @@ func TestIntegrationOCOfflineSignedRecovery(t *testing.T) {
 		if err := os.Remove(filepath.Join(r.f.root, "offline")); err != nil {
 			t.Fatal(err)
 		}
-		r.wait(t, 30*time.Second, func(w map[string]any) bool { return w["state"] == "running" && w["sub_state"] == "idle" }, "B-3 network restored, running/idle without Start")
+		r.wait(t, 30*time.Second, func(w map[string]any) bool { return w["state"] == "running" && w["sub_state"] == "idle" }, "network restored, running/idle without Start")
 		marker := "OCOFFLINE_A2_ONE_MESSAGE"
 		m := r.f.post(r.f.sender(), r.f.channelID(r.owner), r.member, marker+": Reply only OK. Do not call tools or send messages. End this one turn.", nil)
 		o := &ownOC{f: r.f, operator: r.owner, member: r.member}
@@ -252,7 +252,7 @@ c=sqlite3.connect(sys.argv[1]+'/.local/share/opencode/opencode.db');c.execute('d
 		t.Fatalf("empty credential fixture: %v %s", err, out)
 	}
 	r.f.must("agent", "start", r.member, "--json")
-	w := r.wait(t, 45*time.Second, func(w map[string]any) bool { return w["state"] == "needs_you" }, "A-3 credential-only provider requires sign-in")
+	w := r.wait(t, 45*time.Second, func(w map[string]any) bool { return w["state"] == "needs_you" }, "credential-only provider requires sign-in")
 	if w["reason"] != "Sign in to OpenCode on this machine, then press Start." {
 		t.Fatalf("exact sign-in text: %v", w)
 	}

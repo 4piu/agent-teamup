@@ -378,7 +378,7 @@ func TestRestartResumesThePurge(t *testing.T) {
 		if left := r.bigRows(); left > 0 && left <= rsBig/2 {
 			break
 		} else if left == 0 {
-			t.Fatalf("the delete answered only after the whole purge: nothing was left to stop halfway (D-1, D-3); %s after the answer", time.Since(start))
+			t.Fatalf("the delete answered only after the whole purge: nothing was left to stop halfway; %s after the answer", time.Since(start))
 		}
 		if time.Since(start) > 5*time.Minute {
 			t.Fatal("the purge did not reach half in 5 minutes")
@@ -481,7 +481,7 @@ func TestHiddenAtOnce(t *testing.T) {
 	}
 	during := r.observe(t)
 	if !r.deleting() {
-		t.Fatalf("right after the delete answered no purge was pending: the delete did not answer before the purge (D-1, D-3)")
+		t.Fatalf("right after the delete answered no purge was pending: the delete did not answer before the purge")
 	}
 	r.waitPurged(t, time.Now(), 10*time.Minute)
 	after := r.observe(t)

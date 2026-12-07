@@ -24,14 +24,14 @@ func TestFiveFolderLayout(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.operator()
-	f.enroll("a1", "A1 Agent")
-	conn := f.connect("a1", "A1 Agent", nil)
+	f.enroll("a1", "Initial agent")
+	conn := f.connect("a1", "Initial agent", nil)
 	if conn.Handle == "" {
 		t.Fatalf("fixture precondition: scripted agent could not connect: %d %s", conn.Result.Status, conn.Result.Body)
 	}
 	var memberID string
 	for _, m := range f.members(op) {
-		if m.Kind == "agent" && m.Name == "A1 Agent" {
+		if m.Kind == "agent" && m.Name == "Initial agent" {
 			memberID = m.ID
 		}
 	}
@@ -145,8 +145,8 @@ func TestNewestConnectionWins(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.operator()
-	memberID := f.enroll("c1", "C1 Agent")
-	a := f.connect("c1", "C1 Agent", nil)
+	memberID := f.enroll("c1", "Parallel connection agent")
+	a := f.connect("c1", "Parallel connection agent", nil)
 	if a.Handle == "" {
 		t.Fatalf("fixture precondition: first connection refused: %d %s", a.Result.Status, a.Result.Body)
 	}
@@ -154,7 +154,7 @@ func TestNewestConnectionWins(t *testing.T) {
 	// server answered 200, which openLedger waits for.
 	stream := f.openLedger(a.Handle, f.through(op))
 
-	b := f.connect("c1", "C1 Agent", nil)
+	b := f.connect("c1", "Parallel connection agent", nil)
 	if b.Handle == "" {
 		t.Fatalf("second connection for the same member was not accepted: %d %s", b.Result.Status, b.Result.Body)
 	}
@@ -200,9 +200,9 @@ func TestOldConnectorRefused(t *testing.T) {
 			"zero":    func(b map[string]any) { b["connector_protocol"] = 0 },
 			"two":     func(b map[string]any) { b["connector_protocol"] = 2 },
 		} {
-			body := agentBody("c7-"+name, "C7 Old")
+			body := agentBody("c7-"+name, "Pre-upgrade agent")
 			if route == "/v1/sessions/agent:join" {
-				body["idempotency_key"] = "p3-c7-" + name
+				body["idempotency_key"] = "storage-upgrade-" + name
 			}
 			mutate(body)
 			r := f.do(http.MethodPost, route, "", body)

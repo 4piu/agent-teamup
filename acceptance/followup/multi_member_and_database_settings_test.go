@@ -19,9 +19,9 @@ func TestTwoMembersAtOnce(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.operator()
-	target := f.enroll("fuc2b-target", "FUC2b Target")
-	f.enroll("fuc2b-agent", "FUC2b Agent")
-	agent := f.connect("fuc2b-agent", "FUC2b Agent", nil)
+	target := f.enroll("multi-member-target", "Multi Member Target")
+	f.enroll("multi-member-agent", "Multi Member Agent")
+	agent := f.connect("multi-member-agent", "Multi Member Agent", nil)
 	if agent.Handle == "" {
 		t.Fatalf("fixture precondition: agent connection refused: %d %s", agent.Result.Status, agent.Result.Body)
 	}
@@ -35,7 +35,7 @@ func TestTwoMembersAtOnce(t *testing.T) {
 			wg.Add(1)
 			go func(who, handle string, i int) {
 				defer wg.Done()
-				_, status, _, raw, err := f.postAttempt(handle, channel, target, fmt.Sprintf("fuc2b-%s-%03d", who, i), nil, "")
+				_, status, _, raw, err := f.postAttempt(handle, channel, target, fmt.Sprintf("multi-member-%s-%03d", who, i), nil, "")
 				if err != nil {
 					failures <- who + ": " + err.Error()
 				} else if status != http.StatusCreated {
@@ -58,7 +58,7 @@ func TestTwoMembersAtOnce(t *testing.T) {
 // unknown, at reload with nothing applied, and at start with the
 // Room up and the key named.
 func TestStatePathKeyIsRefused(t *testing.T) {
-	s4Only(t) // A20: the plugin-section arm is an S4 case
+	s4Only(t) // the plugin-settings arm requires the host fixture
 	f := newFixture(t)
 	f.installSessionManager()
 	f.up()

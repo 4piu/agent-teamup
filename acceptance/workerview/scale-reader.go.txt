@@ -123,7 +123,7 @@ func main() {
 			// Emit measurements even on an oracle failure, without any conversation text.
 			if elapsed >= 300*time.Millisecond || m.ReadBytes >= 8*1024*1024 || len(p.Items) > 100 || len(encoded) > 192*1024 || !m.ConversationOK || p.Older == "" {
 				_ = json.NewEncoder(os.Stdout).Encode(out)
-				fail(fmt.Errorf("U-6 bound/page failure on %s %s", v.App, name))
+				fail(fmt.Errorf("bound/page failure on %s %s", v.App, name))
 			}
 			q = adapter.HistoryQuery{Before: p.Older}
 		}

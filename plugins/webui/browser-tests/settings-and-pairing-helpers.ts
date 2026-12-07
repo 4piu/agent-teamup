@@ -15,7 +15,7 @@ export function entry(panel: Locator, key: string): Locator {
   return panel.locator(`.ui-form-row[data-config-key="${key}"]`);
 }
 // changes pairing to Pair browser; leave earlier-slice auth helpers intact.
-export async function pairW1W2FromTerminal(page: Page, entryURL: string, terminalOutput: () => string) {
+export async function pairFromTerminalLaunch(page: Page, entryURL: string, terminalOutput: () => string) {
   await page.goto(entryURL);
   const code = page.getByRole("textbox", {name: "Enter code", exact: true});
   if (await code.isVisible()) {
@@ -64,7 +64,7 @@ export async function refreshSettingsFromTabActivation(page: Page, existingAway?
     await page.bringToFront();
     await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
     const response = await read;
-    expect(response.status(), "F-3: window focus reads the real configuration").toBe(200);
+    expect(response.status(), "window focus reads the real configuration").toBe(200);
     return response.json();
   } finally {
     for (const session of sessions) await session.detach();

@@ -11,13 +11,13 @@ export type ProtocolMismatchLaunch = {launchURL: string; projectID: string; outp
 
 const required = (name: string): string => {
   const value = process.env[name];
-  if (!value) throw new Error(`${name} is required for the W-6 real-room fixture`);
+  if (!value) throw new Error(`${name} is required for the real-room fixture`);
   return resolve(value);
 };
 
 const digest = (path: string): string => createHash("sha256").update(readFileSync(path)).digest("hex");
 
-export class W6RealRoom {
+export class RealBrowserRoom {
   readonly root: string;
   readonly project: string;
   readonly profile: string;
@@ -105,7 +105,7 @@ export class W6RealRoom {
       if (value !== undefined) return value;
       await new Promise(done => setTimeout(done, 50));
     }
-    throw new Error(`timed out waiting for W-6 fixture; browser=${this.browserOutput.slice(-2000)}`);
+    throw new Error(`timed out waiting for the real-room fixture; browser=${this.browserOutput.slice(-2000)}`);
   }
 
   coreCall<T = Record<string, unknown>>(method: string, path: string, value?: unknown, handle?: string,
@@ -255,7 +255,7 @@ export class W6RealRoom {
     let down = "not_started";
     if (this.roomID) { this.stopRoom(); down = "stopped"; }
     const after = this.roomID ? this.status() : undefined;
-    if (after?.reachable) throw new Error("Owned W-6 room remains reachable after cleanup");
+    if (after?.reachable) throw new Error("Owned test room remains reachable after cleanup");
     writeFileSync(join(this.evidence, "browser.log"), this.browserOutput.replace(/\b[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}\b/g, "[redacted]"));
     // The room's own log is evidence: an unmapped error shows here and nowhere else.
     const roomLog = join(this.project, ".teamup", "logs", "server.log");

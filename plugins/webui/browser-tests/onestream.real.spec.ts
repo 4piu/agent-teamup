@@ -97,7 +97,7 @@ test('real external revoke denies the open tab within one second',async({page,br
 test('two real phone tabs send and receive without overlays',async({page,context,room,agent},info)=>{
  test.skip(info.project.name!=='phone','phone journey');await pairFromTerminal(page,room.launchURL,()=>room.browserOutput,'ONESTREAM phone');await ready(page);const second=await context.newPage();
  try{await second.goto(page.url(),{waitUntil:'domcontentloaded'});await ready(second);
-  void agent;await clearDefaultRecipients(page);await chooseRecipient(page,{label:'S1S2 Peer'});
+  void agent;await clearDefaultRecipients(page);await chooseRecipient(page,{label:'Shell and storage peer'});
   const sent=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/api/v1/messages'));
   const text='ONESTREAM phone send '+info.testId;await page.getByRole('textbox',{name:'Message',exact:true}).fill(text);await page.getByRole('button',{name:'Send message',exact:true}).click();
   expect((await sent).status(),'real composer admission').toBe(201);await expect(second.getByText(text,{exact:true})).toBeVisible({timeout:1000});

@@ -175,7 +175,7 @@ func TestLinklostIdleWorkerRestarts(t *testing.T) {
 	if n := h.llLogCount(c.MemberID); n != 1 {
 		t.Errorf("the host log has the link-lost line %d times, want once", n)
 	}
-	h.f.waitFor(40*time.Second, func() bool { return landSeen(h.f, m.ID, c.MemberID) }, "A-1: the message sent after the kill is landed and Seen")
+	h.f.waitFor(40*time.Second, func() bool { return landSeen(h.f, m.ID, c.MemberID) }, "the message sent after the kill is landed and Seen")
 }
 
 // a landing the app accepted but hasn't taken into a turn is
@@ -196,7 +196,7 @@ func TestLinklostQueuedLandingRelands(t *testing.T) {
 	}
 	h.llRecovered(c.MemberID, 20*time.Second)
 	h.llSameConversation(before)
-	h.f.waitFor(40*time.Second, func() bool { return landSeen(h.f, m.ID, c.MemberID) }, "A-2: the held batch lands after recovery and is Seen")
+	h.f.waitFor(40*time.Second, func() bool { return landSeen(h.f, m.ID, c.MemberID) }, "the held batch lands after recovery and is Seen")
 	time.Sleep(8 * time.Second)
 	if frames := h.landedFrames(); len(frames) != 2 {
 		t.Errorf("the app received %d landings, want the dropped one and exactly one after recovery", len(frames))
@@ -215,7 +215,7 @@ func TestLinklostBusyTurnFinishesFirst(t *testing.T) {
 	h.f.waitFor(10*time.Second, func() bool {
 		w := h.llWorker(c.MemberID)
 		return w.State == "running" && w.SubState != nil && *w.SubState == "busy"
-	}, "A-3: the worker busy")
+	}, "the worker busy")
 	h.llKillConnector(c.MemberID)
 	seen, at := h.llRecovered(c.MemberID, 30*time.Second)
 	done, _ := filepath.Glob(filepath.Join(h.records, "turn-done-*.json"))
@@ -227,7 +227,7 @@ func TestLinklostBusyTurnFinishesFirst(t *testing.T) {
 	}
 	h.llSameConversation(before)
 	m := h.f.post(h.f.sender(), h.f.channelID(h.owner), c.MemberID, "ll-a3 after recovery", nil)
-	h.f.waitFor(40*time.Second, func() bool { return landSeen(h.f, m.ID, c.MemberID) }, "A-3: a message lands after recovery")
+	h.f.waitFor(40*time.Second, func() bool { return landSeen(h.f, m.ID, c.MemberID) }, "a message lands after recovery")
 }
 
 // the app itself is killed; the connector goes with it. One
@@ -342,7 +342,7 @@ func llCrashLoop(t *testing.T, ttlFile string, start func(h *p6RealHost, c p6Cre
 	h.f.waitFor(90*time.Second, func() bool {
 		w := h.llWorker(c.MemberID)
 		return w.idle() && (w.Reason == nil || *w.Reason != warning)
-	}, "A-5: once the connector stays up the cycle ends: the warning is gone and the worker is running and idle")
+	}, "once the connector stays up the cycle ends: the warning is gone and the worker is running and idle")
 	time.Sleep(8 * time.Second)
 	if w := h.llWorker(c.MemberID); !w.idle() || w.Reason != nil || w.RecoveringSince != nil {
 		t.Errorf("after the loop ended the worker is %+v, want running, idle, no warning and no recovering_since", w)

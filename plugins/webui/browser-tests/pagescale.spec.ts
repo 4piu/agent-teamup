@@ -45,7 +45,7 @@ async function loadOlderUntil(page: Page, wanted: () => ReturnType<Page["locator
     const body = await (await response).json() as {messages: Array<{id: string}>};
     expect(body.messages.length, "an older page arrives").toBeGreaterThan(0);
     await paint(page);
-    expect.soft(await windowCount(page), `at most ${WINDOW} messages in the window after older page ${step + 1} (PS-1)`).toBeLessThanOrEqual(WINDOW);
+    expect.soft(await windowCount(page), `at most ${WINDOW} messages in the window after older page ${step + 1}`).toBeLessThanOrEqual(WINDOW);
   }
   throw new Error("setup: the wanted message never came from Load older messages");
 }
@@ -72,17 +72,17 @@ test("320 messages, scrolled up to the 10th, then 30 live arrivals: the reader s
   for (let i = 0; i < 30; i++) ids.push((await arrive(request, room, 1000 + i, {channel_id: "chn_global", recipient_member_ids: []})).id);
   await expect(jump(page, "Jump to latest: 30 new messages")).toBeVisible({timeout: 15_000});
   await paint(page);
-  expect.soft(await offset(page, "msg_bulk_10"), "the message being read and its offset don't move (PS-1)").toBeCloseTo(before, 0);
-  for (const id of ids) expect.soft(await page.locator(`#message-scroller li[data-message-id="${id}"]`).count(), `arrival ${id} isn't shown while the window doesn't reach the latest (PS-2)`).toBe(0);
+  expect.soft(await offset(page, "msg_bulk_10"), "the message being read and its offset don't move").toBeCloseTo(before, 0);
+  for (const id of ids) expect.soft(await page.locator(`#message-scroller li[data-message-id="${id}"]`).count(), `arrival ${id} isn't shown while the window doesn't reach the latest`).toBe(0);
   expect.soft(await windowCount(page)).toBeLessThanOrEqual(WINDOW);
-  await expect(newer(page), "Load newer messages shows at the foot (PS-2, PS-3)").toBeVisible();
+  await expect(newer(page), "Load newer messages shows at the foot").toBeVisible();
   // scrolling down loads newer pages until the latest is shown; never more than 300 shown
   const last = page.locator(`#message-scroller li[data-message-id="${ids.at(-1)}"]`);
   for (let step = 0; step < 30 && !(await last.count()); step++) {
     await scroller(page).evaluate(el => { el.scrollTop = el.scrollHeight; });
     if (await newer(page).isVisible()) await newer(page).click();
     await paint(page);
-    expect.soft(await windowCount(page), `at most ${WINDOW} messages in the window after newer page ${step + 1} (PS-1, PS-3)`).toBeLessThanOrEqual(WINDOW);
+    expect.soft(await windowCount(page), `at most ${WINDOW} messages in the window after newer page ${step + 1}`).toBeLessThanOrEqual(WINDOW);
   }
   await expect(last, "the latest arrival is shown at the end of the newer pages").toHaveCount(1);
   await expect(newer(page), "Load newer messages goes when the window reaches the latest").toHaveCount(0);
@@ -100,7 +100,7 @@ test("Jump to latest from a deep history position, and the person's own send 600
   await expect(jump(page, /^Jump to latest/)).toBeVisible({timeout: 15_000});
   await jump(page, /^Jump to latest/).click();
   const lastArrival = page.locator(`#message-scroller li[data-message-id="${arrivals.at(-1)}"]`);
-  await expect(lastArrival, "the latest page shows (PS-4)").toBeVisible();
+  await expect(lastArrival, "the latest page shows").toBeVisible();
   const atBottom = () => scroller(page).evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight);
   await expect.poll(atBottom, {message: "the latest message is at the bottom"}).toBeLessThan(4);
   expect(await windowCount(page)).toBeLessThanOrEqual(WINDOW);
@@ -111,7 +111,7 @@ test("Jump to latest from a deep history position, and the person's own send 600
   await text.fill("PAGESCALE own send");
   await text.press("Control+Enter");
   const mine = page.locator("#message-scroller li[data-message-id]").filter({hasText: "PAGESCALE own send"});
-  await expect(mine, "the send shows its own message (PS-4)").toBeVisible({timeout: 10_000});
+  await expect(mine, "the send shows its own message").toBeVisible({timeout: 10_000});
   await expect.poll(atBottom, {message: "the sent message is at the bottom"}).toBeLessThan(4);
   expect(await windowCount(page)).toBeLessThanOrEqual(WINDOW);
 });
@@ -167,7 +167,7 @@ test("2000 unread over 4 channels, then arrivals, Seen here, Seen elsewhere and 
     if (await toggle.isVisible() && await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
     await expect.poll(async () => Object.keys(await channelBadges(page)).length, {timeout: 30_000}).toBeGreaterThanOrEqual(3);
     const summaries = (await readLog(request)).filter(r => r.path.endsWith("/unread"));
-    expect.soft(summaries.length, "the unread summary is read once at start (PS-6)").toBe(1);
+    expect.soft(summaries.length, "the unread summary is read once at start").toBe(1);
   } finally { releaseSeen(); }
   await page.waitForTimeout(3000);
   // 50 arrivals for the person, 30 of them in channels other than the open one
@@ -179,16 +179,16 @@ test("2000 unread over 4 channels, then arrivals, Seen here, Seen elsewhere and 
   await page.waitForTimeout(3500);
   // 10 Seen from another tab, 1 deleted unread message
   for (let i = 1; i <= 10; i++) await request.post(`${mock}/test/update-read-state`, {data: {id: `msg_c1_${i}`, read_state: [{member_id: "human_self", seen_at: "2026-11-04T01:00:00Z", reply_state: null, replied_at: null}]}});
-  await request.post(`${mock}/test/delete-message`, {data: {id: "msg_c2_7"}});
+  await request.post(`${mock}/test/delete-message`, {data: {id: "msg_scroll_anchor_7"}});
   await page.waitForTimeout(4000);
   const reads = (await readLog(request)).filter(r => r.path.endsWith("/inbox"));
   const expected = await freshInbox(request);
   const shown = await channelBadges(page);
   for (const channel of room.channels) {
     const name = names.get(channel)!;
-    expect.soft(shown[name] ?? 0, `badge of # ${name} equals a fresh full inbox read (PS-6)`).toBe(expected.perChannel[channel] ?? 0);
+    expect.soft(shown[name] ?? 0, `badge of # ${name} equals a fresh full inbox read`).toBe(expected.perChannel[channel] ?? 0);
   }
-  expect.soft(reads.length, "no retired inbox read (PS-6)").toBe(0);
+  expect.soft(reads.length, "no retired inbox read").toBe(0);
   // each first-unread target equals the fresh read's: the entry of each channel lands on that message, focused
   for (const channel of room.channels) {
     const name = names.get(channel)!, id = expected.firstUnread[channel];
@@ -196,7 +196,7 @@ test("2000 unread over 4 channels, then arrivals, Seen here, Seen elsewhere and 
     if (await toggle.isVisible() && await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
     await page.getByRole("button", {name: new RegExp(`^Jump to first unread in # ${name}:`)}).click();
     await expect.poll(() => page.evaluate(() => document.activeElement?.closest("li[data-message-id]")?.getAttribute("data-message-id")),
-      {message: `the first unread of # ${name} is ${id} (PS-6)`, timeout: 20_000}).toBe(id);
+      {message: `the first unread of # ${name} is ${id}`, timeout: 20_000}).toBe(id);
   }
   // opening at a first unread does not read it; the page writes Seen when the person scrolls past a message.
   await readToLatest(page);

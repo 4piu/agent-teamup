@@ -3,8 +3,8 @@ import {dirname, resolve} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import {fileURLToPath} from "node:url";
 import {expect, test, type Page, type Request} from "./csp-test";
-import {W6RealRoom} from "./room-connection-real-fixture";
-import {pairW1W2FromTerminal, profile} from "./settings-and-pairing-helpers";
+import {RealBrowserRoom} from "./room-connection-real-fixture";
+import {pairFromTerminalLaunch, profile} from "./settings-and-pairing-helpers";
 
 const plugin = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const minute = 60_000;
@@ -20,19 +20,19 @@ type Refusal = {error: string; retry_after_ms: number};
 type StatusCall = {at: number; state: string; automatic: boolean; idle_minutes?: number; status?: number; retry_after_ms?: number; error?: string};
 type Event = {sequence: number; event_type: string; resource_id: string};
 
-let room: W6RealRoom;
+let room: RealBrowserRoom;
 const twoBrowserPresenceTitle = "two browsers stay Available during activity, go Away once, and return on input";
 
 test.beforeEach(async ({}, info) => {
   test.skip(info.project.name !== "desktop", "one real-room run per case");
-  room = new W6RealRoom(info.title === twoBrowserPresenceTitle ? "away-across-devices-journey" : "away-across-devices-restart", plugin);
+  room = new RealBrowserRoom(info.title === twoBrowserPresenceTitle ? "away-across-devices-journey" : "away-across-devices-restart", plugin);
   await room.start(plugin);
 });
 test.afterEach(async () => { await room?.cleanup(); });
 
 async function pair(page: Page) {
   const activation = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/browser-session:activate") && response.ok());
-  await pairW1W2FromTerminal(page, room.launchURL, () => room.browserOutput);
+  await pairFromTerminalLaunch(page, room.launchURL, () => room.browserOutput);
   await connected(page);
   const {client_id: clientID} = await (await activation).json();
   expect(clientID).toMatch(/^wcl_[0-9a-f]{32}$/);
@@ -156,7 +156,7 @@ test(twoBrowserPresenceTitle, async ({browser}, info) => {
       await composer(b).press("a");
       await expect(statusButton(a)).toHaveAttribute("data-status", "available");
       await expect(statusButton(b)).toHaveAttribute("data-status", "available");
-      expect(await observer.status(), `A-7: room stays Available at input ${step + 1}`).toMatchObject({state: "available"});
+      expect(await observer.status(), `room stays Available at input ${step + 1}`).toMatchObject({state: "available"});
     }
     expect(observer.isOpen(), "the independent durable-event witness stayed connected").toBe(true);
     expect(observer.events.length).toBeLessThanOrEqual(2);

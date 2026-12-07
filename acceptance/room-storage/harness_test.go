@@ -93,7 +93,7 @@ func newFixture(t *testing.T) *fixture {
 		if !t.Failed() && os.Getenv("P3_KEEP") == "" {
 			_ = os.RemoveAll(root)
 		} else {
-			t.Logf("retained P3 scratch evidence: %s", root)
+			t.Logf("retained room scratch evidence: %s", root)
 		}
 	})
 	f.must("init", f.project)
@@ -179,7 +179,7 @@ func (f *fixture) run(args ...string) (stdout, stderr string, code int) {
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	err := cmd.Run()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		f.t.Fatalf("P3 action exceeded %s: %s %s", actionTimeout, executable, strings.Join(args, " "))
+		f.t.Fatalf("Room storage action exceeded %s: %s %s", actionTimeout, executable, strings.Join(args, " "))
 	}
 	var exit *exec.ExitError
 	switch {
@@ -378,7 +378,7 @@ func protocolField(body map[string]any) map[string]any {
 
 func agentBody(subject, name string) map[string]any {
 	return map[string]any{
-		"adapter_id": "p3-scripted", "adapter_version": "1",
+		"adapter_id": "scripted-log-writer", "adapter_version": "1",
 		"subject_namespace": "p3", "subject_value": subject, "display_name": name,
 	}
 }
@@ -393,7 +393,7 @@ type connection struct {
 func (f *fixture) enroll(subject, name string) string {
 	f.t.Helper()
 	body := protocolField(agentBody(subject, name))
-	body["idempotency_key"] = "p3-join-" + subject
+	body["idempotency_key"] = "join-room-member-" + subject
 	r := f.do(http.MethodPost, "/v1/sessions/agent:join", "", body)
 	var joined struct {
 		Outcome string      `json:"outcome"`

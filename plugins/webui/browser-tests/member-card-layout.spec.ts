@@ -39,7 +39,7 @@ async function groupedRows(panel: Locator, width: number) {
   for (const row of rows) {
     expect.soft(row.weight, `${row.label}: label weight`).toBe("400");
     expect.soft(row.bordered, `${row.label}: enclosed by a bordered group`).toBe(true);
-    expect.soft(Math.abs(row.height - row.contentHeight - 24 - row.borderY), `${row.label}: ST-4 content plus 12px top and bottom`).toBeLessThanOrEqual(1);
+    expect.soft(Math.abs(row.height - row.contentHeight - 24 - row.borderY), `${row.label}: content plus 12px top and bottom`).toBeLessThanOrEqual(1);
     expect.soft(row.paddingX, `${row.label}: horizontal padding`).toBe(16);
     expect.soft(row.paddingY, `${row.label}: vertical padding`).toBe(12);
     expect.soft(row.disclosure ? row.columns : width < 640 ? row.stacked : row.columns || row.stacked, `${row.label}: responsive label/value placement`).toBe(true);
@@ -102,7 +102,7 @@ for (const width of [1440,900,390]) for (const theme of ["light","dark"] as cons
     if (state.startsWith("Room")) {
       await expect(panel.getByRole("textbox",{name:"Room name",exact:true})).toBeVisible();
       for (const [key] of roomSettings) {
-        expect.soft(await panel.getByText(key,{exact:true}).filter({visible:true}).count(), `ST-9: internal key ${key} is not shown`).toBe(0);
+        expect.soft(await panel.getByText(key,{exact:true}).filter({visible:true}).count(), `internal key ${key} is not shown`).toBe(0);
       }
       const advanced = panel.getByRole("button",{name:/^Advanced/});
       if (state === "Room open") {

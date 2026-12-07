@@ -39,7 +39,7 @@ export function demoRoom() {
   ];
   const channels = [
     channel("chn_global", "global", "Room-wide coordination", true), channel("chn_webui", "webui", "Web UI redesign"),
-    channel("chn_p3b", "p3b-manager", "Managed worker lifecycle"), channel("chn_reviews", "reviews", "Peer review requests"),
+    channel("chn_worker_manager", "worker-manager", "Managed worker lifecycle"), channel("chn_reviews", "reviews", "Peer review requests"),
     channel("chn_ops", "ops", "Live room operations")];
   const snapshot = {
     project: {project_id: "prj_demo"}, through_sequence: 200, members, channels, cohorts: [],

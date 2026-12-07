@@ -4,7 +4,7 @@ import {test as base, expect, type Locator, type Page} from '@playwright/test';
 import {dirname, join, resolve} from 'node:path';
 import {writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {W6RealRoom} from './room-connection-real-fixture';
+import {RealBrowserRoom} from './room-connection-real-fixture';
 import {openRoom, navigation} from './shell-and-storage-fixture';
 
 const plugin = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -13,7 +13,7 @@ type Fixture = {readscroll: ReadscrollRoom};
 export class ReadscrollRoom {
   self = ''; handle = ''; sender = ''; senderHandle = '';
   channels: SeedChannel[] = [];
-  constructor(readonly room: W6RealRoom) {}
+  constructor(readonly room: RealBrowserRoom) {}
   async init() {
     const human = await this.room.coreCall<any>('POST', '/v1/sessions/operator', {connector_protocol: 1, attach_human: true});
     expect(human.status).toBe(201); this.handle = human.body.session_handle;
@@ -61,7 +61,7 @@ export class ReadscrollRoom {
 }
 export const test = base.extend<Fixture>({
   readscroll: async ({}, use, info) => {
-    const room = new W6RealRoom(`rs-${info.project.name}-${info.testId.replace(/\W/g, '_')}`, plugin);
+    const room = new RealBrowserRoom(`rs-${info.project.name}-${info.testId.replace(/\W/g, '_')}`, plugin);
     try {await room.start(plugin); const fixture = new ReadscrollRoom(room); await fixture.init(); await use(fixture);}
     finally {await room.cleanup();}
   }

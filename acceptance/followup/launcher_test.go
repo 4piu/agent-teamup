@@ -214,7 +214,7 @@ func TestLauncherRefusesOlderRoomWithoutRetry(t *testing.T) {
 		}
 		return apiResult{Status: response.StatusCode, Body: raw}
 	}
-	paired := call("POST", "/pair", map[string]any{"code": code, "name": "FUC-3g launcher probe"})
+	paired := call("POST", "/pair", map[string]any{"code": code, "name": "Launcher pairing probe"})
 	if paired.Status != 200 {
 		t.Fatalf("fixture precondition: pair real launcher: %d %s", paired.Status, paired.Body)
 	}

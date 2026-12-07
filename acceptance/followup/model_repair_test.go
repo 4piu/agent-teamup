@@ -307,7 +307,7 @@ s=sqlite3.connect(sys.argv[1]);s.execute("DELETE FROM credential WHERE id='cred_
 		t.Fatalf("model change woke worker: %+v", w)
 	}
 	h.f.must("agent", "start", c.MemberID, "--json")
-	h.f.waitFor(60*time.Second, func() bool { return h.llWorker(c.MemberID).idle() }, "MC-2 restarted running idle")
+	h.f.waitFor(60*time.Second, func() bool { return h.llWorker(c.MemberID).idle() }, "restarted running idle")
 	if w := h.worker(c.MemberID); w.Model == nil || *w.Model != repaired {
 		t.Fatalf("row model: %+v", w)
 	}

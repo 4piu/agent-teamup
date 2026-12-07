@@ -54,7 +54,7 @@ displaying a value proves its consumer's timing.
 | `jobs_running_per_owner`, `jobs_running_per_room`, `job_retention_hours` | No current runtime consumer; no invented job/retention behavior |
 | `notice_budget_per_owner` | No current runtime consumer; carry/display/revision only |
 | `recovery_backoff_min_ms`, `recovery_backoff_max_ms`, `operation_queue_capacity` | No current runtime consumer; carry/display/revision only |
-| `wake_retry_min_ms`, `wake_retry_max_ms`, `wake_inbox_bytes`, `amend_ms`, `max_amendments` | Removed by P4f: in `removedFields`, never carried or listed; `retry_test.go` deleted as obsolete |
+| `wake_retry_min_ms`, `wake_retry_max_ms`, `wake_inbox_bytes`, `amend_ms`, `max_amendments` | Retired keys: in `removedFields`, never carried or listed; `retry_test.go` deleted as obsolete |
 | `idle_timeout_ms` | Passive inspection does not prevent real server idle stop; concurrent setter remains pending until start |
 | `max_message_bytes` | Existing admitted large bodies survive lower admission bound; new post-restart admission visibly refuses them |
 | `max_tool_result_bytes` | All four existing connector/plugin processes must retain old budget until restart and acquire new budget after; durable rendering uses new policy |

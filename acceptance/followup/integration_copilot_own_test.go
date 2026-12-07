@@ -174,9 +174,9 @@ func TestIntegrationCopilotOwnBatchesNormalMail(t *testing.T) {
 	}
 	person, channel := f.sender(), f.channelID(o.operator)
 	start := time.Now()
-	a := f.post(person, channel, o.member, "cp-c1-first", nil)
+	a := f.post(person, channel, o.member, "cp-first-addressed", nil)
 	time.Sleep(2 * time.Second)
-	b := f.post(person, channel, o.member, "cp-c1-second", nil)
+	b := f.post(person, channel, o.member, "cp-second-addressed", nil)
 	f.waitFor(8*time.Second, func() bool { return len(o.observations("mail.land_result")) == 1 }, "actual native Copilot enqueue resolves")
 	lands, results := o.observations("mail.land"), o.observations("mail.land_result")
 	if len(lands) != 1 || results[0].Frame.Payload.Outcome != "accepted" || results[0].Frame.Payload.BatchID != lands[0].Frame.Payload.BatchID {
@@ -184,7 +184,7 @@ func TestIntegrationCopilotOwnBatchesNormalMail(t *testing.T) {
 	}
 	elapsed := time.Unix(0, lands[0].Time).Sub(start)
 	prompt := lands[0].Frame.Payload.Prompt
-	i, j := strings.Index(prompt, "cp-c1-first"), strings.Index(prompt, "cp-c1-second")
+	i, j := strings.Index(prompt, "cp-first-addressed"), strings.Index(prompt, "cp-second-addressed")
 	if elapsed < 4*time.Second || elapsed > 6*time.Second || i < 0 || j < i {
 		t.Fatalf("native ordered batch delay%s prompt%s", elapsed, prompt)
 	}
@@ -221,7 +221,7 @@ func TestIntegrationCopilotOwnBatchesNormalMail(t *testing.T) {
 	if len(o.observations("mail.land")) != 1 {
 		t.Fatal("extra native handover")
 	}
-	t.Logf("Copilot C-1 real owner-authenticated runtime/SDK/generated extension/core; native session%s, ordered batch delay%s, matching native enqueue/one user.message/Seen/noack; loopback calls%d real model0", o.session, elapsed, calls.Load())
+	t.Logf("Copilot real owner-authenticated runtime/SDK/generated extension/core; native session%s, ordered batch delay%s, matching native enqueue/one user.message/Seen/noack; loopback calls%d real model0", o.session, elapsed, calls.Load())
 }
 
 // Read only actual native event records; SDK promise resolution alone is not
@@ -297,7 +297,7 @@ func TestIntegrationCopilotOwnUrgentFlushesWaitingMail(t *testing.T) {
 	a := f.post(person, channel, o.member, "cp-c3-waiting", nil)
 	time.Sleep(100 * time.Millisecond)
 	start := time.Now()
-	b, err := f.postPriority(person, channel, o.member, "cp-c3-urgent", nil, "urgent")
+	b, err := f.postPriority(person, channel, o.member, "cp-interrupting-urgent", nil, "urgent")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -231,9 +231,9 @@ try:
     teamup('start'); operator()
     diagnostics = json.loads(teamup('check', '--json'))
     (LOG/'diagnostics.json').write_text(json.dumps(diagnostics, indent=2))
-    expect(any(c['adapter_id'] == 'teamup.codex' and c['install_state'] == 'installed' for c in diagnostics['connectors']), 'A-1 diagnostics Codex installed')
+    expect(any(c['adapter_id'] == 'teamup.codex' and c['install_state'] == 'installed' for c in diagnostics['connectors']), 'diagnostics Codex installed')
     launch(True)
-    expect(any('3 hooks are new or changed.' in d for d in REPORT['resume_trust_dialogs']), 'A-1 resume offers the three new hooks for trust')
+    expect(any('3 hooks are new or changed.' in d for d in REPORT['resume_trust_dialogs']), 'resume offers the three new hooks for trust')
     # Launch the committed shipping page; this is observation, not a suite.
     launch_file = ROOT/'launch-url'
     (ROOT/'bin/xdg-open').write_text('#!/bin/sh\nprintf "%s\\n" "$1" > '+shlex.quote(str(launch_file))+'\n')

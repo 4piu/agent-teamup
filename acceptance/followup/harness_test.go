@@ -104,7 +104,7 @@ func newFixtureAt(t *testing.T, relativeProject string) *fixture {
 		if !t.Failed() && os.Getenv("FU_KEEP") == "" {
 			_ = os.RemoveAll(root)
 		} else {
-			t.Logf("retained P3 scratch evidence: %s", root)
+			t.Logf("retained room scratch evidence: %s", root)
 		}
 	})
 	f.must("init", f.project)
@@ -190,7 +190,7 @@ func (f *fixture) run(args ...string) (stdout, stderr string, code int) {
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	err := cmd.Run()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		f.t.Fatalf("P3 action exceeded %s: %s %s", actionTimeout, executable, strings.Join(args, " "))
+		f.t.Fatalf("Room action exceeded %s: %s %s", actionTimeout, executable, strings.Join(args, " "))
 	}
 	var exit *exec.ExitError
 	switch {

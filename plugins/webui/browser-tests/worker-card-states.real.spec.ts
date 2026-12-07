@@ -1,13 +1,13 @@
 import {expect, test, type Page, type Locator} from "./csp-test";
 import {dirname, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import {W3Room} from "./worker-card-states-real-fixture";
+import {WorkerBrowserRoom} from "./worker-card-states-real-fixture";
 import {personRow, closeMemberCard} from "./member-card-helpers";
 import {failure} from "./settings-and-pairing-helpers";
 
 const plugin=resolve(dirname(fileURLToPath(import.meta.url)),"..");
-let room: W3Room;
-test.beforeAll(async({},info)=>{test.setTimeout(180000);room=new W3Room(`w3-${info.project.name}-${info.workerIndex}`,plugin);await room.setup(plugin);});
+let room: WorkerBrowserRoom;
+test.beforeAll(async({},info)=>{test.setTimeout(180000);room=new WorkerBrowserRoom(`worker-states-${info.project.name}-${info.workerIndex}`,plugin);await room.setup(plugin);});
 test.afterAll(async()=>{if(room)await room.cleanup();});
 const fact=(card:Locator,label:string)=>card.locator(".fact").filter({has:card.page().locator("dt",{hasText:new RegExp(`^${label}$`)})});
 const chips=(card:Locator)=>card.locator(".member-card-chips");
@@ -46,14 +46,14 @@ async function lastsTenSeconds(page:Page,alert:Locator) {
 }
 
 test("Creating row, card and pending age",async({page})=>{
- const name="W3 Creating",created=await room.create(name,true);await room.load(page);
+ const name="Creating",created=await room.create(name,true);await room.load(page);
  expect((await room.coreCall<any>("GET",`/v1/members/${created.member_id}`,undefined,room.operator)).body.worker).toBeNull();
  await expect(personRow(page,name).locator(".person-badge")).toHaveText("Creating…");
  const card=await room.card(page,name);await expect(chips(card).getByText("Creating…",{exact:true})).toBeVisible();
  await expect(card).toContainText(`Creating ${name}…`);await expect(card).toContainText(/Waiting for the agent manager · .+/);
 });
 test("Not reported yet has no worker actions",async({page})=>{
- const name="W3 Unreported";await room.create(name);await room.load(page);
+ const name="Unreported";await room.create(name);await room.load(page);
  await expect(personRow(page,name).locator(".person-badge")).toHaveText("Not reported yet");
  const card=await room.card(page,name);await expect(chips(card).getByText("Not reported yet",{exact:true})).toBeVisible();await closeMemberCard(page);await menu(page,name,[]);
 });
@@ -65,13 +65,13 @@ for(const [state,sub,badge,actions] of [
 ] as const)test(`${badge} row, card and exact actions`,async({page})=>{
  // the fixture explicitly offers model changes, including while busy.
  expect(room.offers.find(offer=>offer.adapter==="claude-stream-json")?.capabilities.change_model).toBe(true);
- const name=`W3 ${badge}`;await reported(page,name,{state,sub_state:sub});
+ const name=`${badge}`;await reported(page,name,{state,sub_state:sub});
  await expect(personRow(page,name).locator(".person-badge")).toHaveText(badge);
  const card=await room.card(page,name);await expect(chips(card).getByText(badge,{exact:true})).toBeVisible();
  await closeMemberCard(page);await menu(page,name,[...actions]);
 });
 test("recovering warning follows worker.state and clears",async({page})=>{
- const name="W3 Recovering",created=await reported(page,name,{state:"recovering",sub_state:null,recovering_since:new Date().toISOString()});
+ const name="Recovering",created=await reported(page,name,{state:"recovering",sub_state:null,recovering_since:new Date().toISOString()});
  const card=await room.card(page,name);await expect(chips(card).getByText("Recovering",{exact:true})).toBeVisible();
  const reason="Can't reach Claude Code. Still trying.";
  await room.report(created.member_id,{state:"recovering",sub_state:null,recovering_since:new Date().toISOString(),reason});
@@ -81,20 +81,20 @@ test("recovering warning follows worker.state and clears",async({page})=>{
  await closeMemberCard(page);await menu(page,name,["Stop"]);
 });
 test("needs-you reason, no Reason fact and exact actions",async({page})=>{
- const name="W3 Needs you",reason="Sign in to Codex on this machine, then press Start.";
+ const name="Needs you",reason="Sign in to Codex on this machine, then press Start.";
  await reported(page,name,{state:"needs_you",sub_state:null,reason});const card=await room.card(page,name);
  await expect(chips(card).getByText("Needs you",{exact:true})).toBeVisible();await expect(card.locator(".member-card-reason")).toHaveText(reason);await expect(fact(card,"Reason")).toHaveCount(0);
  await closeMemberCard(page);await menu(page,name,["Start","Stop","Clear conversation"]);
 });
 test("pending model retains reported pair until host report and done",async({page})=>{
- const name="W3 Model",created=await reported(page,name);const card=await room.card(page,name);
+ const name="Model",created=await reported(page,name);const card=await room.card(page,name);
  const command=await room.command(created.member_id,"change_model",{model:"next-model",effort:"low"});
  await expect(card.getByText("Changing model…",{exact:true})).toBeVisible();await expect(fact(card,"Model")).toHaveText(`Model${room.model} · medium`);
  await room.report(created.member_id,{model:"next-model",effort:"low"});await room.finish(command.command_id);
  await expect(fact(card,"Model")).toHaveText("Modelnext-model · low");await expect(card.getByText("Changing model…",{exact:true})).toHaveCount(0);
 });
 test("refused hint alert lasts 10 seconds and never replays on reload",async({page})=>{
- const name="W3 Refusal",created=await reported(page,name);const card=await room.card(page,name);
+ const name="Refusal",created=await reported(page,name);const card=await room.card(page,name);
  const text="The worker is already running.",title=`Start · Refused: ${text}`,alert=card.getByRole("alert").filter({hasText:title});
  await resultHint(page,created.member_id,"refused",text);await expect(alert).toHaveAttribute("data-tone","error");await expect(alert).toHaveText(title);
  await lastsTenSeconds(page,alert);
@@ -104,7 +104,7 @@ test("refused hint alert lasts 10 seconds and never replays on reload",async({pa
  const reloaded=await room.card(page,name);await expect(reloaded.getByRole("alert").filter({hasText:title})).toHaveCount(0);
 });
 test("unknown result is a warning for 10 seconds",async({page})=>{
- const name="W3 Unknown",created=await reported(page,name);const card=await room.card(page,name);
+ const name="Unknown",created=await reported(page,name);const card=await room.card(page,name);
  const title="Start · Result unknown: The host receipt is uncertain.";await resultHint(page,created.member_id,"unknown","The host receipt is uncertain.");
  const alert=card.getByRole("alert").filter({hasText:title});await expect(alert).toHaveAttribute("data-tone","warning");await expect(alert).toHaveText(title);await lastsTenSeconds(page,alert);
 });
@@ -130,13 +130,13 @@ async function assertHistory(card:Locator,items:any[],senders:Record<string,stri
  }
 }
 test("25 commands page newest-first, 20 then 5 with exact lines",async({page})=>{
- const name="W3 Pages",created=await seed25(name);await room.load(page);const card=await openedHistory(page,name);
+ const name="Pages",created=await seed25(name);await room.load(page);const card=await openedHistory(page,name);
  await assertHistory(card,created.first.items);const more=card.getByRole("button",{name:"Show more",exact:true});await expect(more).toBeVisible();
  const read=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith(`/workers/${created.member_id}/commands`)&&new URL(r.url()).searchParams.get("before")===created.first.items.at(-1).command_id);
  await more.click();expect((await read).status()).toBe(200);await assertHistory(card,[...created.first.items,...created.last.items]);await expect(more).toHaveCount(0);
 });
 test("live History retains second page and resolves removed and operator senders",async({page})=>{
- const name="W3 Live history",created=await seed25(name);const removed=await room.removedSender(created.member_id);
+ const name="Live history",created=await seed25(name);const removed=await room.removedSender(created.member_id);
  await room.load(page);const card=await openedHistory(page,name);await card.getByRole("button",{name:"Show more",exact:true}).click();
  const old=(await room.history(created.member_id,100)).items;await assertHistory(card,old,{[removed.command_id]:"by a removed member"});
  const command=await room.command(created.member_id);await room.finish(command.command_id,"done","New live result");
@@ -147,8 +147,8 @@ test("empty History and failed read retain its button",async({page})=>{
  // Alice , contract 6c8d6b2: both
  // empty and 500 arms are fault-injected on an otherwise real-core session.
  // The migration smoke separately covers a real worker with no history.
- const name="W3 Empty history",created=await reported(page,name);
- await test.info().attach("W3-15-method.json",{body:JSON.stringify({empty:"fault-injected",error:"fault-injected 500",authority:"6c8d6b2",route:`GET /v1/workers/${created.member_id}/commands?limit=20`}),contentType:"application/json"});
+ const name="Empty history",created=await reported(page,name);
+ await test.info().attach("worker-command-history-method.json",{body:JSON.stringify({empty:"fault-injected",error:"fault-injected 500",authority:"6c8d6b2",route:`GET /v1/workers/${created.member_id}/commands?limit=20`}),contentType:"application/json"});
  let fail=false;
  await page.route(url=>url.pathname.endsWith(`/workers/${created.member_id}/commands`)&&url.searchParams.get("limit")==="20",route=>fail?route.fulfill({status:500,json:{error:{code:"internal_error",message:"fixture read failure"}}}):route.fulfill({json:{items:[],has_more:false}}));
  const card=await openedHistory(page,name);await expect(card.getByText("No actions yet.",{exact:true})).toBeVisible();
@@ -160,7 +160,7 @@ test("empty History and failed read retain its button",async({page})=>{
 const partialUndoTitle = "partial undo appears in alert and History, internal detail stays hidden";
 
 test(partialUndoTitle,async({page})=>{
- const name="W3 Rollback",created=await reported(page,name);const card=await room.card(page,name);
+ const name="Rollback",created=await reported(page,name);const card=await room.card(page,name);
  const read=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith(`/workers/${created.member_id}/commands`)&&new URL(r.url()).searchParams.get("limit")==="1");
  const command=await room.command(created.member_id,"clear");expect((await(await read).json()).items[0].state).toBe("pending");
  const text="The clear failed. Couldn't undo: restarting the previous conversation (Claude Code returned an error).";
@@ -175,7 +175,7 @@ test(partialUndoTitle,async({page})=>{
  await expect(item).not.toContainText("diagnostic");await expect(item).not.toContainText("stop_old");await expect(item).not.toContainText("app_error");
 });
 test("clear confirmation exact text, Cancel sends nothing, Clear sends clear",async({page})=>{
- const name="W3 Clear",created=await reported(page,name);const commands:string[]=[];
+ const name="Clear",created=await reported(page,name);const commands:string[]=[];
  page.on("request",r=>{if(r.method()==="POST"&&new URL(r.url()).pathname.endsWith(`/workers/${created.member_id}/commands`))commands.push(r.postDataJSON().kind);});
  async function open(){const row=personRow(page,name);await row.hover();await row.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();await page.getByRole("menuitem",{name:"Clear conversation",exact:true}).click();return page.getByRole("dialog",{name:`Clear ${name}?`,exact:true});}
  let dialog=await open();await expect(dialog.getByText(`${name} starts a new conversation. The old conversation is kept by Claude Code.`,{exact:true})).toBeVisible();
@@ -185,7 +185,7 @@ test("clear confirmation exact text, Cancel sends nothing, Clear sends clear",as
 });
 // Last: disconnecting the shared protocol host is an intentional state change.
 test("host offline shows last reported time and keeps only room controls",async({page})=>{
- const name="W3 Offline",created=await reported(page,name);const doc=(await room.coreCall<any>("GET",`/v1/members/${created.member_id}`,undefined,room.operator)).body;
+ const name="Offline",created=await reported(page,name);const doc=(await room.coreCall<any>("GET",`/v1/members/${created.member_id}`,undefined,room.operator)).body;
  room.teamup("plugin","disable","fu.host","--json");
  const row=personRow(page,name);await expect(row.getByText("Agent manager offline",{exact:true})).toBeVisible();const card=await room.card(page,name);
  const offline=chips(card).locator(".ui-badge").filter({hasText:"Agent manager offline · last reported"});await expect(offline).toHaveCount(1);

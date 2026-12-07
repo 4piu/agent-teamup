@@ -77,10 +77,10 @@ test("twenty Seen events inside one batch update every footer in one page update
   await page.waitForTimeout(1000);
 
   const seen = await page.evaluate(() => (window as unknown as {__ob: {footerFrames: number[]; scrolls: number}}).__ob);
-  expect(reads, "one batch reads each of the twenty distinct messages once (R-36b)").toHaveLength(1);
+  expect(reads, "one batch reads each of the twenty distinct messages once").toHaveLength(1);
   expect([...reads[0]].sort(), "the batch contains the twenty fixture messages").toEqual([...ids].sort());
-  expect(new Set(seen.footerFrames).size, "all twenty footers changed in one page update (B-1)").toBe(1);
-  expect(seen.scrolls, "the scroller moved at most once after the reads (MB-10)").toBeLessThanOrEqual(1);
+  expect(new Set(seen.footerFrames).size, "all twenty footers changed in one page update").toBe(1);
+  expect(seen.scrolls, "the scroller moved at most once after the reads").toBeLessThanOrEqual(1);
   expect(await bottomGap(), "the following reader stays within 48 px of the bottom").toBeLessThan(48);
   for (const id of ids) {
     const message = await reachMessage(page, id);

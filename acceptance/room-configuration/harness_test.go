@@ -155,7 +155,7 @@ func (f *fixture) run(args ...string) (stdout, stderr string, code int) {
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	err := cmd.Run()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		f.t.Fatalf("P2 action exceeded %s: %s %s", actionTimeout, executable, strings.Join(args, " "))
+		f.t.Fatalf("Room configuration action exceeded %s: %s %s", actionTimeout, executable, strings.Join(args, " "))
 	}
 	var exit *exec.ExitError
 	switch {

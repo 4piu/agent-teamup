@@ -16,7 +16,7 @@ import (
 func TestPauseAndResume(t *testing.T) {
 	r := newRoom(t, builds.candidate)
 	w := r.mustSpawn(variantModel)
-	r.expectManagedOnline(w, "C-4")
+	r.expectManagedOnline(w, "started worker")
 	inspect := r.inspect(w)
 	command := r.invoke("controller.pause", map[string]any{"binding_id": w.bindingID, "expected_revision": inspect["revision"]})
 	if command["state"] != "succeeded" {
@@ -30,7 +30,7 @@ func TestPauseAndResume(t *testing.T) {
 	if n := r.replies(w, token); n != 0 {
 		t.Fatalf("a paused worker answered %d times", n)
 	}
-	r.resume(w, "C-4 after pause")
+	r.resume(w, "after pause")
 	if !r.awaitReply(w, token, 120*time.Second) {
 		t.Fatalf("the held message wasn't answered within 120 s of Resume: %s", compact(r.inspect(w), workerFields...))
 	}
@@ -44,7 +44,7 @@ func TestPauseAndResume(t *testing.T) {
 	if command["state"] != "succeeded" {
 		t.Fatalf("release didn't succeed: %s", compact(command, "state", "terminal_code", "terminal_summary"))
 	}
-	r.resume(w, "C-4 after release")
+	r.resume(w, "after release")
 	token = r.ask(w, "c4release")
 	if !r.awaitReply(w, token, 120*time.Second) {
 		t.Fatalf("no reply after Resume following a release: %s", compact(r.inspect(w), workerFields...))
@@ -69,13 +69,13 @@ func TestStartThatCannotConnect(t *testing.T) {
 	if command["state"] != "failed" || command["terminal_code"] != "connect_failed" {
 		t.Errorf("want a definite failed start (connect_failed), have %s", compact(command, "state", "terminal_code", "terminal_summary"))
 	}
-	r.expectOneFailedEntryThenRemove(before, "C-5")
+	r.expectOneFailedEntryThenRemove(before, "failed worker start")
 }
 
 // A project upgraded from the build that broke
 // OpenCode starts. The failed attempts' leftovers can each be cleared in one
 // step, the old plugin copy is replaced by the install, and a new worker
-// starts. A stale plugin found at start is refused with K7, naming the
+// starts. A stale plugin found at start is refused with guidance naming the
 // Bootstrap command.
 func TestUpgradeFromBrokenBuild(t *testing.T) {
 	r := newRoom(t, builds.base)
@@ -119,9 +119,9 @@ func TestUpgradeFromBrokenBuild(t *testing.T) {
 		defer r.use(t)()
 		t.Logf("the install changed the plugin file: %v", !bytes.Equal(r.pluginFile(), oldPlugin))
 		w := r.mustSpawn(variantModel)
-		r.expectManagedOnline(w, "C-7")
+		r.expectManagedOnline(w, "worker after plugin install")
 	})
-	t.Run("a stale plugin at start is refused with K7", func(t *testing.T) {
+	t.Run("a stale plugin at start is refused with install guidance", func(t *testing.T) {
 		defer r.use(t)()
 		path := filepath.Join(r.path, ".opencode", "plugins", "teamup.js")
 		current := r.pluginFile()
@@ -141,7 +141,7 @@ func TestUpgradeFromBrokenBuild(t *testing.T) {
 			t.Errorf("a start with a stale plugin should be refused naming `teamup connector opencode install`: %s", compact(command, "state", "terminal_code", "terminal_summary"))
 		}
 		if !bytes.Equal(r.pluginFile(), oldPlugin) {
-			t.Errorf("the start wrote into the project's plugin file (A1.2: only the install writes it)")
+			t.Errorf("the start wrote into the project's plugin file; only the install may write it")
 		}
 		if len(r.bindingsIn("creating")) != creating {
 			t.Errorf("the refused start left a worker stuck starting")

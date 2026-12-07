@@ -13,7 +13,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// BK-T1: a real backup holds the workers. The real
+// A real backup holds the workers. The real
 // session-manager host runs with its Claude adapter (`claude` replaced by
 // fake-claude, no model), one managed worker is created through the room API,
 // and `teamup backup --to <dir>` must carry that host's store: the file is

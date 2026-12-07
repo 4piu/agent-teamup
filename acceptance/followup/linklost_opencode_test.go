@@ -43,7 +43,7 @@ func TestLinklostOpenCodeConnectorLost(t *testing.T) {
 		}
 		_, e := r.mcpChildOf(ses)
 		return e != nil && e["TEAMUP_MANAGED_NONCE"] != oldNonce
-	}, "A-7: the worker recovering, then running and idle with a new connector and launch nonce within 20 s of the kill")
+	}, "the worker recovering, then running and idle with a new connector and launch nonce within 20 s of the kill")
 	t.Logf("recovered %s after the kill", time.Since(killed).Round(time.Millisecond))
 	if got := r.session(m); got != ses {
 		t.Errorf("the conversation is %s after recovery, want the same %s", got, ses)

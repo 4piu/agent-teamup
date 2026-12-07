@@ -3,11 +3,11 @@ import AxeBuilder from "./axe";
 import {copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync} from "node:fs";
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import {W6RealRoom} from "./room-connection-real-fixture";
+import {RealBrowserRoom} from "./room-connection-real-fixture";
 import {boundsFindings} from "./bounds";
 
 const plugin = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-class AntigravityRoom extends W6RealRoom {
+class AntigravityRoom extends RealBrowserRoom {
   operator = ""; hostID = ""; fake = "";
   async setup() {
     await this.start(plugin);
@@ -68,7 +68,7 @@ test.afterEach(async ({}, info) => {
 });
 
 test("real room and host: fake agy sends through actual managed connector", async () => {
-  const created = await room.coreCall<any>("POST", "/v1/workers", {kind:"create", idempotency_key:"ag-create", args:{host:room.hostID, template:"antigravity", folder:room.project, model:"gemini-3.8-flash-low", effort:null, autocompact:"auto", display_name:"Antigravity fake worker", description:"antigravity A-1"}}, room.operator);
+  const created = await room.coreCall<any>("POST", "/v1/workers", {kind:"create", idempotency_key:"ag-create", args:{host:room.hostID, template:"antigravity", folder:room.project, model:"gemini-3.8-flash-low", effort:null, autocompact:"auto", display_name:"Antigravity fake worker", description:"Antigravity worker launch"}}, room.operator);
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   const member = created.body.member_id;
   const worker = async () => (await room.coreCall<any>("GET", `/v1/members/${member}`, undefined, room.operator)).body.worker;

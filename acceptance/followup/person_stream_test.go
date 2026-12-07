@@ -29,7 +29,7 @@ func TestPersonStreamIncludesOtherMembersChannelMessages(t *testing.T) {
 		} `json:"session"`
 	}
 	if json.Unmarshal(heartbeat.body, &session) != nil || session.Session.Role != "operator" || session.Session.ActingMemberID == "" {
-		t.Fatalf("P4A_SETUP_FAILURE: attached person session identity: %s", heartbeat.body)
+		t.Fatalf("SETUP_FAILURE: attached person session identity: %s", heartbeat.body)
 	}
 	personID := session.Session.ActingMemberID
 	isPerson := false
@@ -39,7 +39,7 @@ func TestPersonStreamIncludesOtherMembersChannelMessages(t *testing.T) {
 		}
 	}
 	if !isPerson || personID == sender.id || personID == recipient.id {
-		t.Fatal("P4A_SETUP_FAILURE: stream viewer must be a distinct human member")
+		t.Fatal("SETUP_FAILURE: stream viewer must be a distinct human member")
 	}
 
 	otherMembersMessage := func(phase string) string {
@@ -55,7 +55,7 @@ func TestPersonStreamIncludesOtherMembersChannelMessages(t *testing.T) {
 			Recipients []string `json:"recipient_member_ids"`
 		}
 		if json.Unmarshal(r.body, &message) != nil || message.ID != id || message.Sender != sender.id || message.Channel != channel || !reflect.DeepEqual(message.Recipients, []string{recipient.id}) {
-			t.Fatalf("P4A_SETUP_FAILURE: target must be readable A-to-B channel mail, not person-addressed: %s", r.body)
+			t.Fatalf("SETUP_FAILURE: target must be readable A-to-B channel mail, not person-addressed: %s", r.body)
 		}
 		p4SetupCheck(t, f.p4JSON("POST", "/v1/members/"+recipient.id+"/inbox:seen", recipient.handle, map[string]any{"ids": []string{id}}), 200, "")
 		return id
@@ -69,7 +69,7 @@ func TestPersonStreamIncludesOtherMembersChannelMessages(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		t.Fatalf("P4A_PRODUCT_FAILURE: person's %s stream omitted other-members channel message/Seen id=%s (message=%v Seen=%v): %s", phase, id,
+		t.Fatalf("PRODUCT_FAILURE: person's %s stream omitted other-members channel message/Seen id=%s (message=%v Seen=%v): %s", phase, id,
 			p4Contains(stream, "message.accepted", id), p4Contains(stream, "message.read_state.updated", id), stream.text())
 	}
 	barrier := func(phase string) string {

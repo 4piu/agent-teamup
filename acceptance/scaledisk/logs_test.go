@@ -84,8 +84,8 @@ func TestTwoProcessesOneMember(t *testing.T) {
 	lines := envInt("SD_A2_LINES", 3000)
 	// Both processes start writing at the same instant, so their lines interleave.
 	at := fmt.Sprint(time.Now().Add(8 * time.Second).UnixMilli())
-	a := f.startDriver("attached", "a", "sd-a2-shared", "-lines", fmt.Sprint(lines), "-line", "1024", "-stay", "1s", "-at", at)
-	b := f.startDriver("attached", "b", "sd-a2-shared", "-lines", fmt.Sprint(lines), "-line", "1024", "-stay", "1s", "-at", at)
+	a := f.startDriver("attached", "a", "logging-shared-room", "-lines", fmt.Sprint(lines), "-line", "1024", "-stay", "1s", "-at", at)
+	b := f.startDriver("attached", "b", "logging-shared-room", "-lines", fmt.Sprint(lines), "-line", "1024", "-stay", "1s", "-at", at)
 	lastA, _ := a.wait(t, 5*time.Minute)
 	lastB, _ := b.wait(t, 5*time.Minute)
 	if a.member != b.member || a.member == "" || a.member == "none" {
@@ -177,7 +177,7 @@ func TestRoomLogDumpAfterRotation(t *testing.T) {
 		}
 	}
 	if _, err := os.Lstat(filepath.Join(f.logs(), "server.previous.log")); err == nil {
-		t.Errorf("server.previous.log is still written; R-7 retires it")
+		t.Errorf("server.previous.log is still written after log rotation")
 	}
 }
 
@@ -190,7 +190,7 @@ func TestLoweredLimitsApplyAtNextWrite(t *testing.T) {
 	lp.enable()
 	var drivers []*driver
 	for i := 0; i < 2; i++ {
-		drivers = append(drivers, f.startDriver("attached", fmt.Sprintf("c%02d", i), fmt.Sprintf("sd-a4-conn-%d", i),
+		drivers = append(drivers, f.startDriver("attached", fmt.Sprintf("c%02d", i), fmt.Sprintf("rotating-connection-%d", i),
 			"-lines", "100000", "-line", "1024", "-pause", "2ms"))
 	}
 	lp.send(2*time.Minute, map[string]any{"op": "lines", "n": 7 * 1024, "bytes": 1024, "tag": "p"})
@@ -374,7 +374,7 @@ func TestUnwritableLogNeverStopsConnector(t *testing.T) {
 	// create: an open file keeps taking appends. The outage is therefore made
 	// while rotations are due (65 KiB limit, 4 KiB lines).
 	f.setConfig("log_max_bytes", "65536")
-	d := f.startDriver("attached", "w", "sd-a8-writer", "-lines", "600", "-line", "4096", "-pause", "10ms")
+	d := f.startDriver("attached", "w", "log-write-failure", "-lines", "600", "-line", "4096", "-pause", "10ms")
 	f.waitFor(30*time.Second, func() bool { return strings.Contains(d.out.String(), "MEMBER mem_") }, "the connector attaching")
 	dir := filepath.Join(f.logs(), "connectors")
 	time.Sleep(500 * time.Millisecond)
@@ -389,7 +389,7 @@ func TestUnwritableLogNeverStopsConnector(t *testing.T) {
 	stderr, _ := os.ReadFile(d.errLog)
 	count := strings.Count(string(stderr), "\nCouldn't write ") + btoi(strings.HasPrefix(string(stderr), "Couldn't write "))
 	if count != 1 {
-		t.Errorf("the connector's stderr has %d `Couldn't write <file>: <reason>.` lines, want 1 (contract A-8)", count)
+		t.Errorf("the connector's stderr has %d `Couldn't write <file>: <reason>.` lines, want 1", count)
 	}
 	seqs, bad := sequences(t, filepath.Join(dir, d.member+".log"))
 	if len(bad) > 0 {
@@ -415,7 +415,7 @@ func TestDestroyRecognisesRotatedLogs(t *testing.T) {
 	lp := f.installLogPlugin("sd.logplugin")
 	lp.enable()
 	lp.send(time.Minute, map[string]any{"op": "lines", "n": 400, "bytes": 1024, "tag": "p"})
-	d := f.startDriver("attached", "c", "sd-a20-member", "-lines", "400", "-line", "1024")
+	d := f.startDriver("attached", "c", "removed-log-member", "-lines", "400", "-line", "1024")
 	d.wait(t, time.Minute)
 	f.startDriver("unattached", "u", "", "-lines", "100", "-line", "1024").wait(t, time.Minute)
 	f.down()
@@ -486,7 +486,7 @@ func TestDismissRemovesMemberLogs(t *testing.T) {
 	m := f.member(op, one.member)
 	r := f.do(http.MethodPost, "/v1/members/"+one.member+":dismiss", op, map[string]any{
 		"expected_revision": m.Revision, "confirm": true,
-		"options": map[string]any{"delete_native_session": false}, "idempotency_key": "sd-a22-dismiss",
+		"options": map[string]any{"delete_native_session": false}, "idempotency_key": "dismiss-worker-logs",
 	})
 	if r.Status >= 300 {
 		t.Fatalf("fixture precondition: dismiss: %d %s", r.Status, r.Body)

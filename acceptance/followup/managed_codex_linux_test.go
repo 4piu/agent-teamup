@@ -16,7 +16,7 @@ import (
 // Nonce's hello is refused.
 func TestManagedCodexStopStartResumes(t *testing.T) {
 	r := newP62Room(t)
-	m := r.createCodex("k3-worker", "auto")
+	m := r.createCodex("model-switch-worker", "auto")
 	thread := r.thread(m)
 	_, before := r.mcpChild(m)
 	if before == nil || before["TEAMUP_MANAGED_NONCE"] == "" {

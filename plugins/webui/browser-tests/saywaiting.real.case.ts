@@ -4,12 +4,12 @@ import {createInterface} from 'node:readline';
 import {randomUUID} from 'node:crypto';
 import {writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
-import {W6RealRoom} from './room-connection-real-fixture';
+import {RealBrowserRoom} from './room-connection-real-fixture';
 import {pairFromTerminal} from './auth-helpers';
 const plugin=resolve('..','webui');
 class Hook {
  child:ChildProcessWithoutNullStreams; pending?:{resolve:(value:any)=>void,reject:(error:Error)=>void};log:string[]=[];
- constructor(room:W6RealRoom,core:string,subject:string){
+ constructor(room:RealBrowserRoom,core:string,subject:string){
   const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!key.startsWith('TEAMUP_')&&!key.startsWith('CLAUDE_')&&key!=='TMUX_PANE'));
   Object.assign(env,{HOME:resolve(room.profile,'home'),XDG_CONFIG_HOME:resolve(room.profile,'config'),XDG_DATA_HOME:resolve(room.profile,'data'),XDG_STATE_HOME:resolve(room.profile,'state'),XDG_CACHE_HOME:resolve(room.profile,'cache'),XDG_RUNTIME_DIR:resolve(room.profile,'runtime'),CLAUDE_CODE_SESSION_ID:subject,CLAUDE_PROJECT_DIR:room.project,TEAMUP_EXPECTED_ROOM_ID:room.roomID});
   this.child=spawn(process.env.SAYWAITING_DRIVER!,[core,room.project],{env});
@@ -26,7 +26,7 @@ for (const journey of ["fresh-install", "existing-room-upgrade"] as const) test(
   : "Claude hook events update the desktop roster after upgrading a room",
  async ({page},info) => {
  process.env.TEAMUP_W6_CORE_BIN=journey === "existing-room-upgrade"?process.env.SAYWAITING_BASE_CORE!:process.env.SAYWAITING_CANDIDATE_CORE!;
- const room=new W6RealRoom(`saywaiting-${journey}-${info.workerIndex}`,plugin);const subject=randomUUID();let hook:Hook|undefined;let operator='';const observed:any[]=[];
+ const room=new RealBrowserRoom(`saywaiting-${journey}-${info.workerIndex}`,plugin);const subject=randomUUID();let hook:Hook|undefined;let operator='';const observed:any[]=[];
  async function member(){const reply=await room.coreCall<any>('GET','/v1/members',undefined,operator);expect(reply.status).toBe(200);return reply.body.members.find((m:any)=>m.display_name===`Claude ${subject.slice(0,8)}`);}
  async function connect(){hook=new Hook(room,resolve(room.project,'.teamup/programs/core/teamup-core'),subject);expect(await hook.call('join',{session_id:subject,idempotency_key:`saywaiting-${subject}`})).toContain('joined_ready');}
  async function auth(){const response=await room.coreCall<any>('POST','/v1/sessions/operator',{connector_protocol:1,attach_human:true});expect(response.status).toBe(201);operator=response.body.session_handle;}

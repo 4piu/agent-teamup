@@ -35,7 +35,7 @@ import (
 func TestStoredClaudeSessionMigration(t *testing.T) {
 	pre := os.Getenv("SR_A16_PRE")
 	if pre == "" {
-		t.Skip("SR_A16_PRE not set: R-1 is the live-snapshot rehearsal")
+		t.Skip("SR_A16_PRE not set: the live snapshot is required for the room migration rehearsal")
 	}
 	f := newFixture(t)
 	root := f.teamup()

@@ -203,7 +203,7 @@ test("every member state is one 56px row with only the applicable second line", 
         check(busy.fact?.clipped, `${colorScheme} ${width}: row text shrinks before presence`).toBe(true);
         check(busy.fact?.overflow, `${colorScheme} ${width}: shortened row text is ellipsized`).toBe("ellipsis");
       }
-      const findings = await boundsFindings(page, `member-rows B-1 ${colorScheme} ${width}`, "#roster-panel");
+      const findings = await boundsFindings(page, `member-rows ${colorScheme} ${width}`, "#roster-panel");
       await testInfo.attach(`layout-bounds-${colorScheme}-${width}.json`, {body: JSON.stringify(findings, null, 2), contentType: "application/json"});
       check(findings, `${colorScheme} ${width}: layout bounds`).toEqual([]);
       const axe = await new AxeBuilder({page}).include("#roster-panel").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();

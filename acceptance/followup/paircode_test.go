@@ -181,7 +181,7 @@ func TestNewCodeLivesFullWindowAfterLatePairing(t *testing.T) {
 	// Browser 1 pairs late in the first window.
 	time.Sleep(time.Until(started.Add(paircodeTestWindow * 3 / 4)))
 	first := newBrowser()
-	paired, path := pair(first, code, "PAIRCODE A-4 browser 1")
+	paired, path := pair(first, code, "Pairing browser 1")
 	pairedAt := time.Since(started)
 	if paired.Status != 200 || !strings.HasPrefix(path, "/c/") {
 		t.Fatalf("fixture precondition: browser 1 pairs late in the window (at %s): %d %s", pairedAt, paired.Status, paired.Body)
@@ -210,7 +210,7 @@ func TestNewCodeLivesFullWindowAfterLatePairing(t *testing.T) {
 	// Browser 2 pairs with the new code after the first window has ended.
 	time.Sleep(time.Until(started.Add(paircodeTestWindow + 1500*time.Millisecond)))
 	second := newBrowser()
-	secondPaired, _ := pair(second, fresh, "PAIRCODE A-4 browser 2")
+	secondPaired, _ := pair(second, fresh, "Pairing browser 2")
 	t.Logf("browser 2 paired at %s with the new code: %d %s", time.Since(started).Round(time.Millisecond), secondPaired.Status, secondPaired.Body)
 	if secondPaired.Status != 200 {
 		t.Errorf("the new code must still work after the first window ended: got %d %s", secondPaired.Status, fmt.Sprint(string(secondPaired.Body)))

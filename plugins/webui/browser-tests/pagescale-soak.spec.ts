@@ -62,12 +62,12 @@ test("one live arrival costs the same main-thread time at window fill 40, at 300
   } finally {
     // Read the page's timestamps once per run, including on failure.
     const frames = await readArrivalFrames(page);
-    note({case: "A-2", method: "durable-event-receipt-to-visible-animation-frame", frames, phases});
+    note({case: "visible-arrival-latency", method: "durable-event-receipt-to-visible-animation-frame", frames, phases});
     for (const phase of phases) {
       const costs = phase.ids.map(id => { const frame = frames.find(f => f.id === id)!; return frame.visible! - frame.received; });
       const value = p95(costs);
-      note({case: "A-2", label: phase.label, fill: phase.fill, p95_ms: value, costs});
-      test.info().annotations.push({type: "A-2 times (p95 ms)", description: `${phase.label}, fill ${phase.fill}: ${value.toFixed(1)}`});
+      note({case: "visible-arrival-latency", label: phase.label, fill: phase.fill, p95_ms: value, costs});
+      test.info().annotations.push({type: "times (p95 ms)", description: `${phase.label}, fill ${phase.fill}: ${value.toFixed(1)}`});
     }
     expect(frames.map(f => f.id).sort(), "every measured arrival reached the page").toEqual([...expectedIDs].sort());
     for (const frame of frames) {
@@ -132,7 +132,7 @@ test("a busy room left open: the page keeps its size and speed, and For you and 
     clicks.push(...(await responsiveness(page)).paints.slice(before).map(p => p.ms));
     const s = {min: +((Date.now() - t0) / 60000).toFixed(1), elements: await elements(page), rows: await rows(page).count(), heap: await heapAfterGC(session), clicks};
     samples.push(s);
-    note({case: "A-1", ...s, click_p95: p95(clicks)});
+    note({case: "long-channel-soak", ...s, click_p95: p95(clicks)});
   };
   let nextSample = t0;
   while (Date.now() < end) {
@@ -192,9 +192,9 @@ test("a busy room left open: the page keeps its size and speed, and For you and 
 
   if (!focused) {
   const first = samples.find(s => s.min * 60_000 >= checkpoint)!, last = samples.at(-1)!;
-  expect.soft(last.elements, `page elements at the end (${last.elements}) within 1.2× of the first quarter (${first.elements}) (PS-1, PS-5)`).toBeLessThanOrEqual(first.elements * 1.2);
-  expect.soft(last.heap, `JS heap after a forced collection at the end (${last.heap}) within 1.5× of the first quarter (${first.heap}) (PS-8)`).toBeLessThanOrEqual(first.heap * 1.5);
-  expect.soft(Math.max(...samples.map(s => s.rows)), "the open channel shows at most 300 messages (PS-1)").toBeLessThanOrEqual(WINDOW);
+  expect.soft(last.elements, `page elements at the end (${last.elements}) within 1.2× of the first quarter (${first.elements})`).toBeLessThanOrEqual(first.elements * 1.2);
+  expect.soft(last.heap, `JS heap after a forced collection at the end (${last.heap}) within 1.5× of the first quarter (${first.heap})`).toBeLessThanOrEqual(first.heap * 1.5);
+  expect.soft(Math.max(...samples.map(s => s.rows)), "the open channel shows at most 300 messages").toBeLessThanOrEqual(WINDOW);
   const half = samples.filter(s => s.min * 60_000 >= MINUTES * 30_000).flatMap(s => s.clicks);
   expect.soft(p95(half), "composer click to next paint, p95 over the last half of the run, ms").toBeLessThanOrEqual(100);
   const slow = (await responsiveness(page)).longTasks.filter(t => t.at >= MINUTES * 7_500 && t.ms > 250);
@@ -204,24 +204,24 @@ test("a busy room left open: the page keeps its size and speed, and For you and 
 
 
   const log = await readLog(request);
-  note({case: "A-7", arrivalsInQuarter, reads30, loadedFY, loadedMN});
-  expect.soft(reads30!.fy, `For you: reads in the first quarter (${reads30?.fy}) for ${arrivalsInQuarter} announcements: only new pages (PS-7)`).toBeLessThanOrEqual(arrivalsInQuarter + 3);
-  expect.soft(reads30!.mn, `Mentions: reads in the first quarter (${reads30?.mn}) for ${arrivalsInQuarter} announcements: only new pages (PS-7)`).toBeLessThanOrEqual(arrivalsInQuarter + 3);
-  note({case: "A-7", ...boundary, back});
+  note({case: "inbox-feed-reconnect", arrivalsInQuarter, reads30, loadedFY, loadedMN});
+  expect.soft(reads30!.fy, `For you: reads in the first quarter (${reads30?.fy}) for ${arrivalsInQuarter} announcements: only new pages`).toBeLessThanOrEqual(arrivalsInQuarter + 3);
+  expect.soft(reads30!.mn, `Mentions: reads in the first quarter (${reads30?.mn}) for ${arrivalsInQuarter} announcements: only new pages`).toBeLessThanOrEqual(arrivalsInQuarter + 3);
+  note({case: "inbox-feed-reconnect", ...boundary, back});
   for (const view of views) {
-    expect.soft(boundary[`away${view.name}`], `${view.name}: the injected automatic-Away status snapshot reads nothing (PS-7)`).toBe(0);
+    expect.soft(boundary[`away${view.name}`], `${view.name}: the injected automatic-Away status snapshot reads nothing`).toBe(0);
     const b = back[view.name];
-    expect.soft(b.reopened, `${view.name}: its stream opened again after the cut (PS-7)`).toBe(true);
+    expect.soft(b.reopened, `${view.name}: its stream opened again after the cut`).toBe(true);
     expect.soft(b.connected, `${view.name}: the page shows connected again after the cut`).toBe(true);
-    expect.soft(b.reads, `${view.name}: the reconnect did its newest-page catch-up (at least 1 read) (PS-7)`).toBeGreaterThanOrEqual(1);
-    expect.soft(b.reads, `${view.name}: one reconnect reads at most 2 pages (PS-7)`).toBeLessThanOrEqual(2);
-    if (b.reads === 2) expect.soft(b.firstOverlaps, `${view.name}: a second page is read only when the first reached no loaded message (PS-7)`).toBe(false);
-    if (b.reads === 1) expect.soft(b.firstOverlaps || !b.hasMore, `${view.name}: one page ends at a loaded message or at the end of the list (PS-7)`).toBe(true);
+    expect.soft(b.reads, `${view.name}: the reconnect did its newest-page catch-up (at least 1 read)`).toBeGreaterThanOrEqual(1);
+    expect.soft(b.reads, `${view.name}: one reconnect reads at most 2 pages`).toBeLessThanOrEqual(2);
+    if (b.reads === 2) expect.soft(b.firstOverlaps, `${view.name}: a second page is read only when the first reached no loaded message`).toBe(false);
+    if (b.reads === 1) expect.soft(b.firstOverlaps || !b.hasMore, `${view.name}: one page ends at a loaded message or at the end of the list`).toBe(true);
   }
   const fyCount = await forYouRows(fy.view).count(), mnCount = await mentionRows(mn.view).count();
-  expect.soft(fyCount, "For you keeps the pages it loaded and holds at most 300 rows (PS-7)").toBeGreaterThanOrEqual(Math.min(loadedFY, WINDOW));
+  expect.soft(fyCount, "For you keeps the pages it loaded and holds at most 300 rows").toBeGreaterThanOrEqual(Math.min(loadedFY, WINDOW));
   expect.soft(fyCount).toBeLessThanOrEqual(WINDOW);
-  expect.soft(mnCount, "Mentions keeps the pages it loaded and holds at most 300 rows (PS-7)").toBeGreaterThanOrEqual(Math.min(loadedMN, WINDOW));
+  expect.soft(mnCount, "Mentions keeps the pages it loaded and holds at most 300 rows").toBeGreaterThanOrEqual(Math.min(loadedMN, WINDOW));
   expect.soft(mnCount).toBeLessThanOrEqual(WINDOW);
   // the rows equal a fresh read: the newest of what the person is involved in, and the newest mentions
   const shownFY = await forYouRows(fy.view).evaluateAll(els => els.map(el => el.getAttribute("data-for-you-id")));

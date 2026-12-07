@@ -4,10 +4,10 @@ import {readFileSync,writeFileSync} from "node:fs";
 import {dirname,join,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {request as httpRequest} from "node:http";
-import {W3Room} from "./worker-card-states-real-fixture";
+import {WorkerBrowserRoom} from "./worker-card-states-real-fixture";
 
 const plugin=resolve(dirname(fileURLToPath(import.meta.url)),"..");
-let room:W3Room;
+let room:WorkerBrowserRoom;
 const spec=()=>JSON.parse(readFileSync(process.env.WORKERVIEW_INTERFACE!,"utf8"));
 function validate(schema:unknown,value:unknown) {
   const v=compileSchema({...spec(),...schema as object} as JsonSchema,{drafts:[draft2020],draft:"https://json-schema.org/draft/2020-12/schema",formatAssertion:true,throwOnInvalidSchema:true,throwOnInvalidRef:true});
@@ -16,7 +16,7 @@ function validate(schema:unknown,value:unknown) {
 const component=(name:string,value:unknown)=>validate({$ref:`#/components/schemas/${name}`},value);
 const bodySchema=(path:string,verb:string,status?:string)=>status?spec().paths[path][verb].responses[status].content["application/json"].schema:spec().paths[path][verb].requestBody.content["application/json"].schema;
 
-test.beforeEach(async({},info)=>{room=new W3Room(`wv-u9-${info.testId.replace(/\W/g,"").slice(-12)}`,plugin);await room.setup(plugin);});
+test.beforeEach(async({},info)=>{room=new WorkerBrowserRoom(`workerview-conformance-${info.testId.replace(/\W/g,"").slice(-12)}`,plugin);await room.setup(plugin);});
 test.afterEach(async({},info)=>{if(room){writeFileSync(join(room.evidence,"case.json"),JSON.stringify({title:info.title,status:info.status,errors:info.errors.map(e=>e.message)},null,2));await room.cleanup();}});
 
 test("four real routes and live.member worker.activity conform to frozen OpenAPI schemas",async()=>{

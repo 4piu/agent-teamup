@@ -4,13 +4,13 @@ import {mkdirSync,writeFileSync} from "node:fs";
 import {dirname,join,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {pairFromTerminal} from "./auth-helpers";
-import {W6RealRoom} from "./room-connection-real-fixture";
+import {RealBrowserRoom} from "./room-connection-real-fixture";
 const pluginRoot=resolve(dirname(fileURLToPath(import.meta.url)),"..");
 const restartSelect=(panel:Locator)=>panel.getByRole("combobox",{name:"After a restart",exact:true});
-let room:W6RealRoom;
+let room:RealBrowserRoom;
 let reads:Array<{path:string;status:number}>;
 test.beforeEach(async({page},info)=>{
- room=new W6RealRoom(`${info.project.name}-${info.testId.replace(/[^a-zA-Z0-9_-]/g,"_")}`,pluginRoot);await room.start(pluginRoot);
+ room=new RealBrowserRoom(`${info.project.name}-${info.testId.replace(/[^a-zA-Z0-9_-]/g,"_")}`,pluginRoot);await room.start(pluginRoot);
  reads=[];page.on("response",r=>{const path=new URL(r.url()).pathname;if(path.includes("/api/v1/"))reads.push({path,status:r.status()});});
 });
 test.afterEach(async({},info)=>{await info.attach("attachment-settings-restart-reads.json",{body:JSON.stringify({stage:"slice",reads},null,2),contentType:"application/json"});if(room)await room.cleanup();});

@@ -3,16 +3,16 @@ import {cardEdit} from "./member-card-helpers";
 import {expect,test,type Page,type Locator} from "./csp-test";
 import {dirname,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import {W6RealRoom} from "./room-connection-real-fixture";
+import {RealBrowserRoom} from "./room-connection-real-fixture";
 import {messageAction} from "./message-actions";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 import {pairFromTerminal} from "./auth-helpers";
 const root=resolve(dirname(fileURLToPath(import.meta.url)),"..");
-let room:W6RealRoom;
+let room:RealBrowserRoom;
 let operator:string;
 const changes="Change it with: teamup config set display_name <name>";
 test.beforeEach(async({},info)=>{
- room=new W6RealRoom(`next-${info.project.name}-${info.testId.replace(/[^a-zA-Z0-9_-]/g,"_")}`,root);
+ room=new RealBrowserRoom(`next-${info.project.name}-${info.testId.replace(/[^a-zA-Z0-9_-]/g,"_")}`,root);
  await room.start(root);
  const op=await room.coreCall<{session_handle:string}>("POST","/v1/sessions/operator",{attach_human:true,connector_protocol:1});
  expect(op.status,"setup: real operator").toBe(201);operator=op.body.session_handle;
@@ -87,7 +87,7 @@ for(const code of ["teamup_updated","replaced","room_too_old"] as const){
   }finally{await fault.close();}
  });
 }
-test("feedback-01 slice: running room name appears in the header and not in General",async({page})=>{
+test("running room name appears in the header and not in General",async({page})=>{
  room.teamup("config","set","display_name","Next slice running name");room.stopRoom();room.startRoom();
  // Restart invalidates handles, so read the operator control with a fresh handle.
  const op=await room.coreCall<{session_handle:string}>("POST","/v1/sessions/operator",{attach_human:false,connector_protocol:1});expect(op.status).toBe(201);operator=op.body.session_handle;
@@ -96,7 +96,7 @@ test("feedback-01 slice: running room name appears in the header and not in Gene
  await expect(panel.getByText(changes,{exact:true})).toHaveCount(0);await expect(panel.getByRole("group",{name:"Room name",exact:true})).toHaveCount(0);
  await expect(page.getByRole("heading",{level:1,includeHidden:true})).toHaveText("Next slice running name");
 });
-test("feedback-02 slice: avatar uses one revision PATCH, persists and reloads on a second tab",async({page,context})=>{
+test("avatar uses one revision PATCH, persists and reloads on a second tab",async({page,context})=>{
  const m=await target();await open(page);const dialog=await edit(page);const src=await choose(dialog);const sent=writes(page,m.id);
  await dialog.getByRole("button",{name:"Save",exact:true}).click();await expect(dialog).toHaveCount(0);
  expect(sent).toHaveLength(1);expect(sent[0]).toMatchObject({expected_revision:m.revision,avatar_family:"robots",avatar_seed:expect.any(String)});const saved=await member(m.id);expect(saved).toMatchObject({avatar_family:"robots",avatar_seed:(sent[0] as any).avatar_seed});
@@ -104,13 +104,13 @@ test("feedback-02 slice: avatar uses one revision PATCH, persists and reloads on
  const toggle=peer.getByRole("button",{name:"Members",exact:true});if(peer.viewportSize()!.width<600)await toggle.click();
  await expect(peer.locator("#roster-panel .person").filter({hasText:"Avatar target"}).locator("img.member-avatar")).toHaveAttribute("src",src);
 });
-test("feedback-02 slice A25: name, description and picture commit together in one PATCH",async({page})=>{
+test("name, description and picture commit together in one PATCH",async({page})=>{
  const m=await target();await open(page);const dialog=await edit(page);await choose(dialog);await dialog.getByRole("textbox",{name:"Name",exact:true}).fill("Combined draft");await dialog.getByRole("textbox",{name:"Description",exact:true}).fill("Combined description");const sent=writes(page,m.id);
  await dialog.getByRole("button",{name:"Save",exact:true}).click();await expect(dialog).toHaveCount(0);
  expect(sent).toEqual([{expected_revision:m.revision,display_name:"Combined draft",description:"Combined description",avatar_family:"robots",avatar_seed:expect.any(String)}]);
  const saved=await member(m.id);expect(saved).toMatchObject({display_name:"Combined draft",description:"Combined description",avatar_family:"robots",avatar_seed:(sent[0] as any).avatar_seed,revision:m.revision+1});
 });
-test("feedback-02 slice A25: a 409 keeps every draft with the member review action",async({page})=>{
+test("a 409 keeps every draft with the member review action",async({page})=>{
  const m=await target();await open(page);const dialog=await edit(page);const src=await choose(dialog);await dialog.getByRole("textbox",{name:"Name",exact:true}).fill("Kept name");await dialog.getByRole("textbox",{name:"Description",exact:true}).fill("Kept description");
  const sent=writes(page,m.id);let hit=0;await page.route(url=>url.pathname.endsWith(`/api/v1/members/${m.id}`),async route=>{
   if(route.request().method()==="PATCH"&&hit++===0){const r=await room.coreCall("PATCH",`/v1/members/${m.id}`,{expected_revision:m.revision,display_name:"Other name",description:"Other description",avatar_seed:"other-seed"},operator);expect(r.status,"setup: concurrent real member revision").toBe(200);}await route.continue();
@@ -125,13 +125,13 @@ test("feedback-02 slice A25: a 409 keeps every draft with the member review acti
  await dialog.getByRole("button",{name:"Keep my draft over the current values",exact:true}).click();await dialog.getByRole("button",{name:"Save",exact:true}).click();await expect(dialog).toHaveCount(0);
  expect(sent).toHaveLength(2);expect((sent[1] as any).expected_revision).toBe(m.revision+1);expect(await member(m.id)).toMatchObject({display_name:"Kept name",description:"Kept description",avatar_seed:(sent[1] as any).avatar_seed});
 });
-test("feedback-02 slice: default picture clears both fields and restores Robots artwork",async({page})=>{
+test("default picture clears both fields and restores Robots artwork",async({page})=>{
  const m=await target();const seed=await room.coreCall("PATCH",`/v1/members/${m.id}`,{expected_revision:m.revision,avatar_seed:"chosen-seed"},operator);expect(seed.status).toBe(200);
  await open(page);const dialog=await edit(page);const defaultPicture=dialog.getByRole("radio",{name:"Default picture",exact:true});await defaultPicture.check();const sent=writes(page,m.id);
  await dialog.getByRole("button",{name:"Save",exact:true}).click();await expect(dialog).toHaveCount(0);expect(sent).toEqual([{expected_revision:m.revision+1,avatar_family:"",avatar_seed:""}]);expect(await member(m.id)).toMatchObject({avatar_family:null,avatar_seed:null});
 });
 
-test("feedback-02 slice A25: an avatar-only draft requires review of a newer member revision",async({page})=>{
+test("an avatar-only draft requires review of a newer member revision",async({page})=>{
  const m=await target();await open(page);const dialog=await edit(page);const src=await choose(dialog);const sent=writes(page,m.id);
  const changed=await room.coreCall("PATCH",`/v1/members/${m.id}`,{expected_revision:m.revision,description:"Changed elsewhere",avatar_seed:"newer-seed"},operator);expect(changed.status,"setup: newer real member document").toBe(200);
  await expect(dialog).toContainText("Someone changed this member while you were editing.");await expect(dialog.getByRole("button",{name:"Save",exact:true})).toBeDisabled();

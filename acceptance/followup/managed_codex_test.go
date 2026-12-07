@@ -18,7 +18,7 @@ import (
 // Create a Codex worker with real Codex.
 func TestManagedCodexCreateCodexWorker(t *testing.T) {
 	r := newP62Room(t)
-	m := r.createCodex("k1-worker", "auto")
+	m := r.createCodex("created-codex-worker", "auto")
 	thread := r.thread(m)
 	lines := r.rollout(thread)
 	if n := userTurns(lines); n != 1 {
@@ -39,7 +39,7 @@ func TestManagedCodexCreateCodexWorker(t *testing.T) {
 // Mail lands only when Codex is idle, and none is lost.
 func TestManagedCodexMailLandsOnlyWhenIdle(t *testing.T) {
 	r := newP62Room(t)
-	m := r.createCodex("k2-worker", "auto")
+	m := r.createCodex("idle-delivery-worker", "auto")
 	r.turn(m, "(LANDED-IDLE) Do nothing and end your turn.", "LANDED-IDLE", 150*time.Second)
 	thread := r.thread(m)
 	r.say(m, "(LANDED-FIRST) Run the shell command `sleep 30`, then end your turn.")
@@ -64,7 +64,7 @@ func TestManagedCodexMailLandsOnlyWhenIdle(t *testing.T) {
 // Killing the host recovers the worker on the same thread.
 func TestManagedCodexHostRestartRecovers(t *testing.T) {
 	r := newP62Room(t)
-	m := r.createCodex("k4-worker", "auto")
+	m := r.createCodex("restart-recovery-worker", "auto")
 	thread := r.thread(m)
 	hosts := p62Processes(r.f.root, "teamup-session-manager")
 	if len(hosts) == 0 {
@@ -90,7 +90,7 @@ func TestManagedCodexHostRestartRecovers(t *testing.T) {
 // Change_model is done once thread/read shows the pair; the next turn uses it.
 func TestManagedCodexChangeModel(t *testing.T) {
 	r := newP62Room(t)
-	m := r.createCodex("k5-worker", "auto")
+	m := r.createCodex("model-change-worker", "auto")
 	model, effort := r.cheapModel()
 	next := "medium"
 	for _, a := range r.adapters()["codex-app-server"].Models {
@@ -132,7 +132,7 @@ func TestManagedCodexChangeModel(t *testing.T) {
 // Stop_task interrupts a running turn.
 func TestManagedCodexStopTask(t *testing.T) {
 	r := newP62Room(t)
-	m := r.createCodex("k6-worker", "auto")
+	m := r.createCodex("stop-task-worker", "auto")
 	// Create runs the worker's own onboarding turn, which completed: count it.
 	completedBefore := countLines(r.rolloutNow(r.thread(m)), `"type":"task_complete"`)
 	r.say(m, "(K6-NEVER) Run the shell command `sleep 90`, then end your turn.")
@@ -154,8 +154,8 @@ func TestManagedCodexStopTask(t *testing.T) {
 // Compact on an idle worker.
 func TestManagedCodexCompact(t *testing.T) {
 	r := newP62Room(t)
-	m := r.createCodex("k7-worker", "auto")
-	r.turn(m, "(K7-READY) Do nothing and end your turn.", "K7-READY", 150*time.Second)
+	m := r.createCodex("compact-worker", "auto")
+	r.turn(m, "(WORKER-READY) Do nothing and end your turn.", "WORKER-READY", 150*time.Second)
 	// Compact needs the worker idle.
 	r.waitIdle(m, 60*time.Second)
 	if c := r.run(m, "compact", nil, 180*time.Second); c.State != "done" {
@@ -167,7 +167,7 @@ func TestManagedCodexCompact(t *testing.T) {
 // Clear starts a new thread through Create; the old one stays readable.
 func TestManagedCodexClear(t *testing.T) {
 	r := newP62Room(t)
-	m := r.createCodex("k8-worker", "auto")
+	m := r.createCodex("clear-conversation-worker", "auto")
 	old := r.thread(m)
 	if c := r.run(m, "clear", nil, 240*time.Second); c.State != "done" {
 		t.Fatalf("clear: %+v", c)
@@ -470,7 +470,7 @@ func TestManagedCodexConversationLost(t *testing.T) {
 	r.run(m, "start", nil, 90*time.Second)
 	r.f.waitFor(90*time.Second, func() bool { s, _, _ := r.worker(m); return s == "needs_you" }, "worker needs_you")
 	if !strings.Contains(r.memberDoc(m), "The conversation can't be opened. Clear it to start a new one, or remove the worker.") {
-		t.Errorf("needs_you carries the R-23 text: %s", r.memberDoc(m))
+		t.Errorf("needs_you must explain that the conversation cannot be opened: %s", r.memberDoc(m))
 	}
 }
 

@@ -91,7 +91,7 @@ func (r *p5Room) db(readOnly bool) *sql.DB {
 	dsn := (&url.URL{Scheme: "file", Path: path, RawQuery: "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"}).String()
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
-		r.t.Fatalf("P5_SETUP_FAILURE: open room database: %v", err)
+		r.t.Fatalf("SETUP_FAILURE: open room database: %v", err)
 	}
 	return db
 }
@@ -101,13 +101,13 @@ func (r *p5Room) copyDB() *sql.DB {
 	r.t.Helper()
 	live := r.db(true)
 	defer live.Close()
-	copyPath := filepath.Join(r.f.root, fmt.Sprintf("p5-copy-%d.sqlite3", time.Now().UnixNano()))
+	copyPath := filepath.Join(r.f.root, fmt.Sprintf("copy-private-mail-%d.sqlite3", time.Now().UnixNano()))
 	if _, err := live.Exec("VACUUM INTO ?", copyPath); err != nil {
-		r.t.Fatalf("P5_SETUP_FAILURE: VACUUM INTO: %v", err)
+		r.t.Fatalf("SETUP_FAILURE: VACUUM INTO: %v", err)
 	}
 	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: copyPath, RawQuery: "mode=ro"}).String())
 	if err != nil {
-		r.t.Fatalf("P5_SETUP_FAILURE: open copy: %v", err)
+		r.t.Fatalf("SETUP_FAILURE: open copy: %v", err)
 	}
 	r.t.Cleanup(func() { db.Close() })
 	return db
@@ -123,18 +123,18 @@ func newP5Room(t *testing.T) *p5Room {
 	f.up()
 	r := &p5Room{t: t, f: f, mails: map[string]p5Mail{}}
 	r.humanID = f.humanID(f.sender())
-	aID := f.enroll("p5-a", "p5-a")
-	bID := f.enroll("p5-b", "p5-b")
+	aID := f.enroll("mail-sender", "mail-sender")
+	bID := f.enroll("mail-recipient", "mail-recipient")
 	f.down()
 	r.seed(aID, bID)
 	f.up()
 	r.human = f.sender()
 	r.operator = f.operator()
-	ca, cb := f.connect("p5-a", "p5-a", nil), f.connect("p5-b", "p5-b", nil)
+	ca, cb := f.connect("mail-sender", "mail-sender", nil), f.connect("mail-recipient", "mail-recipient", nil)
 	if ca.Handle == "" || cb.Handle == "" {
-		t.Fatalf("P5_SETUP_FAILURE: agent bootstrap after restart: %d %s / %d %s", ca.Result.Status, ca.Result.Body, cb.Result.Status, cb.Result.Body)
+		t.Fatalf("SETUP_FAILURE: agent bootstrap after restart: %d %s / %d %s", ca.Result.Status, ca.Result.Body, cb.Result.Status, cb.Result.Body)
 	}
-	r.a, r.b = p4Actor{aID, "p5-a", ca.Handle}, p4Actor{bID, "p5-b", cb.Handle}
+	r.a, r.b = p4Actor{aID, "mail-sender", ca.Handle}, p4Actor{bID, "mail-recipient", cb.Handle}
 	r.host = f.installFakeHost("fu.host", "Fixture Host")
 	return r
 }
@@ -144,15 +144,15 @@ func (r *p5Room) seed(agentID, otherID string) {
 	db := r.db(false)
 	defer db.Close()
 	if err := db.QueryRow("SELECT member_id FROM members WHERE kind = 'system'").Scan(&r.teamup); err != nil || r.teamup == "" {
-		r.seedErr = "R-16: the migrated room has no member of kind 'system' (Teamup): " + fmt.Sprint(err)
+		r.seedErr = "the migrated room has no member of kind 'system' (Teamup): " + fmt.Sprint(err)
 		return
 	}
 	now := time.Now().UnixMicro()
 	for _, owner := range []struct{ name, id string }{{"agent", agentID}, {"human", r.humanID}} {
-		m := p5Mail{name: owner.name, messageID: p5ID("msg_"), channelID: p5ID("chn_"), token: "p5-secret-" + owner.name + "-" + p5ID("")[:12], ownerID: owner.id}
+		m := p5Mail{name: owner.name, messageID: p5ID("msg_"), channelID: p5ID("chn_"), token: "private-mail-" + owner.name + "-" + p5ID("")[:12], ownerID: owner.id}
 		tx, err := db.Begin()
 		if err != nil {
-			t.Fatalf("P5_SETUP_FAILURE: begin: %v", err)
+			t.Fatalf("SETUP_FAILURE: begin: %v", err)
 		}
 		var seq int64
 		steps := []struct {
@@ -172,7 +172,7 @@ func (r *p5Room) seed(agentID, otherID string) {
 			}
 		}
 		if err := tx.QueryRow("SELECT next FROM project_sequence WHERE singleton = 1").Scan(&seq); err != nil {
-			t.Fatalf("P5_SETUP_FAILURE: project_sequence: %v", err)
+			t.Fatalf("SETUP_FAILURE: project_sequence: %v", err)
 		}
 		more := []struct {
 			what string
@@ -195,7 +195,7 @@ func (r *p5Room) seed(agentID, otherID string) {
 			}
 		}
 		if err := tx.Commit(); err != nil {
-			t.Fatalf("P5_SETUP_FAILURE: commit: %v", err)
+			t.Fatalf("SETUP_FAILURE: commit: %v", err)
 		}
 		r.mails[owner.name] = m
 	}
@@ -205,7 +205,7 @@ func (r *p5Room) seed(agentID, otherID string) {
 func (r *p5Room) require() {
 	r.t.Helper()
 	if r.seedErr != "" {
-		r.t.Fatalf("P5_PRODUCT_FAILURE: %s", r.seedErr)
+		r.t.Fatalf("PRODUCT_FAILURE: %s", r.seedErr)
 	}
 }
 
@@ -237,7 +237,7 @@ func (r *p5Room) serviceViewer() p5Viewer {
 	v.events = func(marker string) string {
 		h := r.host
 		h.n++
-		name := fmt.Sprintf("p5-ev-%d-%d", time.Now().UnixNano(), h.n)
+		name := fmt.Sprintf("private-event-%d-%d", time.Now().UnixNano(), h.n)
 		enc, _ := json.Marshal(map[string]any{"name": name, "kind": "events", "count": 3000})
 		tmp := filepath.Join(h.dir, "cmd", name+".tmp")
 		if err := os.WriteFile(tmp, enc, 0o600); err != nil {
@@ -480,7 +480,7 @@ func TestServicesCannotSeePrivateMail(t *testing.T) {
 	marker := r.marker()
 	frames := svc.events(marker)
 	if !strings.Contains(frames, "event:") {
-		t.Fatalf("P5_SETUP_FAILURE: the service's stream delivered no frames at all, so a hidden private mail proves nothing:\n%.500s", frames)
+		t.Fatalf("SETUP_FAILURE: the service's stream delivered no frames at all, so a hidden private mail proves nothing:\n%.500s", frames)
 	}
 	for _, m := range []p5Mail{r.mails["agent"], r.mails["human"]} {
 		if l := leaks(frames, m); len(l) > 0 {
@@ -510,7 +510,7 @@ func TestPrivateMailPrivateChannelCannotBeChangedOrPostedTo(t *testing.T) {
 			what, method, path string
 			body               any
 		}{
-			{"rename", http.MethodPatch, "/v1/channels/" + m.channelID, map[string]any{"expected_revision": 1, "name": "p5-renamed"}},
+			{"rename", http.MethodPatch, "/v1/channels/" + m.channelID, map[string]any{"expected_revision": 1, "name": "renamed-private-channel"}},
 			{"archive", http.MethodPost, "/v1/channels/" + m.channelID + ":archive", map[string]any{"expected_revision": 1}},
 			{"set the cohort", http.MethodPut, "/v1/channels/" + m.channelID + "/cohort", map[string]any{"expected_revision": 1, "member_ids": []string{r.b.id}}},
 			{"set instructions", http.MethodPut, "/v1/channels/" + m.channelID + "/instructions", map[string]any{"expected_revision": 0, "text": "p5"}},
@@ -539,7 +539,7 @@ func TestPrivateMailPrivateChannelCannotBeChangedOrPostedTo(t *testing.T) {
 	var before, after int
 	_ = db.QueryRow("SELECT count(*) FROM channels WHERE kind = 'private_mail'").Scan(&before)
 	human := r.session("person", r.human, r.humanID)
-	if status, body := human.get(http.MethodPost, "/v1/channels", map[string]any{"name": "p5-by-hand", "kind": "private_mail", "private_member_id": r.b.id}); status < 400 || status >= 500 {
+	if status, body := human.get(http.MethodPost, "/v1/channels", map[string]any{"name": "manual-private-channel", "kind": "private_mail", "private_member_id": r.b.id}); status < 400 || status >= 500 {
 		t.Errorf("creating a private_mail channel by hand is refused (4xx), got %d %s", status, body)
 	}
 	db2 := r.copyDB()
@@ -662,9 +662,9 @@ func TestPrivateMailProbeControl(t *testing.T) {
 	r := &p5Room{t: t, f: f, mails: map[string]p5Mail{}}
 	r.human = f.sender()
 	r.humanID = f.humanID(r.human)
-	r.a = f.p4Actor("p5-a")
+	r.a = f.p4Actor("mail-sender")
 	global := f.channelID(r.human)
-	token := "p5-control-" + p5ID("")[:10]
+	token := "mail-control-" + p5ID("")[:10]
 	id := f.p4Send(r.human, global, []string{r.a.id}, token, "normal")
 	m := p5Mail{name: "control", messageID: id, channelID: global, token: token, ownerID: r.a.id}
 	owner := r.session("agent member", r.a.handle, r.a.id)

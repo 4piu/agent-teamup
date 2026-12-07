@@ -11,8 +11,8 @@ const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const now = "2026-10-30T12:00:00Z";
 const past = "2026-10-30T11:00:00Z";
 const future = "2026-10-30T13:00:00Z";
-const privateID = "chn_p5_private";
-const mailID = "msg_p5_teamup_mail";
+const privateID = "chn_teamup_private";
+const mailID = "msg_receipt_teamup_mail";
 const refusal = "Messages from Teamup can't be answered.";
 type ReplyState = null | "reminded" | "notified" | "replied";
 // Overdue shows only on a row whose owes_reply is true: an agent recipient
@@ -22,14 +22,14 @@ const receipt = (memberID: string, state: ReplyState = null, seenAt: string | nu
 });
 const message = (id: string, replyBy: string | null, state: ReplyState = null) => ({
   id, accepted_sequence: 199, sender_member_id: "human_self", channel_id: "chn_global",
-  recipient_member_ids: ["mem_codex"], content: {format: "text/plain", text: `P5 request ${id}`},
+  recipient_member_ids: ["mem_codex"], content: {format: "text/plain", text: `Addressed request ${id}`},
   priority: "normal", reply_to_message_id: null, regarding_message_id: null,
   created_at: now, reply_by: replyBy, read_state: [receipt("mem_codex", state, now, replyBy !== null)], attachments: [],
 });
 const mail = () => ({
-  ...message(mailID, null), accepted_sequence: 200, sender_member_id: "mem_p5_teamup",
+  ...message(mailID, null), accepted_sequence: 200, sender_member_id: "mem_receipt_teamup",
   sender_label: "Teamup", channel_id: privateID, recipient_member_ids: ["human_self"],
-  regarding_message_id: "msg_p5_original", read_state: [receipt("human_self", null, null)],
+  regarding_message_id: "msg_receipt_original", read_state: [receipt("human_self", null, null)],
   content: {format: "text/plain", text: "No reply from Codex 01a0b89d by 11:00: Codex 01a0b89d is offline. Message: Return the review."},
 });
 type FixtureMessage = Omit<ReturnType<typeof message>, "regarding_message_id"> & {regarding_message_id: string | null};
@@ -144,7 +144,7 @@ test("Teamup mail disables Reply and Reply all", async ({page, request}) => {
 });
 
 test("presenting an ordinary incoming message writes Seen without retired calls", async ({page, request}) => {
-  const incoming = {...message("msg_p5_incoming", null), sender_member_id: "mem_codex", recipient_member_ids: ["human_self"],
+  const incoming = {...message("msg_receipt_incoming", null), sender_member_id: "mem_codex", recipient_member_ids: ["human_self"],
     read_state: [receipt("human_self", null, null)]};
   await seed(request, [incoming]);
   const calls = requests(page);
@@ -170,7 +170,7 @@ test("presenting Teamup mail writes Seen without retired calls", async ({page, r
 });
 
 test("a refused stale send displays the exact Teamup refusal", async ({page, request}) => {
-  await seed(request, [message("msg_p5_send_context", null)]);
+  await seed(request, [message("msg_receipt_send_context", null)]);
   // Fault injection at the send boundary represents a draft invalidated by the room.
   // The actual 409/teamup_mail response and its exact text come from interfaces/p5.yaml.
   let intercepted = 0;
@@ -179,7 +179,7 @@ test("a refused stale send displays the exact Teamup refusal", async ({page, req
     intercepted++;
     return route.fulfill({status: 409, json: {error: {code: "teamup_mail", message: refusal}}});
   });
-  await load(page, "chn_global", ["msg_p5_send_context"]);
+  await load(page, "chn_global", ["msg_receipt_send_context"]);
   await page.getByRole("textbox", {name: "Message", exact: true}).fill("Retained draft");
   const refused = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/api/v1/messages") && response.request().method() === "POST");
   await page.getByRole("button", {name: "Send message", exact: true}).click();
@@ -193,7 +193,7 @@ test("a refused stale send displays the exact Teamup refusal", async ({page, req
 
 for (const [state, deadline, overdue] of [[null, past, false], ["reminded", future, true], ["notified", future, true], ["replied", past, false]] as const) {
   test(`reply_state=${state} is ${overdue ? "Overdue" : "not Overdue"} despite browser clock`, async ({page, request}) => {
-    const item = message("msg_p5_deadline", deadline, state);
+    const item = message("msg_receipt_deadline", deadline, state);
     await seed(request, [item]);
     await load(page, "chn_global", [item.id]);
     const row = page.locator(`[data-message-id="${item.id}"]`);
@@ -206,7 +206,7 @@ for (const [state, deadline, overdue] of [[null, past, false], ["reminded", futu
 }
 
 test("passing reply_by locally cannot turn an open receipt Overdue", async ({page, request}) => {
-  const item = message("msg_p5_clock", "2026-10-30T12:00:02Z");
+  const item = message("msg_receipt_clock", "2026-10-30T12:00:02Z");
   await seed(request, [item]);
   await load(page, "chn_global", [item.id]);
   expect(await page.evaluate(() => Date.now())).toBe(Date.parse(now));
@@ -218,7 +218,7 @@ test("passing reply_by locally cannot turn an open receipt Overdue", async ({pag
 });
 
 test("read-state events drive Overdue and a late reply clears it", async ({page, request}) => {
-  const item = message("msg_p5_live_state", future);
+  const item = message("msg_receipt_live_state", future);
   await seed(request, [item]);
   await load(page, "chn_global", [item.id]);
   const row = page.locator(`[data-message-id="${item.id}"]`);

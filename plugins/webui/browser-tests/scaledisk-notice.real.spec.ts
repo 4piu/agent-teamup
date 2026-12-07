@@ -4,17 +4,17 @@ import {closeSync, ftruncateSync, mkdirSync, openSync, readdirSync} from "node:f
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {pairFromTerminal} from "./auth-helpers";
-import {W6RealRoom} from "./room-connection-real-fixture";
+import {RealBrowserRoom} from "./room-connection-real-fixture";
 
 // The attachment notice appears in
 // Settings → Diagnostics, against a real room with 20 GiB of sparse
 // attachment files (200 sparse files adding up to 20 GiB).
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const text = "Attachments use 20 GB. Nothing is removed automatically.";
-let room: W6RealRoom;
+let room: RealBrowserRoom;
 
 test.beforeEach(async ({}, info) => {
-  room = new W6RealRoom(`sd-${info.title.replace(/\W+/g, "-").slice(-28)}`, pluginRoot);
+  room = new RealBrowserRoom(`sd-${info.title.replace(/\W+/g, "-").slice(-28)}`, pluginRoot);
   await room.start(pluginRoot);
   const dir = join(room.project, ".teamup", "data", "attachments");
   mkdirSync(dir, {recursive: true, mode: 0o700});
@@ -41,9 +41,9 @@ for (const width of [1280, 390]) {
     await page.setViewportSize({width, height: width === 390 ? 844 : 900});
     const panel = await diagnostics(page);
     const notice = panel.getByText(text, {exact: true});
-    await expect(notice, "R-22: the warning with the attachment text").toBeVisible();
+    await expect(notice, "the warning with the attachment text").toBeVisible();
     const first = await panel.evaluate((el) => (el.firstElementChild as HTMLElement | null)?.innerText ?? "");
-    expect(first, "R-22: the notice is the first thing in the tab panel").toContain(text);
+    expect(first, "the notice is the first thing in the tab panel").toContain(text);
     const above = await panel.getByRole("button", {name: "Refresh runtime", exact: true}).boundingBox();
     const box = await notice.boundingBox();
     expect(box!.y, "above Refresh runtime").toBeLessThan(above!.y);
@@ -60,6 +60,6 @@ test("page: raising attachments_warn_bytes removes the notice within 30 s", asyn
   const panel = await diagnostics(page);
   await expect(panel.getByText(text, {exact: true})).toBeVisible();
   room.teamup("config", "set", "attachments_warn_bytes", String(30 * 1024 ** 3));
-  await expect(panel.getByText(text, {exact: true}), "R-22: gone at the next read").toHaveCount(0, {timeout: 35_000});
+  await expect(panel.getByText(text, {exact: true}), "gone at the next read").toHaveCount(0, {timeout: 35_000});
   await expect(panel.getByRole("button", {name: "Refresh runtime", exact: true})).toBeVisible();
 });

@@ -760,7 +760,7 @@ func TestManagedCopilotCapabilityReport(t *testing.T) {
 
 func TestManagedCopilotCreateAndRestart(t *testing.T) {
 	r := newP62bRoom(t)
-	m, id := r.createCP("cp2-worker")
+	m, id := r.createCP("restart-copilot-worker")
 	probe := r.acpStart(r.work)
 	if !probe.has(r.work, id) {
 		t.Errorf("a fresh copilot --acp's session/list for %s contains %s", r.work, id)
@@ -790,7 +790,7 @@ func TestManagedCopilotAddExisting(t *testing.T) {
 		return false
 	}, "the conversation made in the owner's Copilot in the project folder is in the candidates")
 	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "p62b-cp3", "args": map[string]any{
-		"host": r.hostID, "template": "copilot-worker", "adapter": "copilot-acp", "conversation": id, "display_name": "cp3-worker", "description": "", "autocompact": "auto"}})
+		"host": r.hostID, "template": "copilot-worker", "adapter": "copilot-acp", "conversation": id, "display_name": "existing-copilot-worker", "description": "", "autocompact": "auto"}})
 	if res.Status != http.StatusCreated {
 		t.Fatalf("add_existing = %d %s", res.Status, res.Body)
 	}
@@ -812,12 +812,12 @@ func TestManagedCopilotAddExisting(t *testing.T) {
 
 func TestManagedCopilotMailLands(t *testing.T) {
 	r := newP62bRoom(t)
-	m, id := r.createCP("cp4-worker")
-	msg := r.post(m, "(CP4-MAIL) Do nothing and end your turn.")
+	m, id := r.createCP("mail-copilot-worker")
+	msg := r.post(m, "(DELIVER-MAIL) Do nothing and end your turn.")
 	r.waitSeen(msg, m, 120*time.Second)
-	got := r.waitPrompt(id, "CP4-MAIL", true, 240*time.Second)
+	got := r.waitPrompt(id, "DELIVER-MAIL", true, 240*time.Second)
 	if len(got) != 1 {
-		t.Errorf("one landing: the host sent %d prompts holding CP4-MAIL", len(got))
+		t.Errorf("one landing: the host sent %d prompts holding DELIVER-MAIL", len(got))
 	}
 	for _, p := range got {
 		if p.Stop == "cancelled" || p.Stop == "" {
@@ -831,15 +831,15 @@ func TestManagedCopilotMailLands(t *testing.T) {
 
 func TestManagedCopilotMailWaitsForTheTurn(t *testing.T) {
 	r := newP62bRoom(t)
-	m, id := r.createCP("cp5-worker")
-	r.post(m, "(CP5-FIRST) Run the shell command `sleep 25`, then end your turn.")
+	m, id := r.createCP("busy-copilot-worker")
+	r.post(m, "(BUSY-TURN-FIRST) Run the shell command `sleep 25`, then end your turn.")
 	r.waitSub(m, "running", "busy", 90*time.Second)
-	second := r.post(m, "(CP5-SECOND) Do nothing and end your turn.")
+	second := r.post(m, "(BUSY-TURN-SECOND) Do nothing and end your turn.")
 	r.waitSeen(second, m, 240*time.Second)
-	first := r.waitPrompt(id, "CP5-FIRST", true, 240*time.Second)
-	next := r.waitPrompt(id, "CP5-SECOND", true, 240*time.Second)
+	first := r.waitPrompt(id, "BUSY-TURN-FIRST", true, 240*time.Second)
+	next := r.waitPrompt(id, "BUSY-TURN-SECOND", true, 240*time.Second)
 	if len(first) != 1 || len(next) != 1 {
-		t.Fatalf("each mail lands once: %d prompts for CP5-FIRST, %d for CP5-SECOND", len(first), len(next))
+		t.Fatalf("each mail lands once: %d prompts for BUSY-TURN-FIRST, %d for BUSY-TURN-SECOND", len(first), len(next))
 	}
 	if first[0].Stop != "end_turn" {
 		t.Errorf("the first turn ends with end_turn (not cancelled), got %q", first[0].Stop)
@@ -853,20 +853,20 @@ func TestManagedCopilotMailWaitsForTheTurn(t *testing.T) {
 
 func TestManagedCopilotStopTask(t *testing.T) {
 	r := newP62bRoom(t)
-	m, id := r.createCP("cp6-worker")
-	r.post(m, "(CP6-LONG) Run the shell command `sleep 90`, then end your turn.")
+	m, id := r.createCP("stop-copilot-worker")
+	r.post(m, "(STOP-LONG-TURN) Run the shell command `sleep 90`, then end your turn.")
 	r.waitSub(m, "running", "busy", 90*time.Second)
 	if c := r.run(m, "stop_task", nil, 60*time.Second); c.State != "done" {
 		t.Fatalf("stop_task: %+v", c)
 	}
-	long := r.waitPrompt(id, "CP6-LONG", true, 60*time.Second)
+	long := r.waitPrompt(id, "STOP-LONG-TURN", true, 60*time.Second)
 	if len(long) != 1 || long[0].Stop != "cancelled" {
 		t.Errorf("the stopped turn's stopReason is cancelled, got %+v", long)
 	}
 	r.waitIdle(m, 60*time.Second)
-	next := r.post(m, "(CP6-NEXT) Do nothing and end your turn.")
+	next := r.post(m, "(MAIL-AFTER-STOP) Do nothing and end your turn.")
 	r.waitSeen(next, m, 180*time.Second)
-	got := r.waitPrompt(id, "CP6-NEXT", true, 180*time.Second)
+	got := r.waitPrompt(id, "MAIL-AFTER-STOP", true, 180*time.Second)
 	if len(got) != 1 || got[0].Stop == "cancelled" || got[0].Stop == "" {
 		t.Errorf("the next mail lands and its turn ends without being cancelled: %+v", got)
 	}
@@ -878,7 +878,7 @@ func TestManagedCopilotRefusals(t *testing.T) {
 	r := newP62bRoom(t)
 	r.f.waitFor(46*time.Second, func() bool { _, ok := r.adapters()["copilot-acp"]; return ok }, "P62B_PRODUCT_FAILURE: the copilot-acp adapter in the report")
 	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "p62b-cp7-create", "args": map[string]any{
-		"host": r.hostID, "template": "copilot-worker", "folder": r.work, "model": "auto", "effort": nil, "display_name": "cp7-worker", "description": "", "autocompact": 150000}})
+		"host": r.hostID, "template": "copilot-worker", "folder": r.work, "model": "auto", "effort": nil, "display_name": "refused-copilot-worker", "description": "", "autocompact": 150000}})
 	refused := !strings.HasPrefix(fmt.Sprint(res.Status), "2") && strings.Contains(string(res.Body), p62bAutocompactText)
 	if !refused {
 		var c struct {
@@ -893,7 +893,7 @@ func TestManagedCopilotRefusals(t *testing.T) {
 	if !refused {
 		t.Errorf("create with an auto-compact number is refused with %q: %d %s", p62bAutocompactText, res.Status, res.Body)
 	}
-	m, _ := r.createCP("cp7-auto")
+	m, _ := r.createCP("automatic-copilot-worker")
 	if c := r.run(m, "compact", nil, 60*time.Second); c.State != "refused" || c.text() != p62bCompactText {
 		t.Errorf("compact is refused with %q: %+v", p62bCompactText, c)
 	}

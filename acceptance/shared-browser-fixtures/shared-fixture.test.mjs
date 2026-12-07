@@ -8,7 +8,7 @@ import {resolve} from "node:path";
 import {setTimeout as delay} from "node:timers/promises";
 import {test} from "node:test";
 
-test("shared mock implements P6 host/report/command protocol with authenticated browser admission", async () => {
+test("shared mock implements host, report and command routes with authenticated browser admission", async () => {
   const root = resolve(process.env.P6_FIXTURE_ROOT ?? "plugins/webui");
   const reservation = createServer(); reservation.listen(0, "127.0.0.1"); await once(reservation, "listening");
   const port = reservation.address().port; reservation.close(); await once(reservation, "close");
@@ -33,7 +33,7 @@ test("shared mock implements P6 host/report/command protocol with authenticated 
     let auth, cookie, csrf_token;
     async function pair() {
       auth = await (await fetch(`${origin}/test/auth`)).json();
-      const paired = await fetch(`${origin}${auth.public_prefix}pair`, {method:"POST", headers:{origin, "content-type":"application/json"}, body:JSON.stringify({name:"P6 fixture probe", code:auth.code})});
+      const paired = await fetch(`${origin}${auth.public_prefix}pair`, {method:"POST", headers:{origin, "content-type":"application/json"}, body:JSON.stringify({name:"Browser fixture probe", code:auth.code})});
       assert.equal(paired.status, 200);
       cookie = paired.headers.get("set-cookie").split(";")[0];
       const activated = await fetch(`${origin}${auth.path}browser-session:activate`, {method:"POST", headers:{origin, cookie, "content-type":"application/json"}, body:"{}"});
@@ -87,7 +87,7 @@ test("shared mock implements P6 host/report/command protocol with authenticated 
     const history = (await api(`workers/${member_id}/commands?limit=1`)).body;
     assert.equal(history.items.length, 1); assert.equal(history.has_more, false);
     const started = await api(`workers/${member_id}/commands`, {kind:"start", args:{}, idempotency_key:"fixture-before-report"});
-    assert.equal(started.status, 201, "R-9 retains the admitted host before a first report");
+    assert.equal(started.status, 201, "retains the admitted host before a first report");
     assert.equal(started.body.state, "pending");
     // Command completion never fabricates a host report: model/state reports are independent.
     assert.equal((await api(`members/${member_id}`)).body.worker, null);

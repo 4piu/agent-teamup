@@ -328,7 +328,7 @@ func TestUsagewarnJourney(t *testing.T) {
 	page := uwOpenPage(t, r)
 
 	// 42 %: one line, not two, from two members.
-	s := page.waitLine(90*time.Second, "Claude · 5-hour", func(l uwLine, _ uwSnap) bool { return strings.HasPrefix(l.Text, "Claude · 5-hour 42%, resets ") }, "A-1 the first reading")
+	s := page.waitLine(90*time.Second, "Claude · 5-hour", func(l uwLine, _ uwSnap) bool { return strings.HasPrefix(l.Text, "Claude · 5-hour 42%, resets ") }, "the first reading")
 	if l, n := s.line("Claude · 5-hour"); n != 1 || l.Warn || len(s.Notices) != 0 {
 		t.Errorf("at 42%% want one unwarned line and no notice, got %s", s)
 	}
@@ -340,7 +340,7 @@ func TestUsagewarnJourney(t *testing.T) {
 	// 85 %: an agent's next turn takes the reading.
 	r.uwAnswer(85, 18, reset5, reset7)
 	r.uwTurn(a, "(UW85)")
-	s = page.waitLine(60*time.Second, "Claude · 5-hour", func(l uwLine, s uwSnap) bool { return l.Warn && len(s.Notices) == 1 }, "A-1 the warning at 85 percent")
+	s = page.waitLine(60*time.Second, "Claude · 5-hour", func(l uwLine, s uwSnap) bool { return l.Warn && len(s.Notices) == 1 }, "the warning at 85 percent")
 	if want := "Claude's 5-hour limit is 85% used."; !strings.Contains(s.Notices[0].Text, want) || !strings.Contains(s.Notices[0].Text, "It resets at") {
 		t.Errorf("the notice reads %q, want %q and \"It resets at <time>\"", s.Notices[0].Text, want)
 	}
@@ -361,14 +361,14 @@ func TestUsagewarnJourney(t *testing.T) {
 
 	// Setting 90: the warning goes.
 	r.uwSetWarn(t, 90)
-	page.waitLine(30*time.Second, "Claude · 5-hour", func(l uwLine, s uwSnap) bool { return !l.Warn && len(s.Notices) == 0 }, "A-1 no warning at 85 percent with the setting at 90")
+	page.waitLine(30*time.Second, "Claude · 5-hour", func(l uwLine, s uwSnap) bool { return !l.Warn && len(s.Notices) == 0 }, "no warning at 85 percent with the setting at 90")
 
 	// 60 %.
 	r.uwAnswer(60, 18, reset5, reset7)
 	r.uwTurn(a, "(UW60)")
 	page.waitLine(60*time.Second, "Claude · 5-hour", func(l uwLine, _ uwSnap) bool {
 		return strings.HasPrefix(l.Text, "Claude · 5-hour 60%, resets ") && !l.Warn
-	}, "A-1 60 percent shown")
+	}, "60 percent shown")
 
 	// The member cards keep their bars: the roster rows still exist for both agents.
 	// Phone: the block is in the Members drawer, the notice in the main notice stack.
@@ -395,7 +395,7 @@ func TestUsagewarnJourney(t *testing.T) {
 		}
 	}
 	page.do(map[string]any{"op": "clock", "minutes": 16})
-	s = page.waitLine(30*time.Second, "Claude · 5-hour", func(l uwLine, _ uwSnap) bool { return l.Historical && strings.Contains(l.Text, " as of ") && !l.Warn }, "A-1 the stale line after 16 minutes")
+	s = page.waitLine(30*time.Second, "Claude · 5-hour", func(l uwLine, _ uwSnap) bool { return l.Historical && strings.Contains(l.Text, " as of ") && !l.Warn }, "the stale line after 16 minutes")
 	if len(s.Notices) != 0 {
 		t.Errorf("a stale reading must not warn: %s", s)
 	}
@@ -448,8 +448,8 @@ func TestUsagewarnOwnersPath(t *testing.T) {
 	page := uwOpenPage(t, r)
 
 	within := 6 * time.Minute
-	page.waitLine(within, "Claude · 5-hour", func(l uwLine, _ uwSnap) bool { return strings.HasPrefix(l.Text, "Claude · 5-hour 42%") }, "A-2 Claude 5-hour line from the managed agent")
-	page.waitLine(within, "Codex · 5-hour", func(l uwLine, _ uwSnap) bool { return strings.HasPrefix(l.Text, "Codex · 5-hour 55%") }, "A-2 Codex line from the managed agent")
+	page.waitLine(within, "Claude · 5-hour", func(l uwLine, _ uwSnap) bool { return strings.HasPrefix(l.Text, "Claude · 5-hour 42%") }, "Claude 5-hour line from the managed agent")
+	page.waitLine(within, "Codex · 5-hour", func(l uwLine, _ uwSnap) bool { return strings.HasPrefix(l.Text, "Codex · 5-hour 55%") }, "Codex line from the managed agent")
 	t.Logf("both lines showed %s after the agents were running", time.Since(back).Round(time.Second))
 
 	// The owner-run member's claude reading joins the same line.
@@ -470,7 +470,7 @@ func TestUsagewarnOwnersPath(t *testing.T) {
 	if err != nil || code != http.StatusOK {
 		t.Fatalf("fixture precondition: owner-run runtime report = %d %s %v", code, raw, err)
 	}
-	s := page.waitLine(90*time.Second, "Claude · 5-hour", func(l uwLine, _ uwSnap) bool { return strings.HasPrefix(l.Text, "Claude · 5-hour 77%") }, "A-2 the owner-run reading in the same Claude line")
+	s := page.waitLine(90*time.Second, "Claude · 5-hour", func(l uwLine, _ uwSnap) bool { return strings.HasPrefix(l.Text, "Claude · 5-hour 77%") }, "the owner-run reading in the same Claude line")
 	if _, n := s.line("Claude · 5-hour"); n != 1 {
 		t.Errorf("one line per slot, got %d: %s", n, s)
 	}
@@ -546,10 +546,10 @@ func TestUsagewarnRealApps(t *testing.T) {
 		return len(observed)
 	}
 	if n := count(claude, "claude.get_usage"); n < 2 {
-		t.Errorf("USAGEWARN_PRODUCT_FAILURE A-3: %d claude.get_usage readings in 6 idle minutes, want at least 2", n)
+		t.Errorf("USAGEWARN_PRODUCT_FAILURE: %d claude.get_usage readings in 6 idle minutes, want at least 2", n)
 	}
 	if n := count(codex, "codex.app_server"); n < 2 {
-		t.Errorf("USAGEWARN_PRODUCT_FAILURE A-3: %d codex.app_server readings in 6 idle minutes, want at least 2", n)
+		t.Errorf("USAGEWARN_PRODUCT_FAILURE: %d codex.app_server readings in 6 idle minutes, want at least 2", n)
 	}
 	if got := userTurns(r.rollout(r.thread(codex))); got != turnsBefore {
 		t.Errorf("the Codex agent took a turn while idle (%d, was %d)", got, turnsBefore)

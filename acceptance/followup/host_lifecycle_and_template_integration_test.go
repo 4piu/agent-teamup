@@ -47,7 +47,7 @@ func TestRestartPolicyAndServerStop(t *testing.T) {
 	for _, policy := range []string{"off", "on", "last_state"} {
 		t.Run(policy, func(t *testing.T) {
 			h := integrationS4Host(t, policy)
-			c := h.create("s4-restart", "sonnet", "medium")
+			c := h.create("restart-worker", "sonnet", "medium")
 			if cmd := h.waitCommand(c.MemberID, c.Command.CommandID, 40*time.Second); cmd.State != "done" {
 				t.Fatalf("create: %+v", cmd)
 			}
@@ -136,7 +136,7 @@ func TestIntegrationPluginSupervision(t *testing.T) {
 	for _, policy := range []string{"off", "on", "last_state"} {
 		t.Run(policy, func(t *testing.T) {
 			h := integrationS4Host(t, policy)
-			c := h.create("s4-supervised", "sonnet", "medium")
+			c := h.create("supervised-worker", "sonnet", "medium")
 			if cmd := h.waitCommand(c.MemberID, c.Command.CommandID, 40*time.Second); cmd.State != "done" {
 				t.Fatalf("create: %+v", cmd)
 			}
@@ -168,7 +168,7 @@ func TestIntegrationPluginSupervision(t *testing.T) {
 // Existing worker settings remain in the host's records.
 func TestIntegrationUninstallPreservesWorkerSettings(t *testing.T) {
 	h := integrationS4Host(t, "last_state")
-	c := h.create("s4-retained", "sonnet", "medium")
+	c := h.create("retained-worker", "sonnet", "medium")
 	if cmd := h.waitCommand(c.MemberID, c.Command.CommandID, 40*time.Second); cmd.State != "done" {
 		t.Fatalf("create: %+v", cmd)
 	}
@@ -206,7 +206,7 @@ func TestIntegrationKilledRoom(t *testing.T) {
 	for _, policy := range []string{"off", "on", "last_state"} {
 		t.Run(policy, func(t *testing.T) {
 			h := integrationS4Host(t, policy)
-			c := h.create("s4-killed-room", "sonnet", "medium")
+			c := h.create("worker-after-room-kill", "sonnet", "medium")
 			if cmd := h.waitCommand(c.MemberID, c.Command.CommandID, 40*time.Second); cmd.State != "done" {
 				t.Fatalf("create: %+v", cmd)
 			}
@@ -280,7 +280,7 @@ func TestIntegrationDifferentHostSchema(t *testing.T) {
 // Does rather than assuming a retired implicit-default request format.
 func TestIntegrationTemplateReloadThenCreate(t *testing.T) {
 	h := integrationS4Host(t, "last_state")
-	old := h.create("s4-existing", "sonnet", "medium")
+	old := h.create("existing-template-worker", "sonnet", "medium")
 	if cmd := h.waitCommand(old.MemberID, old.Command.CommandID, 40*time.Second); cmd.State != "done" {
 		t.Fatalf("first create: %+v", cmd)
 	}
@@ -300,7 +300,7 @@ func TestIntegrationTemplateReloadThenCreate(t *testing.T) {
 	if chosen.Model != "haiku" || chosen.Effort != nil {
 		t.Fatalf("published changed template: %+v", chosen)
 	}
-	fresh := h.create("s4-new", chosen.Model, chosen.Effort)
+	fresh := h.create("new-template-worker", chosen.Model, chosen.Effort)
 	if cmd := h.waitCommand(fresh.MemberID, fresh.Command.CommandID, 40*time.Second); cmd.State != "done" {
 		t.Fatalf("second create: %+v", cmd)
 	}

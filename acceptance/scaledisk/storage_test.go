@@ -114,7 +114,7 @@ func TestAttachmentNoticeCLI(t *testing.T) {
 	wait := time.Duration(envInt("SD_A16_WAIT_S", 300)) * time.Second
 	time.Sleep(wait)
 	if after := countFiles(t, f.attachmentsDir()); after != before {
-		t.Errorf("attachments folder went from %d to %d files while the notice showed (R-23)", before, after)
+		t.Errorf("attachments folder went from %d to %d files while the notice showed", before, after)
 	}
 }
 
@@ -153,8 +153,8 @@ func TestStorageRoute(t *testing.T) {
 		t.Errorf("operator read: %d %s; want exactly {attachments_bytes %d, attachments_warn_bytes 5368709120}", r.Status, r.Body, want)
 	}
 	// An agent session is refused with the shared envelope.
-	f.enroll("sd-a18-agent", "SD A18")
-	agent := f.connect("sd-a18-agent", "SD A18", nil)
+	f.enroll("attachment-owner-agent", "Attachment Owner")
+	agent := f.connect("attachment-owner-agent", "Attachment Owner", nil)
 	denied := f.do(http.MethodGet, "/v1/diagnostics/storage", agent.Handle, nil)
 	var env struct {
 		Error struct {

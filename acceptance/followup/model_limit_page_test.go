@@ -32,7 +32,7 @@ func TestPageModelChangeAtLimit(t *testing.T) {
 		t.Fatalf("MODEL_LIMIT_PRODUCT_FAILURE: limited change command = %+v, want done", command)
 	}
 	r.waitIdle(r.member, 30*time.Second)
-	r.wantPair(t, "haiku", "", "A-5 successful limited change")
+	r.wantPair(t, "haiku", "", "successful limited change")
 	frames := r.arWaitFrame(t, r.member, framesBeforeSuccess+1, 10*time.Second, "the immediate retry note")
 	if got := frames[framesBeforeSuccess].Text; got != arNote {
 		t.Errorf("MODEL_LIMIT_PRODUCT_FAILURE: immediate retry frame = %q, want %q", got, arNote)
@@ -57,7 +57,7 @@ func TestPageModelChangeAtLimit(t *testing.T) {
 	if command := r.waitCommand(r.member, failedCommand, 60*time.Second); command.State != "failed" || command.result() != nmUnconfirmed {
 		t.Fatalf("MODEL_LIMIT_PRODUCT_FAILURE: unconfirmed limited change = %+v, want failed with %q", command, nmUnconfirmed)
 	}
-	r.wantPair(t, "haiku", "", "A-5 after failed limited change")
+	r.wantPair(t, "haiku", "", "after failed limited change")
 	failedAfter := r.arWorker(r.member)
 	if failedAfter.State != "limited" || failedAfter.ResumesAt == nil || failedBefore.ResumesAt == nil || *failedAfter.ResumesAt != *failedBefore.ResumesAt {
 		t.Errorf("MODEL_LIMIT_PRODUCT_FAILURE: failed change moved limited worker/resume: before %+v after %+v", failedBefore, failedAfter)
@@ -79,7 +79,7 @@ func TestPageModelChangeAtLimit(t *testing.T) {
 	if command.State != "refused" || command.result() != refusal {
 		t.Fatalf("MODEL_LIMIT_PRODUCT_FAILURE: invalid limited change = %+v, want refused with %q", command, refusal)
 	}
-	r.wantPair(t, "haiku", "", "A-5 after refused limited change")
+	r.wantPair(t, "haiku", "", "after refused limited change")
 	refusedAfter := r.arWorker(r.member)
 	if refusedAfter.State != "limited" || refusedAfter.ResumesAt == nil || refusedBefore.ResumesAt == nil || *refusedAfter.ResumesAt != *refusedBefore.ResumesAt {
 		t.Errorf("MODEL_LIMIT_PRODUCT_FAILURE: refused change moved limited worker/resume: before %+v after %+v", refusedBefore, refusedAfter)

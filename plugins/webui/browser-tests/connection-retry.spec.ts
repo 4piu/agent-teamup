@@ -66,7 +66,7 @@ function resumeOnly(log: Awaited<ReturnType<typeof recoveryPage>>) {
   expect(log.attempts.length).toBeGreaterThan(0);
   expect(log.attempts.every(attempt => attempt.cursor === log.cursor)).toBe(true);
   test.info().annotations.push({type:"recovery requests",description:JSON.stringify({attempts:log.attempts,counts:log.counts})});
-  expect(log.maximum(), "A26: no overlapping reconnect requests").toBe(1);
+  expect(log.maximum(), "no overlapping reconnect requests").toBe(1);
 }
 test("automatic recovery completes on quiet stream headers without a snapshot frame", async ({page}) => {
   const log = await recoveryPage(page);
@@ -121,15 +121,15 @@ test("eight serial attempts follow connection backoff through its 10 s cap with 
   await expect.poll(() => failures.length, {timeout:45000}).toBe(7);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected", {timeout: 45_000});
   await recovered(page); resumeOnly(log);
-  expect(log.attempts, "eight attempts exercise every required P3 backoff interval").toHaveLength(8);
-  expect(log.counts.probe, "P3 probes each of the seven failed attempts").toBe(7);
+  expect(log.attempts, "eight attempts exercise every required backoff interval").toHaveLength(8);
+  expect(log.counts.probe, "Connection retry probes each of the seven failed attempts").toBe(7);
   const delays = [250, 500, 1000, 2000, 4000, 8000, 10000, 10000];
   const intervals = log.attempts.map((attempt, i) => attempt.at - (i === 0 ? lost : failures[i - 1]));
   for (let i = 0; i < intervals.length; i++) {
-    expect(intervals[i], `attempt ${i + 1} not before P3 delay minus clock/scheduling tolerance`).toBeGreaterThanOrEqual(delays[i] - 40);
+    expect(intervals[i], `attempt ${i + 1} not before the scheduled delay minus clock/scheduling tolerance`).toBeGreaterThanOrEqual(delays[i] - 40);
     expect(intervals[i], `attempt ${i + 1} occurs by configured backoff + 1 s`).toBeLessThanOrEqual(delays[i] + 1000);
   }
-  await info.attach("a26-backoff.json", {body: JSON.stringify({lost, attempts: log.attempts, failure_times: failures, expected_delays: delays, observed_intervals: intervals, counts: log.counts}), contentType: "application/json"});
+  await info.attach("reconnect-backoff.json", {body: JSON.stringify({lost, attempts: log.attempts, failure_times: failures, expected_delays: delays, observed_intervals: intervals, counts: log.counts}), contentType: "application/json"});
 });
 for (const repeated of [false, true]) {
   test(`${repeated ? "rapid repeated loss/restore" : "one loss"} one attempt owns recovery while scrolled back`, async ({page}, info) => {
@@ -158,10 +158,10 @@ for (const repeated of [false, true]) {
         expect(log.attempts).toHaveLength(round + 1); expect(log.maximum()).toBe(1);
         release(); await recovered(page);
         const after = await position();
-        expect(after.top, "C-7: recovery keeps the reader scrolled back").toBe(0);
+        expect(after.top, "recovery keeps the reader scrolled back").toBe(0);
         expect(after.first).toBe(before.first);
-        expect(Math.abs(after.offset - before.offset), "C-7: same first-row anchor relative to the scroller").toBeLessThanOrEqual(1);
-        await info.attach(`c7-scroll-round-${round + 1}.json`, {body: JSON.stringify({before, after, counts: log.counts, attempts: log.attempts.length, maximum_in_flight: log.maximum()}), contentType: "application/json"});
+        expect(Math.abs(after.offset - before.offset), "same first-row anchor relative to the scroller").toBeLessThanOrEqual(1);
+        await info.attach(`recovery-scroll-round-${round + 1}.json`, {body: JSON.stringify({before, after, counts: log.counts, attempts: log.attempts.length, maximum_in_flight: log.maximum()}), contentType: "application/json"});
       } finally {release();}
     }
     resumeOnly(log);
@@ -307,11 +307,11 @@ test("one page shares its lease and ordinary reload keeps the tab ID", async ({p
   expect(reloaded).toMatch(/^[0-9a-f]{32}$/);
   const reloadEvents = requests.find(item => item.url.includes("api/v1/events"))!;
   const reloadAlive = requests.find(item => item.url.includes("browser-session:alive"))!;
-  await info.attach("s5-tab-lifetime.json", {body: JSON.stringify({first_tab: tab, reloaded_tab: reloaded,
+  await info.attach("reload-tab-lifetime.json", {body: JSON.stringify({first_tab: tab, reloaded_tab: reloaded,
     first_events_load: new URL(firstEvents!.url).searchParams.get("load"), reloaded_events_load: new URL(reloadEvents.url).searchParams.get("load"),
     first_alive: firstAlive!.body, reload_alive: reloadAlive.body}), contentType: "application/json"});
   // Check the stable tab ID first so recreating it fails before the other checks.
-  expect(reloaded, "A30 ordinary reload retains the same sessionStorage tab ID").toBe(tab);
+  expect(reloaded, "Ordinary reload retains the same sessionStorage tab ID").toBe(tab);
   // Each load keeps its own lifetime and sends the exact lease body.
   const firstLoad = new URL(firstEvents!.url).searchParams.get("load");
   const reloadLoad = new URL(reloadEvents.url).searchParams.get("load");
@@ -327,6 +327,6 @@ test("one page shares its lease and ordinary reload keeps the tab ID", async ({p
   await expect.poll(() => aliveResponses.length).toBe(4);
   expect(aliveResponses[3]).toEqual(aliveResponses[2]);
   await expect.poll(activeEvents).toEqual([new URL(reloadEvents.url).pathname+new URL(reloadEvents.url).search]);
-  expect(presenceRequests, "BT-11: no presence request on either load or renewal").toBe(0);
-  await info.attach("s5-lease-renewals.json", {body:JSON.stringify({aliveResponses,presenceRequests,activeStreams:await activeEvents()}),contentType:"application/json"});
+  expect(presenceRequests, "no presence request on either load or renewal").toBe(0);
+  await info.attach("active-tab-lease-renewals.json", {body:JSON.stringify({aliveResponses,presenceRequests,activeStreams:await activeEvents()}),contentType:"application/json"});
 });

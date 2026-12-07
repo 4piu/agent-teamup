@@ -48,7 +48,7 @@ func TestBackupAndRestore(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.sender()
-	memberID, _ := f.connectOrFatal("b1", "B1 Agent")
+	memberID, _ := f.connectOrFatal("b1", "Backup agent")
 	channel := f.channelID(op)
 	file := []byte("b1 attachment bytes\n")
 	first := f.post(op, channel, memberID, "b1 first", nil)
@@ -230,7 +230,7 @@ func TestBackupUnderTraffic(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.sender()
-	memberID, conn := f.connectOrFatal("b2", "B2 Agent")
+	memberID, conn := f.connectOrFatal("b2", "Restore agent")
 	stream := f.openLedger(conn.Handle, f.through(op))
 	channel := f.channelID(op)
 
@@ -396,7 +396,7 @@ func TestSecondBackupWhileOneRuns(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.sender()
-	memberID, _ := f.connectOrFatal("s1", "S1 Agent")
+	memberID, _ := f.connectOrFatal("s1", "Storage accounting agent")
 	channel := f.channelID(op)
 	megabytes := 1024
 	if v := os.Getenv("P3_S1_MB"); v != "" {

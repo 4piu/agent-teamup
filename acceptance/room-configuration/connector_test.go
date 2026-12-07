@@ -52,7 +52,7 @@ func (f *fixture) startClaude() *claudeHost {
 			scanner := bufio.NewScanner(conn)
 			scanner.Buffer(make([]byte, 4096), 1<<20)
 			var auth struct{ Type, Token string }
-			if scanner.Scan() && json.Unmarshal(scanner.Bytes(), &auth) == nil && auth.Token == "p2-token" && scanner.Scan() {
+			if scanner.Scan() && json.Unmarshal(scanner.Bytes(), &auth) == nil && auth.Token == "config-fixture-token" && scanner.Scan() {
 				var frame struct {
 					Message struct{ Content string }
 				}
@@ -72,7 +72,7 @@ func (f *fixture) startClaude() *claudeHost {
 	cmd := exec.Command(f.executable(), "connector", "claude", "mcp")
 	cmd.Dir = f.project
 	cmd.Env = append(append([]string{}, f.env...), "CLAUDE_CODE_SESSION_ID="+claudeSessionID, "CLAUDE_PROJECT_DIR="+f.project,
-		"TEAMUP_EXPECTED_ROOM_ID="+status.ProjectID, "CLAUDE_CODE_MESSAGING_SOCKET="+socket, "CLAUDE_CODE_MESSAGING_TOKEN=p2-token")
+		"TEAMUP_EXPECTED_ROOM_ID="+status.ProjectID, "CLAUDE_CODE_MESSAGING_SOCKET="+socket, "CLAUDE_CODE_MESSAGING_TOKEN=config-fixture-token")
 	stderr, err := os.Create(filepath.Join(f.root, "connector.stderr"))
 	if err != nil {
 		f.t.Fatal(err)
@@ -81,12 +81,12 @@ func (f *fixture) startClaude() *claudeHost {
 	cmd.Stderr = stderr
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	client := mcp.NewClient(&mcp.Implementation{Name: "p2-controlled-host", Version: "1"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "config-fixture-host", Version: "1"}, nil)
 	if h.session, err = client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil); err != nil {
 		f.t.Fatalf("fixture precondition: connect to the connector's MCP server: %v", err)
 	}
 	f.t.Cleanup(func() { _ = h.session.Close() })
-	if joined := h.call("join", map[string]any{"session_id": claudeSessionID, "idempotency_key": "p2-join"}); !strings.Contains(joined, "joined_ready") {
+	if joined := h.call("join", map[string]any{"session_id": claudeSessionID, "idempotency_key": "config-fixture-join"}); !strings.Contains(joined, "joined_ready") {
 		f.t.Fatalf("fixture precondition: join did not become ready: %s", joined)
 	}
 	return h
@@ -205,7 +205,7 @@ func TestRenderUsesLiveExcerptBytes(t *testing.T) {
 	first600, failure, trace := renderOrder(samples, bound)
 	t.Logf("render samples (every 250 ms from the PUT response): %v", trace)
 	if failure != "" {
-		t.Fatalf("A8 ordering oracle: %s\nsamples: %v", failure, trace)
+		t.Fatalf("Worker report ordering: %s\nsamples: %v", failure, trace)
 	}
 	t.Logf("render first reached 600 bytes at %s", first600)
 }

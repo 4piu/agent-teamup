@@ -1,6 +1,6 @@
 import {defineConfig, devices} from "@playwright/test";
 const port = Number(process.env.TEAMUP_MOCK_PORT);
-if (!port || port === 4179) throw new Error("W1W2 requires its own TEAMUP_MOCK_PORT");
+if (!port || port === 4179) throw new Error("Settings and pairing requires its own TEAMUP_MOCK_PORT");
 const origin = `http://127.0.0.1:${port}`;
 export default defineConfig({testDir: ".", testMatch: "settings-and-pairing.mock.spec.ts", workers: 1, fullyParallel: false, retries: 0,
   timeout: 30000, expect: {timeout: 3000}, outputDir: process.env.TEAMUP_W1W2_OUTPUT_DIR,

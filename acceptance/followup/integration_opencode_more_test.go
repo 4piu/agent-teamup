@@ -51,7 +51,7 @@ sys.exit(child.returncode)
 	t.Cleanup(func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); _ = cmd.Wait(); _ = log.Close() })
 	o.f.waitFor(20*time.Second, func() bool {
 		b, _ := os.ReadFile(path)
-		return strings.Contains(string(b), "Owned integration I-2/I-4")
+		return strings.Contains(string(b), "Owner-run OpenCode session")
 	}, "actual terminal renders the exact owned root title")
 	t.Logf("terminal root=%s terminal-group=%d server=%d", o.session, cmd.Process.Pid, o.cmd.Process.Pid)
 	assertOwnOCIdleBatch(t, o)

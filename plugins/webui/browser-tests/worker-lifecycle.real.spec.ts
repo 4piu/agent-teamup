@@ -1,5 +1,5 @@
 import {openMemberCard,closeMemberCard} from "./member-card-helpers";
-import {pairW1W2FromTerminal as pairFromTerminal} from "./settings-and-pairing-helpers";
+import {pairFromTerminalLaunch as pairFromTerminal} from "./settings-and-pairing-helpers";
 import {expect, test, type Page} from "./csp-test";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 import {chooseStatus, openProjectRename} from "./preference-controls";

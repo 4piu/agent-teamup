@@ -1,8 +1,8 @@
 import {openSettings as openRoomSettings} from "./phone-controls";
 import {chooseBrowserExpiry,trustedBrowserRow} from "./trusted-browser-helpers";
 import {test,expect,type Page} from "./csp-test";
-import {W3Room} from "./worker-card-states-real-fixture";
-import {W6RealRoom} from "./room-connection-real-fixture";
+import {WorkerBrowserRoom} from "./worker-card-states-real-fixture";
+import {RealBrowserRoom} from "./room-connection-real-fixture";
 import {pairFromTerminal} from "./auth-helpers";
 import {personRow,openMemberCard} from "./member-card-helpers";
 import {readFileSync,writeFileSync} from "node:fs";
@@ -14,7 +14,7 @@ import {execFileSync} from "node:child_process";
 const plugin=resolve(dirname(fileURLToPath(import.meta.url)),"..");
 const serverText="Something went wrong. Try again.";
 const uncertainText="It may have been sent. Retry won't send it twice.";
-let room:W6RealRoom;
+let room:RealBrowserRoom;
 let closeFault:(()=>Promise<void>)|undefined;
 let started=0;
 const records:unknown[]=[];
@@ -37,10 +37,10 @@ test.beforeEach(async({page},info)=>{started=Date.now();records.length=0;closeFa
   if(info.title.includes("clock expiry"))process.env.TEAMUP_W6_WEBUI_BIN=process.env.PLAINWORDS_CLOCK_BIN;
   if(info.title.includes("missing assets"))process.env.TEAMUP_W6_WEBUI_BIN=process.env.PLAINWORDS_MISSING_BIN;
   const useWorkerRoom = workerRoomCases.has(info.title);
-  try {room=useWorkerRoom?new W3Room(`${info.project.name}-${info.testId}`,plugin):new W6RealRoom(`${info.project.name}-${info.testId}`,plugin);}
+  try {room=useWorkerRoom?new WorkerBrowserRoom(`${info.project.name}-${info.testId}`,plugin):new RealBrowserRoom(`${info.project.name}-${info.testId}`,plugin);}
   finally {process.env.TEAMUP_W6_WEBUI_BIN=original;}
   if(info.title.includes("clock expiry")){process.env.PLAINWORDS_CLOCK_FILE=join(room.root,"clock");writeFileSync(process.env.PLAINWORDS_CLOCK_FILE,"0");}
-  if(room instanceof W3Room){await room.setup(plugin);if(seedRecipientCases.has(info.title)){const recipient=await room.create("PLAINWORDS recipient");await room.report(recipient.member_id);}}else await room.start(plugin);
+  if(room instanceof WorkerBrowserRoom){await room.setup(plugin);if(seedRecipientCases.has(info.title)){const recipient=await room.create("PLAINWORDS recipient");await room.report(recipient.member_id);}}else await room.start(plugin);
 });
 test.afterEach(async({},info)=>{
   try{if(closeFault)await closeFault();}finally{if(room)await room.cleanup();}
@@ -69,7 +69,7 @@ async function access(page:Page){await openRoomSettings(page);await page.getByRo
 async function denied(page:Page,text:string){const dialog=page.getByRole("dialog",{name:"Browser connection",exact:true});await expect(dialog).toBeVisible();await expect(dialog.getByText(text,{exact:true})).toBeVisible();await expect(dialog.getByRole("link",{name:"Open project address",exact:true})).toBeVisible();await expect(dialog).not.toContainText("is invalid");}
 
 test("real room session ended outside launcher repairs send and card once",async({page})=>{
-  const w=room as W3Room,name="PLAINWORDS worker";const worker=await w.create(name);await w.report(worker.member_id);
+  const w=room as WorkerBrowserRoom,name="PLAINWORDS worker";const worker=await w.create(name);await w.report(worker.member_id);
   let endWrite=true,endRead=true;
   const launch=await proxy(async(r)=>{
     const write=r.method==="POST"&&r.url==="/v1/messages"&&endWrite;
@@ -143,7 +143,7 @@ test("self-revoke successful receipt overrides an earlier stream denial",async({
 });
 
 test("host offline real refusal and invalid_request fault are worded safely",async({page})=>{
-  const w=room as W3Room,name="PLAINWORDS refusal worker",worker=await w.create(name);await w.report(worker.member_id);
+  const w=room as WorkerBrowserRoom,name="PLAINWORDS refusal worker",worker=await w.create(name);await w.report(worker.member_id);
   await paired(page);if(page.viewportSize()!.width<640)await page.getByRole("button",{name:"Members",exact:true}).click();
   const open=async()=>{const row=personRow(page,name);await row.hover();await row.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();await page.getByRole("menuitem",{name:"Clear conversation",exact:true}).click();return page.getByRole("dialog",{name:`Clear ${name}?`,exact:true});};
   const dialog=await open();await page.route(url=>url.pathname.endsWith(`/workers/${worker.member_id}/commands`),route=>route.request().method()==="POST"?route.fulfill({status:400,json:{error:{code:"invalid_request",message:"fixture internal value is invalid"}}}):route.continue());
@@ -155,7 +155,7 @@ test("host offline real refusal and invalid_request fault are worded safely",asy
 });
 
 test("host-owned undo sentence appears once in card and History",async({page})=>{
-  const w=room as W3Room,name="PLAINWORDS rollback",worker=await w.create(name);await w.report(worker.member_id);await paired(page);
+  const w=room as WorkerBrowserRoom,name="PLAINWORDS rollback",worker=await w.create(name);await w.report(worker.member_id);await paired(page);
   const view=await card(page,name);const command=await w.command(worker.member_id,"clear");
   const file=join(w.evidence,"host-result.json");
   const native=execFileSync(process.env.PLAINWORDS_HOST_DRIVER!,["-test.run","^TestPlainwordsHostClearRealRoom$","-test.v"],{encoding:"utf8",timeout:20000,env:{...process.env,TMPDIR:"/s/tmp",PLAINWORDS_HOST_ROOT:w.root,PLAINWORDS_MEMBER:worker.member_id,PLAINWORDS_COMMAND:command.command_id,PLAINWORDS_ROOM:w.roomID,PLAINWORDS_HOST_RESULT:file}});

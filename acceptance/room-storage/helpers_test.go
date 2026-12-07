@@ -110,7 +110,7 @@ func (f *fixture) postAttempt(handle, channel, to, text string, file []byte, pri
 		header.Set("Content-Type", "application/json")
 		part, _ := w.CreatePart(header)
 		_ = json.NewEncoder(part).Encode(payload)
-		fw, _ := w.CreateFormFile("file", "p3.bin")
+		fw, _ := w.CreateFormFile("file", "attachment.bin")
 		_, _ = fw.Write(file)
 		_ = w.Close()
 		contentType = w.FormDataContentType()
@@ -120,7 +120,7 @@ func (f *fixture) postAttempt(handle, channel, to, text string, file []byte, pri
 	req, _ := http.NewRequest(http.MethodPost, "http://teamup.local/v1/messages", &body)
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Authorization", "TeamupSession "+handle)
-	req.Header.Set("Idempotency-Key", fmt.Sprintf("p3-m-%d", time.Now().UnixNano()))
+	req.Header.Set("Idempotency-Key", fmt.Sprintf("storage-message-%d", time.Now().UnixNano()))
 	resp, err := (&http.Client{Transport: transport, Timeout: actionTimeout}).Do(req)
 	if err != nil {
 		return m, 0, 0, "", fmt.Errorf("send %q: %w", text, err)

@@ -232,7 +232,7 @@ test("every project offers releases: no protection field, no command-line note, 
 });
 
 test(lostInstallAnswerTitle, async ({page}) => {
-  test.skip(test.info().project.name === "phone", "A-5 is a desktop real-server fault journey");
+  test.skip(test.info().project.name === "phone", "exercises the desktop real-server fault journey");
   room.release!.mode = "available";
   const requests: unknown[] = [];
   let lost = false, firstResult: unknown, pluginReads = 0;

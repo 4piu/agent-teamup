@@ -68,8 +68,8 @@ test("channel rows: the badge flush right, one ⋯ in its place, no pencil, the 
     expect(Math.abs(await rightOf(badgeOf(open)) - (await edges(open)).contentRight), "touch: the badge stays at the right padding").toBeLessThanOrEqual(1);
     expect(await shown(actionsOf(rowOf(page, b.name))), "touch: no ⋯ on another row").toBe(false);
     const hit = (await actionsOf(open).boundingBox())!;
-    expect(hit.width, "touch: ⋯ hit area is at least 44 px wide (KA-8)").toBeGreaterThanOrEqual(44);
-    expect(hit.height, "touch: ⋯ hit area is at least 44 px high (KA-8)").toBeGreaterThanOrEqual(44);
+    expect(hit.width, "touch: ⋯ hit area is at least 44 px wide").toBeGreaterThanOrEqual(44);
+    expect(hit.height, "touch: ⋯ hit area is at least 44 px high").toBeGreaterThanOrEqual(44);
     await expect(page.locator(".channel-row").getByRole("button", {name: /^Drag # .* to reorder$/}), "touch: no row has a drag handle").toHaveCount(0);
     // The open row is as tall as the ⋯ needs (at least 44 px, as on main); other rows keep their height.
     expect((await edges(open)).height, "touch: the open row holds the ⋯").toBeGreaterThanOrEqual(44);
@@ -236,7 +236,7 @@ test("settings-catalog the Room tab: groups, labels, units, bounds, low-priority
     for (const [key, label] of entries) {
       const labelBox = panel.locator(`[data-config-key="${key}"] .ui-form-label-text`), keyBox = panel.getByText(key, {exact: true});
       await expect(labelBox, `label ${label}`).toHaveText(label);
-      await expect(keyBox.filter({visible:true}), `ST-9: no key hint ${key}`).toHaveCount(0);
+      await expect(keyBox.filter({visible:true}), `no key hint ${key}`).toHaveCount(0);
     }
   }
   // Order: compare each label's aggregate text, so the final-word/icon wrapper

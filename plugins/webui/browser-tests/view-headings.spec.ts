@@ -130,7 +130,7 @@ for (const width of [1440, 900, 390]) test.describe(`at ${width}px`, () => {
   const phone = width < 640;
   test.use({viewport: {width, height: phone ? 844 : 900}, isMobile: phone, hasTouch: phone});
   test("For you, Mentions and both Questions tabs keep controls and content below the heading", async ({page, request}, info) => {
-    test.skip(info.project.name === "phone", "B-1 sets its own three contract widths");
+    test.skip(info.project.name === "phone", "sets three viewport widths explicitly");
     test.setTimeout(120_000);
     await seed(request);
     await openPaired(page);

@@ -5,7 +5,7 @@ import {mock, openP6Add, p6Fixture} from "./worker-fixture";
 // cd6e0887. Mock runs are caller evidence; integrated acceptance is separate.
 test.afterEach(async ({request}) => {await request.post(`${mock}/test/reset`);});
 
-test("I9: Create takes templates, model, effort and folder from config and host", async ({page}) => {
+test("Create takes templates, model, effort and folder from config and host", async ({page}) => {
   const fixture = await p6Fixture(page), dialog = await openP6Add(page);
   const template = dialog.getByRole("combobox", {name:"Template", exact:true});
   await expect(template.locator("option")).toHaveText(["first", "second"]);
@@ -17,15 +17,15 @@ test("I9: Create takes templates, model, effort and folder from config and host"
   await expect(dialog.getByRole("textbox", {name:"Folder", exact:true})).toHaveValue("/project/browser");
   await expect(dialog.getByRole("button", {name:"Create", exact:true})).toBeDisabled();
   await dialog.getByRole("textbox", {name:"Name", exact:true}).fill("Browser worker");
-  await dialog.getByRole("textbox", {name:"Description", exact:true}).fill("P6 wire case");
+  await dialog.getByRole("textbox", {name:"Description", exact:true}).fill("Worker creation request");
   await dialog.getByRole("button", {name:"Create", exact:true}).click();
   await expect.poll(() => fixture.posts.length).toBe(1);
-  expect(fixture.posts[0]).toEqual({kind:"create", idempotency_key:expect.any(String), args:{autocompact:"auto", host:"svc_00000000000000000000000001", template:"first", model:"model-a", effort:"high", folder:"/project/browser", display_name:"Browser worker", description:"P6 wire case"}});
+  expect(fixture.posts[0]).toEqual({kind:"create", idempotency_key:expect.any(String), args:{autocompact:"auto", host:"svc_00000000000000000000000001", template:"first", model:"model-a", effort:"high", folder:"/project/browser", display_name:"Browser worker", description:"Worker creation request"}});
   await expect(dialog).toContainText("Creating Browser worker…");
   await expect.poll(() => fixture.reads).toContain("/workers/mem_00000000000000000000000001/commands/cmd_00000000000000000000000001");
 });
 
-for (const invalid of ["model", "effort"] as const) test(`I9: unlisted template ${invalid} requires an explicit supported choice`, async ({page}) => {
+for (const invalid of ["model", "effort"] as const) test(`unlisted template ${invalid} requires an explicit supported choice`, async ({page}) => {
   const fixture = await p6Fixture(page);
   fixture.templates.first[invalid === "model" ? "model" : "reasoning_effort"] = "not-reported";
   const dialog = await openP6Add(page);
@@ -38,7 +38,7 @@ for (const invalid of ["model", "effort"] as const) test(`I9: unlisted template 
   expect(fixture.posts).toHaveLength(0);
 });
 
-test("I9: model without effort keeps a disabled Effort row and sends null", async ({page}) => {
+test("model without effort keeps a disabled Effort row and sends null", async ({page}) => {
   const fixture = await p6Fixture(page), dialog = await openP6Add(page);
   await dialog.getByRole("combobox", {name:"Template", exact:true}).selectOption("second");
   await expect(dialog.getByRole("combobox", {name:"Effort", exact:true})).toBeVisible();
@@ -50,7 +50,7 @@ test("I9: model without effort keeps a disabled Effort row and sends null", asyn
   expect(fixture.posts[0].args).toMatchObject({template:"second", model:"model-no-levels", effort:null});
 });
 
-test("I9: Add existing requires a candidate and sends its template adapter", async ({page}) => {
+test("Add existing requires a candidate and sends its template adapter", async ({page}) => {
   const fixture = await p6Fixture(page), dialog = await openP6Add(page, "add_existing");
   const conversation = dialog.getByRole("combobox", {name:"Conversation", exact:true});
   await expect(conversation).toHaveValue("");
@@ -68,7 +68,7 @@ test("I9: Add existing requires a candidate and sends its template adapter", asy
 });
 
 
-for (const state of ["done", "refused", "failed"]) test(`I9: follows its exact command through ${state}, even with a newer unrelated command`, async ({page}) => {
+for (const state of ["done", "refused", "failed"]) test(`follows its exact command through ${state}, even with a newer unrelated command`, async ({page}) => {
   const fixture = await p6Fixture(page), dialog = await openP6Add(page);
   await dialog.getByRole("textbox", {name:"Name", exact:true}).fill("Own command");
   await dialog.getByRole("button", {name:"Create", exact:true}).click();

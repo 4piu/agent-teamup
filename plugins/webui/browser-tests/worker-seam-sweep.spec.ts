@@ -60,7 +60,7 @@ test(`unreported worker with ${pending ?? "no pending command"}`, async ({page})
   await expect(badge).toHaveText(pending === "create" || pending === "add_existing" ? "Creating…" : "Not reported yet");
 });
 
-test("sweep D-R36: a BYOC badge includes mail paused and drops it after resume", async ({page}) => {
+test("a BYOC badge includes mail paused and drops it after resume", async ({page}) => {
   const fixture = await p6Fixture(page);
   await fixture.member({control_mode:"byoc", worker:null, presence:"online", mail_paused:true, activity:null});
   await people(page);
@@ -72,7 +72,7 @@ test("sweep D-R36: a BYOC badge includes mail paused and drops it after resume",
 
 const descriptionRefusal = "Descriptions can be at most 4096 characters.";
 for (const mode of ["create", "add_existing"] as const)
-test(`sweep D-R8: ${mode} Description counts code points, disables at 4097 and admits 4096`, async ({page}) => {
+test(`${mode} Description counts code points, disables at 4097 and admits 4096`, async ({page}) => {
   const fixture = await p6Fixture(page), dialog = await entry(page, mode);
   if (mode === "add_existing") await dialog.getByRole("combobox", {name:"Conversation", exact:true}).selectOption("existing-1");
   await dialog.getByRole("textbox", {name:"Name", exact:true}).fill("Description boundary");

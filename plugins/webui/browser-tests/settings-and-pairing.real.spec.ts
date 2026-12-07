@@ -2,8 +2,8 @@ import {expect, test, type Page, type Locator} from "./csp-test";
 import {mkdirSync, readFileSync, writeFileSync} from "node:fs";
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import {W6RealRoom} from "./room-connection-real-fixture";
-import {settings, entry, draft, changed, failure, pairW1W2FromTerminal, refreshSettingsFromTabActivation} from "./settings-and-pairing-helpers";
+import {RealBrowserRoom} from "./room-connection-real-fixture";
+import {settings, entry, draft, changed, failure, pairFromTerminalLaunch, refreshSettingsFromTabActivation} from "./settings-and-pairing-helpers";
 
 // Real window activation requires headed Chromium; headless tabs keep focus.
 test.use({headless: false});
@@ -11,17 +11,17 @@ test.use({headless: false});
 type Entry = {key: string; saved: any; running: any; default: any; meaning: string};
 type Config = {revision: string; entries: Entry[]; problems: string[]};
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-let room: W6RealRoom, operator = "";
+let room: RealBrowserRoom, operator = "";
 let wire: Array<{path: string; method: string; body: unknown}>;
 test.beforeEach(async ({page}, info) => {
-  room = new W6RealRoom(`w1w2-${info.project.name}-${info.testId.replace(/[^a-zA-Z0-9_-]/g, "_")}`, root);
+  room = new RealBrowserRoom(`settings-pairing-${info.project.name}-${info.testId.replace(/[^a-zA-Z0-9_-]/g, "_")}`, root);
   await room.start(root);
   const op = await room.coreCall<{session_handle: string}>("POST", "/v1/sessions/operator", {attach_human: false, connector_protocol: 1});
   expect(op.status, "setup: real scratch operator").toBe(201); operator = op.body.session_handle;
   wire = []; page.on("request", r => {if (r.method() !== "GET" && r.url().includes("/api/v1/")) wire.push({path: new URL(r.url()).pathname, method: r.method(), body: r.postData() ? r.postDataJSON() : null});});
 });
 test.afterEach(async ({}, info) => {
-  await info.attach("w1w2-wire.json", {body: JSON.stringify(wire, null, 2), contentType: "application/json"});
+  await info.attach("settings-pairing-wire.json", {body: JSON.stringify(wire, null, 2), contentType: "application/json"});
   if (operator && room?.roomID) await room.coreCall("DELETE", "/v1/session", undefined, operator);
   operator = ""; if (room) await room.cleanup();
 });
@@ -41,7 +41,7 @@ function editDisk(values: Record<string, unknown>) {
   mkdirSync(dirname(settingsFile()), {recursive: true});
   writeFileSync(settingsFile(), JSON.stringify({...document, ...values}, null, 2));
 }
-async function open(page: Page) {await pairW1W2FromTerminal(page, room.launchURL, () => room.browserOutput); await expect(page.locator(".connection"), "setup: real page connected").toHaveAttribute("data-state", "connected"); const panel = await settings(page); await panel.getByRole("tab", {name: "Room", exact: true}).click(); const advanced = panel.getByRole("button", {name: "Advanced", exact: true}); if (await advanced.getAttribute("aria-expanded") !== "true") await advanced.click(); return panel;}
+async function open(page: Page) {await pairFromTerminalLaunch(page, room.launchURL, () => room.browserOutput); await expect(page.locator(".connection"), "setup: real page connected").toHaveAttribute("data-state", "connected"); const panel = await settings(page); await panel.getByRole("tab", {name: "Room", exact: true}).click(); const advanced = panel.getByRole("button", {name: "Advanced", exact: true}); if (await advanced.getAttribute("aria-expanded") !== "true") await advanced.click(); return panel;}
 async function save(row: Locator) {await row.getByRole("button", {name: "Save", exact: true}).click();}
 async function heldSave(page: Page) {
   let release!: () => void, entered!: () => void;
@@ -59,7 +59,7 @@ for (const [key, value, shown] of [["connection_timeout_ms", 91000, 91], ["allow
     try {
       await held.seen; await expect(row.getByText("Saving…", {exact: true})).toBeVisible({timeout: 1000}); await expect(row.getByRole("button", {name: "Saving…", exact: true})).toBeDisabled();
       if (typeof value === "boolean") await expect(control).toBeDisabled(); else await expect(control).not.toBeEditable();
-      expect(diskText(), "R-2: held first save must preserve exact file bytes or absence").toBe(beforeDisk);
+      expect(diskText(), "held first save must preserve exact file bytes or absence").toBe(beforeDisk);
       expect((await config()).entries.find(e => e.key === key)?.saved).toBe(old.saved);
       expect(wire.filter(r => r.path.endsWith("/config/settings"))).toEqual([{path: expect.stringMatching(/\/api\/v1\/config\/settings$/), method: "PUT", body: {expected_revision: before.revision, values: {[key]: value}}}]);
     } finally {held.release();}
@@ -79,8 +79,8 @@ for (const kind of ["config_edited", "config_stale", "config_invalid", "unknown_
       if (kind === "config_stale") {const second = await room.coreCall("PUT", "/v1/config/settings", {expected_revision: (await config()).revision, values: {connection_timeout_ms: 92000}}, operator); expect(second.status, "setup: real second writer").toBe(200);}
       let handle = operator;
       if (kind === "forbidden") {
-        const identity = {adapter_id: "w1w2-fixture", adapter_version: "1", subject_namespace: "w1w2", subject_value: "non-operator", display_name: "Model-free non-owner", connector_protocol: 1};
-        const joined = await room.coreCall("POST", "/v1/sessions/agent:join", {...identity, idempotency_key: "w1w2-nonowner"}); expect(joined.status).toBe(200);
+        const identity = {adapter_id: "settings-pairing-fixture", adapter_version: "1", subject_namespace: "w1w2", subject_value: "non-operator", display_name: "Model-free non-owner", connector_protocol: 1};
+        const joined = await room.coreCall("POST", "/v1/sessions/agent:join", {...identity, idempotency_key: "settings-pairing-nonowner"}); expect(joined.status).toBe(200);
         const attached = await room.coreCall<{session_handle: string}>("POST", "/v1/sessions/agent", identity); expect(attached.status).toBe(201); handle = attached.body.session_handle;
       }
       if (kind === "config_invalid") body.values = {connection_timeout_ms: -1};

@@ -245,7 +245,7 @@ func newOwnOCOptions(t *testing.T, options ownOCOptions) *ownOC {
 		code, body := o.request("GET", pluginPath, nil)
 		return code == 200 && strings.Contains(string(body), "teamup.opencode")
 	}, "actual project plugin activated")
-	create := map[string]any{"title": "Owned integration I-2/I-4", "location": map[string]string{"directory": f.project}}
+	create := map[string]any{"title": "Owner-run OpenCode session", "location": map[string]string{"directory": f.project}}
 	if options.model != nil {
 		create["model"] = options.model
 	}

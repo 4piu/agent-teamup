@@ -202,7 +202,7 @@ func TestNextmodelStopTaskWhileChangeWaits(t *testing.T) {
 	r.hold("(HOLD)")
 	frames := r.frameCount()
 	c := r.change("haiku", nil)
-	r.stays(t, c, "A-2")
+	r.stays(t, c, "before the model change applies")
 	started := time.Now()
 	status, stop := r.stop(r.member)
 	if status != http.StatusCreated || stop.State != "done" {
@@ -215,7 +215,7 @@ func TestNextmodelStopTaskWhileChangeWaits(t *testing.T) {
 		t.Fatalf("NEXTMODEL_PRODUCT_FAILURE: the stopped turn's end applies the change: %+v", got)
 	}
 	r.waitIdle(r.member, 40*time.Second)
-	r.wantPair(t, "haiku", "", "A-2 after the change applied")
+	r.wantPair(t, "haiku", "", "after the change applied")
 	sw, ends := r.switches(), r.turnsOf("end")
 	if len(sw) != 1 || sw[0].Model != "haiku" || len(ends) == 0 || sw[0].AtMs < ends[0].AtMs {
 		t.Errorf("NEXTMODEL_PRODUCT_FAILURE: one switch to haiku, written after the stopped turn ended: switches %+v ends %+v", sw, ends)
@@ -241,13 +241,13 @@ func TestNextmodelLatestChangeWins(t *testing.T) {
 	if got := r.settled(first, 30*time.Second); got.State != "failed" || got.result() != nmReplaced {
 		t.Errorf("NEXTMODEL_PRODUCT_FAILURE: the first change ends failed with %q, got %+v", nmReplaced, got)
 	}
-	r.stays(t, second, "A-3 second change")
+	r.stays(t, second, "second change")
 	r.release("release-" + r.member)
 	if got := r.settled(second, 40*time.Second); got.State != "done" {
 		t.Fatalf("NEXTMODEL_PRODUCT_FAILURE: the second change applies at the turn's end: %+v", got)
 	}
 	r.waitIdle(r.member, 40*time.Second)
-	r.wantPair(t, "sonnet", "high", "A-3 after the second change")
+	r.wantPair(t, "sonnet", "high", "after the second change")
 	if sw := r.switches(); len(sw) != 1 || sw[0].Model != "sonnet" {
 		t.Errorf("NEXTMODEL_PRODUCT_FAILURE: only the second change is written: %+v", sw)
 	}
@@ -269,7 +269,7 @@ func TestNextmodelChangeBackToCurrentPair(t *testing.T) {
 	}
 	r.release("release-" + r.member)
 	r.waitIdle(r.member, 40*time.Second)
-	r.wantPair(t, "sonnet", "medium", "A-3 after the change back")
+	r.wantPair(t, "sonnet", "medium", "after the change back")
 	if sw := r.switches(); len(sw) != 0 {
 		t.Errorf("NEXTMODEL_PRODUCT_FAILURE: nothing applies at the turn's end: %+v", sw)
 	}
@@ -283,7 +283,7 @@ func TestNextmodelStopWhileChangeWaits(t *testing.T) {
 	r := newNmRoom(t)
 	r.hold("(HOLD)")
 	c := r.change("haiku", nil)
-	r.stays(t, c, "A-4 stop")
+	r.stays(t, c, "stop")
 	started := time.Now()
 	res := r.f.do(http.MethodPost, "/v1/workers/"+r.member+"/commands", r.owner, map[string]any{"kind": "stop", "args": map[string]any{}, "idempotency_key": "nm-stop-" + randomHex32()[:8]})
 	if res.Status != http.StatusCreated {
@@ -300,7 +300,7 @@ func TestNextmodelStopWhileChangeWaits(t *testing.T) {
 	if got := r.settled(c, 30*time.Second); got.State != "failed" || got.result() != nmStopped {
 		t.Errorf("NEXTMODEL_PRODUCT_FAILURE: the change ends failed with %q, got %+v", nmStopped, got)
 	}
-	r.wantPair(t, "sonnet", "medium", "A-4 after stop")
+	r.wantPair(t, "sonnet", "medium", "after stop")
 	if sw := r.switches(); len(sw) != 0 {
 		t.Errorf("NEXTMODEL_PRODUCT_FAILURE: nothing was written to the app: %+v", sw)
 	}
@@ -310,7 +310,7 @@ func TestNextmodelAppExitsWhileChangeWaits(t *testing.T) {
 	r := newNmRoom(t)
 	r.hold("(HOLD)")
 	c := r.change("haiku", nil)
-	r.stays(t, c, "A-4 app exit")
+	r.stays(t, c, "app exit")
 	launches := r.launches()
 	if len(launches) == 0 {
 		t.Fatalf("fixture precondition: a managed launch")
@@ -322,7 +322,7 @@ func TestNextmodelAppExitsWhileChangeWaits(t *testing.T) {
 	if got := r.settled(c, 60*time.Second); got.State != "failed" || got.result() != nmStopped {
 		t.Errorf("NEXTMODEL_PRODUCT_FAILURE: the change ends failed with %q, got %+v", nmStopped, got)
 	}
-	r.wantPair(t, "sonnet", "medium", "A-4 after the app exit")
+	r.wantPair(t, "sonnet", "medium", "after the app exit")
 	if sw := r.switches(); len(sw) != 0 {
 		t.Errorf("NEXTMODEL_PRODUCT_FAILURE: nothing was written to the app: %+v", sw)
 	}
@@ -336,13 +336,13 @@ func TestNextmodelAppRefusesTheSwitch(t *testing.T) {
 	}
 	r.hold("(HOLD)")
 	c := r.change("haiku", nil)
-	r.stays(t, c, "A-5")
+	r.stays(t, c, "before the model change is refused")
 	r.release("release-" + r.member)
 	if got := r.settled(c, 60*time.Second); got.State != "failed" || got.result() != nmUnconfirmed {
 		t.Errorf("NEXTMODEL_PRODUCT_FAILURE: the change ends failed with %q, got %+v", nmUnconfirmed, got)
 	}
 	r.waitIdle(r.member, 60*time.Second)
-	r.wantPair(t, "sonnet", "medium", "A-5 after the refusal")
+	r.wantPair(t, "sonnet", "medium", "after the refusal")
 	if m := r.nextTurnModel(t); m != "sonnet" {
 		t.Errorf("NEXTMODEL_PRODUCT_FAILURE: the next message runs on the old pair, got %q", m)
 	}
@@ -363,7 +363,7 @@ func TestNextmodelAppStartedTurn(t *testing.T) {
 		}
 		return false
 	}, "the app's own turn begun")
-	r.stays(t, c, "A-6 during the app's turn")
+	r.stays(t, c, "during the app's turn")
 	r.release("release-native")
 	if got := r.settled(c, 40*time.Second); got.State != "done" {
 		t.Fatalf("NEXTMODEL_PRODUCT_FAILURE: the change applies at the end of the app-started turn: %+v", got)
@@ -379,7 +379,7 @@ func TestNextmodelAppStartedTurn(t *testing.T) {
 	if len(sw) != 1 || nativeEnd == 0 || sw[0].AtMs < nativeEnd {
 		t.Errorf("NEXTMODEL_PRODUCT_FAILURE: one switch, written after the app's own turn ended: switches %+v, its end %d", sw, nativeEnd)
 	}
-	r.wantPair(t, "haiku", "", "A-6 after the change")
+	r.wantPair(t, "haiku", "", "after the change")
 }
 
 // Fixture control (passes on the base): an idle change applies at once, the fake

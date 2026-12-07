@@ -37,7 +37,7 @@ func TestNativeListsLaunchAtMostSixPerHour(t *testing.T) {
 	start := time.Now()
 	for time.Since(start) < 10*time.Minute {
 		time.Sleep(time.Second)
-		scaleAssertNativeReadBound(t, scaleReadRows(t, h), []string{"codex", "copilot", "opencode"}, map[string]bool{"thread/list": true, "session/list": true, "/api/session": true}, "A-3", 1)
+		scaleAssertNativeReadBound(t, scaleReadRows(t, h), []string{"codex", "copilot", "opencode"}, map[string]bool{"thread/list": true, "session/list": true, "/api/session": true}, "startup native reads", 1)
 	}
 }
 
@@ -53,7 +53,7 @@ func TestUnavailableCapabilityBackoff(t *testing.T) {
 	start := time.Now()
 	for time.Since(start) < 10*time.Minute {
 		time.Sleep(time.Second)
-		scaleAssertNativeReadBound(t, scaleReadRows(t, h), []string{"fail-codex"}, map[string]bool{"launch": true}, "A-11", 0)
+		scaleAssertNativeReadBound(t, scaleReadRows(t, h), []string{"fail-codex"}, map[string]bool{"launch": true}, "failed workers do not relaunch", 0)
 		if w := h.worker(c.MemberID); w == nil || w.State != "running" {
 			t.Fatalf("unrelated Claude worker affected: %+v", w)
 		}

@@ -668,7 +668,7 @@ func TestUnreadSummary(t *testing.T) {
 	if s.Through < 1 {
 		t.Errorf("through_sequence %d", s.Through)
 	}
-	rsBound(t, "A-1: unread summary", rsBest(t, f, op, summaryPath), 100*time.Millisecond)
+	rsBound(t, "unread summary", rsBest(t, f, op, summaryPath), 100*time.Millisecond)
 }
 
 
@@ -720,7 +720,7 @@ func TestChannelSearch(t *testing.T) {
 		t.Errorf("alphaterm in the big channel matches %d messages, want 3", len(flat))
 	}
 	rsCompare(t, "a4-rare", flat)
-	rsBound(t, "A-4: rare term in the big channel", rsBest(t, f, op, rare), 100*time.Millisecond)
+	rsBound(t, "rare term in the big channel", rsBest(t, f, op, rare), 100*time.Millisecond)
 	common := "/v1/messages?limit=50&q=message&channel_id=" + big
 	p, r := rsGet(t, f, op, common)
 	if r.Status != http.StatusOK {
@@ -728,7 +728,7 @@ func TestChannelSearch(t *testing.T) {
 	}
 	pageTwo, _ := rsGet(t, f, op, common+p.cursor())
 	rsCompare(t, "a4-common", append(p.ids(), pageTwo.ids()...))
-	rsBound(t, "A-4: common term in the big channel", rsBest(t, f, op, common), 100*time.Millisecond)
+	rsBound(t, "common term in the big channel", rsBest(t, f, op, common), 100*time.Millisecond)
 }
 
 
@@ -913,8 +913,8 @@ func TestQuestionsNewestFirst(t *testing.T) {
 		}
 		t.Errorf("three pages are not the 150 newest answered batches in order (%d listed)%s", len(got), detail)
 	}
-	rsBound(t, "A-8: newest page", rsBest(t, f, op, firstPath), 30*time.Millisecond)
-	rsBound(t, "A-8: third page", rsBest(t, f, op, path), 30*time.Millisecond)
+	rsBound(t, "newest page", rsBest(t, f, op, firstPath), 30*time.Millisecond)
+	rsBound(t, "third page", rsBest(t, f, op, path), 30*time.Millisecond)
 	open := f.do(http.MethodGet, "/v1/members/"+info.Person+"/question-batches?state=open&limit=50", op, nil)
 	var openPage struct {
 		Batches []batch `json:"batches"`
@@ -940,7 +940,7 @@ func TestQuestionsNewestFirst(t *testing.T) {
 func TestRoomScaleMigration(t *testing.T) {
 	pre := os.Getenv("SR_A16_PRE")
 	if pre == "" {
-		t.Skip("SR_A16_PRE not set: A-6 is the live-snapshot rehearsal")
+		t.Skip("SR_A16_PRE not set: the live snapshot is required for the room-scale rehearsal")
 	}
 	f := newFixture(t)
 	root := f.teamup()

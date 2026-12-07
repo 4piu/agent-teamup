@@ -8,7 +8,7 @@ test.beforeEach(async ({request}) => { await request.post(`${mock}/test/reset`);
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
 test("a failed send shows only the message and action for that failure", async ({page, request}, info) => {
-  test.skip(info.project.name !== "desktop", "B-1 covers the desktop composer reviewed in V-1");
+  test.skip(info.project.name !== "desktop", "exercises the desktop composer");
   const keys: string[] = [];
   let writes = 0;
   await page.route(url => url.pathname.endsWith("/api/v1/messages"), route => {

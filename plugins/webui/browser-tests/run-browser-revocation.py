@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bounded real-server A-3 runner; product binaries embed committed shipping assets."""
+"""Bounded real-server browser revocation runner; product binaries embed committed shipping assets."""
 import argparse, hashlib, json, os, pathlib, shutil, subprocess, time
 p=argparse.ArgumentParser();p.add_argument('--head',required=True);p.add_argument('--binaries',type=pathlib.Path,required=True);p.add_argument('--scratch',type=pathlib.Path,required=True);p.add_argument('--evidence',type=pathlib.Path,required=True);p.add_argument('--node-modules',type=pathlib.Path,required=True);p.add_argument('--grep',default='another browser revokes trust|self-revoke successful receipt');a=p.parse_args()
 work=pathlib.Path(__file__).resolve().parents[3];a.binaries=a.binaries.resolve();a.scratch=a.scratch.resolve();a.evidence=a.evidence.resolve();a.node_modules=a.node_modules.resolve()

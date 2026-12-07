@@ -2,26 +2,26 @@ import {expect,test,type Page,type Locator} from "./csp-test";
 import {dirname,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {mkdirSync,readFileSync,writeFileSync} from "node:fs";
-import {W6RealRoom} from "./room-connection-real-fixture";
-import {settings,entry,draft,changed,profile,pairW1W2FromTerminal,refreshSettingsFromTabActivation} from "./settings-and-pairing-helpers";
+import {RealBrowserRoom} from "./room-connection-real-fixture";
+import {settings,entry,draft,changed,profile,pairFromTerminalLaunch,refreshSettingsFromTabActivation} from "./settings-and-pairing-helpers";
 // Real window activation requires headed Chromium; headless tabs keep focus.
 test.use({headless:false});
 const root=resolve(dirname(fileURLToPath(import.meta.url)),"..");
-let room:W6RealRoom,operator="",humanLease="";
+let room:RealBrowserRoom,operator="",humanLease="";
 test.beforeEach(async({},info)=>{
- room=new W6RealRoom(`polish-${info.project.name}-${info.testId.replace(/[^a-zA-Z0-9_-]/g,"_")}`,root);await room.start(root);
+ room=new RealBrowserRoom(`polish-${info.project.name}-${info.testId.replace(/[^a-zA-Z0-9_-]/g,"_")}`,root);await room.start(root);
  const op=await room.coreCall<{session_handle:string}>("POST","/v1/sessions/operator",{attach_human:false,connector_protocol:1});expect(op.status,"setup: scratch operator").toBe(201);operator=op.body.session_handle;
 });
 test.afterEach(async()=>{try{if(operator&&room?.roomID)expect((await room.coreCall("DELETE","/v1/session",undefined,operator)).status).toBe(204);}finally{operator="";if(humanLease){await room.coreCall("DELETE","/v1/session",undefined,humanLease);humanLease="";}if(room)await room.cleanup();}});
-async function open(page:Page){await pairW1W2FromTerminal(page,room.launchURL,()=>room.browserOutput);await expect(page.locator(".connection"),"setup: real stream open").toHaveAttribute("data-state","connected");}
+async function open(page:Page){await pairFromTerminalLaunch(page,room.launchURL,()=>room.browserOutput);await expect(page.locator(".connection"),"setup: real stream open").toHaveAttribute("data-state","connected");}
 async function roomTab(page:Page){const panel=await settings(page);await panel.getByRole("tab",{name:"Room",exact:true}).click();return panel;}
 async function capture(page:Page,name:string){await test.info().attach(name,{body:await page.screenshot(),contentType:"image/png"});}
 async function width(field:Locator,reference:Locator,standardMax?:number){
  const actual=await field.boundingBox(),control=await reference.boundingBox();
  expect(actual,"setup: visible textarea").toBeTruthy();expect(control,"setup: panel reference control").toBeTruthy();
  const expected=standardMax===undefined?control!.width:Math.min(control!.width,standardMax);
- expect.soft(Math.abs(actual!.x-control!.x),"P-3: textarea starts at control column").toBeLessThanOrEqual(1);
- expect.soft(Math.abs(actual!.width-expected),"P-3: textarea uses standard control width").toBeLessThanOrEqual(1);
+ expect.soft(Math.abs(actual!.x-control!.x),"textarea starts at control column").toBeLessThanOrEqual(1);
+ expect.soft(Math.abs(actual!.width-expected),"textarea uses standard control width").toBeLessThanOrEqual(1);
 }
 // Each case runs at the viewports where its controls appear.
 test("changed-elsewhere uses existing inline warning styling",async({page})=>{
@@ -29,15 +29,15 @@ test("changed-elsewhere uses existing inline warning styling",async({page})=>{
  const notice=row.getByText(changed,{exact:true});await expect(notice).toBeVisible();await expect(row.getByRole("textbox")).toHaveValue("Keep my draft");
  // use a real channel-conflict Alert as colour oracle.
  const actual=await notice.evaluate(el=>getComputedStyle(el).color);
- expect.soft(await notice.evaluate(el=>Boolean(el.closest('.ui-alert[data-tone="warning"]'))),"P-1: Changed elsewhere uses Alert tone warning").toBe(true);
- await capture(page,"P-1-config-warning");await page.keyboard.press("Escape");
+ expect.soft(await notice.evaluate(el=>Boolean(el.closest('.ui-alert[data-tone="warning"]'))),"Changed elsewhere uses Alert tone warning").toBe(true);
+ await capture(page,"settings-conflict-warning");await page.keyboard.press("Escape");
  const snap=await room.coreCall<{channels:Array<{id:string;name:string;revision:number}>}>("GET","/v1/snapshot",undefined,operator);expect(snap.status).toBe(200);const channel=snap.body.channels[0];
  if(page.viewportSize()!.width<600)await page.getByRole("button",{name:"Channels",exact:true}).click();
  await page.locator(".channel-button").filter({hasText:`# ${channel.name}`}).click();await page.getByRole("button",{name:"Edit channel",exact:true}).click();
  await page.getByRole("textbox",{name:"Description",exact:true}).fill("Kept channel edit");
  expect((await room.coreCall("PATCH",`/v1/channels/${channel.id}`,{expected_revision:channel.revision,name:channel.name,description:"Changed by second writer"},operator)).status,"setup: real channel metadata conflict").toBe(200);
  const warning=page.locator('.channel-settings .ui-alert[data-tone="warning"]').filter({hasText:"Changed elsewhere"});await expect(warning).toBeVisible();
- await capture(page,"P-1-channel-warning-oracle");expect(actual,"P-1: computed ink matches real channel conflict Alert warning").toBe(await warning.evaluate(el=>getComputedStyle(el).color));
+ await capture(page,"channel-conflict-warning");expect(actual,"computed ink matches real channel conflict Alert warning").toBe(await warning.evaluate(el=>getComputedStyle(el).color));
 });
 // at 1440, 900 and 390 px, light and dark, the away label is one line; the control is either to the
 // right of the label on its line, or directly below it with its left edge within 1 px of the label's; the select shows its whole chosen value.
@@ -49,26 +49,26 @@ test(`the away label and its minutes control, one line or stacked, with the whol
  const range=document.createRange();range.selectNodeContents(text);const box=el.getBoundingClientRect(),css=getComputedStyle(el),rects=[...range.getClientRects()];
  const canvas=document.createElement("canvas").getContext("2d")!;canvas.font=css.font;const value=(el as HTMLSelectElement).selectedOptions[0]?.text??"";
  return {label:rects.map(r=>({x:r.x,y:r.y,height:r.height,right:r.right})),control:{x:box.x,y:box.y,bottom:box.bottom,width:box.width},value,valueWidth:canvas.measureText(value).width,padding:parseFloat(css.paddingLeft)+parseFloat(css.paddingRight)};});
- await capture(page,`P-2-away-line-${size.width}-${theme}`);expect(geometry.label,"DS-14: the label is one line").toHaveLength(1);
+ await capture(page,`away-control-line-${size.width}-${theme}`);expect(geometry.label,"the label is one line").toHaveLength(1);
  const label=geometry.label[0],control=geometry.control;
  const sameLine=label.y<control.bottom&&label.y+label.height>control.y&&label.right<=control.x+1;
  const below=control.y>=label.y+label.height-1&&Math.abs(control.x-label.x)<=1;
- expect(sameLine||below,`DS-14: the control is right of the label on its line, or directly below it, left-aligned (label ${JSON.stringify(label)}, control ${JSON.stringify(control)})`).toBe(true);
+ expect(sameLine||below,`the control is right of the label on its line, or directly below it, left-aligned (label ${JSON.stringify(label)}, control ${JSON.stringify(control)})`).toBe(true);
  expect(geometry.value,"setup: the select has a chosen value").not.toBe("");
- expect(control.width,`DS-14: the select shows its whole value "${geometry.value}" (text ${geometry.valueWidth}px + padding ${geometry.padding}px)`).toBeGreaterThanOrEqual(geometry.valueWidth+geometry.padding-1);
+ expect(control.width,`the select shows its whole value "${geometry.value}" (text ${geometry.valueWidth}px + padding ${geometry.padding}px)`).toBeGreaterThanOrEqual(geometry.valueWidth+geometry.padding-1);
 });
 test("room and channel instruction textareas use panel control width",async({page})=>{
- await open(page);const panel=await roomTab(page),field=panel.getByRole("textbox",{name:"Room instructions",exact:true});await field.scrollIntoViewIfNeeded();await capture(page,"P-3-room-width");
+ await open(page);const panel=await roomTab(page),field=panel.getByRole("textbox",{name:"Room instructions",exact:true});await field.scrollIntoViewIfNeeded();await capture(page,"room-field-width");
  // Room instructions fill the padded row under the label. Other fields keep their sizes.
  const rem=await page.evaluate(()=>parseFloat(getComputedStyle(document.documentElement).fontSize));
  const entryField=await entry(panel,"display_name").getByRole("textbox").boundingBox();
- expect(entryField!.width,"P-3: a Room entry field is at most 12 rem").toBeLessThanOrEqual(12*rem+1);
+ expect(entryField!.width,"a Room entry field is at most 12 rem").toBeLessThanOrEqual(12*rem+1);
  const roomField=await field.boundingBox(),content=await field.locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " ui-form-row ")][1]').evaluate(el=>{const style=getComputedStyle(el);return el.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);});
  expect(Math.abs(roomField!.width-content),"member-card-layout: Room instructions fills the wide row's content width").toBeLessThanOrEqual(1);
  await page.keyboard.press("Escape");const snap=await room.coreCall<{channels:Array<{id:string;name:string}>}>("GET","/v1/snapshot",undefined,operator);expect(snap.status).toBe(200);
  if(page.viewportSize()!.width<600)await page.getByRole("button",{name:"Channels",exact:true}).click();
  await page.locator(".channel-button").filter({hasText:`# ${snap.body.channels[0].name}`}).click();await page.getByRole("button",{name:"Edit channel",exact:true}).click();
- const channel=page.getByRole("textbox",{name:"Instruction",exact:true});await channel.scrollIntoViewIfNeeded();await capture(page,"P-3-channel-width");
+ const channel=page.getByRole("textbox",{name:"Instruction",exact:true});await channel.scrollIntoViewIfNeeded();await capture(page,"channel-field-width");
  await width(channel,page.getByRole("textbox",{name:"Description",exact:true}));
 });
 test("Reload results stay in Settings header across every tab for ten seconds",async({page})=>{
@@ -83,8 +83,8 @@ test("Reload results stay in Settings header across every tab for ten seconds",a
   const result=outcome==="applied"?"Reloaded.":"Reload refused:";
   const response=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith("/api/v1/config:reload")&&r.request().method()==="POST");await header.getByRole("button",{name:"Reload settings",exact:true}).click();
   expect((await(await response).json()).outcome,"setup: real Reload outcome").toBe(outcome);await expect(panel).toContainText(result);const start=Date.now();
-  for(const tab of await panel.getByRole("tab").all()){await tab.click();await capture(page,`P-4-${outcome}-${await tab.innerText()}`);expect.soft(await header.innerText(),`P-4 ${outcome}: header result on ${await tab.innerText()}`).toContain(result);}
-  await page.waitForTimeout(Math.max(0,9000-(Date.now()-start)));expect.soft(await header.innerText(),`P-4 ${outcome}: visible before ten seconds`).toContain(result);
+  for(const tab of await panel.getByRole("tab").all()){await tab.click();await capture(page,`reload-${outcome}-${await tab.innerText()}`);expect.soft(await header.innerText(),`${outcome}: header result on ${await tab.innerText()}`).toContain(result);}
+  await page.waitForTimeout(Math.max(0,9000-(Date.now()-start)));expect.soft(await header.innerText(),`${outcome}: visible before ten seconds`).toContain(result);
   await expect(panel.getByText(result,{exact:outcome!=="refused"})).toHaveCount(0,{timeout:2500});await panel.getByRole("tab",{name:"General",exact:true}).click();
  }
 });
@@ -108,7 +108,7 @@ test("presence words occur only in detail while other badge words stay",async({p
  // non-presence words must remain.
  for(const [state,label] of [["available","Available"],["busy","Busy"],["away","Away"]] as const){
   expect((await room.coreCall("PUT","/v1/session/human-status",{state,automatic:false},humanLease)).status,"setup: real declared human status").toBe(200);
-  await expect(row.locator(".person-badge"),`P-5: retain ${label}`).toHaveText(label);
+  await expect(row.locator(".person-badge"),`retain ${label}`).toHaveText(label);
   await expect(row.locator(".person-line")).not.toContainText(/Online|Offline/);
  }
  // Delivery follow-up: preserve real online agent activity badge words as well.
@@ -117,13 +117,13 @@ test("presence words occur only in detail while other badge words stay",async({p
  try {
   for(const [status,label] of [["idle","Idle"],["busy","Busy"],["waiting","Waiting"]] as const){
    const result=await room.coreCall("PUT","/v1/session/agent-status",{status,reason:status==="waiting"?{code:"human_answer",summary:"Waiting for a human answer."}:null,observed_at:new Date().toISOString(),limit_hold:null,native_support:{start:true,queue:false,steer:false,interrupt:false}},active.body.session_handle);
-   expect(result.status,"setup: real agent status publication").toBe(200);await expect(agent.locator(".person-badge"),`P-5: retain ${label}`).toHaveText(label);
+   expect(result.status,"setup: real agent status publication").toBe(200);await expect(agent.locator(".person-badge"),`retain ${label}`).toHaveText(label);
    await expect(agent.getByRole("img",{name:"Online",exact:true})).toBeVisible();
   }
  } finally {expect((await room.coreCall("DELETE","/v1/session",undefined,active.body.session_handle)).status,"setup: real self-run agent closes").toBe(204);}
  const members=await room.coreCall<{members:Array<{id:string;presence:string;last_online_at:string|null}>}>("GET","/v1/members",undefined,operator);expect(members.status).toBe(200);
  const offline=members.body.members.find(m=>m.id===joined.body.member.id)!;expect(offline.presence,"setup: room confirms offline agent").toBe("offline");expect(offline.last_online_at,"setup: real last-seen timestamp").toBeTruthy();
- await expect(agent.getByRole("img",{name:"Offline",exact:true})).toBeVisible();await expect(agent.locator(".person-line")).toContainText("Last seen");await capture(page,"P-5-offline-agent-and-preserved-person-status");
+ await expect(agent.getByRole("img",{name:"Offline",exact:true})).toBeVisible();await expect(agent.locator(".person-line")).toContainText("Last seen");await capture(page,"offline-agent-and-preserved-person-status");
  await expect(agent.locator(".person-line")).not.toContainText("Offline");
- await expect(agent.locator(".person-badge"),"P-5: presence-only badge is absent").toHaveCount(0);
+ await expect(agent.locator(".person-badge"),"presence-only badge is absent").toHaveCount(0);
 });

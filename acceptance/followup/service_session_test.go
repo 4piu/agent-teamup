@@ -343,9 +343,9 @@ func slowRequest(socket, handle string, d time.Duration) error {
 		return err
 	}
 	defer conn.Close()
-	body := `{"name":"p6-s5-slow-channel-` + randomHex32()[:8] + `"}`
+	body := `{"name":"slow-proxy-channel-` + randomHex32()[:8] + `"}`
 	head := "POST /v1/channels HTTP/1.1\r\nHost: teamup.local\r\nAuthorization: TeamupSession " + handle +
-		"\r\nConnection: close\r\nContent-Type: application/json\r\nIdempotency-Key: p6-s5-slow-" + randomHex32()[:8] +
+		"\r\nConnection: close\r\nContent-Type: application/json\r\nIdempotency-Key: slow-proxy-request-" + randomHex32()[:8] +
 		"\r\nContent-Length: " + strconv.Itoa(len(body)) + "\r\n\r\n"
 	if _, err := conn.Write([]byte(head)); err != nil {
 		return err

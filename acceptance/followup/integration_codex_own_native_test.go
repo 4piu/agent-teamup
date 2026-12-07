@@ -330,7 +330,7 @@ func TestIntegrationCodexOwnNativeUrgentFlushesWaitingMail(t *testing.T) {
 		t.Fatal("normal mail landed before urgent")
 	}
 	start := time.Now()
-	b, err := f.postPriority(f.sender(), f.channelID(c.operator), c.member, "codex-c3-urgent", nil, "urgent")
+	b, err := f.postPriority(f.sender(), f.channelID(c.operator), c.member, "codex-interrupting-urgent", nil, "urgent")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +363,7 @@ func TestIntegrationCodexOwnNativeRecoversAfterConnectorLoss(t *testing.T) {
 	a := f.post(f.sender(), f.channelID(c.operator), c.member, "codex-c7-first", nil)
 	b := f.post(f.sender(), f.channelID(c.operator), c.member, "codex-c7-second", nil)
 	if len(c.queue()) != 0 {
-		t.Fatal("handover before C-7 owned kill")
+		t.Fatal("handover before the owner-run process was killed")
 	}
 	c.killMCP()
 	c.startMCP()
@@ -374,7 +374,7 @@ func TestIntegrationCodexOwnNativeRecoversAfterConnectorLoss(t *testing.T) {
 	f.waitFor(3*time.Second, func() bool { return c.seen(a.ID) && c.seen(b.ID) }, "native resumed receipt Seen/noack")
 	time.Sleep(2 * time.Second)
 	if len(c.queue()) != 1 {
-		t.Fatal("extra native queue item after C-7")
+		t.Fatal("extra native queue item after the owner-run process was killed")
 	}
 	t.Log("actual owned MCP killed before handover; same native conversation/member reattached; each waiting mail once")
 }
@@ -570,9 +570,9 @@ func TestIntegrationCodexOwnNativeBatchesNormalMail(t *testing.T) {
 	c := newOwnCodexNative(t, "5000")
 	f := c.f
 	start := time.Now()
-	a := f.post(f.sender(), f.channelID(c.operator), c.member, "codex-c1-first", nil)
+	a := f.post(f.sender(), f.channelID(c.operator), c.member, "codex-first-addressed", nil)
 	time.Sleep(2 * time.Second)
-	b := f.post(f.sender(), f.channelID(c.operator), c.member, "codex-c1-second", nil)
+	b := f.post(f.sender(), f.channelID(c.operator), c.member, "codex-second-addressed", nil)
 	var text string
 	f.waitFor(10*time.Second, func() bool {
 		q := c.queueText()
@@ -583,7 +583,7 @@ func TestIntegrationCodexOwnNativeBatchesNormalMail(t *testing.T) {
 		return false
 	}, "actual native queue contains the ordered batch")
 	elapsed := time.Since(start)
-	if elapsed < 4*time.Second || elapsed > 6*time.Second || strings.Count(text, a.ID) != 1 || strings.Count(text, b.ID) != 1 || strings.Index(text, "codex-c1-first") > strings.Index(text, "codex-c1-second") {
+	if elapsed < 4*time.Second || elapsed > 6*time.Second || strings.Count(text, a.ID) != 1 || strings.Count(text, b.ID) != 1 || strings.Index(text, "codex-first-addressed") > strings.Index(text, "codex-second-addressed") {
 		t.Fatalf("native batch delay%s text%s", elapsed, text)
 	}
 	f.waitFor(3*time.Second, func() bool { return c.seen(a.ID) && c.seen(b.ID) }, "actual native Queued message receipt makes mail Seen/noack")

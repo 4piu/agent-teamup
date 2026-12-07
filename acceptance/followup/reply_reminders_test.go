@@ -84,7 +84,7 @@ func newP52(t *testing.T, spec map[string]string) *p52Room {
 		db := (&p5Room{t: t, f: f}).db(false)
 		for _, id := range paused {
 			if _, err := db.Exec("UPDATE agent_members SET mail_paused = 1 WHERE member_id = ?", id); err != nil {
-				t.Fatalf("P5_SETUP_FAILURE: pause %s: %v", id, err)
+				t.Fatalf("SETUP_FAILURE: pause %s: %v", id, err)
 			}
 		}
 		db.Close()
@@ -98,7 +98,7 @@ func newP52(t *testing.T, spec map[string]string) *p52Room {
 		if mode != "offline" {
 			c := f.connect("p52-"+name, "p52-"+name, nil)
 			if c.Handle == "" {
-				t.Fatalf("P5_SETUP_FAILURE: connect %s: %d %s", name, c.Result.Status, c.Result.Body)
+				t.Fatalf("SETUP_FAILURE: connect %s: %d %s", name, c.Result.Status, c.Result.Body)
 			}
 			a.handle = c.Handle
 		}
@@ -133,7 +133,7 @@ func (r *p52Room) send(handle string, to []string, text string, within time.Dura
 		Message p52Msg `json:"message"`
 	}
 	if json.Unmarshal(res.body, &d) != nil || d.Message.ID == "" {
-		r.t.Fatalf("P5_SETUP_FAILURE: send: %s", res.body)
+		r.t.Fatalf("SETUP_FAILURE: send: %s", res.body)
 	}
 	return d.Message
 }
@@ -307,14 +307,14 @@ func TestReplyReceiptReminderToRecipientThatCanAct(t *testing.T) {
 	if len(mail) != 1 {
 		t.Fatalf("the recipient gets exactly one Teamup message, got %d", len(mail))
 	}
-	r.wantExact("R-7 reminder", mail[0], fmt.Sprintf("Reply owed to %s for message %s, due %s: %s", r.label(r.humanID), m.ID, p52Time(r.deadline(got)), excerpt(text)))
+	r.wantExact("reminder", mail[0], fmt.Sprintf("Reply owed to %s for message %s, due %s: %s", r.label(r.humanID), m.ID, p52Time(r.deadline(got)), excerpt(text)))
 	if mail[0].RegardingMessage != m.ID {
 		t.Errorf("regarding_message_id is the request %s, got %q", m.ID, mail[0].RegardingMessage)
 	}
 	if n := len(r.teamupMail(r.human)); n != 0 {
 		t.Errorf("no mail goes to the sender, got %d", n)
 	}
-	r.steady(a.handle, 1, 60*time.Second, "R-9 nothing more within 60 s")
+	r.steady(a.handle, 1, 60*time.Second, "nothing more within 60 s")
 	if rs, _ := r.get(r.human, m.ID).state(a.id); rs != "reminded" {
 		t.Errorf("the sender's view stays Overdue (reminded), got %q", rs)
 	}
@@ -339,7 +339,7 @@ func TestReplyReceiptSenderToldWhenRecipientCannotAct(t *testing.T) {
 			t.Fatalf("%s: the sender gets exactly one Teamup message about the request, got %d", c.name, len(mine))
 		}
 		who := r.label(a.id)
-		r.wantExact("R-8 "+c.name, mine[0], fmt.Sprintf("No reply from %s by %s: %s is %s. Message: %s", who, p52Time(r.deadline(got)), who, c.reason, excerpt(text)))
+		r.wantExact("sender notice for "+c.name, mine[0], fmt.Sprintf("No reply from %s by %s: %s is %s. Message: %s", who, p52Time(r.deadline(got)), who, c.reason, excerpt(text)))
 		if c.name == "pau" {
 			if n := len(r.teamupMail(a.handle)); n != 0 {
 				t.Errorf("no reminder goes to a recipient that can't act: %d", n)
@@ -384,7 +384,7 @@ func TestReplyReceiptNoticeStoreGoneRemovedFromMembership(t *testing.T) {
 	mem := r.f.member(r.human, b.id)
 	res := r.f.p4JSON("POST", "/v1/members/"+b.id+":dismiss", r.operator, map[string]any{"expected_revision": mem.Revision, "confirm": true, "options": map[string]any{"delete_native_session": false}, "idempotency_key": "p52-c7-dismiss"})
 	if res.status != 200 && res.status != 202 {
-		t.Fatalf("P5_SETUP_FAILURE: dismiss: %d %s", res.status, res.body)
+		t.Fatalf("SETUP_FAILURE: dismiss: %d %s", res.status, res.body)
 	}
 	got := r.get(r.human, m.ID)
 	if _, ok := got.state(b.id); !ok {
@@ -424,13 +424,13 @@ func TestReplyReceiptSeveralRecipients(t *testing.T) {
 	if len(ymail) != 1 {
 		t.Fatalf("the recipient that can act gets one reminder, got %d", len(ymail))
 	}
-	r.wantExact("R-7", ymail[0], fmt.Sprintf("Reply owed to %s for message %s, due %s: %s", r.label(s.id), m.ID, p52Time(r.deadline(got)), excerpt(text)))
+	r.wantExact("reply reminder", ymail[0], fmt.Sprintf("Reply owed to %s for message %s, due %s: %s", r.label(s.id), m.ID, p52Time(r.deadline(got)), excerpt(text)))
 	smail := r.teamupMail(s.handle)
 	if len(smail) != 1 {
 		t.Fatalf("the sender gets one Teamup message (about the offline recipient), got %d", len(smail))
 	}
-	r.wantExact("R-8", smail[0], fmt.Sprintf("No reply from %s by %s: %s is offline. Message: %s", r.label(z.id), p52Time(r.deadline(got)), r.label(z.id), excerpt(text)))
-	r.steady(s.handle, 1, 20*time.Second, "R-9 one action each, nothing more")
+	r.wantExact("sender notice", smail[0], fmt.Sprintf("No reply from %s by %s: %s is offline. Message: %s", r.label(z.id), p52Time(r.deadline(got)), r.label(z.id), excerpt(text)))
+	r.steady(s.handle, 1, 20*time.Second, "one action each, nothing more")
 }
 
 // A recipient removed before the deadline: the sender gets the removed text.
@@ -444,14 +444,14 @@ func TestReplyReceiptRecipientRemovedBeforeDeadline(t *testing.T) {
 	mem := r.f.member(r.human, b.id)
 	res := r.f.p4JSON("POST", "/v1/members/"+b.id+":dismiss", r.operator, map[string]any{"expected_revision": mem.Revision, "confirm": true, "options": map[string]any{"delete_native_session": false}, "idempotency_key": "p52-c10-dismiss"})
 	if res.status != 200 && res.status != 202 {
-		t.Fatalf("P5_SETUP_FAILURE: dismiss: %d %s", res.status, res.body)
+		t.Fatalf("SETUP_FAILURE: dismiss: %d %s", res.status, res.body)
 	}
 	got := r.waitState(r.human, m.ID, b.id, "notified", 8*time.Second+p52Gap)
 	mail := r.teamupMail(r.human)
 	if len(mail) != 1 {
 		t.Fatalf("the sender gets exactly one Teamup message, got %d", len(mail))
 	}
-	r.wantExact("R-8/G-2 removed", mail[0], fmt.Sprintf("No reply from %s by %s: %s was removed. Message: %s", who, p52Time(r.deadline(got)), who, excerpt(text)))
+	r.wantExact("removed", mail[0], fmt.Sprintf("No reply from %s by %s: %s was removed. Message: %s", who, p52Time(r.deadline(got)), who, excerpt(text)))
 }
 
 // A reply after notified is Replied, and the earlier Teamup mail stays.
@@ -464,7 +464,7 @@ func TestReplyReceiptReplyAfterNotified(t *testing.T) {
 	before := r.teamupMail(r.human)
 	c := r.f.connect("p52-off", "p52-off", nil)
 	if c.Handle == "" {
-		t.Fatalf("P5_SETUP_FAILURE: connect: %d %s", c.Result.Status, c.Result.Body)
+		t.Fatalf("SETUP_FAILURE: connect: %d %s", c.Result.Status, c.Result.Body)
 	}
 	r.reply(c.Handle, []string{r.humanID}, m, "p52 c12 late answer")
 	got := r.get(r.human, m.ID)
@@ -579,7 +579,7 @@ func TestReplyReceiptInboxFollowsSeen(t *testing.T) {
 	r.waitState(r.human, other.ID, b.id, "reminded", 3*time.Second+p52Gap)
 	bmail := r.teamupMail(b.handle)
 	if len(bmail) != 1 {
-		t.Fatalf("P5_SETUP_FAILURE: b has %d Teamup messages", len(bmail))
+		t.Fatalf("SETUP_FAILURE: b has %d Teamup messages", len(bmail))
 	}
 	for what, id := range map[string]string{"a message addressed to b only": other.ID, "b's Teamup mail": bmail[0].ID} {
 		if got := r.seen(a.handle, a.id, id); got[0].State != "not_found" || got[0].SeenAt != "" {
@@ -621,7 +621,7 @@ func TestReplyReceiptCrashAroundTheDeadline(t *testing.T) {
 			m := r.send(r.human, []string{a.id}, "p52 c11 request", 6*time.Second, nil)
 			time.Sleep(time.Until(r.deadline(m).Add(off)))
 			if r.f.killServer() == 0 {
-				t.Fatalf("P5_SETUP_FAILURE: no room process to kill")
+				t.Fatalf("SETUP_FAILURE: no room process to kill")
 			}
 			r.f.up()
 			r.human = r.f.sender()
@@ -687,7 +687,7 @@ func execRetry(t *testing.T, db *sql.DB, stmt string) {
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	t.Fatalf("P5_SETUP_FAILURE: %v", err)
+	t.Fatalf("SETUP_FAILURE: %v", err)
 }
 
 // Migration 0042 and a populated older store (not the live room). The product
@@ -734,13 +734,13 @@ func TestReplyReceiptPopulatedOlderStoreIsRefusedUntouched(t *testing.T) {
 	send(a.id, "mig open deadline", 3600000)
 	send(bMember, "mig told", 3000)
 	if r := f.p4JSON("POST", "/v1/members/"+a.id+"/inbox:seen", a.handle, map[string]any{"ids": []string{mSeen}}); r.status != 200 {
-		t.Fatalf("P5_SETUP_FAILURE: inbox:seen at the base: %d %s", r.status, r.body)
+		t.Fatalf("SETUP_FAILURE: inbox:seen at the base: %d %s", r.status, r.body)
 	}
 	if r := f.p4JSON("POST", "/v1/members/"+a.id+"/inbox:acknowledge", a.handle, map[string]any{"ids": []string{mAck}}); r.status != 200 {
-		t.Fatalf("P5_SETUP_FAILURE: inbox:acknowledge at the base: %d %s", r.status, r.body)
+		t.Fatalf("SETUP_FAILURE: inbox:acknowledge at the base: %d %s", r.status, r.body)
 	}
 	if r := f.p4JSON("POST", "/v1/messages", a.handle, map[string]any{"channel_id": ch, "recipient_member_ids": []string{f.humanID(human)}, "priority": "normal", "reply_to_message_id": mReplied, "content": map[string]any{"format": "text/plain", "text": "mig answer"}}); r.status != 201 {
-		t.Fatalf("P5_SETUP_FAILURE: reply at the base: %d %s", r.status, r.body)
+		t.Fatalf("SETUP_FAILURE: reply at the base: %d %s", r.status, r.body)
 	}
 	time.Sleep(5 * time.Second) // the 3 s deadline passes
 	f.down()
@@ -761,7 +761,7 @@ func TestReplyReceiptPopulatedOlderStoreIsRefusedUntouched(t *testing.T) {
 	}
 	before := sums()
 	if len(before) == 0 {
-		t.Fatalf("P5_SETUP_FAILURE: no room database under %s", dataDir)
+		t.Fatalf("SETUP_FAILURE: no room database under %s", dataDir)
 	}
 	// Swap in the candidate core over the same data and try to start it.
 	binary = next

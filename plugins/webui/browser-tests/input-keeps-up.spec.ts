@@ -99,7 +99,7 @@ async function seedLiveUpdateRoom(request: APIRequestContext) {
   const value = {...snapshot, through_sequence: snapshot.through_sequence + 1, members,
     live: {...snapshot.live, members: structuredClone(members)}};
   const seeded = await request.post(`${mock}/test/snapshot?notify=0`, {data: value});
-  expect(seeded.ok(), "A-2b reference fixture: 163 roster rows").toBe(true);
+  expect(seeded.ok(), "reference fixture: 163 roster rows").toBe(true);
   return {member: value.live.members.find((item: {id: string}) => item.id === agents[0].id), runtime: value.live.runtime};
 }
 
@@ -320,8 +320,8 @@ test("typing 100 characters finishes within a frame", async ({page, request}, in
   for (const key of text) samples.push({duration: await measureBusyTime(page, session, () => page.keyboard.press(key))});
   await expect(input).toHaveValue(text);
   const measured = await trace(page, samples);
-  const result = await attachTrace(info, "A-1-typing", measured, {viewport: "1440x900", members: 18, messages: 100, attachment_messages: 25, keys: KEY_COUNT}, KEY_COUNT);
-  assertTiming("A-1 typing", result, KEY_COUNT);
+  const result = await attachTrace(info, "composer-typing", measured, {viewport: "1440x900", members: 18, messages: 100, attachment_messages: 25, keys: KEY_COUNT}, KEY_COUNT);
+  assertTiming("typing", result, KEY_COUNT);
 });
 
 for (const divider of [{name: "Resize channels", key: "channels", direction: 1}, {name: "Resize members", key: "roster", direction: -1}] as const) {
@@ -362,8 +362,8 @@ for (const divider of [{name: "Resize channels", key: "channels", direction: 1},
     await expect.poll(() => page.evaluate(key => (window as unknown as {__inputLatency: Trace}).__inputLatency.writes[key] ?? 0, divider.key), {message: `${divider.key} width saved at release`}).toBe(1);
     const measured = await trace(page, samples);
     expect(measured.writes[divider.key], `${divider.key} width is saved exactly once`).toBe(1);
-    const result = await attachTrace(info, `A-2-${divider.key}`, measured, {viewport: "1440x900", members: 18, messages: 100, attachment_messages: 25, moves: MOVE_COUNT});
-    assertTiming(`A-2 ${divider.key}`, result);
+    const result = await attachTrace(info, `divider-${divider.key}`, measured, {viewport: "1440x900", members: 18, messages: 100, attachment_messages: 25, moves: MOVE_COUNT});
+    assertTiming(divider.key, result);
   });
 }
 
@@ -372,7 +372,7 @@ for (const typing of [false, true]) {
     test.setTimeout(180_000);
     const eventData = await openLiveUpdateRoom(page, request);
     const measured = await replayLiveEvents(page, typing, eventData.member, eventData.runtime);
-    await attachLiveReplay(info, `A-2b-${typing ? "typing" : "idle"}`, measured);
-    assertLiveReplay(`A-2b ${typing ? "typing" : "idle"}`, measured);
+    await attachLiveReplay(info, `live-arrivals-${typing ? "typing" : "idle"}`, measured);
+    assertLiveReplay(typing ? "typing" : "idle", measured);
   });
 }

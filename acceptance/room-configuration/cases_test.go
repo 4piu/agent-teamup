@@ -732,7 +732,7 @@ func TestCommandLineWithRoomStopped(t *testing.T) {
 func TestServiceReceivesOnlyItsOwnAddressedCopy(t *testing.T) {
 	f := newFixture(t)
 	f.resetConfig(settingsWith())
-	sf := f.installService("p2.fixture")
+	sf := f.installService("fixture.configuration")
 	f.up()
 	sf.enable()
 	handle := f.operator()
@@ -744,14 +744,14 @@ func TestServiceReceivesOnlyItsOwnAddressedCopy(t *testing.T) {
 	sf.expectAddressed(base, 0, 5*time.Second)
 
 	// its own file changes: exactly one addressed copy, and the section is new
-	own := f.readConfig("plugins/p2.fixture.json")
+	own := f.readConfig("plugins/fixture.configuration.json")
 	var section map[string]any
 	if err := json.Unmarshal([]byte(own), &section); err != nil {
 		t.Fatal(err)
 	}
 	section["note"] = "second"
 	changed, _ := json.Marshal(section)
-	f.writeConfig("plugins/p2.fixture.json", string(changed))
+	f.writeConfig("plugins/fixture.configuration.json", string(changed))
 	out := f.must("config", "reload")
 	if !strings.HasPrefix(out, "Applied configuration ") {
 		t.Fatalf("reload:\n%s", out)
@@ -760,12 +760,12 @@ func TestServiceReceivesOnlyItsOwnAddressedCopy(t *testing.T) {
 	f.waitFor(actionTimeout, func() bool { return strings.Contains(sf.section("plugin"), `"second"`) }, "the service's section to show the new value")
 
 	// a refused reload and an unchanged reload send it nothing
-	f.writeConfig("plugins/p2.fixture.json", "{ not json")
+	f.writeConfig("plugins/fixture.configuration.json", "{ not json")
 	if out := f.refused("config", "reload"); !strings.Contains(out, "Nothing applied.") {
 		t.Fatalf("refused reload:\n%s", out)
 	}
 	sf.expectAddressed(base, 1, 5*time.Second)
-	f.writeConfig("plugins/p2.fixture.json", string(changed))
+	f.writeConfig("plugins/fixture.configuration.json", string(changed))
 	f.must("config", "reload")
 	sf.expectAddressed(base, 1, noTurnWindow)
 	_ = handle

@@ -13,14 +13,14 @@ test("shell has no region or aria-allowed-role violations", async ({page, room, 
   for (const drawer of info.project.name === "phone" ? ["Channels", "Members"] as const : [null]) {
     if (drawer) await page.getByRole("button", {name: drawer, exact: true}).click();
     const results = await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withRules(["region", "aria-allowed-role"]).analyze();
-    await info.attach(`SH-1-${drawer ?? "desktop"}.json`, {body: JSON.stringify(results), contentType: "application/json"});
-    expect.soft(results.violations, `S1-1 ${drawer ?? "both desktop panels"}`).toEqual([]);
+    await info.attach(`drawer-geometry-${drawer ?? "desktop"}.json`, {body: JSON.stringify(results), contentType: "application/json"});
+    expect.soft(results.violations, `Layout bounds for ${drawer ?? "both desktop panels"}`).toEqual([]);
     if (drawer) await page.locator(drawer === "Channels" ? "#channel-panel" : "#roster-panel").getByRole("button", {name: "Close", exact: true}).click();
   }
 });
 
 test("named landmarks contain each list and its separator", async ({page, room, agent}, info) => {
-  test.skip(info.project.name !== "desktop", "S1-2's count oracle is desktop; SH-3 covers phone drawers");
+  test.skip(info.project.name !== "desktop", "The persistent panel count is checked on desktop");
   void agent;
   await openRoom(page, room);
   const channels = page.getByRole("navigation", {name: "Room navigation", exact: true});
@@ -32,7 +32,7 @@ test("named landmarks contain each list and its separator", async ({page, room, 
 });
 
 test("phone drawer dialogs are panel divs and lose their roles when closed", async ({page, room, agent}, info) => {
-  test.skip(info.project.name !== "phone", "S1-3 is the390px drawer oracle");
+  test.skip(info.project.name !== "phone", "Checks the drawer at 390 px");
   void agent;
   await openRoom(page, room);
   for (const [toggle, name, id] of [["Channels", "Room navigation", "channel-panel"], ["Members", "Members", "roster-panel"]]) {
@@ -41,7 +41,7 @@ test("phone drawer dialogs are panel divs and lose their roles when closed", asy
     await page.getByRole("button", {name: toggle, exact: true}).click();
     const dialog = page.getByRole("dialog", {name, exact: true});
     await expect(dialog).toHaveAttribute("id", id);
-    expect.soft(await dialog.evaluate(element => element.tagName), `S1-3 ${name} dialog tag`).toBe("DIV");
+    expect.soft(await dialog.evaluate(element => element.tagName), `${name} dialog tag`).toBe("DIV");
     await expect(dialog).toHaveAttribute("aria-modal", "true");
     await dialog.getByRole("button", {name: "Close", exact: true}).click();
     await expect(panel).not.toHaveAttribute("role");
@@ -50,7 +50,7 @@ test("phone drawer dialogs are panel divs and lose their roles when closed", asy
 });
 
 test("desktop panels meet at one divider and fill the viewport", async ({page, room, agent}, info) => {
-  test.skip(info.project.name !== "desktop", "S1-4 is the1280x800 desktop seam oracle; unchanged drawer cases cover phone");
+  test.skip(info.project.name !== "desktop", "Checks the desktop panel seam at 1280 × 800");
   void agent;
   await page.setViewportSize({width: 1280, height: 800});
   await openRoom(page, room);
@@ -60,7 +60,7 @@ test("desktop panels meet at one divider and fill the viewport", async ({page, r
   const actual = await page.evaluate(() => {
     const required = (selector: string) => {
       const element = document.querySelector<HTMLElement>(selector);
-      if (!element) throw new Error(`Missing SH-4 element: ${selector}`);
+      if (!element) throw new Error(`Missing panel seam element: ${selector}`);
       return element;
     };
     const rect = (element: HTMLElement) => {
@@ -104,7 +104,7 @@ test("desktop panels meet at one divider and fill the viewport", async ({page, r
       separators: {channels: separator("Resize channels"), members: separator("Resize members")}
     };
   });
-  await info.attach("SH-4-seams.json", {body: JSON.stringify(actual, null, 2), contentType: "application/json"});
+  await info.attach("panel-seams.json", {body: JSON.stringify(actual, null, 2), contentType: "application/json"});
 
   const withinHalfPixel = (value: number, expected: number, label: string) =>
     expect.soft(Math.abs(value - expected), label).toBeLessThanOrEqual(0.5);
@@ -112,7 +112,7 @@ test("desktop panels meet at one divider and fill the viewport", async ({page, r
   const channelSeam = channels.right;
   const memberSeam = main.right;
 
-  expect.soft(actual.theme, "SH-4 runs in light theme").toBe("light");
+  expect.soft(actual.theme, "The panel seam check runs in light theme").toBe("light");
   withinHalfPixel(channelSeam, main.x, "channels and conversation meet without a gutter");
   withinHalfPixel(memberSeam, members.x, "conversation and Members meet without a gutter");
   withinHalfPixel(channels.x, 0, "the shell starts at the viewport's left edge");
@@ -190,7 +190,7 @@ test("desktop panels meet at one divider and fill the viewport", async ({page, r
   const fill = await page.evaluate(() => {
     const measure = (parentSelector: string, childSelector: string) => {
       const parent = document.querySelector<HTMLElement>(parentSelector), child = document.querySelector<HTMLElement>(childSelector);
-      if (!parent || !child) throw new Error(`Missing SH-4 fill element: ${parentSelector} > ${childSelector}`);
+      if (!parent || !child) throw new Error(`Missing panel fill element: ${parentSelector} > ${childSelector}`);
       const style = getComputedStyle(parent), box = child.getBoundingClientRect();
       return {available: parent.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight),
         child: box.width, overflow: parent.scrollWidth - parent.clientWidth};
@@ -208,7 +208,7 @@ test("a message sent after load is the first fresh search result without reload"
   const snapshot = await openRoom(page, room);
   const word = `sbone${randomUUID().replaceAll("-", "")}`;
   await clearDefaultRecipients(page);
-  await chooseRecipient(page, {label: "S1S2 Peer"});
+  await chooseRecipient(page, {label: "Shell and storage peer"});
   await page.getByRole("textbox", {name: "Message", exact: true}).fill(word);
   const sent = page.waitForResponse(value => value.request().method() === "POST" && new URL(value.url()).pathname.endsWith("/api/v1/messages"));
   await page.getByRole("button", {name: "Send message", exact: true}).click();
@@ -223,8 +223,8 @@ test("a message sent after load is the first fresh search result without reload"
   const firstPage = await queried;
   expect(firstPage.status()).toBe(200);
   const result = await firstPage.json();
-  await info.attach("SB-1-first-page.json", {body: JSON.stringify({loaded_through: snapshot.through_sequence, accepted: admitted.message, query: new URL(firstPage.url()).search, result}), contentType: "application/json"});
-  expect.soft(result.messages[0]?.id, "S2-1 real first-page newest message").toBe(admitted.message.id);
+  await info.attach("backup-first-page.json", {body: JSON.stringify({loaded_through: snapshot.through_sequence, accepted: admitted.message, query: new URL(firstPage.url()).search, result}), contentType: "application/json"});
+  expect.soft(result.messages[0]?.id, "Real first-page newest message").toBe(admitted.message.id);
   await expect(page.getByRole("dialog", {name: "Search messages", exact: true}).locator(".search-result").first()).toContainText(word);
   void agent;
 });
@@ -247,8 +247,8 @@ test("a live peer mention is first in Mentions and For you without reload", asyn
     await page.getByRole("button", {name, exact: true}).click();
     const response = await queried; expect(response.status()).toBe(200);
     const result = await response.json();
-    await info.attach(`SB-2-${filter}.json`, {body: JSON.stringify({loaded_through: snapshot.through_sequence, accepted: sent.body.message, query: new URL(response.url()).search, result}), contentType: "application/json"});
-    expect.soft(result.messages[0]?.id, `S2-2 ${name} newest first`).toBe(sent.body.message.id);
+    await info.attach(`backup-filter-${filter}.json`, {body: JSON.stringify({loaded_through: snapshot.through_sequence, accepted: sent.body.message, query: new URL(response.url()).search, result}), contentType: "application/json"});
+    expect.soft(result.messages[0]?.id, `${name} newest first`).toBe(sent.body.message.id);
     await expect(page.getByRole("region", {name: region, exact: true}).locator(".search-result").first()).toContainText(token);
   }
 });

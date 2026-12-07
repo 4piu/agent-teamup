@@ -55,7 +55,7 @@ func TestWorkerHostReportRefusalOrder(t *testing.T) {
 	}
 	badSubState := p6Report("stopped", "idle", nil)  // sub_state must be null unless running
 	missingSubState := p6Report("running", nil, nil) // running carries idle or busy
-	undeclared := map[string]any{"command_id": live.Command.CommandID, "subject": map[string]any{"namespace": "p6-undeclared-ns", "value": "r14"}}
+	undeclared := map[string]any{"command_id": live.Command.CommandID, "subject": map[string]any{"namespace": "undeclared-subject-namespace", "value": "r14"}}
 
 	expectHostRefusal(t, "schema-refused sub_state for an unknown member (400 before 404)", put(p6UnknownMember, badSubState), http.StatusBadRequest, "invalid_request")
 	expectHostRefusal(t, "schema-refused sub_state for a dismissed member (400 before 409)", put(gone.MemberID, badSubState), http.StatusBadRequest, "invalid_request")
@@ -76,7 +76,7 @@ func TestWorkerHostReportRefusalOrder(t *testing.T) {
 func TestWorkerHostCallerBeforeValidation(t *testing.T) {
 	r := newP6Room(t)
 	c := r.create("dr47-worker")
-	_, conn := r.f.connectOrFatal("p6-dr47-agent", "p6-dr47-agent")
+	_, conn := r.f.connectOrFatal("template-refusal-agent", "template-refusal-agent")
 	agent := conn.Handle
 	for _, q := range []string{"?limit=0", "?limit=abc", "?before=not-a-command", "?unknown=1", "?limit=%zz"} {
 		expectRefusal(t, "history "+q+" from an agent session", r.f.do(http.MethodGet, "/v1/workers/"+c.MemberID+"/commands"+q, agent, nil), http.StatusForbidden, "forbidden", "")

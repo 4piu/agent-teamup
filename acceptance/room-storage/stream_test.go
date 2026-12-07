@@ -73,7 +73,7 @@ func TestDropAndReplay(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.sender()
-	memberID, conn := f.connectOrFatal("d1", "D1 Agent")
+	memberID, conn := f.connectOrFatal("d1", "Replay agent")
 	channel := f.channelID(op)
 	cursor := f.through(op)
 	p := f.newProxy("d1")
@@ -86,7 +86,7 @@ func TestDropAndReplay(t *testing.T) {
 	}
 	before.stop()
 
-	back := f.connect("d1", "D1 Agent", nil)
+	back := f.connect("d1", "Replay agent", nil)
 	if back.Handle == "" {
 		t.Fatalf("reconnect refused: %d %s", back.Result.Status, back.Result.Body)
 	}
@@ -121,7 +121,7 @@ func TestRoomRestart(t *testing.T) {
 		member        string
 		cursor        int64
 	}
-	clients := []*client{{subject: "d2a", name: "D2 A"}, {subject: "d2b", name: "D2 B"}}
+	clients := []*client{{subject: "d2a", name: "First stream client"}, {subject: "d2b", name: "Second stream client"}}
 	for _, c := range clients {
 		var conn connection
 		c.member, conn = f.connectOrFatal(c.subject, c.name)
@@ -129,7 +129,7 @@ func TestRoomRestart(t *testing.T) {
 		f.openLedger(conn.Handle, c.cursor)
 	}
 	real := f.startClaude("d2d2d2d2-1111-4222-8333-944455566677")
-	real.join("p3-d2")
+	real.join("stream-first-event")
 	if text, isErr := real.inbox(); isErr {
 		t.Fatalf("fixture precondition: the real connector cannot read its inbox: %s", text)
 	}
@@ -199,7 +199,7 @@ func TestCursorEdges(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.sender()
-	memberID, conn := f.connectOrFatal("d3", "D3 Agent")
+	memberID, conn := f.connectOrFatal("d3", "Cursor agent")
 	channel := f.channelID(op)
 	// A cursor below the floor: deleting a channel raises the floor to the
 	// highest sequence of the events it removes (the only way in the product).
@@ -217,7 +217,7 @@ func TestCursorEdges(t *testing.T) {
 	if floorChannel == "" {
 		floorChannel = made.ID
 	}
-	floorMember, _ := f.connectOrFatal("d3-floor", "D3 Floor")
+	floorMember, _ := f.connectOrFatal("d3-floor", "Retention floor")
 	f.post(op, floorChannel, floorMember, "d3-floor-post", nil)
 	id, rev := made.Channel.ID, made.Channel.Revision
 	if id == "" {
@@ -238,7 +238,7 @@ func TestCursorEdges(t *testing.T) {
 	}
 	actors := []actor{{op}}
 	for i := 1; i <= 3; i++ {
-		_, c := f.connectOrFatal(sprintf("d3-sender-%d", i), sprintf("D3 Sender %d", i))
+		_, c := f.connectOrFatal(sprintf("d3-sender-%d", i), sprintf("Cursor sender %d", i))
 		actors = append(actors, actor{c.Handle})
 	}
 	stop := make(chan struct{})
@@ -359,7 +359,7 @@ func TestReconnectBackoff(t *testing.T) {
 	// makes it 200 s. The setting is applied before the connector starts.
 	f.setConnectionTimeout(f.sender(), 600000)
 	host := f.startClaude("d4d4d4d4-1111-4222-8333-944455566677")
-	host.join("p3-d4")
+	host.join("stream-later-event")
 	socket := f.socket()
 	var mu sync.Mutex
 	var dials []time.Time

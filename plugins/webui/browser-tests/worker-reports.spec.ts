@@ -14,7 +14,7 @@ test.afterEach(async ({request}) => {await request.post(`${mock}/test/reset`);})
 for (const [state, sub, badge] of [
   ["starting", null, "Starting"], ["running", "busy", "Busy"], ["running", "idle", "Idle"],
   ["recovering", null, "Recovering"], ["stopped", null, "Stopped"], ["needs_you", null, "Needs you"]
-] as const) test(`I1 / D-R36: reported ${state}/${sub} shows ${badge}`, async ({page}) => {
+] as const) test(`reported ${state}/${sub} shows ${badge}`, async ({page}) => {
   const fixture = await p6Fixture(page);
   await fixture.member({worker:p6Worker(state, sub)});
   await openPeople(page);
@@ -30,7 +30,7 @@ for (const [state, sub, badge] of [
   await expect(page.locator(".conversation-panel")).toHaveCount(0);
 });
 
-test("/ I3: mail pause remains independent as live worker reports change", async ({page}) => {
+test("mail pause remains independent as live worker reports change", async ({page}) => {
   const fixture = await p6Fixture(page);
   await fixture.member({mail_paused:true, worker:p6Worker("running", "busy")});
   await openPeople(page);
@@ -42,7 +42,7 @@ test("/ I3: mail pause remains independent as live worker reports change", async
   await expect(row.locator(".person-badge")).toHaveText("Stopped");
 });
 
-test("I2 / I7: host.updated makes the last state historical and removes host-only actions", async ({page}) => {
+test("host.updated makes the last state historical and removes host-only actions", async ({page}) => {
   const fixture = await p6Fixture(page);
   await fixture.member({worker:p6Worker("running", "busy")});
   await openPeople(page);

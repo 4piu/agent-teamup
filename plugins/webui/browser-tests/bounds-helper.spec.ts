@@ -32,13 +32,13 @@ const plant = `
 
 test("a clean page has no findings", async ({page}) => {
   await page.setContent(clean);
-  expect(await boundsFindings(page, "A-1 clean")).toEqual([]);
+  expect(await boundsFindings(page, "clean")).toEqual([]);
 });
 
 test("four planted faults give exactly one finding each, of their kind, naming the element", async ({page}) => {
   await page.setContent(clean);
   await page.evaluate(plant);
-  const findings = await boundsFindings(page, "A-1 planted");
+  const findings = await boundsFindings(page, "planted");
   const summary = findings.map((finding) => [finding.kind, finding.elements[0]]).sort();
   expect(summary).toEqual([
     ["clipped", expect.stringContaining("span#tab2")],
@@ -48,7 +48,7 @@ test("four planted faults give exactly one finding each, of their kind, naming t
   ].sort());
   expect(findings.find((finding) => finding.kind === "overlap")!.elements[1]).toContain("div#row2");
   for (const finding of findings) {
-    expect(finding.caseName).toBe("A-1 planted");
+    expect(finding.caseName).toBe("planted");
     expect(finding.width).toBeGreaterThan(0);
     expect(["light", "dark"]).toContain(finding.theme);
     expect(finding.rects.length).toBeGreaterThan(0);
@@ -95,7 +95,7 @@ test("a menu over the sidebar, a tooltip, a dialog and a presence dot give no fi
     <div class="sidebar"><span class="person">Ann<span class="presence-dot"></span></span></div>
     <div class="ui-popup" role="menu"><div role="menuitem" style="width:200px">A wide item</div></div>
     <div class="tooltip-layer" role="tooltip">A tooltip</div>`);
-  expect(await boundsFindings(page, "A-3 synthetic")).toEqual([]);
+  expect(await boundsFindings(page, "synthetic")).toEqual([]);
 });
 
 test("on the real page no layer or dot is itself reported", async ({page}, info) => {
@@ -109,16 +109,16 @@ test("on the real page no layer or dot is itself reported", async ({page}, info)
     return findings.filter((finding) => finding.layer.some(Boolean)).map((finding) => `${finding.kind}: ${finding.elements.join(" | ")}`);
   };
   // The presence dots are in the roster, a menu opens over the sidebar and the roster, a dialog over the page.
-  expect(await layerFindings("A-3 dots")).toEqual([]);
+  expect(await layerFindings("dots")).toEqual([]);
   const firstMember = page.locator("#roster-panel .person").first();
   await firstMember.hover();
   await firstMember.getByRole("button", {name: /^Actions for /}).click();
   await expect(page.getByRole("menu")).toBeVisible();
-  expect(await layerFindings("A-3 menu")).toEqual([]);
+  expect(await layerFindings("menu")).toEqual([]);
   await page.keyboard.press("Escape");
   await page.getByRole("button", {name: "New channel"}).click();
   await expect(page.getByRole("dialog").last()).toBeVisible();
-  expect(await layerFindings("A-3 dialog")).toEqual([]);
+  expect(await layerFindings("dialog")).toEqual([]);
 });
 
 test("an input wider than an auto-scrolling dialog body is one outside finding; deliberate scrollers are not", async ({page}) => {
@@ -127,12 +127,12 @@ test("an input wider than an auto-scrolling dialog body is one outside finding; 
       .field { display: block; width: 100%; box-sizing: border-box; } pre { width: 200px; overflow: auto; margin: 10px; } </style>
     <div class="body" id="body"><input class="field" id="wide" value="name"></div>
     <pre id="code">a very long line of code that goes well past the width of the block it is in, on purpose</pre>`);
-  expect(await boundsFindings(page, "BD-2a clean")).toEqual([]);
+  expect(await boundsFindings(page, "clean")).toEqual([]);
   await page.evaluate(`document.querySelector("#wide").style.width = "calc(100% + 20px)"`);
-  const findings = await boundsFindings(page, "BD-2a planted");
+  const findings = await boundsFindings(page, "planted");
   expect(findings.map((finding) => [finding.kind, finding.elements[0], finding.elements[1]])).toEqual([["outside", expect.stringContaining("input#wide"), expect.stringContaining("div#body")]]);
   await page.evaluate(`document.querySelector("#body").dataset.scroll = ""`);
-  expect(await boundsFindings(page, "BD-2a marked")).toEqual([]);
+  expect(await boundsFindings(page, "marked")).toEqual([]);
 });
 
 test("an interactive value may bleed by its own padding, no more", async ({page}) => {
@@ -145,23 +145,23 @@ test("an interactive value may bleed by its own padding, no more", async ({page}
   const kinds = async (name: string) => (await boundsFindings(page, name)).map((finding) => [finding.kind, finding.elements[0]]);
   // Exactly its padding, on every side: nothing.
   await page.setContent(column(`<a class="v" id="v" href="#">Seen by 3</a>`));
-  expect(await boundsFindings(page, "SP-2 exact")).toEqual([]);
+  expect(await boundsFindings(page, "exact")).toEqual([]);
   // More than its padding (padding + 2 px): one finding naming the value.
   await page.evaluate(`document.querySelector("#v").style.margin = "-6px"`);
-  expect(await kinds("SP-2 beyond")).toEqual([["outside", expect.stringContaining("a#v")]]);
+  expect(await kinds("beyond")).toEqual([["outside", expect.stringContaining("a#v")]]);
   // Vertically too: past its padding above and below, with nothing sideways.
   await page.setContent(column(`<a class="v" id="v" href="#" style="margin: -6px 0">Seen by 3</a>`));
-  expect(await kinds("SP-2 vertical beyond")).toEqual([["outside", expect.stringContaining("a#v")]]);
+  expect(await kinds("vertical beyond")).toEqual([["outside", expect.stringContaining("a#v")]]);
   // Nested inside a plain wrapper, as in a list: the same allowance, and the wrapper is not named.
   await page.setContent(column(`<div class="wrap" id="wrap"><a class="v" id="v" href="#">Seen by 3</a></div>`));
-  expect(await boundsFindings(page, "SP-2 nested exact")).toEqual([]);
+  expect(await boundsFindings(page, "nested exact")).toEqual([]);
   await page.evaluate(`document.querySelector("#v").style.margin = "-6px"`);
-  expect((await kinds("SP-2 nested beyond")).map(([kind]) => kind)).toContain("outside");
+  expect((await kinds("nested beyond")).map(([kind]) => kind)).toContain("outside");
   // Not interactive: no allowance. A programmatic focus target (tabindex -1) is not interactive either; a real tab stop is.
   await page.setContent(column(`<div class="v" id="v">Plain</div>`));
-  expect((await kinds("SP-2 plain")).map(([kind]) => kind)).toEqual(["outside"]);
+  expect((await kinds("plain")).map(([kind]) => kind)).toEqual(["outside"]);
   await page.setContent(column(`<div class="v" id="v" tabindex="-1">Focus target</div>`));
-  expect((await kinds("SP-2 tabindex -1")).map(([kind]) => kind)).toEqual(["outside"]);
+  expect((await kinds("tabindex -1")).map(([kind]) => kind)).toEqual(["outside"]);
   await page.setContent(column(`<div class="v" id="v" tabindex="0">Tab stop</div>`));
-  expect(await boundsFindings(page, "SP-2 tabindex 0")).toEqual([]);
+  expect(await boundsFindings(page, "tabindex 0")).toEqual([]);
 });

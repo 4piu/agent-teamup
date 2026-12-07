@@ -1,13 +1,13 @@
 import {expect, type Page} from "@playwright/test";
 import {copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync, existsSync} from "node:fs";
 import {join, resolve} from "node:path";
-import {W6RealRoom} from "./room-connection-real-fixture";
-import {pairW1W2FromTerminal} from "./settings-and-pairing-helpers";
+import {RealBrowserRoom} from "./room-connection-real-fixture";
+import {pairFromTerminalLaunch} from "./settings-and-pairing-helpers";
 import {openMemberCard, personRow} from "./member-card-helpers";
 
 // Shared real-core/launcher harness, with the existing model-free protocol host.
 // Every success path below uses the real route and the core's own durable hint.
-export class W3Room extends W6RealRoom {
+export class WorkerBrowserRoom extends RealBrowserRoom {
   operator = ""; hostID = ""; hostState = ""; serial = 0;
   readonly model = "claude-sonnet-5-5";
   offers: Array<Record<string, any>> = [];
@@ -39,7 +39,7 @@ export class W3Room extends W6RealRoom {
     copyFileSync(process.env.TEAMUP_W3_HOST_BIN!,join(bundle,"teamup-fu-fixture-service"));
     const repo = resolve(plugin,"../..");
     const manifest = JSON.parse(readFileSync(join(repo,"acceptance/followup/fixture-service/manifest.json"),"utf8"));
-    Object.assign(manifest,{plugin_id:"fu.host",display_name:"W3 protocol host",managed_adapters:[{adapter_id:"claude-stream-json",adapter_version:"1",subject_namespace:"claude-code-session-v1"},{adapter_id:"codex-app-server",adapter_version:"1",subject_namespace:"codex-thread-v1"}],config_schemas:{"templates.json":"schemas/templates.schema.json"}});
+    Object.assign(manifest,{plugin_id:"fu.host",display_name:"protocol host",managed_adapters:[{adapter_id:"claude-stream-json",adapter_version:"1",subject_namespace:"claude-code-session-v1"},{adapter_id:"codex-app-server",adapter_version:"1",subject_namespace:"codex-thread-v1"}],config_schemas:{"templates.json":"schemas/templates.schema.json"}});
     manifest.entrypoint.arguments=[this.hostState];
     writeFileSync(join(bundle,"manifest.json"),JSON.stringify(manifest));
     writeFileSync(join(bundle,"THIRD_PARTY_NOTICES.txt"),"Tester fixture; no third party dependencies.\n");
@@ -59,7 +59,7 @@ export class W3Room extends W6RealRoom {
     return {status:reply.status as number,body:reply.body?JSON.parse(reply.body):null};
   }
   async create(name: string, pending=false, adapter="claude-stream-json") {
-    const result=await this.coreCall<any>("POST","/v1/workers",{kind:"create",args:{host:this.hostID,template:adapter==="codex-app-server"?"w3codex":"w3",folder:this.project,model:adapter==="codex-app-server"?"gpt-5.6":this.model,effort:"medium",autocompact:"auto",display_name:name,description:"W3 real core fixture"},idempotency_key:`create-${++this.serial}`},this.operator);
+    const result=await this.coreCall<any>("POST","/v1/workers",{kind:"create",args:{host:this.hostID,template:adapter==="codex-app-server"?"w3codex":"w3",folder:this.project,model:adapter==="codex-app-server"?"gpt-5.6":this.model,effort:"medium",autocompact:"auto",display_name:name,description:"real core fixture"},idempotency_key:`create-${++this.serial}`},this.operator);
     expect(result.status,JSON.stringify(result.body)).toBe(201);
     if(!pending) await this.finish(result.body.command.command_id);
     return result.body as {member_id:string;command:any};
@@ -90,7 +90,7 @@ export class W3Room extends W6RealRoom {
     expect(command.sender).toEqual({kind:"member",member_id:sender.id});return command;
   }
   async load(page: Page) {
-    await pairW1W2FromTerminal(page,this.launchURL,()=>this.browserOutput);
+    await pairFromTerminalLaunch(page,this.launchURL,()=>this.browserOutput);
     await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
     if(page.viewportSize()!.width<640)await page.getByRole("button",{name:"Members",exact:true}).click();
   }

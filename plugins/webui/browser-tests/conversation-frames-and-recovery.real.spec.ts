@@ -2,26 +2,26 @@ import {openPhoneSearch} from "./phone-controls";
 import { randomUUID } from 'node:crypto';
 import { test, expect, openRoom, navigation } from './shell-and-storage-fixture';
 import type { Page } from '@playwright/test';
-import type { W6RealRoom } from './room-connection-real-fixture';
+import type { RealBrowserRoom } from './room-connection-real-fixture';
 import { clearDefaultRecipients, chooseRecipient } from './composer-helpers';
 import { messageAction } from './message-actions';
 const row = (page: Page, id: string) => page.locator(`#message-scroller li[data-message-id="${id}"]`);
-async function operator(room: W6RealRoom) {
+async function operator(room: RealBrowserRoom) {
     const r = await room.coreCall<any>('POST', '/v1/sessions/operator', { connector_protocol: 1, attach_human: true });
     expect(r.status).toBe(201);
     return r.body.session_handle as string;
 }
-async function snapshot(room: W6RealRoom, h: string) {
+async function snapshot(room: RealBrowserRoom, h: string) {
     const r = await room.coreCall<any>('GET', '/v1/snapshot', undefined, h);
     expect(r.status).toBe(200);
     return r.body;
 }
-async function send(room: W6RealRoom, h: string, channel: string, recipients: string[], text: string, extra: object = {}) {
+async function send(room: RealBrowserRoom, h: string, channel: string, recipients: string[], text: string, extra: object = {}) {
     const r = await room.coreCall<any>('POST', '/v1/messages', { channel_id: channel, recipient_member_ids: recipients, content: { format: 'text/plain', text }, ...extra }, h, { 'Idempotency-Key': randomUUID() });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     return r.body.message;
 }
-async function peer(room: W6RealRoom, n: number) {
+async function peer(room: RealBrowserRoom, n: number) {
     const identity = { connector_protocol: 1, adapter_id: 'fixture.local', adapter_version: '1', subject_namespace: 'fixture', subject_value: `pagefix-peer-${n}`, display_name: `Peer ${n}` };
     expect((await room.coreCall<any>('POST', '/v1/sessions/agent:join', { ...identity, idempotency_key: `peer-${n}` })).status).toBe(200);
     const r = await room.coreCall<any>('POST', '/v1/sessions/agent', identity);
@@ -157,7 +157,7 @@ test('Cancel restores explicit and Everyone addressing', async ({ page, room }) 
     await expect(page.locator('.composer-reply')).toHaveCount(0);
 });
 test('phone Enter and reverted typing keep 40 results without reads', async ({ page, room }, info) => {
-    test.skip(info.project.name !== 'phone', 'A-5 specifies phone width');
+    test.skip(info.project.name !== 'phone', 'exercises the phone layout');
     const h = await operator(room), s = await snapshot(room, h), channel = s.channels.find((c: any) => c.global).id;
     const recipient = await peer(room, 0);
     for (let n = 0; n < 45; n++)

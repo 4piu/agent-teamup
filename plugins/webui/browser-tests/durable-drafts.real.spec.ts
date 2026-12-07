@@ -2,7 +2,7 @@ import {randomUUID} from "node:crypto";
 import AxeBuilder from "./axe";
 import type {Page} from "@playwright/test";
 import {test, expect, openRoom, navigation} from "./shell-and-storage-fixture";
-import type {W6RealRoom} from "./room-connection-real-fixture";
+import type {RealBrowserRoom} from "./room-connection-real-fixture";
 import {messageAction} from "./message-actions";
 import {clearDefaultRecipients, chooseRecipient} from "./composer-helpers";
 import {openSettings} from "./phone-controls";
@@ -17,12 +17,12 @@ const file = (name: string, body = "log contents") => ({name, mimeType: "text/pl
 const pills = (page: Page) => page.locator(".recipient-chips li");
 const status = (page: Page, match: string) => page.getByRole("status").filter({hasText: match});
 
-async function operator(room: W6RealRoom) {
+async function operator(room: RealBrowserRoom) {
   const r = await room.coreCall<any>("POST", "/v1/sessions/operator", {connector_protocol: 1, attach_human: true});
   expect(r.status).toBe(201);
   return r.body.session_handle as string;
 }
-async function channelNamed(room: W6RealRoom, h: string, name: string, member?: string) {
+async function channelNamed(room: RealBrowserRoom, h: string, name: string, member?: string) {
   const r = await room.coreCall<any>("POST", "/v1/channels", {name}, h, {"Idempotency-Key": randomUUID()});
   expect(r.status, JSON.stringify(r.body)).toBe(201);
   if (member) expect((await room.coreCall("PUT", `/v1/channels/${r.body.id}/cohort`, {expected_revision: r.body.revision, member_ids: [member]}, h)).status).toBe(200);

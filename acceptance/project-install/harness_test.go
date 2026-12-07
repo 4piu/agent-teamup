@@ -58,7 +58,7 @@ func shared(t *testing.T) {
 		moduleRoot = filepath.Dir(lines[0])
 		goEnv = []string{"GOMODCACHE=" + lines[1], "GOCACHE=" + lines[2], "GOROOT=" + lines[3],
 			"GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local", "CGO_ENABLED=0"}
-		sharedRoot, err = os.MkdirTemp(scratchParent(), "p1-shared-")
+		sharedRoot, err = os.MkdirTemp(scratchParent(), "shared-install-")
 		if err != nil {
 			setupErr = err
 			return

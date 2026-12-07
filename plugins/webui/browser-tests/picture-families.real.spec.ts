@@ -3,19 +3,19 @@ import {pairFromTerminal} from "./auth-helpers";
 import {cardEdit, closeMemberCard, openMemberCard, personRow} from "./member-card-helpers";
 import {dirname, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import {W6RealRoom} from "./room-connection-real-fixture";
+import {RealBrowserRoom} from "./room-connection-real-fixture";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const families = ["Robots", "Thumbs", "Pixel art", "Faces", "Icons", "Identicon", "Shapes", "Initials"];
 type Member = {id:string; kind:"agent"|"human"; display_name:string; description?:string; revision:number; avatar_family:string|null; avatar_seed:string|null};
 type Snapshot = {caller:{member_id:string|null}; channels:Array<{id:string;global:boolean}>; members:Member[]};
 
-let room: W6RealRoom;
+let room: RealBrowserRoom;
 let operator = "";
 const agentHandles: string[] = [];
 
 test.beforeEach(async ({}, info) => {
-  room = new W6RealRoom(`picture-families-${info.project.name}-${info.testId.replace(/[^a-zA-Z0-9_-]/g, "_")}`, root);
+  room = new RealBrowserRoom(`picture-families-${info.project.name}-${info.testId.replace(/[^a-zA-Z0-9_-]/g, "_")}`, root);
   await room.start(root);
   const session = await room.coreCall<{session_handle:string}>("POST", "/v1/sessions/operator", {attach_human:true, connector_protocol:1});
   expect(session.status, "setup: real person attached").toBe(201);

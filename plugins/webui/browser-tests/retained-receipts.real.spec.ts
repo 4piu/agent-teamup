@@ -12,10 +12,10 @@ for (const arm of ["dismissed", "missing-document", "active-absent"] as const) {
     let release!: () => void;
     const held = new Promise<void>(resolve => {release = resolve;});
     try {
-      const name = "P5 Retained Recipient";
+      const name = "Retained receipt recipient";
       const identity = {connector_protocol: 1, adapter_id: "fixture.local", adapter_version: "1", subject_namespace: "fixture",
-        subject_value: "p5-c7-recipient", display_name: name};
-      const joined = await room.coreCall<any>("POST", "/v1/sessions/agent:join", {...identity, idempotency_key: "p5-c7-join"});
+        subject_value: "receipt-recipient", display_name: name};
+      const joined = await room.coreCall<any>("POST", "/v1/sessions/agent:join", {...identity, idempotency_key: "join-receipt-recipient"});
       expect(joined.status, JSON.stringify(joined.body)).toBe(200);
       const initial = await room.coreCall<any>("GET", "/v1/snapshot", undefined, operator);
       expect(initial.status).toBe(200);
@@ -23,12 +23,12 @@ for (const arm of ["dismissed", "missing-document", "active-absent"] as const) {
       expect(recipient).toBeDefined();
       const channel = initial.body.channels.find((value: any) => value.kind === "room").id;
       const admitted = await room.coreCall<any>("POST", "/v1/messages", {channel_id: channel, recipient_member_ids: [recipient.id],
-        content: {format: "text/plain", text: `C-7 real-core retained receipt ${arm}`}}, operator, {"Idempotency-Key": randomUUID()});
+        content: {format: "text/plain", text: `real-core retained receipt ${arm}`}}, operator, {"Idempotency-Key": randomUUID()});
       expect(admitted.status, JSON.stringify(admitted.body)).toBe(201);
       const messageID = admitted.body.message.id;
       if (arm !== "active-absent") {
         const dismissed = await room.coreCall<any>("POST", `/v1/members/${recipient.id}:dismiss`, {expected_revision: recipient.revision,
-          confirm: true, options: {delete_native_session: false}, idempotency_key: "p5-c7-dismiss"}, operator);
+          confirm: true, options: {delete_native_session: false}, idempotency_key: "dismiss-receipt"}, operator);
         expect([200, 202]).toContain(dismissed.status);
       }
       const canonical = await room.coreCall<any>("GET", `/v1/messages/${messageID}`, undefined, operator);

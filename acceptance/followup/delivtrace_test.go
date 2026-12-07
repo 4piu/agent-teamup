@@ -182,7 +182,7 @@ func TestDelivtraceHoldsAndDrops(t *testing.T) {
 	r.waitTrace(conn, regexp.MustCompile(` held: app busy$`), 30*time.Second, "the connector names the busy hold")
 	time.Sleep(20 * time.Second)
 	if got := len(traceLines(conn, "held: app busy")); got != 1 {
-		t.Errorf("held: app busy written %d times in 20 s, want once (T-1)", got)
+		t.Errorf("held: app busy written %d times in 20 s, want once", got)
 	}
 	// Mail paused: the reason changes, so a new line names it.
 	if res := r.command(c.MemberID, "pause", nil); res.Status != http.StatusCreated {

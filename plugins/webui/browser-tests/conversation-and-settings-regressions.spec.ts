@@ -164,18 +164,18 @@ test("a 409 refusal of a channel name save shows no Retry", async ({page}) => {
 });
 
 test("Remove permanently is the destructive button when removing a file from inside a message", async ({page, request}) => {
-  const entry = {id: "att_a6", file_name: "a6.log", media_type: "text/plain", size_bytes: 1001, sha256: "a".repeat(64), removed: false, message_id: "msg_a6_files",
+  const entry = {id: "att_removal", file_name: "worker.log", media_type: "text/plain", size_bytes: 1001, sha256: "a".repeat(64), removed: false, message_id: "msg_attachment_removal",
     channel_id: "chn_ops", sender_member_id: "mem_codex", created_at: "2026-10-13T20:00:00Z", accepted_sequence: 100, base64: Buffer.from("log").toString("base64")};
   await request.post(`${mock}/test/attachments`, {data: {entries: [entry]}});
-  await request.post(`${mock}/test/append-message`, {data: {id: "msg_a6_files", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_ops",
+  await request.post(`${mock}/test/append-message`, {data: {id: "msg_attachment_removal", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_ops",
     recipient_member_ids: ["human_self"], content: {format: "text/plain", text: "A file in operations"}, priority: "normal", reply_to_message_id: null,
     created_at: "2026-10-13T20:00:00Z", read_state: [], attachments: [entry]}});
   await ready(page);
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
   await page.locator(".channel-button").filter({hasText: "# ops"}).click();
-  const message = page.locator('#message-scroller [data-message-id="msg_a6_files"]');
-  await message.getByRole("button", {name: "Remove attachment a6.log", exact: true}).click();
-  const confirmation = page.getByRole("dialog", {name: "Remove a6.log?", exact: true});
+  const message = page.locator('#message-scroller [data-message-id="msg_attachment_removal"]');
+  await message.getByRole("button", {name: "Remove attachment worker.log", exact: true}).click();
+  const confirmation = page.getByRole("dialog", {name: "Remove worker.log?", exact: true});
   await expect(confirmation).toBeVisible();
   await expect(confirmation.getByRole("button", {name: "Remove permanently", exact: true})).toHaveAttribute("data-variant", "destructive");
 });
@@ -210,7 +210,7 @@ test("a channel-dialog save error, a plugin action error and a plugin-list read 
   });
   const dialog = await openChannelDetails(page, "webui");
   const form = dialog.locator("form.channel-settings");
-  await form.getByRole("textbox", {name: "Description", exact: true}).fill("Changed for A-8");
+  await form.getByRole("textbox", {name: "Description", exact: true}).fill("Updated channel description");
   await form.getByRole("button", {name: "Save", exact: true}).click();
   await expect(dialog.getByRole("alert")).toBeVisible();
   let before = requests.length;

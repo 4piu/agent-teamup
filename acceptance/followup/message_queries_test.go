@@ -29,7 +29,7 @@ func (f *fixture) p4Channel(h, name string) string {
 	}
 	_ = json.Unmarshal(r.body, &d)
 	if d.ID == "" {
-		f.t.Fatalf("P4A_SETUP_FAILURE: fixture channel: %s", r.body)
+		f.t.Fatalf("SETUP_FAILURE: fixture channel: %s", r.body)
 	}
 	return d.ID
 }
@@ -40,7 +40,7 @@ func (f *fixture) p4Cohort(op, ch string, ids ...string) {
 		Revision int `json:"revision"`
 	}
 	if err := json.Unmarshal(r.body, &d); err != nil || d.Revision < 1 {
-		f.t.Fatalf("P4A_SETUP_FAILURE: invalid channel revision: %s", r.body)
+		f.t.Fatalf("SETUP_FAILURE: invalid channel revision: %s", r.body)
 	}
 	p4SetupCheck(f.t, f.p4JSON("PUT", "/v1/channels/"+ch+"/cohort", op, map[string]any{"expected_revision": d.Revision, "member_ids": ids}), 200, "")
 }
@@ -115,7 +115,7 @@ func (f *fixture) p4PositiveControl(l *ledger, ids []string) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	f.t.Fatalf("P4A_SETUP_FAILURE: positive control did not establish stream events: %s", l.text())
+	f.t.Fatalf("SETUP_FAILURE: positive control did not establish stream events: %s", l.text())
 }
 func (f *fixture) p4StreamAssert(l *ledger, visible, hidden []string) {
 	f.t.Helper()
@@ -126,10 +126,10 @@ func (f *fixture) p4StreamAssert(l *ledger, visible, hidden []string) {
 			}
 		}
 		return true
-	}, "P4A_PRODUCT_FAILURE: visible stream messages")
+	}, "PRODUCT_FAILURE: visible stream messages")
 	for _, id := range hidden {
 		if p4Contains(l, "message.accepted", id) {
-			f.t.Fatalf("P4A_PRODUCT_FAILURE: invisible message %s leaked: %s", id, l.text())
+			f.t.Fatalf("PRODUCT_FAILURE: invisible message %s leaked: %s", id, l.text())
 		}
 	}
 	l.mu.Lock()
@@ -141,10 +141,10 @@ func (f *fixture) p4StreamAssert(l *ledger, visible, hidden []string) {
 		}
 		n, err := strconv.ParseInt(fr.ID, 10, 64)
 		if err != nil {
-			f.t.Fatalf("P4A_PRODUCT_FAILURE: invalid durable sequence %q", fr.ID)
+			f.t.Fatalf("PRODUCT_FAILURE: invalid durable sequence %q", fr.ID)
 		}
 		if n <= prior {
-			f.t.Fatalf("P4A_PRODUCT_FAILURE: nonascending stream: %d <= %d", n, prior)
+			f.t.Fatalf("PRODUCT_FAILURE: nonascending stream: %d <= %d", n, prior)
 		}
 		prior = n
 	}
@@ -180,10 +180,10 @@ func TestFilteredReplayAndLive(t *testing.T) {
 	f.waitFor(5*time.Second, func() bool { return p4Contains(live, "message.read_state.updated", visible[0]) }, "visible Seen")
 	f.waitFor(5*time.Second, func() bool {
 		return p4Contains(live, "message.read_state.updated", visible[2]) && p4Contains(live, "message.read_state.updated", lv[2])
-	}, "P4A_PRODUCT_FAILURE: A34 unaddressed channel Seen")
+	}, "PRODUCT_FAILURE: A34 unaddressed channel Seen")
 	for _, id := range hidden {
 		if p4Contains(live, "message.read_state.updated", id) {
-			t.Fatalf("P4A_PRODUCT_FAILURE: invisible Seen leaked: %s", live.text())
+			t.Fatalf("PRODUCT_FAILURE: invisible Seen leaked: %s", live.text())
 		}
 	}
 	roster := f.p4Actor("roster-new")
@@ -193,7 +193,7 @@ func TestFilteredReplayAndLive(t *testing.T) {
 	bID := f.p4Send(v.human, v.base, []string{v.m.id}, "instruction barrier", "normal")
 	f.p4StreamAssert(live, []string{bID}, nil)
 	if p4Contains(live, "channel.instructions.updated", v.x) {
-		t.Fatalf("P4A_PRODUCT_FAILURE: hidden X instruction leaked: %s", live.text())
+		t.Fatalf("PRODUCT_FAILURE: hidden X instruction leaked: %s", live.text())
 	}
 	f.p4Cohort(v.operator, v.x, v.n.id, v.m.id)
 	newID := f.p4Send(v.human, v.x, []string{v.m.id, v.n.id}, "joined X", "low")
@@ -206,7 +206,7 @@ func TestFilteredReplayAndLive(t *testing.T) {
 	f.p4StreamAssert(joinedReplay, joinedVisible, nil)
 	f.waitFor(5*time.Second, func() bool {
 		return p4Contains(joinedReplay, "message.read_state.updated", hidden[0])
-	}, "P4A_PRODUCT_FAILURE: A35 pre-join Seen visible after joining")
+	}, "PRODUCT_FAILURE: A35 pre-join Seen visible after joining")
 	// Instructions and member-targeted config have their own event checks below.
 	for _, ch := range []string{v.x, v.y} {
 		f.p4Instruction(v.operator, "/v1/channels/"+ch+"/instructions", "visible instructions")
@@ -226,7 +226,7 @@ func TestFilteredReplayAndLive(t *testing.T) {
 	barrier := f.p4Send(v.human, v.base, []string{v.m.id}, "config barrier", "normal")
 	f.p4StreamAssert(live, []string{barrier}, nil)
 	if p4Count(live, "config.changed") != before {
-		t.Fatalf("P4A_PRODUCT_FAILURE: other member config leaked: %s", live.text())
+		t.Fatalf("PRODUCT_FAILURE: other member config leaked: %s", live.text())
 	}
 	// Leaving hides X's history again on a fresh replay of the old cursor.
 	f.p4Cohort(v.operator, v.x, v.n.id)
@@ -238,7 +238,7 @@ func TestFilteredReplayAndLive(t *testing.T) {
 	f.p4StreamAssert(leftReplay, leftVisible, leftHidden)
 	for _, id := range leftHidden {
 		if p4Contains(leftReplay, "message.read_state.updated", id) {
-			t.Fatalf("P4A_PRODUCT_FAILURE: A35 Seen visible after leaving X: %s", leftReplay.text())
+			t.Fatalf("PRODUCT_FAILURE: A35 Seen visible after leaving X: %s", leftReplay.text())
 		}
 	}
 }
@@ -255,7 +255,7 @@ func (f *fixture) p4InstructionRevision(op, path string) int {
 	} else {
 		p4SetupCheck(f.t, r, 200, "")
 		if err := json.Unmarshal(r.body, &d); err != nil {
-			f.t.Fatalf("P4A_SETUP_FAILURE: instruction decode: %v", err)
+			f.t.Fatalf("SETUP_FAILURE: instruction decode: %v", err)
 		}
 	}
 	return d.Revision
@@ -281,7 +281,7 @@ func (f *fixture) p4Config(member string, delay int) {
 		Outcome string `json:"outcome"`
 	}
 	if json.Unmarshal(r.body, &result) != nil || result.Outcome != "applied" {
-		f.t.Fatalf("P4A_SETUP_FAILURE: override reload was not applied: %s", r.body)
+		f.t.Fatalf("SETUP_FAILURE: override reload was not applied: %s", r.body)
 	}
 }
 
@@ -453,7 +453,7 @@ func TestMessageSummarySizeAndReplayBudget(t *testing.T) {
 	// measured summary query. Leave cleanup time before either driver cap.
 	const populationBudget = 240 * time.Second
 	if deadline, ok := t.Deadline(); ok && time.Until(deadline) < populationBudget+30*time.Second {
-		t.Fatal("P4A_SETUP_FAILURE: C33 requires -test.timeout=300s (driver outer cap 315s) for API population and cleanup")
+		t.Fatal("SETUP_FAILURE: C33 requires -test.timeout=300s (driver outer cap 315s) for API population and cleanup")
 	}
 	f, h := p4Room(t)
 	a := f.p4Actor("volume")
@@ -471,7 +471,7 @@ func TestMessageSummarySizeAndReplayBudget(t *testing.T) {
 			p4SetupCheck(t, r, 200, "")
 			expires, err := time.Parse(time.RFC3339Nano, r.header.Get("Teamup-Session-Expires-At"))
 			if err != nil || !expires.After(time.Now().Add(renewEvery)) {
-				t.Fatalf("P4A_SETUP_FAILURE: C33 %s heartbeat has no valid lease beyond next renewal", actor.name)
+				t.Fatalf("SETUP_FAILURE: C33 %s heartbeat has no valid lease beyond next renewal", actor.name)
 			}
 			t.Logf("C33 renewed %s until %s", actor.name, expires.Format(time.RFC3339Nano))
 		}
@@ -482,7 +482,7 @@ func TestMessageSummarySizeAndReplayBudget(t *testing.T) {
 	renewActors(true)
 	for i := 1; i <= 10000; i++ {
 		if time.Since(populationStart) >= populationBudget {
-			t.Fatalf("P4A_SETUP_FAILURE: C33 API population exceeded %s after %d of 10000 rows; summary budget not measured", populationBudget, i-1)
+			t.Fatalf("SETUP_FAILURE: C33 API population exceeded %s after %d of 10000 rows; summary budget not measured", populationBudget, i-1)
 		}
 		renewActors(false)
 		f.p4Send(h, ch, []string{a.id}, fmt.Sprintf("volume-%d", i), "normal")

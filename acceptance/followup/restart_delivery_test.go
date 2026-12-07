@@ -173,28 +173,28 @@ func restartDeliveryScenario(t *testing.T, killConnector bool) {
 	land := restartDeliveryIndexOf(lines, restartDeliveryLandRE, 0)
 	switch {
 	case idle < 0:
-		t.Errorf("RESTART_DELIVERY_PRODUCT_FAILURE: CR-1/CR-2/CR-4: no matching `activity idle from ...` line (A-1: session_start_resume; A-2: record stop) in the trace")
+		t.Errorf("RESTART_DELIVERY_PRODUCT_FAILURE: no matching `activity idle from ...` line (session_start_resume or a recorded stop) in the trace")
 	case land >= 0 && idle > land:
-		t.Errorf("RESTART_DELIVERY_PRODUCT_FAILURE: CR-4: the idle line (line %d) comes after the `land` line (line %d)", idle, land)
+		t.Errorf("RESTART_DELIVERY_PRODUCT_FAILURE: the idle line (line %d) comes after the `land` line (line %d)", idle, land)
 	}
 	if land < 0 {
 		t.Errorf("RESTART_DELIVERY_PRODUCT_FAILURE: no `land` line in the trace")
 	}
 	if held := restartDeliveryGrep(trace, "held: app busy"); len(held) > 0 {
-		t.Errorf("RESTART_DELIVERY_PRODUCT_FAILURE: CR-2: the connector held the batch as busy %d time(s): %q", len(held), held)
+		t.Errorf("RESTART_DELIVERY_PRODUCT_FAILURE: the connector held the batch as busy %d time(s): %q", len(held), held)
 	}
 
 	// the record's trace lines, with revisions and both watermarks,
 	// and no message content.
 	loaded, saved := restartDeliveryIndexOf(lines, restartDeliveryLoadedRE, 0), restartDeliveryIndexOf(lines, restartDeliverySavedRE, 0)
 	if loaded < 0 {
-		t.Errorf("RESTART_DELIVERY_PRODUCT_FAILURE: A-4/CR-5: no `record loaded rev <n>: delivered through <seq>, instructions through <seq>` line")
+		t.Errorf("RESTART_DELIVERY_PRODUCT_FAILURE: no `record loaded rev <n>: delivered through <seq>, instructions through <seq>` line")
 	}
 	if saved < 0 {
-		t.Errorf("RESTART_DELIVERY_PRODUCT_FAILURE: A-4/CR-5: no `record saved rev <n>: delivered through <seq>, instructions through <seq>` line")
+		t.Errorf("RESTART_DELIVERY_PRODUCT_FAILURE: no `record saved rev <n>: delivered through <seq>, instructions through <seq>` line")
 	}
 	if raw, _ := os.ReadFile(trace); strings.Contains(string(raw), "CONTENT") || strings.Contains(string(raw), "restart-delivery-after-resume") {
-		t.Errorf("RESTART_DELIVERY_PRODUCT_FAILURE: A-4: the trace carries message content")
+		t.Errorf("RESTART_DELIVERY_PRODUCT_FAILURE: the trace carries message content")
 	}
 	t.Logf("A-%d: handed over=%v idle line=%d land line=%d loaded line=%d saved line=%d; real model calls 0 (loopback provider answered %d)",
 		map[bool]int{false: 1, true: 2}[killConnector], delivered, idle, land, loaded, saved, c.calls.Load())
@@ -273,9 +273,9 @@ func TestBelowFloorAnnouncesOnlyTheChangedInstruction(t *testing.T) {
 	c2.waitLanding(t, 1, 20*time.Second)
 	got := c2.app.text(0)
 	all := regexp.MustCompile(`Instructions changed`).FindAllStringIndex(got, -1)
-	one := regexp.MustCompile(`Instructions changed \(#restart-delivery-c3 revision 2\)\. Read them with read_instructions\.`).FindAllString(got, -1)
+	one := regexp.MustCompile(`Instructions changed \(#restart-delivery-instructions revision 2\)\. Read them with read_instructions\.`).FindAllString(got, -1)
 	if len(all) != 1 || len(one) != 1 {
-		t.Errorf("RESTART_DELIVERY_PRODUCT_FAILURE: A-3/IN-2/IN-3: want exactly one `Instructions changed (#restart-delivery-c3 revision 2)` line, got %d `Instructions changed` mention(s) and %d matching line(s):\n%.900s", len(all), len(one), got)
+		t.Errorf("RESTART_DELIVERY_PRODUCT_FAILURE: want exactly one `Instructions changed (#restart-delivery-instructions revision 2)` line, got %d `Instructions changed` mention(s) and %d matching line(s):\n%.900s", len(all), len(one), got)
 	}
 }
 

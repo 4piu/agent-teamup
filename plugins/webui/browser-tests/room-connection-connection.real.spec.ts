@@ -1,17 +1,17 @@
 import {pairFromTerminal} from "./auth-helpers";
-import {W6RealRoom} from "./room-connection-real-fixture";
+import {RealBrowserRoom} from "./room-connection-real-fixture";
 import {expect, test, type BrowserContext, type Page, type TestInfo} from "./csp-test";
 import {readFileSync} from "node:fs";
 import {dirname, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-let room: W6RealRoom;
+let room: RealBrowserRoom;
 
 // Each case owns a fresh room: one red baseline case must not skip later
 test.beforeEach(async ({}, testInfo) => {
   test.setTimeout(120_000);
-  room = new W6RealRoom(`${testInfo.project.name}-${testInfo.testId.replace(/[^a-zA-Z0-9_-]/g, "_")}`, pluginRoot);
+  room = new RealBrowserRoom(`${testInfo.project.name}-${testInfo.testId.replace(/[^a-zA-Z0-9_-]/g, "_")}`, pluginRoot);
   await room.start(pluginRoot);
 });
 test.afterEach(async () => { if (room) await room.cleanup(); });
@@ -19,9 +19,9 @@ test.afterEach(async () => { if (room) await room.cleanup(); });
 type OpenEvidence = {origin_ms: number; event_url: string; cursor: number; snapshot_sequence: number; quiet_sequence: number; client_id: string};
 type StreamRecord = {at_ms: number; owner: string; tab: string; url: string; error?: string};
 type StreamLog = {requested: StreamRecord[]; finished: StreamRecord[]; failed: StreamRecord[]};
-const testAfterS5 = process.env.TEAMUP_W6_S5_READY === "1" ? test : test.skip;
+const testWithTabLifecycle = process.env.TEAMUP_W6_S5_READY === "1" ? test : test.skip;
 
-async function openQuiet(page: Page, testInfo: TestInfo, evidenceName = "w6-open-preconditions.json", entry = room.launchURL, output = () => room.browserOutput): Promise<OpenEvidence> {
+async function openQuiet(page: Page, testInfo: TestInfo, evidenceName = "real-room-open-preconditions.json", entry = room.launchURL, output = () => room.browserOutput): Promise<OpenEvidence> {
   let origin = 0;
   const eventRequest = new Promise<string>(resolveRequest => page.on("request", request => {
     const url = new URL(request.url());
@@ -46,7 +46,7 @@ async function openQuiet(page: Page, testInfo: TestInfo, evidenceName = "w6-open
   expect(client_id).toMatch(/^wcl_[0-9a-f]{32}$/);
   const evidence = {origin_ms: origin, event_url: eventURL, cursor, snapshot_sequence: snapshot.through_sequence, quiet_sequence: quiet.through_sequence, client_id};
   await testInfo.attach(evidenceName, {body: JSON.stringify(evidence, null, 2), contentType: "application/json"});
-  await testInfo.attach("w6-fixture-setup.json", {body: readFileSync(`${room.evidence}/setup.json`), contentType: "application/json"});
+  await testInfo.attach("room-connection-fixture-setup.json", {body: readFileSync(`${room.evidence}/setup.json`), contentType: "application/json"});
   return evidence;
 }
 
@@ -94,7 +94,7 @@ async function replacementAlive(handle: string) {
 async function openPeer(context: BrowserContext, testInfo: TestInfo): Promise<{page: Page; opened: OpenEvidence; streams: StreamLog}> {
   const page = await context.newPage();
   const streams = observeStreams(page, "peer-C");
-  const opened = await openQuiet(page, testInfo, "w6-peer-open-preconditions.json");
+  const opened = await openQuiet(page, testInfo, "room-connection-peer-open-preconditions.json");
   await connectedWithin(page, opened.origin_ms, 1000);
   return {page, opened, streams};
 }
@@ -107,7 +107,7 @@ test("quiet valid-cursor room is usable within 1 s of the browser event request"
 test("a lost live connection warns within 1 s and recovery is silent", async ({page}, testInfo) => {
   const fault = await room.protocolMismatchLauncher(false);
   try {
-  const opened = await openQuiet(page, testInfo, "w6-open-preconditions.json", fault.launchURL, fault.output); await connectedWithin(page, opened.origin_ms, 1000);
+  const opened = await openQuiet(page, testInfo, "real-room-open-preconditions.json", fault.launchURL, fault.output); await connectedWithin(page, opened.origin_ms, 1000);
   const lostAt = Date.now();
   fault.dropEvents();
   await expect(page.getByText("Lost the live connection. Reconnecting…", {exact: true})).toBeVisible({timeout: Math.max(1, lostAt + 1000 - Date.now())});
@@ -119,7 +119,7 @@ test("a lost live connection warns within 1 s and recovery is silent", async ({p
   await expect(page.getByText("Lost the live connection. Reconnecting…", {exact: true})).toHaveCount(0, {timeout: Math.max(1, openAt + 1000 - Date.now())});
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   await expect(page.getByText(/Connected(?: again)?/, {exact: true})).toHaveCount(0);
-  await testInfo.attach("w6-loss-timing.json", {body: JSON.stringify({lost_at_ms: lostAt, reopened_status: response.status(), reopened_at_ms: openAt}, null, 2), contentType: "application/json"});
+  await testInfo.attach("room-connection-loss-timing.json", {body: JSON.stringify({lost_at_ms: lostAt, reopened_status: response.status(), reopened_at_ms: openAt}, null, 2), contentType: "application/json"});
   } finally { await fault.close(); }
 });
 
@@ -135,7 +135,7 @@ test("a real room restart recovers by running/reachable +11 s without a success 
   await expect(page.getByText("Lost the live connection. Reconnecting…", {exact: true})).toHaveCount(0);
   await expect(page.locator("#messages-heading")).toHaveText(channel ?? "");
   await expect(page.getByText(/Connected(?: again)?/, {exact: true})).toHaveCount(0);
-  await testInfo.attach("w6-restart-timing.json", {body: JSON.stringify({lost_at_ms: lostAt, running_reachable_at_ms: reachableAt}, null, 2), contentType: "application/json"});
+  await testInfo.attach("room-connection-restart-timing.json", {body: JSON.stringify({lost_at_ms: lostAt, running_reachable_at_ms: reachableAt}, null, 2), contentType: "application/json"});
 });
 
 test("an expired cursor replaces the old view in one render without a flash", async ({page, context}, testInfo) => {
@@ -143,20 +143,20 @@ test("an expired cursor replaces the old view in one render without a flash", as
   await context.setOffline(true);
   const operator = await room.coreCall<{session_handle: string}>("POST", "/v1/sessions/operator", {attach_human: true, connector_protocol: 1});
   expect(operator.status).toBe(201);
-  const created = await room.coreCall<{id: string; revision: number}>("POST", "/v1/channels", {name: `w6-expired-${Date.now()}`, description: "cursor floor fixture"}, operator.body.session_handle, {"Idempotency-Key": `w6-create-${Date.now()}`});
+  const created = await room.coreCall<{id: string; revision: number}>("POST", "/v1/channels", {name: `room-connection-expired-${Date.now()}`, description: "cursor floor fixture"}, operator.body.session_handle, {"Idempotency-Key": `room-connection-create-${Date.now()}`});
   expect(created.status).toBe(201);
   const deleted = await room.coreCall("POST", `/v1/channels/${created.body.id}:delete`, {expected_revision: created.body.revision}, operator.body.session_handle);
   expect(deleted.status).toBe(200);
   const before = await page.locator("body").innerText();
   const frames: string[] = [];
-  await page.exposeFunction("w6Frame", (value: string) => frames.push(value));
-  await page.evaluate(() => { const take = () => { void (window as unknown as {w6Frame: (value: string) => Promise<void>}).w6Frame(document.body.innerText); requestAnimationFrame(take); }; requestAnimationFrame(take); });
+  await page.exposeFunction("recordLiveFrame", (value: string) => frames.push(value));
+  await page.evaluate(() => { const take = () => { void (window as unknown as {recordLiveFrame: (value: string) => Promise<void>}).recordLiveFrame(document.body.innerText); requestAnimationFrame(take); }; requestAnimationFrame(take); });
   await context.setOffline(false);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected", {timeout: 11_000});
   const after = await page.locator("body").innerText();
   expect(after).not.toContain(created.body.id);
   expect(frames.some(frame => frame.length === 0)).toBe(false);
-  await testInfo.attach("w6-cursor-reset.json", {body: JSON.stringify({old_cursor: opened.cursor, deleted_channel: created.body.id, before_length: before.length, after_length: after.length, observed_frames: frames.length}, null, 2), contentType: "application/json"});
+  await testInfo.attach("room-connection-cursor-reset.json", {body: JSON.stringify({old_cursor: opened.cursor, deleted_channel: created.body.id, before_length: before.length, after_length: after.length, observed_frames: frames.length}, null, 2), contentType: "application/json"});
   await room.coreCall("DELETE", "/v1/session", undefined, operator.body.session_handle);
 });
 
@@ -175,11 +175,11 @@ test("a genuine teamup_updated refusal is terminal and offers one Reload", async
     const terminalCount = requests.length; await page.waitForTimeout(60_000); expect(requests).toHaveLength(terminalCount);
     const navigation = page.waitForNavigation(); const clickedAt = Date.now(); await reload.click(); await navigation;
     expect(Date.now() - clickedAt).toBeLessThanOrEqual(1000);
-    await testInfo.attach("w6-teamup-updated.json", {body: JSON.stringify({refused_at_ms: refusedAt, browser_status: refusal.status(), terminal_request_count: terminalCount, requests}, null, 2), contentType: "application/json"});
+    await testInfo.attach("room-connection-teamup-updated.json", {body: JSON.stringify({refused_at_ms: refusedAt, browser_status: refusal.status(), terminal_request_count: terminalCount, requests}, null, 2), contentType: "application/json"});
   } finally { await mismatch.close(); }
 });
 
-testAfterS5("W6-06 a room replacement passes through unchanged and makes the old tab terminal", async ({page, context}, testInfo) => {
+testWithTabLifecycle("A room replacement passes through unchanged and makes the old tab terminal", async ({page, context}, testInfo) => {
   const primaryStreams = observeStreams(page, "old-A");
   const opened = await openQuiet(page, testInfo); await connectedWithin(page, opened.origin_ms, 1000);
   const oldTab = eventTab(opened.event_url);
@@ -200,13 +200,13 @@ testAfterS5("W6-06 a room replacement passes through unchanged and makes the old
     await expect(page.getByText("This tab was replaced by a newer one.", {exact: true})).toBeVisible();
     await expect(peer.page.locator(".connection")).toHaveAttribute("data-state", "connected");
     expect(await replacementAlive(replacement), "the newer room connection remains valid").toBe(200);
-    await testInfo.attach("w6-replaced-requests.json", {body: JSON.stringify({old_tab_A: oldTab, peer_tab_C: peerTab,
+    await testInfo.attach("room-connection-replaced-requests.json", {body: JSON.stringify({old_tab_A: oldTab, peer_tab_C: peerTab,
       replacement_owner: "real-core/same-client-and-tab", terminal_request_count: terminalRequestCount, primary_requests: primaryRequests,
       primary: primaryStreams, peer: peer.streams, replacement_heartbeat: await replacementAlive(replacement)}, null, 2), contentType: "application/json"});
   } finally { await peer.page.close(); }
 });
 
-testAfterS5("W6-06b Reload gives the replaced page a new tab while both visible pages stay connected", async ({page, context}, testInfo) => {
+testWithTabLifecycle("Reload gives the replaced page a new tab while both visible pages stay connected", async ({page, context}, testInfo) => {
   const primaryStreams = observeStreams(page, "page-A-then-B");
   const opened = await openQuiet(page, testInfo); await connectedWithin(page, opened.origin_ms, 1000);
   const oldTab = eventTab(opened.event_url);
@@ -256,7 +256,7 @@ testAfterS5("W6-06b Reload gives the replaced page a new tab while both visible 
     expect(peer.streams.finished.filter(item => item.at_ms >= stableAt && [peerTab, oldTab].includes(item.tab))).toEqual([]);
     expect(peer.streams.failed.filter(item => item.at_ms >= stableAt && [peerTab, oldTab].includes(item.tab))).toEqual([]);
     expect(await replacementAlive(replacement), "core replacement A remains valid while B and C coexist").toBe(200);
-    await testInfo.attach("w6-reload-coexistence.json", {body: JSON.stringify({reload_clicked_at_ms: reloadClickedAt,
+    await testInfo.attach("room-connection-reload-coexistence.json", {body: JSON.stringify({reload_clicked_at_ms: reloadClickedAt,
       stable_at_ms: stableAt, ownership: {old_tab_A: {page: "primary", event_url: opened.event_url},
         replacement_core_A: {client: opened.client_id, tab: oldTab}, reloaded_tab_B: {page: "primary", event_url: request.url()},
         peer_tab_C: {page: "peer", event_url: peer.opened.event_url}}, primary: primaryStreams, peer: peer.streams,
@@ -269,7 +269,7 @@ test("every connection state obeys the desktop and 390 px standing screen rules"
   // established loopback SSE connection, so it cannot establish this fault.
   const fault = await room.protocolMismatchLauncher(false);
   try {
-  const opened = await openQuiet(page, testInfo, "w6-open-preconditions.json", fault.launchURL, fault.output); await connectedWithin(page, opened.origin_ms, 1000);
+  const opened = await openQuiet(page, testInfo, "real-room-open-preconditions.json", fault.launchURL, fault.output); await connectedWithin(page, opened.origin_ms, 1000);
   const lostAt = Date.now();
   fault.dropEvents();
   const notice = page.getByText("Lost the live connection. Reconnecting…", {exact: true});
@@ -279,7 +279,7 @@ test("every connection state obeys the desktop and 390 px standing screen rules"
   expect(box!.x).toBeGreaterThanOrEqual(0); expect(box!.x + box!.width).toBeLessThanOrEqual(viewport!.width);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await expect(page.locator("body")).not.toContainText(/upstream_unavailable|cursor_reset|connector_protocol|stack/i);
-  await testInfo.attach("w6-screen-rules.json", {body: JSON.stringify({project: testInfo.project.name, viewport, notice_box: box, lost_at_ms: lostAt, visible_at_ms: Date.now(), fault: "established SSE stream destroyed"}, null, 2), contentType: "application/json"});
+  await testInfo.attach("room-connection-screen-rules.json", {body: JSON.stringify({project: testInfo.project.name, viewport, notice_box: box, lost_at_ms: lostAt, visible_at_ms: Date.now(), fault: "established SSE stream destroyed"}, null, 2), contentType: "application/json"});
   } finally { await fault.close(); }
 });
 
@@ -287,7 +287,7 @@ test("every connection state obeys the desktop and 390 px standing screen rules"
 test("an already-open page reaches the update banner after a protocol-refusing room restart", async ({page}, testInfo) => {
   const fault = await room.protocolMismatchLauncher(false);
   try {
-    const opened = await openQuiet(page, testInfo, "w6-open-preconditions.json", fault.launchURL, fault.output);
+    const opened = await openQuiet(page, testInfo, "real-room-open-preconditions.json", fault.launchURL, fault.output);
     await connectedWithin(page, opened.origin_ms, 1000);
     const responses: Array<{at_ms: number; url: string; status: number}> = [];
     page.on("response", response => {
@@ -309,7 +309,7 @@ test("an already-open page reaches the update banner after a protocol-refusing r
       await expect(page.getByText("Lost the live connection. Reconnecting…", {exact: true})).toHaveCount(0);
       await expect(page.getByText("Connecting…", {exact: true})).toHaveCount(0);
     } finally {
-      await testInfo.attach("w6-restart-protocol-refusal.json", {body: JSON.stringify({stage: "slice", restart_at_ms: restartAt, running_at_ms: runningAt,
+      await testInfo.attach("room-connection-restart-protocol-refusal.json", {body: JSON.stringify({stage: "slice", restart_at_ms: restartAt, running_at_ms: runningAt,
         refused_at_ms: refusedAt, observed_at_ms: Date.now(), responses, fault: "real restart, next bootstrap connector_protocol 1 to 0"}, null, 2), contentType: "application/json"});
     }
   } finally { await fault.close(); }
@@ -321,7 +321,7 @@ test("room_too_old at the reconnect probe is terminal for 60 s", async ({page}, 
   const requests: Array<{url: string; at_ms: number}> = [];
   page.on("request", request => requests.push({url: request.url(), at_ms: Date.now()}));
   try {
-    const opened = await openQuiet(page, testInfo, "w6-open-preconditions.json", fault.launchURL, fault.output);
+    const opened = await openQuiet(page, testInfo, "real-room-open-preconditions.json", fault.launchURL, fault.output);
     await connectedWithin(page, opened.origin_ms, 1000);
     const probe = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/api/v1/room/instructions") && response.status() === 409);
     fault.refuseRoomProtocol();
@@ -338,7 +338,7 @@ test("room_too_old at the reconnect probe is terminal for 60 s", async ({page}, 
       await page.waitForTimeout(60_000);
       expect(requests, "terminal refusal makes no request for 60 s").toHaveLength(terminalCount);
     } finally {
-      await testInfo.attach("w6-room-too-old-probe.json", {body: JSON.stringify({stage:"slice", running_at_ms:runningAt,refused_at_ms:refusedAt,
+      await testInfo.attach("room-connection-room-too-old-probe.json", {body: JSON.stringify({stage:"slice", running_at_ms:runningAt,refused_at_ms:refusedAt,
         probe_status:response.status(),refusal,requests,observed_at_ms:Date.now()},null,2),contentType:"application/json"});
     }
   } finally {await fault.close();}

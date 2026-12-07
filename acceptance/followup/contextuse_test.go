@@ -190,7 +190,7 @@ func TestContextuseClaudeCode(t *testing.T) {
 	r.say(m, "(CTXUSE) one turn with F-CONTEXT's usage shapes")
 	r.f.waitFor(60*time.Second, func() bool { return results() > before }, "the fake app finishes the turn")
 	want := ctxValue{Used: 2 + 9034 + 10836, Window: ptr(1000000)}
-	r.waitContext(t, m, want, 15*time.Second, "C-1 after the turn")
+	r.waitContext(t, m, want, 15*time.Second, "after the turn")
 	r.waitIdle(m, 30*time.Second)
 	r.checkRow(t, m, "ctx-claude", want, "after the turn")
 	ctxCard(t, r, "ctx-claude", want)
@@ -244,12 +244,12 @@ func TestContextuseCodex(t *testing.T) {
 		t.Fatalf("CONTEXTUSE_SETUP_FAILURE: the gate recorded no thread/tokenUsage/updated frame for the onboarding turn")
 	}
 	t.Logf("the app's frame: %s", want)
-	r.waitContext(t, m, want, 15*time.Second, "C-2 after the onboarding turn")
+	r.waitContext(t, m, want, 15*time.Second, "after the onboarding turn")
 	r.checkRow(t, m, "ctx-codex", want, "after the turn")
 	ctxCard(t, r, "ctx-codex", want)
 
 	r.restartHost(t, m)
-	r.waitContext(t, m, want, 30*time.Second, "C-2 after a restart, before any turn")
+	r.waitContext(t, m, want, 30*time.Second, "after a restart, before any turn")
 	r.checkRow(t, m, "ctx-codex", want, "after the restart")
 }
 
@@ -303,13 +303,13 @@ func TestContextuseOpenCode(t *testing.T) {
 		t.Fatalf("CONTEXTUSE_SETUP_FAILURE: the app's own assistant message says %d input tokens, the loopback provider reported 1234", got)
 	}
 	want := ctxValue{Used: 1234, Window: ptr(200000)}
-	r.waitContext(t, m, want, 30*time.Second, "C-3 after the turn")
+	r.waitContext(t, m, want, 30*time.Second, "after the turn")
 	r.waitIdle(m, 30*time.Second)
 	r.checkRow(t, m, "ctx-opencode", want, "after the turn")
 	ctxCard(t, r.p62Room, "ctx-opencode", want)
 
 	r.restartHost(t, m)
-	r.waitContext(t, m, want, 30*time.Second, "C-3 after a restart, before any turn")
+	r.waitContext(t, m, want, 30*time.Second, "after a restart, before any turn")
 }
 
 // ---- Copilot ----------------------------------------------------------------
@@ -348,7 +348,7 @@ func TestContextuseCopilot(t *testing.T) {
 		t.Fatalf("CONTEXTUSE_SETUP_FAILURE: Copilot sent no usage_update on the offline route; the wrapper recorded none")
 	}
 	t.Logf("the app's frame: %s", want)
-	r.waitContext(t, m, want, 15*time.Second, "C-4 after the turn")
+	r.waitContext(t, m, want, 15*time.Second, "after the turn")
 	r.waitIdle(m, 30*time.Second)
 	r.checkRow(t, m, "ctx-copilot", want, "after the turn")
 	ctxCard(t, r.p62Room, "ctx-copilot", want)

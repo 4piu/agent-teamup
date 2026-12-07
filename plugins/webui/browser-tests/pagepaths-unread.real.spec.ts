@@ -1,22 +1,22 @@
 import {expect,test} from './csp-test';
 import {dirname,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {W6RealRoom} from './room-connection-real-fixture';
-import {pairW1W2FromTerminal} from './settings-and-pairing-helpers';
+import {RealBrowserRoom} from './room-connection-real-fixture';
+import {pairFromTerminalLaunch} from './settings-and-pairing-helpers';
 
 const plugin=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 // A fresh private room per case isolates startup reads and unread state; both viewports may run in parallel.
 test('real browser startup reads one successful unread summary and shows both channel counts',async({page},info)=>{
  test.setTimeout(180000);
- const room=new W6RealRoom(`pagepaths-unread-${info.project.name}-${info.workerIndex}`,plugin);
+ const room=new RealBrowserRoom(`pagepaths-unread-${info.project.name}-${info.workerIndex}`,plugin);
  let releaseSeen!:()=>void;const seenGate=new Promise<void>(done=>{releaseSeen=done;});
  try{
   await room.start(plugin);
   const human=await room.coreCall<any>('POST','/v1/sessions/operator',{connector_protocol:1,attach_human:true});expect(human.status).toBe(201);
   const snapshot=await room.coreCall<any>('GET','/v1/snapshot',undefined,human.body.session_handle);expect(snapshot.status).toBe(200);
   const self=snapshot.body.caller.member_id,global=snapshot.body.channels.find((c:any)=>c.global);
-  const second=await room.coreCall<any>('POST','/v1/channels',{name:'unread-second',description:'A-3r unread count'},human.body.session_handle,{'Idempotency-Key':'a3r-channel'});expect(second.status).toBe(201);
-  const identity={connector_protocol:1,adapter_id:'fixture.local',adapter_version:'1',subject_namespace:'fixture',subject_value:'pagepaths-a3r-sender',display_name:'A-3r sender'};
+  const second=await room.coreCall<any>('POST','/v1/channels',{name:'unread-second',description:'unread count'},human.body.session_handle,{'Idempotency-Key':'unread-second-channel'});expect(second.status).toBe(201);
+  const identity={connector_protocol:1,adapter_id:'fixture.local',adapter_version:'1',subject_namespace:'fixture',subject_value:'unread-count-sender',display_name:'sender'};
   const joined=await room.coreCall<any>('POST','/v1/sessions/agent:join',{...identity,idempotency_key:'a3r-sender'});expect(joined.status).toBe(200);
   const sender=await room.coreCall<any>('POST','/v1/sessions/agent',identity);expect(sender.status).toBe(201);
   for(const [channel,count] of [[global.id,2],[second.body.id,3]] as const)for(let n=0;n<count;n++){
@@ -28,7 +28,7 @@ test('real browser startup reads one successful unread summary and shows both ch
   await page.route('**/api/v1/members/*/inbox:seen',async route=>{await seenGate;try{await route.continue();}catch{/* Teardown can close an outstanding Seen write. */}});
   const reads:string[]=[];page.on('request',request=>{if(request.method()==='GET'&&new URL(request.url()).pathname.endsWith(`/api/v1/members/${self}/unread`))reads.push(request.url());});
   const summaryResponse=page.waitForResponse(response=>response.request().method()==='GET'&&new URL(response.url()).pathname.endsWith(`/api/v1/members/${self}/unread`));
-  await pairW1W2FromTerminal(page,room.launchURL,()=>room.browserOutput);
+  await pairFromTerminalLaunch(page,room.launchURL,()=>room.browserOutput);
   const response=await summaryResponse;expect(response.status()).toBe(200);const summary=await response.json();expect(summary).toMatchObject({total:reference.body.total,urgent:reference.body.urgent,channels:reference.body.channels});
   await expect(page.locator('.connection')).toHaveAttribute('data-state','connected');
   if(page.viewportSize()!.width<640)await page.getByRole('button',{name:'Channels',exact:true}).click();

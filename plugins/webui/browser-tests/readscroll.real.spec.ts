@@ -1,7 +1,7 @@
 import {openSettings as openRoomSettings, toggleChoiceAtPaintedCenter} from "./phone-controls";
 import {chromium, type Page} from '@playwright/test';
 import {spawn} from 'node:child_process';
-import {pairW1W2FromTerminal} from './settings-and-pairing-helpers';
+import {pairFromTerminalLaunch} from './settings-and-pairing-helpers';
 import {browserRouteAllowed as fileAllows} from './mock-allowlist.mjs';
 import {test, expect, channel, menu, openRowMenu, personal, automatic, rows, pane, paint, topAligned, navigation} from './readscroll-fixture';
 import {expectWindowCount, windowCount} from './conversation-window';
@@ -29,7 +29,7 @@ test('real route and browser allowlist preserve cutoff and idempotent count', as
   try {
     const activation = page.waitForResponse(response => response.url().endsWith('/browser-session:activate') && response.status() === 200);
     const snapshotRequest = page.waitForRequest(request => new URL(request.url()).pathname.endsWith('/api/v1/snapshot'));
-    await pairW1W2FromTerminal(page, proxy.launchURL, proxy.output);
+    await pairFromTerminalLaunch(page, proxy.launchURL, proxy.output);
     await expect(page.locator('.connection')).toHaveAttribute('data-state', 'connected'); await personal(page);
     const csrf = (await (await activation).json()).csrf_token;
     const routeURL = new URL((await snapshotRequest).url()); routeURL.pathname = routeURL.pathname.replace(/snapshot$/, `members/${f.self}/inbox:seen-through`);
@@ -258,7 +258,7 @@ test('a read channel opens its latest 100 messages', async ({page, readscroll: f
     return response.request().method() === 'GET' && messages(url) && url.searchParams.get('channel_id') === c.id && !url.searchParams.has('after_sequence');
   });
   await channel(page, c.name); const read = await response;
-  expect(new URL(read.url()).searchParams.get('limit'), 'R-6 latest-page request limit').toBe('100');
+  expect(new URL(read.url()).searchParams.get('limit'), 'latest-page request limit').toBe('100');
   await expectWindowCount(page, 100);
   const mounted = await rows(page).evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.messageId!));
   const latest = new Set(c.ids.slice(-100));

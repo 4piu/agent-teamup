@@ -1,6 +1,6 @@
 import {defineConfig} from "@playwright/test";
 
-// SCALEDISK page cases against a real room (W6RealRoom environment).
+// SCALEDISK page cases against a real room (RealBrowserRoom environment).
 export default defineConfig({
   testDir: ".",
   outputDir: process.env.TEAMUP_BROWSER_OUTPUT_DIR ? `${process.env.TEAMUP_BROWSER_OUTPUT_DIR}/artifacts` : undefined,

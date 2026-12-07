@@ -53,7 +53,7 @@ func TestScalediskWorkerRemove(t *testing.T) {
 			}
 		}
 		return true
-	}, "the removed worker's log files gone (R-9)")
+	}, "the removed worker's log files gone")
 	for _, name := range others {
 		if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
 			t.Errorf("%s was touched by the removal: %v", name, err)

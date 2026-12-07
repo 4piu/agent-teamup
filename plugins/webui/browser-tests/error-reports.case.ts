@@ -5,7 +5,7 @@ import {join, resolve} from "node:path";
 import {boundsFindings} from "./bounds";
 import {expect, test, type Page, type Locator} from "./csp-test";
 import {openSettings} from "./phone-controls";
-import {W6RealRoom, type ProtocolMismatchLaunch} from "./room-connection-real-fixture";
+import {RealBrowserRoom, type ProtocolMismatchLaunch} from "./room-connection-real-fixture";
 
 const plugin = resolve(".");
 const host = "page-error-reports-ingest.test";
@@ -34,7 +34,7 @@ function traceRefusal(body: string): string | undefined {
   }
 }
 let launcher: ProtocolMismatchLaunch | undefined;
-let room: W6RealRoom, ingest: Server, reports: Report[], ingestStatus: number;
+let room: RealBrowserRoom, ingest: Server, reports: Report[], ingestStatus: number;
 
 test.beforeEach(async ({}, info) => {
   launcher = undefined;
@@ -53,7 +53,7 @@ test.beforeEach(async ({}, info) => {
     });
   });
   await new Promise<void>((ok, fail) => { ingest.once("error", fail); ingest.listen(443, "127.0.0.1", ok); });
-  room = new W6RealRoom(`page-error-reports-${info.testId.slice(-12)}`, plugin);
+  room = new RealBrowserRoom(`page-error-reports-${info.testId.slice(-12)}`, plugin);
   await room.start(plugin);
 });
 
@@ -108,7 +108,7 @@ async function launch(page: Page, {asNonOperator = false, startOff = false} = {}
   expect(csp, "real launcher supplied the page CSP header").toBeTruthy();
   writeFileSync(join(room.evidence, "csp.txt"), csp!);
   if (process.env.PAGE_ERROR_REPORTS_CSP_BASELINE) {
-    expect(csp, "A-6: page CSP is unchanged").toBe(readFileSync(process.env.PAGE_ERROR_REPORTS_CSP_BASELINE, "utf8"));
+    expect(csp, "page CSP is unchanged").toBe(readFileSync(process.env.PAGE_ERROR_REPORTS_CSP_BASELINE, "utf8"));
   }
 }
 

@@ -22,12 +22,12 @@ func TestExclusiveBeforeSequenceWindow(t *testing.T) {
 	}
 	baseline := f.p4Page(agent, 0, "", 100)
 	if !reflect.DeepEqual(p4IDs(baseline), ids) || baseline.HasMore {
-		t.Fatalf("P4A_SETUP_FAILURE: six admitted seed rows must be visible in sequence order: %+v", baseline)
+		t.Fatalf("SETUP_FAILURE: six admitted seed rows must be visible in sequence order: %+v", baseline)
 	}
 	summary, _ := f.p4Summary(agent, 0)
 	D, S := baseline.Messages[1].Sequence, summary.Through
 	if summary.Count != 6 || S != baseline.Messages[5].Sequence {
-		t.Fatalf("P4A_SETUP_FAILURE: initial summary watermark must be the newest admitted seed: %+v %+v", summary, baseline)
+		t.Fatalf("SETUP_FAILURE: initial summary watermark must be the newest admitted seed: %+v %+v", summary, baseline)
 	}
 	query := func(before int64, limit int) string {
 		return agent.messages() + fmt.Sprintf("?after_sequence=%d&before_sequence=%d&order=newest&limit=%d", D, before, limit)
@@ -36,17 +36,17 @@ func TestExclusiveBeforeSequenceWindow(t *testing.T) {
 		p4Check(t, r, 200, "")
 		var page p4Page
 		if err := json.Unmarshal(r.body, &page); err != nil {
-			t.Fatalf("P4A_PRODUCT_FAILURE: bounded-page JSON: %v", err)
+			t.Fatalf("PRODUCT_FAILURE: bounded-page JSON: %v", err)
 		}
 		return page
 	}
 	check := func(page p4Page, upper int64, want []string, hasMore bool) {
 		if !reflect.DeepEqual(p4IDs(page), want) || page.HasMore != hasMore {
-			t.Fatalf("P4A_PRODUCT_FAILURE: bounded newest window after=%d before=%d wants ids=%v has_more=%v, got %+v", D, upper, want, hasMore, page)
+			t.Fatalf("PRODUCT_FAILURE: bounded newest window after=%d before=%d wants ids=%v has_more=%v, got %+v", D, upper, want, hasMore, page)
 		}
 		for _, message := range page.Messages {
 			if message.Sequence <= D || message.Sequence >= upper {
-				t.Fatalf("P4A_PRODUCT_FAILURE: exclusive bounds (%d,%d) leaked %+v", D, upper, message)
+				t.Fatalf("PRODUCT_FAILURE: exclusive bounds (%d,%d) leaked %+v", D, upper, message)
 			}
 		}
 	}
@@ -101,7 +101,7 @@ func TestExclusiveBeforeSequenceWindow(t *testing.T) {
 		select {
 		case <-done:
 		case <-time.After(6 * time.Second):
-			t.Error("P4A_SETUP_FAILURE: bounded-window writer cleanup did not finish after its 5s transport cap")
+			t.Error("SETUP_FAILURE: bounded-window writer cleanup did not finish after its 5s transport cap")
 		}
 	}()
 
@@ -117,7 +117,7 @@ func TestExclusiveBeforeSequenceWindow(t *testing.T) {
 		body, err := json.Marshal(map[string]any{"channel_id": channel, "recipient_member_ids": []string{agent.id},
 			"content": map[string]any{"format": "text/plain", "text": fmt.Sprintf("above pinned S %d", i)}, "priority": "normal"})
 		if err != nil {
-			t.Fatalf("P4A_SETUP_FAILURE: writer body: %v", err)
+			t.Fatalf("SETUP_FAILURE: writer body: %v", err)
 		}
 		writes <- body
 		<-begun
@@ -132,7 +132,7 @@ func TestExclusiveBeforeSequenceWindow(t *testing.T) {
 			} `json:"message"`
 		}
 		if json.Unmarshal(write.Reply.body, &admitted) != nil || admitted.Message.ID == "" {
-			t.Fatalf("P4A_SETUP_FAILURE: concurrent write was not admitted: %s", write.Reply.body)
+			t.Fatalf("SETUP_FAILURE: concurrent write was not admitted: %s", write.Reply.body)
 		}
 		page := decode(reply)
 		check(page, S+1, want, true)
@@ -142,11 +142,11 @@ func TestExclusiveBeforeSequenceWindow(t *testing.T) {
 		observations = append(observations, observation{write.Started, write.Ended, readStarted, readEnded, admitted.Message.ID, p4IDs(page)})
 	}
 	if overlaps == 0 {
-		t.Fatal("P4A_SETUP_FAILURE: no client request intervals overlapped; concurrent-arrival precondition not established")
+		t.Fatal("SETUP_FAILURE: no client request intervals overlapped; concurrent-arrival precondition not established")
 	}
 	current, _ := f.p4Summary(agent, 0)
 	if current.Count != 22 || current.Through <= S {
-		t.Fatalf("P4A_SETUP_FAILURE: sixteen newer rows must exist above pinned S: %+v (S=%d)", current, S)
+		t.Fatalf("SETUP_FAILURE: sixteen newer rows must exist above pinned S: %+v (S=%d)", current, S)
 	}
 	newer := f.p4Page(agent, S, "newest", 100)
 	wantNewer := make([]string, len(observations))
@@ -154,11 +154,11 @@ func TestExclusiveBeforeSequenceWindow(t *testing.T) {
 		wantNewer[len(observations)-1-i] = row.WriteID
 	}
 	if newer.HasMore || !reflect.DeepEqual(p4IDs(newer), wantNewer) {
-		t.Fatalf("P4A_SETUP_FAILURE: all concurrent admissions must be visible strictly above S: %+v", newer)
+		t.Fatalf("SETUP_FAILURE: all concurrent admissions must be visible strictly above S: %+v", newer)
 	}
 	for _, message := range newer.Messages {
 		if message.Sequence <= S {
-			t.Fatalf("P4A_SETUP_FAILURE: concurrent admission did not advance above S: %+v", message)
+			t.Fatalf("SETUP_FAILURE: concurrent admission did not advance above S: %+v", message)
 		}
 	}
 	// Even after all newer arrivals, expanding the limit cannot include D or

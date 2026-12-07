@@ -16,7 +16,7 @@ import (
 // and enabled, holds a real service session. It writes every service context
 // and every frame it receives to a ledger file; the test reads that ledger.
 // Bundle id "teamup.session-manager" makes the same fixture the host that
-// receives the templates section; "p2.fixture" receives only its own section.
+// receives the templates section; "fixture.configuration" receives only its own section.
 // No model, native app or real session manager is involved.
 
 const sessionManagerID = "teamup.session-manager"
@@ -65,12 +65,12 @@ func (f *fixture) installService(pluginID string) *serviceFixture {
 		f.t.Fatal(err)
 	}
 	const fixturePackage = "./acceptance/room-configuration/fixture-service"
-	f.goBuild(filepath.Join(bundle, "teamup-p2-fixture-service"), fixturePackage, "acceptance")
+	f.goBuild(filepath.Join(bundle, "teamup-config-fixture-service"), fixturePackage, "acceptance")
 	manifest, err := os.ReadFile(filepath.Join(f.repoRoot(), fixturePackage, "manifest.json"))
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	manifest = []byte(strings.Replace(string(manifest), `"plugin_id": "p2.fixture"`, `"plugin_id": "`+pluginID+`"`, 1))
+	manifest = []byte(strings.Replace(string(manifest), `"plugin_id": "fixture.configuration"`, `"plugin_id": "`+pluginID+`"`, 1))
 	defaults, _ := json.Marshal(map[string]any{"state_dir": state})
 	for name, data := range map[string][]byte{"manifest.json": manifest, "THIRD_PARTY_NOTICES.txt": []byte("Test fixture has no third-party dependencies.\n"), "config-defaults/settings.json": defaults} {
 		if err := os.WriteFile(filepath.Join(bundle, name), data, 0o600); err != nil {

@@ -166,7 +166,7 @@ func TestWorkerHostHostCreateStartsManagedClaude(t *testing.T) {
 	}
 	for _, a := range l.Args {
 		if a == "--strict-mcp-config" {
-			t.Errorf("Start's argv has no --strict-mcp-config (OWNERTOOLS B-1): %q", l.Args)
+			t.Errorf("Start's argv has no --strict-mcp-config: %q", l.Args)
 		}
 	}
 	for flag, want := range map[string]string{"--input-format": "stream-json", "--output-format": "stream-json", "--model": "sonnet", "--effort": "medium"} {
@@ -321,7 +321,7 @@ func TestWorkerHostHostModelChoices(t *testing.T) {
 	h.waitCommand(c.MemberID, c.Command.CommandID, 40*time.Second)
 	h.waitState(c.MemberID, "running", 30*time.Second)
 	change := func(model string, effort any) p6Command {
-		res := h.f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", h.owner, map[string]any{"kind": "change_model", "args": map[string]any{"model": model, "effort": effort}, "idempotency_key": "p6h-cm-" + model})
+		res := h.f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", h.owner, map[string]any{"kind": "change_model", "args": map[string]any{"model": model, "effort": effort}, "idempotency_key": "managed-claude-" + model})
 		var admitted p6Command
 		res.decode(t, &admitted)
 		return h.waitCommand(c.MemberID, admitted.CommandID, 40*time.Second)

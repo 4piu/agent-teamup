@@ -370,9 +370,9 @@ func TestWorkerHostNoEligibleHost(t *testing.T) {
 
 // ---- B. create / add existing -----------------------------------------------
 
-// and I8: create admits a managed member
+// The create command admits a managed member
 // and a pending command; a replay returns the same 201 body; the host fetches
-// The command; its result is recorded and the exact command read shows it.
+// the command; its result is recorded and the exact command read shows it.
 func TestWorkerHostCreateAdmittedAndDone(t *testing.T) {
 	r := newP6Room(t)
 	body := createBody(r.host.serviceID, "claude-worker", "b1-worker")
@@ -410,10 +410,10 @@ func TestWorkerHostCreateAdmittedAndDone(t *testing.T) {
 		t.Errorf("the exact command read shows the recorded result: %s", read.Body)
 	}
 	unknown := r.f.do(http.MethodGet, "/v1/workers/"+c.MemberID+"/commands/cmd_00000000000000000000000000", r.owner, nil)
-	expectRefusal(t, "an unknown command ID (R-12a)", unknown, http.StatusNotFound, "not_found", "No such command.")
+	expectRefusal(t, "an unknown command ID", unknown, http.StatusNotFound, "not_found", "No such command.")
 	other := r.create("b1-other")
 	cross := r.f.do(http.MethodGet, "/v1/workers/"+other.MemberID+"/commands/"+c.Command.CommandID, r.owner, nil)
-	expectRefusal(t, "another member's command ID (R-12a)", cross, http.StatusNotFound, "not_found", "No such command.")
+	expectRefusal(t, "another member's command ID", cross, http.StatusNotFound, "not_found", "No such command.")
 	again := r.host.call(http.MethodPost, "/v1/hosts/self/commands/"+c.Command.CommandID+":result", map[string]any{"outcome": "failed", "text": "changed"})
 	if again.Status != http.StatusConflict || again.code() != "result_conflict: This command already has a different result." {
 		t.Errorf("a different result for a finished create: want 409 result_conflict, got %d %s", again.Status, again.Body)
@@ -431,7 +431,7 @@ func TestWorkerHostNameRules(t *testing.T) {
 	for _, name := range []string{"", strings.Repeat("n", 65), "bad\x07name"} {
 		// The key must be valid on its own, so the name rule is what refuses.
 		body := createBody(r.host.serviceID, "claude-worker", name)
-		body["idempotency_key"] = "p6-b3-" + randomHex32()[:8]
+		body["idempotency_key"] = "admit-worker-" + randomHex32()[:8]
 		expectRefusal(t, fmt.Sprintf("name %q", name), r.f.do(http.MethodPost, "/v1/workers", r.owner, body),
 			http.StatusUnprocessableEntity, "input_invalid", "Names must be 1–64 characters with no control characters.")
 	}
@@ -447,7 +447,7 @@ func TestWorkerHostDuplicateAddExisting(t *testing.T) {
 	const conv = "123e4567-e89b-12d3-a456-4266141740d5"
 	r.host.report(conv)
 	add := func(name string) apiResult {
-		return r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "p6-b5-" + name, "args": map[string]any{
+		return r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "add-existing-worker-" + name, "args": map[string]any{
 			"host": r.host.serviceID, "template": "claude-worker", "adapter": "claude-stream-json", "conversation": conv, "display_name": name, "description": "", "autocompact": "auto",
 		}})
 	}
@@ -479,7 +479,7 @@ func TestWorkerHostAdmissionRefusals(t *testing.T) {
 	if code, msg := errorOf(res); res.Status != http.StatusConflict || code != "adapter_unavailable" || !regexp.MustCompile(`^The host Fixture Host can't run .+ workers\.$`).MatchString(msg) {
 		t.Errorf("a template whose adapter the host doesn't run: want 409 adapter_unavailable `The host Fixture Host can't run <App> workers.`, got %d %s %q", res.Status, code, msg)
 	}
-	res = r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "p6-b10-mismatch", "args": map[string]any{
+	res = r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "candidate-adapter-mismatch", "args": map[string]any{
 		"host": r.host.serviceID, "template": "claude-worker", "adapter": "codex-app-server", "conversation": "conv-b10", "display_name": "b10-mismatch", "description": "", "autocompact": "auto",
 	}})
 	if code, msg := errorOf(res); res.Status != http.StatusUnprocessableEntity || code != "input_invalid" || !regexp.MustCompile(`^The template claude-worker is for .+, not .+\.$`).MatchString(msg) {
@@ -505,7 +505,7 @@ func TestWorkerHostTargetHostBeforeFirstReport(t *testing.T) {
 		t.Fatalf("second host report = %d %s", rep.Status, rep.Body)
 	}
 	c := r.create("b11-worker")
-	res := r.f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", r.owner, map[string]any{"kind": "stop", "args": map[string]any{}, "idempotency_key": "p6-b11-stop"})
+	res := r.f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", r.owner, map[string]any{"kind": "stop", "args": map[string]any{}, "idempotency_key": "stop-managed-worker"})
 	if res.Status != http.StatusCreated {
 		t.Fatalf("stop before the first report = %d %s, want 201", res.Status, res.Body)
 	}
@@ -540,7 +540,7 @@ func TestWorkerHostDismissManagedWorker(t *testing.T) {
 		Revision int `json:"revision"`
 	}
 	r.f.do(http.MethodGet, "/v1/members/"+c.MemberID, r.owner, nil).decode(t, &member)
-	body := map[string]any{"expected_revision": member.Revision, "confirm": true, "idempotency_key": "p6-c16-dismiss", "options": map[string]any{"delete_native_session": true}}
+	body := map[string]any{"expected_revision": member.Revision, "confirm": true, "idempotency_key": "remove-managed-worker", "options": map[string]any{"delete_native_session": true}}
 	res := r.f.do(http.MethodPost, "/v1/members/"+c.MemberID+":dismiss", r.owner, body)
 	if res.Status != http.StatusOK {
 		t.Fatalf(":dismiss = %d %s, want 200", res.Status, res.Body)
@@ -571,7 +571,7 @@ func TestWorkerHostDismissManagedWorker(t *testing.T) {
 	if replay.Status != http.StatusOK || !again.Replayed || again.DismissalID != result.DismissalID {
 		t.Errorf("a replay returns the first result with replayed: true: %d %s", replay.Status, replay.Body)
 	}
-	body["idempotency_key"] = "p6-c16-dismiss-2"
+	body["idempotency_key"] = "remove-managed-worker-2"
 	expectRefusal(t, ":dismiss under a new key", r.f.do(http.MethodPost, "/v1/members/"+c.MemberID+":dismiss", r.owner, body), http.StatusConflict, "member_removed", "The worker was removed.")
 	doc := r.f.do(http.MethodGet, "/v1/members/"+c.MemberID+"/dismissal", r.owner, nil)
 	var fields map[string]json.RawMessage
@@ -678,7 +678,7 @@ func TestWorkerHostDismissOwnApp(t *testing.T) {
 	f.up()
 	owner := f.operator()
 	for i, del := range []bool{false, true} {
-		subject := fmt.Sprintf("p6-c16b-own-%d", i)
+		subject := fmt.Sprintf("dismiss-owner-run-worker-%d", i)
 		id := f.enroll(subject, subject)
 		f.connect(subject, subject, nil)
 		var member struct {
@@ -686,7 +686,7 @@ func TestWorkerHostDismissOwnApp(t *testing.T) {
 		}
 		f.do(http.MethodGet, "/v1/members/"+id, owner, nil).decode(t, &member)
 		res := f.do(http.MethodPost, "/v1/members/"+id+":dismiss", owner, map[string]any{
-			"expected_revision": member.Revision, "confirm": true, "idempotency_key": "p6-c16b-" + subject, "options": map[string]any{"delete_native_session": del}})
+			"expected_revision": member.Revision, "confirm": true, "idempotency_key": "dismiss-with-native-choice-" + subject, "options": map[string]any{"delete_native_session": del}})
 		var result struct {
 			Result    string  `json:"result"`
 			CommandID *string `json:"command_id"`

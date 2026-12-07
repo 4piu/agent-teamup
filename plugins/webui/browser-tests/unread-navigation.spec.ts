@@ -335,10 +335,10 @@ test("an initial channel transport failure retries explicitly without reporting 
 });
 
 test("a failed cross-channel unread open stays here and Retry repeats the whole open", async ({page, request}) => {
-  const target = "a4b_ops_140";
+  const target = "older_ops_140";
   const history = [
     ...Array.from({length: 200}, (_, i) => message(i + 1, [3, 60].includes(i + 1))),
-    ...Array.from({length: 80}, (_, i) => ({...message(101 + i, i === 39, "chn_ops"), id: `a4b_ops_${101 + i}`}))
+    ...Array.from({length: 80}, (_, i) => ({...message(101 + i, i === 39, "chn_ops"), id: `older_ops_${101 + i}`}))
   ];
   await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: history.filter(m => m.read_state.some(r => r.seen_at === null)),
     has_more: false, next_after_sequence: 200, unseen_total: 3, unseen_urgent: 0}}});

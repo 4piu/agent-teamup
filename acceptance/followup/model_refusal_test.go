@@ -272,7 +272,7 @@ func TestModelPickerCompleteModelList(t *testing.T) {
 		}
 	}
 	if len(want) == 0 {
-		t.Fatal("fixture: the owner's account lists no opencode-go/ models; A-2 cannot run")
+		t.Fatal("fixture: the owner's account lists no opencode-go/ models")
 	}
 	listed := func(models []string) map[string]bool {
 		set := map[string]bool{}

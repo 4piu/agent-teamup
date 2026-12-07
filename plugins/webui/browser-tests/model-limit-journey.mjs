@@ -113,7 +113,7 @@ try {
   await waitSignal('refused-verified');
   await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
   signal('done',{verdict:'PASS'});
-  console.log(JSON.stringify({case:'model-limit A-5',member,verdict:'PASS'}));
+  console.log(JSON.stringify({case:'model-limit-recovery',member,verdict:'PASS'}));
 } catch (error) {
   signal('failed',{message:String(error)});
   await page.screenshot({path:path.join(signals,'failure.png'),fullPage:true}).catch(() => {});

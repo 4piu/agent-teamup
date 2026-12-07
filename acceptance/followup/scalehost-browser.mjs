@@ -34,5 +34,5 @@ try{
  while(Date.now()-opened<=20_000){if((await options.evaluateAll((els,id)=>els.some(e=>e.value===id),thread)))break;await new Promise(done=>setTimeout(done,25));}
  assert.ok(await options.evaluateAll((els,id)=>els.some(e=>e.value===id),thread),'new actual Codex conversation appears within 20s without dialog close');
  assert.ok(Date.now()-opened<=20_000,'20s deadline');
- console.log(JSON.stringify({case:'A-4',status:204,created_at_ms,opened_at_ms:opened,choice_at_ms:Date.now(),verdict:'PASS'}));
+ console.log(JSON.stringify({case:'worker-card-availability',status:204,created_at_ms,opened_at_ms:opened,choice_at_ms:Date.now(),verdict:'PASS'}));
 }finally{await browser.close()}

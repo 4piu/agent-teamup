@@ -87,7 +87,7 @@ func TestManagedAntigravityToolReply(t *testing.T) {
 	if delay.Status != http.StatusOK {
 		t.Fatalf("scratch delay setup: %d %s", delay.Status, delay.Body)
 	}
-	response := f.do(http.MethodPost, "/v1/workers", owner, map[string]any{"kind": "create", "idempotency_key": "antigravity-a1-create", "args": map[string]any{"host": host, "template": "antigravity", "folder": f.project, "model": "gemini-3.8-flash-low", "effort": nil, "autocompact": "auto", "display_name": "Antigravity fake worker", "description": "antigravity A-1"}})
+	response := f.do(http.MethodPost, "/v1/workers", owner, map[string]any{"kind": "create", "idempotency_key": "antigravity-create", "args": map[string]any{"host": host, "template": "antigravity", "folder": f.project, "model": "gemini-3.8-flash-low", "effort": nil, "autocompact": "auto", "display_name": "Antigravity fake worker", "description": "Antigravity worker launch"}})
 	if response.Status != http.StatusCreated {
 		t.Fatalf("ANTIGRAVITY_PRODUCT_FAILURE: create = %d %s", response.Status, response.Body)
 	}

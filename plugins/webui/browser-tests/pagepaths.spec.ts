@@ -130,13 +130,13 @@ test('compressed 1500-arrival session bounds DOM/heap/clicks/requests with membe
   const r=await control(request,{member_events:1,member_start:i%30,member_phase:Math.floor(i/30)%3,arrivals:1});expect(r.ids).toEqual([ids[i]]);
   if(i>=1000)await page.locator('#composer-text').click({position:{x:8,y:8}});
   if(i===299||i===1499){
-   await awaitArrivalFrames(page,[ids[i]]);const sample={elements:await elements(page),heap:await heapAfterGC(session),rows:await rows(page).count()};note({case:'PAGEPATHS A-9',arrival:i+1,...sample});
+   await awaitArrivalFrames(page,[ids[i]]);const sample={elements:await elements(page),heap:await heapAfterGC(session),rows:await rows(page).count()};note({case:'arrival-and-navigation-cost',arrival:i+1,...sample});
    expect.soft(sample.rows).toBeLessThanOrEqual(300);
    if(!baseline)baseline=sample;else{expect.soft(sample.elements/baseline.elements).toBeLessThanOrEqual(1.2);expect.soft(sample.heap/baseline.heap).toBeLessThanOrEqual(1.5);}
   }
   await wait(Math.max(0,started+(i+1)*200-Date.now()));
  }
  const perf=await responsiveness(page);expect(perf.paints.length).toBeGreaterThanOrEqual(500);const click=p95(perf.paints.slice(-500).map(x=>x.ms)),reads=since(await trace(request),mark).filter(r=>r.path!=='/api/v1/events');
- note({case:'PAGEPATHS A-9',click_p95_ms:click,total_requests:reads.length});expect.soft(click).toBeLessThanOrEqual(100);expect(reads.length).toBeLessThanOrEqual(1500*3+1500);
+ note({case:'arrival-and-navigation-cost',click_p95_ms:click,total_requests:reads.length});expect.soft(click).toBeLessThanOrEqual(100);expect(reads.length).toBeLessThanOrEqual(1500*3+1500);
  await session.detach();
 });

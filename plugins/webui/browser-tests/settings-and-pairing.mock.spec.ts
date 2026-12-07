@@ -6,7 +6,7 @@ import {openPaired} from "./auth-helpers";
 import {settings, entry, profile, fit} from "./settings-and-pairing-helpers";
 
 const origin = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT}`;
-const config = () => ({revision: "w1w2-fixture-revision", problems: ["plugins/demo.json: note from provider"], entries: [
+const config = () => ({revision: "settings-pairing-fixture-revision", problems: ["plugins/demo.json: note from provider"], entries: [
   {key: "display_name", label: "Room name", group: "room", unit: "text", minimum: null, maximum: null, never_value: null, saved: "Settings room", running: "Settings room", default: null, start_only: false, applies_at_next_start: false, meaning: "The name shown at the top of the page and in the browser tab. Leave it empty for no name.", shown_with: null},
   {key: "connection_timeout_ms", label: "Connection timeout", group: "advanced", unit: "duration_ms", minimum: 10000, maximum: 600000, never_value: null, saved: 90000, running: 90000, default: 90000, start_only: false, applies_at_next_start: false, meaning: "How long an agent or page can go silent before the room treats it as disconnected.", shown_with: null},
   {key: "on_demand", label: "Auto start and stop", group: "room", unit: "boolean", minimum: null, maximum: null, never_value: null, saved: true, running: false, default: false, start_only: true, applies_at_next_start: true, meaning: "On: the room starts by itself when an agent or the web page needs it, and stops after it has been unused for a while. Off: it runs only while you start it with teamup start.", shown_with: null},
@@ -28,8 +28,8 @@ for (const theme of ["light", "dark"] as const) test(`ordered groups and read-on
   expect(headings).toEqual(["Messages and delivery", "Attachments and usage", "Logs and backups"]);
   for (const gone of ["Demo Plugin", "missing.plugin", "Worker templates"]) expect(headings).not.toContain(gone);
   const row = entry(panel, "connection_timeout_ms"); await expect(row).not.toContainText("Default: 90 seconds");
-  await expect(row.locator(".ui-info-tip"), "settings-catalog B-10: every setting has catalog help").toHaveCount(1);
-  await expect(row).toContainText("Connection timeout"); await expect(row, "member-card-layout ST-9: raw setting keys are not shown").not.toContainText("connection_timeout_ms");
+  await expect(row.locator(".ui-info-tip"), "every setting has catalog help").toHaveCount(1);
+  await expect(row).toContainText("Connection timeout"); await expect(row, "raw setting keys are not shown").not.toContainText("connection_timeout_ms");
   await expect(row, "info-icons: default is in the bubble, off the row").not.toContainText("Default:");
   await expect(entry(panel, "on_demand")).toContainText("Applies at next start · running: false");
   await expect(panel.getByText("Edit plugins/demo.plugin.json, then Reload.", {exact: true})).toHaveCount(0);

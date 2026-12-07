@@ -1,7 +1,7 @@
 import {expect, type Page, type Locator} from "@playwright/test";
 import {copyFileSync, cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync} from "node:fs";
 import {join, resolve} from "node:path";
-import {W6RealRoom} from "./room-connection-real-fixture";
+import {RealBrowserRoom} from "./room-connection-real-fixture";
 import {personRow} from "./member-card-helpers";
 
 export type WVWorker = {member: string; name: string; conversation: string; history: string};
@@ -13,7 +13,7 @@ export async function scroller(view: Locator) {
     const e=all.nth(i);
     if(await e.evaluate(el=>/auto|scroll/.test(getComputedStyle(el).overflowY)&&el.clientHeight>0)) return e;
   }
-  throw new Error("WV-L1: no item scroller inside the conversation panel");
+  throw new Error("no item scroller inside the conversation panel");
 }
 export async function edge(view: Locator,where:"top"|"bottom") {
   const list=await scroller(view);
@@ -22,7 +22,7 @@ export async function edge(view: Locator,where:"top"|"bottom") {
 
 // The real session manager and its real Claude adapter run the shared fake app.
 // Other apps are /bin/false so no native app or model account can be invoked.
-export class WorkerviewRoom extends W6RealRoom {
+export class WorkerviewRoom extends RealBrowserRoom {
   operator="";hostID="";serial=0;records="";
   async setup(plugin:string) {
     await this.start(plugin);

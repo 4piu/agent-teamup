@@ -63,7 +63,7 @@ func p4Verify(t *testing.T, r p4Reply, status int, code, prefix string) {
 	}
 	_ = json.Unmarshal(r.body, &e)
 	if r.status == 0 {
-		t.Fatalf("P4A_SETUP_FAILURE: transport failed: %s", r.body)
+		t.Fatalf("SETUP_FAILURE: transport failed: %s", r.body)
 	}
 	if r.status != status || (code != "" && e.Error.Code != code) {
 		t.Fatalf("%s: want HTTP %d %s; got HTTP %d %s", prefix, status, code, r.status, r.body)
@@ -71,17 +71,17 @@ func p4Verify(t *testing.T, r p4Reply, status int, code, prefix string) {
 }
 func p4Check(t *testing.T, r p4Reply, status int, code string) {
 	t.Helper()
-	p4Verify(t, r, status, code, "P4A_PRODUCT_FAILURE")
+	p4Verify(t, r, status, code, "PRODUCT_FAILURE")
 }
 func p4SetupCheck(t *testing.T, r p4Reply, status int, code string) {
 	t.Helper()
-	p4Verify(t, r, status, code, "P4A_SETUP_FAILURE")
+	p4Verify(t, r, status, code, "SETUP_FAILURE")
 }
 func (f *fixture) p4Reconnect(a p4Actor) p4Actor {
 	f.t.Helper()
 	c := f.connect(a.subject, a.subject, nil)
 	if c.Handle == "" {
-		f.t.Fatalf("P4A_SETUP_FAILURE: reconnect: %d %s", c.Result.Status, c.Result.Body)
+		f.t.Fatalf("SETUP_FAILURE: reconnect: %d %s", c.Result.Status, c.Result.Body)
 	}
 	a.handle = c.Handle
 	return a
@@ -91,7 +91,7 @@ func (f *fixture) p4Actor(name string) p4Actor {
 	id := f.enroll(name, name)
 	c := f.connect(name, name, nil)
 	if c.Handle == "" {
-		f.t.Fatalf("P4A_SETUP_FAILURE: bootstrap %s: %d %s", name, c.Result.Status, c.Result.Body)
+		f.t.Fatalf("SETUP_FAILURE: bootstrap %s: %d %s", name, c.Result.Status, c.Result.Body)
 	}
 	return p4Actor{id, name, c.Handle}
 }
@@ -203,7 +203,7 @@ func TestWorkerStateReplaced(t *testing.T) {
 	old := a
 	c := f.connect(a.subject, a.subject, nil)
 	if c.Handle == "" {
-		t.Fatalf("P4A_SETUP_FAILURE: reconnect: %s", c.Result.Body)
+		t.Fatalf("SETUP_FAILURE: reconnect: %s", c.Result.Body)
 	}
 	a.handle = c.Handle
 	for _, m := range []string{"GET", "PUT"} {
@@ -229,9 +229,9 @@ func TestWorkerStateLifecycle(t *testing.T) {
 	p4Same(t, before, f.p4Get(a))
 	h = f.sender()
 	m := f.member(h, a.id)
-	r = f.p4JSON("POST", "/v1/members/"+a.id+":dismiss", f.operator(), map[string]any{"expected_revision": m.Revision, "confirm": true, "options": map[string]any{"delete_native_session": false}, "idempotency_key": "p4-dismiss"})
+	r = f.p4JSON("POST", "/v1/members/"+a.id+":dismiss", f.operator(), map[string]any{"expected_revision": m.Revision, "confirm": true, "options": map[string]any{"delete_native_session": false}, "idempotency_key": "dismiss-worker"})
 	if r.status != 200 && r.status != 202 {
-		t.Fatalf("P4A_SETUP_FAILURE: fixture dismissal: %d %s", r.status, r.body)
+		t.Fatalf("SETUP_FAILURE: fixture dismissal: %d %s", r.status, r.body)
 	}
 	// Authentication rejects the dismissed handle before route dispatch.
 	p4Check(t, f.p4Get(a), 401, "")
@@ -250,26 +250,26 @@ func (f *fixture) p4DismissalRows(member string) {
 	readonly := func(path string) string { return (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}).String() }
 	source, err := sql.Open("sqlite", readonly(livePath))
 	if err != nil {
-		f.t.Fatalf("P4A_SETUP_FAILURE: open snapshot source: %v", err)
+		f.t.Fatalf("SETUP_FAILURE: open snapshot source: %v", err)
 	}
 	if _, err = source.ExecContext(ctx, "VACUUM INTO ?", copyPath); err != nil {
 		_ = source.Close()
-		f.t.Fatalf("P4A_SETUP_FAILURE: VACUUM INTO owned copy: %v", err)
+		f.t.Fatalf("SETUP_FAILURE: VACUUM INTO owned copy: %v", err)
 	}
 	if err = source.Close(); err != nil {
-		f.t.Fatalf("P4A_SETUP_FAILURE: close snapshot source: %v", err)
+		f.t.Fatalf("SETUP_FAILURE: close snapshot source: %v", err)
 	}
 	copyDB, err := sql.Open("sqlite", readonly(copyPath))
 	if err != nil {
-		f.t.Fatalf("P4A_SETUP_FAILURE: open read-only copy: %v", err)
+		f.t.Fatalf("SETUP_FAILURE: open read-only copy: %v", err)
 	}
 	defer copyDB.Close()
 	var records, members int
 	if err = copyDB.QueryRowContext(ctx, "SELECT count(*) FROM client_records WHERE member_id = ?", member).Scan(&records); err != nil {
-		f.t.Fatalf("P4A_PRODUCT_FAILURE: inspect client_records on copy: %v", err)
+		f.t.Fatalf("PRODUCT_FAILURE: inspect client_records on copy: %v", err)
 	}
 	if err = copyDB.QueryRowContext(ctx, "SELECT count(*) FROM members WHERE member_id = ?", member).Scan(&members); err != nil {
-		f.t.Fatalf("P4A_PRODUCT_FAILURE: inspect members on copy: %v", err)
+		f.t.Fatalf("PRODUCT_FAILURE: inspect members on copy: %v", err)
 	}
 	proof := map[string]any{"method": "VACUUM INTO, read-only SQL on copy", "copy": copyPath, "sha256": sha256File(f.t, copyPath), "member_id": member, "client_records_rows": records, "members_rows": members}
 	data, err := json.MarshalIndent(proof, "", "  ")
@@ -277,9 +277,9 @@ func (f *fixture) p4DismissalRows(member string) {
 		f.t.Fatal(err)
 	}
 	if err = os.WriteFile(filepath.Join(f.root, "dismissal-sql-proof.json"), data, 0o600); err != nil {
-		f.t.Fatalf("P4A_SETUP_FAILURE: save SQL proof: %v", err)
+		f.t.Fatalf("SETUP_FAILURE: save SQL proof: %v", err)
 	}
-	f.t.Logf("A30 C-24f SQL proof: %s", data)
+	f.t.Logf("Stopped worker SQL proof: %s", data)
 	// The copy and its proof are kept by default, outside the fixture that a
 	// passing run removes: in FU_EVIDENCE_DIR, else <scratch>/evidence.
 	dir := os.Getenv("FU_EVIDENCE_DIR")
@@ -289,7 +289,7 @@ func (f *fixture) p4DismissalRows(member string) {
 	{
 		keep := filepath.Join(dir, strings.ReplaceAll(f.t.Name(), "/", "_"))
 		if err := os.MkdirAll(keep, 0o700); err != nil {
-			f.t.Fatalf("P4A_SETUP_FAILURE: evidence dir: %v", err)
+			f.t.Fatalf("SETUP_FAILURE: evidence dir: %v", err)
 		}
 		for _, name := range []string{"dismissal-room-copy.sqlite3", "dismissal-sql-proof.json"} {
 			b, err := os.ReadFile(filepath.Join(f.root, name))
@@ -297,13 +297,13 @@ func (f *fixture) p4DismissalRows(member string) {
 				err = os.WriteFile(filepath.Join(keep, name), b, 0o600)
 			}
 			if err != nil {
-				f.t.Fatalf("P4A_SETUP_FAILURE: keep %s: %v", name, err)
+				f.t.Fatalf("SETUP_FAILURE: keep %s: %v", name, err)
 			}
 		}
-		f.t.Logf("A30 C-24f SQL evidence kept in %s", keep)
+		f.t.Logf("Stopped worker SQL evidence kept in %s", keep)
 	}
 	if records != 0 || members != 1 {
-		f.t.Fatalf("P4A_PRODUCT_FAILURE: dismissal copy has client_records=%d members=%d; want 0 and 1", records, members)
+		f.t.Fatalf("PRODUCT_FAILURE: dismissal copy has client_records=%d members=%d; want 0 and 1", records, members)
 	}
 }
 func TestWorkerStateBounds(t *testing.T) {
@@ -344,7 +344,7 @@ func (f *fixture) p4Send(handle, channel string, recipients []string, text, prio
 		}
 	}
 	if json.Unmarshal(r.body, &d) != nil || d.Message.ID == "" {
-		f.t.Fatalf("P4A_SETUP_FAILURE: fixture send: %s", r.body)
+		f.t.Fatalf("SETUP_FAILURE: fixture send: %s", r.body)
 	}
 	return d.Message.ID
 }

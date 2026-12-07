@@ -110,9 +110,9 @@ const arrivals = (channel, n, seconds, tag) => { // sends from the operator CLI:
 
 let window_loaded = 0;
 const actions = {
-  async open_channel() { return measure("A1 open channel (managed-agents)", () => openChannel("managed-agents")); },
+  async open_channel() { return measure("open channel (managed-agents)", () => openChannel("managed-agents")); },
   async scroll_back() {
-    return measure("A2 scroll back ~2000 messages", async () => {
+    return measure("scroll back ~2000 messages", async () => {
       const target = 2000; let loaded = 0; let stuck = 0;
       const onResp = async (r) => { if (/api\/v1\/messages\?/.test(r.url())) { try { const j = await r.json(); loaded += (j.messages ?? []).length; } catch {} } };
       page.on("response", onResp);
@@ -123,19 +123,19 @@ const actions = {
   },
   async type_send() {
     await openChannel("core");
-    return measure("A3 type and send 200 characters", async () => {
+    return measure("type and send 200 characters", async () => {
       await compose("x".repeat(200));
       await page.getByRole("button", {name: "Send message", exact: true}).click();
     });
   },
   async switch_channels() {
-    return measure("A4 switch 5 channels", async () => { for (const c of ["core", "planning", "webui", "connectors", "ops"]) { await openChannel(c); await sleep(300); } });
+    return measure("switch 5 channels", async () => { for (const c of ["core", "planning", "webui", "connectors", "ops"]) { await openChannel(c); await sleep(300); } });
   },
   async settings() {
-    return measure("A5 open and close Settings", async () => { await openSettings(); await page.getByRole("dialog").first().waitFor(); await sleep(500); await page.keyboard.press("Escape"); await sleep(300); });
+    return measure("open and close Settings", async () => { await openSettings(); await page.getByRole("dialog").first().waitFor(); await sleep(500); await page.keyboard.press("Escape"); await sleep(300); });
   },
   async resize_panels() {
-    return measure("A6 resize panels", async () => {
+    return measure("resize panels", async () => {
       const handle = page.getByRole("separator", {name: "Resize channels"}); const box = await handle.boundingBox({timeout: 2000}).catch(() => null);
       if (!box) throw new Error("not applicable: no panel dividers at this width");
       await page.mouse.move(box.x + box.width / 2, box.y + 200); await page.mouse.down();
@@ -145,13 +145,13 @@ const actions = {
   },
   async arrivals() {
     await openChannel("core"); await sleep(1000);
-    return measure("A7 50 arrivals in 10 s", async () => { await arrivals("core", 50, 10, "room-ui-scale-arr"); }, {settle: 1500}).then(async (r) => { r.visible_arrivals = await page.locator("#message-scroller article", {hasText: "room-ui-scale-arr"}).count(); r.channel_heading = await page.locator("main h2").first().innerText().catch(() => ""); return r; });
+    return measure("50 arrivals in 10 s", async () => { await arrivals("core", 50, 10, "room-ui-scale-arr"); }, {settle: 1500}).then(async (r) => { r.visible_arrivals = await page.locator("#message-scroller article", {hasText: "room-ui-scale-arr"}).count(); r.channel_heading = await page.locator("main h2").first().innerText().catch(() => ""); return r; });
   },
   async hidden_return() {
     await openChannel("core"); await sleep(1000);
-    const hide = measure("A8a hidden (2 h simulated)", async () => { await setHidden(page, true); await arrivals("core", 5, 5, "room-ui-scale-hid"); await sleep(1000); }, {settle: 200});
+    const hide = measure("hidden (2 h simulated)", async () => { await setHidden(page, true); await arrivals("core", 5, 5, "room-ui-scale-hid"); await sleep(1000); }, {settle: 200});
     const h = await hide;
-    const back = await measure("A8b return from 2 hours hidden", async () => { await setHidden(page, false); await sleep(3000); });
+    const back = await measure("return from 2 hours hidden", async () => { await setHidden(page, false); await sleep(3000); });
     back.visible_hid_messages = await page.locator("#message-scroller article", {hasText: "room-ui-scale-hid"}).count(); back.channel_heading = await page.locator("main h2").first().innerText().catch(() => "");
     return [h, back];
   },
@@ -159,26 +159,26 @@ const actions = {
     const rows = [];
     if (phone) { await page.getByRole("button", {name: "Search", exact: true}).click(); await sleep(300); }
     const box = page.getByRole("combobox", {name: /Search/}).first();
-    rows.push(await measure("A9a type a three-word query", async () => { await box.click(); await page.keyboard.type("worker host adapter", {delay: 30}); await sleep(2000); }));
+    rows.push(await measure("type a three-word query", async () => { await box.click(); await page.keyboard.type("worker host adapter", {delay: 30}); await sleep(2000); }));
     const opts = page.getByRole("dialog", {name: "Search messages", exact: true}).getByRole("button", {name: /^[^:]{2,40}: /});
-    rows.push(await measure("A9b open the 10th result", async () => { const n = await opts.count(); await opts.nth(Math.min(9, n - 1)).click(); await sleep(2500); }));
+    rows.push(await measure("open the 10th result", async () => { const n = await opts.count(); await opts.nth(Math.min(9, n - 1)).click(); await sleep(2500); }));
     return rows;
   },
   async attachments() {
     await openChannel("core"); await sleep(800);
     const rows = [];
-    rows.push(await measure("A10a send a 5 MB file", async () => {
+    rows.push(await measure("send a 5 MB file", async () => {
       await page.getByLabel("Choose attachments", {exact: true}).setInputFiles({name: "room-ui-scale-5mb.bin", mimeType: "application/octet-stream", buffer: Buffer.alloc(5 * 1024 * 1024, 7)});
       await compose("room-ui-scale 5 MB file"); await page.getByRole("button", {name: "Send message", exact: true}).click();
       await page.locator("#message-scroller").getByText("room-ui-scale-5mb.bin").first().waitFor({timeout: 60000}); await sleep(500);
     }));
-    rows.push(await measure("A10b send an image and open its preview", async () => {
+    rows.push(await measure("send an image and open its preview", async () => {
       await page.getByLabel("Choose attachments", {exact: true}).setInputFiles({name: "room-ui-scale-image.png", mimeType: "image/png", buffer: png(640, 640)});
       await compose("room-ui-scale image"); await page.getByRole("button", {name: "Send message", exact: true}).click();
       const thumb = page.locator("#message-scroller").getByRole("button", {name: /room-ui-scale-image\.png/}).last(); await thumb.waitFor({timeout: 60000}); await thumb.click(); await sleep(1500);
       await page.keyboard.press("Escape"); await sleep(300);
     }));
-    rows.push(await measure("A10c Settings, Attachments tab, scroll the list", async () => {
+    rows.push(await measure("Settings, Attachments tab, scroll the list", async () => {
       await openSettings(); await page.getByRole("tab", {name: "Attachments"}).click(); await sleep(2000);
       for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, 2500); await sleep(300); }
       await page.keyboard.press("Escape"); await sleep(300);
@@ -187,7 +187,7 @@ const actions = {
   },
   async questions() {
     await openDrawer(); await page.getByRole("button", {name: /^Questions/}).click(); await sleep(1500);
-    return measure("A11 open a question form, answer it, submit", async () => {
+    return measure("open a question form, answer it, submit", async () => {
       await page.getByRole("region", {name: "Questions"}).getByRole("button", {name: /: “/}).first().click(); await sleep(800);
       const boxes = page.getByRole("textbox", {name: /^Answer to question/}); const n = await boxes.count();
       for (let i = 0; i < n; i++) { await boxes.nth(i).click(); await page.keyboard.type("Yes, as proposed.", {delay: 5}); }
@@ -195,7 +195,7 @@ const actions = {
     });
   },
   async add_agent() {
-    return measure("A12 Add agent: open, wait for the choices, cancel", async () => {
+    return measure("Add agent: open, wait for the choices, cancel", async () => {
       if (phone) { await page.getByRole("button", {name: "Members", exact: true}).click(); await sleep(400); }
       await page.getByRole("button", {name: "Add agent"}).click(); await sleep(400);
       await page.getByRole("menuitem", {name: "Create agent"}).click().catch(() => page.getByText("Create agent").click()); await sleep(3000);

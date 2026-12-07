@@ -1,6 +1,6 @@
 import {openSettings as openRoomSettings} from "./phone-controls";
 import {openMemberCard,closeMemberCard} from "./member-card-helpers";
-import {pairW1W2FromTerminal as pairFromTerminal} from "./settings-and-pairing-helpers";
+import {pairFromTerminalLaunch as pairFromTerminal} from "./settings-and-pairing-helpers";
 import {expect, test, type Page} from "./csp-test";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 import {chooseStatus, openProjectRename} from "./preference-controls";
@@ -323,7 +323,7 @@ test("real core admits browser files once, serves exact bytes, and removes only 
   expect(removed.status()).toBe(410);
 });
 
-test("feedback-01 integration: configured room name survives second-tab reload without changing identity", async ({page,context},info)=>{
+test("configured room name survives second-tab reload without changing identity", async ({page,context},info)=>{
  info.annotations.push({type:"stage",description:"integration: legacy real-room harness and full redesign gate; new slice coverage is next-slice.real.spec.ts"});
  teamup("config","set","display_name","Disposable 协作 🚀");teamup("config","reload");
  await pairFromTerminal(page,launchURL,()=>browserOutput);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");const before=await (await page.request.get(await browserAPI(page, "/snapshot"))).json();

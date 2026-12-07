@@ -66,7 +66,7 @@ test("the picker has the layout sheet's regions and no blank top, unexplained ro
   if (phone) expect(frame.width, "phone: full width").toBeGreaterThanOrEqual(page.viewportSize()!.width - 2);
   else { expect(Math.round(frame.width), "desktop popover width").toBe(352); expect(Math.round(frame.height), "desktop popover height").toBe(420); }
   const search = await box(searchField(page));
-  expect(Math.round(search.height), "SP-0 regular search field with phone touch target").toBe(phone ? 40 : 36);
+  expect(Math.round(search.height), "regular search field with phone touch target").toBe(phone ? 40 : 36);
   expect(Math.round(search.x - frame.x), "search 12 px from the left edge").toBe(12);
   expect(Math.round(frame.x + frame.width - search.x - search.width), "search 12 px from the right edge").toBe(12);
   await expect(picker.getByText("On this message")).toHaveCount(0);
@@ -135,7 +135,7 @@ test("eight emoji per row and every listed emoji is drawn as one picture", async
       const glyph = (cell.textContent ?? "").trim();
       if (!glyph || seen.has(glyph) || [...glyph].length > 12 || /^[A-Za-z]/.test(glyph)) continue;
       seen.add(glyph);
-      if (tone.test(glyph)) { failures.push(`${glyph} carries a skin-tone modifier (E-1: base emoji only)`); continue; }
+      if (tone.test(glyph)) { failures.push(`${glyph} carries a skin-tone modifier (base emoji only)`); continue; }
       const picture = draw(glyph);
       if (picture.opaque === 0) failures.push(`${glyph} blank`);
       else if (picture.other === 0) failures.push(`${glyph} drawn as a replacement box or plain text, not as a colour emoji`);
@@ -220,7 +220,7 @@ const tooltip = (page: Page) => page.locator(".tooltip-layer");
 test("hover and keyboard focus say who reacted, in the chip's own order, with the right words", async ({page}) => {
   await open(page);
   const touch = await touchDevice(page);
-  test.skip(touch, "pointer and keyboard arms run on desktop; touch is T-6b");
+  test.skip(touch, "The pointer and keyboard arms run on desktop");
   await expect(row(page, reactionMessage).getByRole("button", {name: /See who reacted/})).toHaveCount(0);
   await chipFor(page, reactionMessage, "👍").hover();
   await expect(tooltip(page)).toHaveText("Ada reacted with 👍");
@@ -251,7 +251,7 @@ test("a short tap toggles your reaction; a long press shows who and does not", a
   await page.waitForTimeout(650);
   await expect(tooltip(page)).toHaveText("Ada, Bob and Cyd reacted with 🎉");
   await touch("touchEnd");
-  await expect(tooltip(page), "the tooltip stays after the finger lifts (R-4)").toBeVisible();
+  await expect(tooltip(page), "the tooltip stays after the finger lifts").toBeVisible();
   await expect(chip, "a long press does not toggle").toHaveAttribute("aria-pressed", "false");
   await expect(page.getByRole("menu")).toHaveCount(0);
   await page.getByRole("textbox", {name: "Message", exact: true}).tap();
@@ -352,7 +352,7 @@ for (const kind of ["Room", "Channel"] as const) {
     expect((await names(list)).every(name => /^invoice-/.test(name))).toBe(true);
     await expect(list.getByRole("button", {name: "Next page", exact: true})).toBeDisabled();
     await searchFiles(list).fill("x".repeat(250));
-    expect((await searchFiles(list).inputValue()).length, "A-1: Search files stops at 200 characters").toBe(200);
+    expect((await searchFiles(list).inputValue()).length, "Search files stops at 200 characters").toBe(200);
     await searchFiles(list).fill("zzzz");
     await expect(list.getByText('No files match "zzzz".', {exact: true})).toBeVisible();
     await searchFiles(list).fill("");

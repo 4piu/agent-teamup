@@ -24,7 +24,7 @@ func TestWorkerHostAddExistingRealSubject(t *testing.T) {
 	r := newP6Room(t)
 	const conv = "123e4567-e89b-12d3-a456-4266141740f1"
 	r.host.report(conv)
-	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "p6-b4-add", "args": map[string]any{
+	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "add-owner-run-worker", "args": map[string]any{
 		"host": r.host.serviceID, "template": "claude-worker", "adapter": "claude-stream-json", "conversation": conv, "display_name": "b4-worker", "description": "", "autocompact": "auto",
 	}})
 	if res.Status != http.StatusCreated {
@@ -79,7 +79,7 @@ func TestWorkerHostFailedOrRefusedAdmissionDismisses(t *testing.T) {
 	t.Run("add_existing failed", func(t *testing.T) {
 		const conv = "123e4567-e89b-12d3-a456-4266141740b6"
 		r.host.report(conv)
-		res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "p6-b6-add", "args": map[string]any{
+		res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "add-managed-worker", "args": map[string]any{
 			"host": r.host.serviceID, "template": "claude-worker", "adapter": "claude-stream-json", "conversation": conv, "display_name": "b6-added", "description": "", "autocompact": "auto",
 		}})
 		if res.Status != http.StatusCreated {
@@ -164,7 +164,7 @@ func TestWorkerHostHostDropsMidCommand(t *testing.T) {
 	}
 }
 
-// H2: a host refusal is recorded in history as refused with its text,
+// A host refusal is recorded in history as refused with its text,
 // Not as failed and not omitted.
 func TestWorkerHostRefusalRecorded(t *testing.T) {
 	r := newP6Room(t)
@@ -190,7 +190,7 @@ func TestWorkerHostRefusalRecorded(t *testing.T) {
 	t.Errorf("the refused command is missing from history")
 }
 
-// I6: connecting and dropping a host appends host.updated, a
+// Connecting and dropping a host appends host.updated, a
 // payload-free hint {resource_type host, resource_id <host_id>}, on members'
 // Streams and not on services' streams.
 func TestWorkerHostHostEvents(t *testing.T) {
@@ -211,7 +211,7 @@ func TestWorkerHostHostEvents(t *testing.T) {
 		}
 	}
 	// services: the fake host reads its own stream for 1.5 s
-	name := "p6-i6-events"
+	name := "read-worker-events"
 	cmd, _ := json.Marshal(map[string]any{"name": name, "kind": "events", "count": 1500})
 	_ = os.WriteFile(filepath.Join(h.dir, "cmd", name+".json"), cmd, 0o600)
 	var out struct {
@@ -235,7 +235,7 @@ func TestWorkerHostWorkerTools(t *testing.T) {
 	cmd.Dir = f.project
 	cmd.Env = append(append([]string{}, f.env...), "CLAUDE_CODE_SESSION_ID=123e4567-e89b-12d3-a456-4266141740f2",
 		"CLAUDE_PROJECT_DIR="+f.project, "TEAMUP_EXPECTED_ROOM_ID="+f.projectID())
-	client := mcp.NewClient(&mcp.Implementation{Name: "p6-g8", Version: "1"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "worker-exit", Version: "1"}, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)

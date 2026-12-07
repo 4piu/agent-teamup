@@ -98,7 +98,7 @@ test("page: repeated real composer sends show no retry wording and no rate refus
   });
   try {
     for (let index = 0; index < 60; index++) {
-      await page.getByRole("textbox", {name: "Message", exact: true}).fill(`FUC2f page message ${index}`);
+      await page.getByRole("textbox", {name: "Message", exact: true}).fill(`Repeated page message ${index}`);
       const responseReady = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/api/v1/messages"));
       await page.getByRole("button", {name: "Send message", exact: true}).click();
       const response = await responseReady, raw = await response.text();

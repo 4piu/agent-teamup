@@ -80,7 +80,7 @@ func tableCounts(t *testing.T, db *sql.DB) map[string]int64 {
 func TestMigrationRehearsal(t *testing.T) {
 	pre := os.Getenv("SR_A16_PRE")
 	if pre == "" {
-		t.Skip("SR_A16_PRE not set: A-16 is the queued live-data run")
+		t.Skip("SR_A16_PRE not set: the queued rehearsal needs its live-data input")
 	}
 	f := newFixture(t)
 	root := filepath.Join(f.teamup())

@@ -36,7 +36,7 @@ test.beforeEach(async ({request}) => seed(request));
 test.afterAll(async ({request}) => { await request.post(`${control}/test/reset`); });
 
 test("plain HTTP at a non-loopback host sends, reacts and copies", async ({page, request}, info) => {
-  test.skip(info.project.name !== "phone", "B-1 is the phone-width insecure-host journey");
+  test.skip(info.project.name !== "phone", "exercises the phone-width insecure-host journey");
   expect(new URL(pageOrigin).hostname).not.toMatch(/^(localhost|127(?:\.|$)|\[?::1\]?$)/);
   await pairAtInsecureHost(page, request);
   expect(await page.evaluate(() => window.isSecureContext)).toBe(false);

@@ -189,6 +189,6 @@ func readBootstrap() bootstrap {
 }
 
 func fatal(err error) {
-	fmt.Fprintln(os.Stderr, "p2-fixture-service:", err)
+	fmt.Fprintln(os.Stderr, "config-fixture-service:", err)
 	os.Exit(1)
 }

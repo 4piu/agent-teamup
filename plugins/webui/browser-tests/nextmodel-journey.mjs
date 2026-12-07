@@ -78,7 +78,7 @@ try {
   // Companion sends one addressed message only after the committed pair/Idle.
   await waitSignal('verified', 120000);
   signal('done');
-  console.log(JSON.stringify({case:'A-1',viewport,member,command_id:command.command_id,verdict:'PASS'}));
+  console.log(JSON.stringify({case:'next-turn-model-selection',viewport,member,command_id:command.command_id,verdict:'PASS'}));
 } catch (error) {
   signal('failed', {message:String(error)});
   await page.screenshot({path:path.join(signals, 'failure.png'), fullPage:true}).catch(() => {});

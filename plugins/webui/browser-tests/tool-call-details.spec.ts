@@ -82,7 +82,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await copy(panel, "input").click({force: true});
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(inputText);
       // Layout bounds and accessibility.
-      await expectLayoutBounds(page, info, `tool-call-details B-1 ${colorScheme}`);
+      await expectLayoutBounds(page, info, `tool-call-details ${colorScheme}`);
       const axe = await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include('dialog[open], [role=dialog]').analyze();
       expect(axe.violations.map(v => v.id)).toEqual([]);
     });

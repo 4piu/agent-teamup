@@ -21,14 +21,14 @@ async function sameFrameRemoval(page:Page,control:Locator,action:()=>Promise<unk
  expect(await page.evaluate(()=>(window as any).__keepplaceFrames.some((entry:any)=>entry.body)),'first frame after removal never focuses body').toBe(false);
 }
 async function activate(page:Page,tab:string){const channels=page.getByRole('button',{name:'Channels',exact:true});if(await channels.isVisible()&&await channels.getAttribute('aria-expanded')!=='true')await channels.click();await page.getByRole('button',{name:tab,exact:true}).click();}
-async function addressed(page:Page){await clearDefaultRecipients(page);await chooseRecipient(page,{label:'S1S2 Peer'});}
+async function addressed(page:Page){await clearDefaultRecipients(page);await chooseRecipient(page,{label:'Shell and storage peer'});}
 
 test('recipient middle last and only removal follows pre-action document order',async({page,room,agent})=>{
  const handles:string[]=[];
  try{
   for(let i=1;i<=2;i++){const identity={connector_protocol:1,adapter_id:'fixture.local',adapter_version:'1',subject_namespace:'fixture',subject_value:`keepplace-extra-${i}`,display_name:`KEEPPLACE Extra ${i}`};expect((await room.coreCall<any>('POST','/v1/sessions/agent:join',{...identity,idempotency_key:`keepplace-extra-${i}`})).status).toBe(200);const attached=await room.coreCall<any>('POST','/v1/sessions/agent',identity);expect(attached.status).toBe(201);handles.push(attached.body.session_handle);}
-  await openRoom(page,room);await clearDefaultRecipients(page);for(const label of ['S1S2 Peer','KEEPPLACE Extra 1','KEEPPLACE Extra 2'])await chooseRecipient(page,{label});
-  for(const label of ['KEEPPLACE Extra 1','KEEPPLACE Extra 2','S1S2 Peer']){const remove=page.getByRole('button',{name:`Remove ${label}`,exact:true});await sameFrameRemoval(page,remove,()=>remove.press('Enter'));}
+  await openRoom(page,room);await clearDefaultRecipients(page);for(const label of ['Shell and storage peer','KEEPPLACE Extra 1','KEEPPLACE Extra 2'])await chooseRecipient(page,{label});
+  for(const label of ['KEEPPLACE Extra 1','KEEPPLACE Extra 2','Shell and storage peer']){const remove=page.getByRole('button',{name:`Remove ${label}`,exact:true});await sameFrameRemoval(page,remove,()=>remove.press('Enter'));}
  }finally{for(const handle of handles)expect((await room.coreCall('DELETE','/v1/session',undefined,handle)).status).toBe(204);}
  void agent;
 });

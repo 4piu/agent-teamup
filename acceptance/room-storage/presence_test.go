@@ -17,7 +17,7 @@ func TestSilentLoss(t *testing.T) {
 	f.up()
 	op := f.sender()
 	f.setConnectionTimeout(op, 10000)
-	memberID, conn := f.connectOrFatal("e2", "E2 Agent")
+	memberID, conn := f.connectOrFatal("e2", "Presence agent")
 	channel := f.channelID(op)
 	cursor := f.through(op)
 	p := f.newProxy("e2")
@@ -63,7 +63,7 @@ func TestSilentLoss(t *testing.T) {
 		want = append(want, f.post(op, channel, memberID, text, nil).ID)
 	}
 	via.stop()
-	back := f.connect("e2", "E2 Agent", nil)
+	back := f.connect("e2", "Presence agent", nil)
 	if back.Handle == "" {
 		t.Fatalf("reconnect refused: %d %s", back.Result.Status, back.Result.Body)
 	}
@@ -79,7 +79,7 @@ func (f *fixture) doVia(socket, method, path, handle string) int {
 	defer transport.CloseIdleConnections()
 	req, _ := http.NewRequest(method, "http://teamup.local"+path, nil)
 	req.Header.Set("Authorization", "TeamupSession "+handle)
-	req.Header.Set("Idempotency-Key", sprintf("p3-v-%d", time.Now().UnixNano()))
+	req.Header.Set("Idempotency-Key", sprintf("presence-viewer-%d", time.Now().UnixNano()))
 	resp, err := (&http.Client{Transport: transport, Timeout: actionTimeout}).Do(req)
 	if err != nil {
 		f.t.Fatalf("%s %s via proxy: %v", method, path, err)
@@ -135,7 +135,7 @@ func TestEventsNeverWake(t *testing.T) {
 	f.up()
 	op := f.sender()
 	host := f.startClaude("f1f1f1f1-1111-4222-8333-944455566677")
-	host.join("p3-f1")
+	host.join("retained-presence")
 	var memberID string
 	for _, m := range f.members(op) {
 		if m.Kind == "agent" {
@@ -158,7 +158,7 @@ func TestEventsNeverWake(t *testing.T) {
 	case <-time.After(2 * time.Second):
 	}
 	// presence: another scripted agent comes and goes
-	_, other := f.connectOrFatal("f1b", "F1 Other")
+	_, other := f.connectOrFatal("f1b", "Other presence agent")
 	f.do(http.MethodDelete, "/v1/session", other.Handle, nil)
 	// status
 	for _, state := range []string{"busy", "away", "available"} {

@@ -487,7 +487,7 @@ func TestRemovalDeletesTheOverride(t *testing.T) {
 	if code != 0 || strings.Contains(out, r.a.id) {
 		t.Fatalf("a later reload must succeed and not mention the removed member: exit %d\n%s", code, out)
 	}
-	n := &s3Member{subject: "s3-new", name: "S3 New"}
+	n := &s3Member{subject: "new-overrides-worker", name: "New override worker"}
 	n.id = f.enroll(n.subject, n.name)
 	if got := f.bootstrapOf(n); got.Normal != defaultNormal {
 		t.Fatalf("a new member reads %d, want the default %d (no inherited override)", got.Normal, defaultNormal)

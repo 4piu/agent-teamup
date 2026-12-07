@@ -30,7 +30,7 @@ import (
 func TestOwnerPathHandStep(t *testing.T) {
 	base, baseSHA, sqlPath := os.Getenv("SR_BASE_BINARY"), os.Getenv("SR_BASE_SHA256"), os.Getenv("SR_MIGRATION_SQL")
 	if base == "" || baseSHA == "" || sqlPath == "" {
-		t.Skip("SR_BASE_BINARY, SR_BASE_SHA256 and SR_MIGRATION_SQL not set: A-2 needs a base and a candidate core")
+		t.Skip("SR_BASE_BINARY, SR_BASE_SHA256 and SR_MIGRATION_SQL not set: attachment search migration needs a base and a candidate core")
 	}
 	candidate, candidateSHA := binary, os.Getenv("SR_EXPECTED_SHA256")
 	binary = base

@@ -2,14 +2,14 @@ import {expect, test} from "./csp-test";
 import {dirname, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {pairFromTerminal} from "./auth-helpers";
-import {W6RealRoom} from "./room-connection-real-fixture";
+import {RealBrowserRoom} from "./room-connection-real-fixture";
 
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-let room: W6RealRoom;
+let room: RealBrowserRoom;
 
 test.beforeEach(async ({}, testInfo) => {
   test.setTimeout(120_000);
-  room = new W6RealRoom(`lf-${testInfo.project.name}-${testInfo.testId.replace(/[^a-zA-Z0-9_-]/g, "_")}`, pluginRoot);
+  room = new RealBrowserRoom(`lf-${testInfo.project.name}-${testInfo.testId.replace(/[^a-zA-Z0-9_-]/g, "_")}`, pluginRoot);
   await room.start(pluginRoot);
 });
 test.afterEach(async () => { if (room) await room.cleanup(); });

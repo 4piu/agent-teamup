@@ -98,8 +98,8 @@ func TestOneTabLostOtherLives(t *testing.T) {
 	b := f.tabBootstrap(client, randomHex32())
 	f.setConnectionTimeout(a.Handle, 10000)
 	human := f.humanID(a.Handle)
-	f.enroll("fuc4e-observer", "FUC4e Observer")
-	observer := f.connect("fuc4e-observer", "FUC4e Observer", nil)
+	f.enroll("session-observer-observer", "Session Observer Observer")
+	observer := f.connect("session-observer-observer", "Session Observer Observer", nil)
 	if observer.Handle == "" {
 		t.Fatalf("fixture precondition: the observer cannot connect: %d %s", observer.Result.Status, observer.Result.Body)
 	}

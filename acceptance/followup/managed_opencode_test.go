@@ -1157,7 +1157,7 @@ func TestManagedOpenCodeConversationLost(t *testing.T) {
 	r.run(m, "start", nil, 90*time.Second)
 	r.f.waitFor(90*time.Second, func() bool { st, _, _ := r.worker(m); return st == "needs_you" }, "worker needs_you")
 	if !strings.Contains(r.memberDoc(m), "The conversation can't be opened. Clear it to start a new one, or remove the worker.") {
-		t.Errorf("needs_you carries the R-23 text: %s", r.memberDoc(m))
+		t.Errorf("needs_you must explain that the conversation cannot be opened: %s", r.memberDoc(m))
 	}
 }
 

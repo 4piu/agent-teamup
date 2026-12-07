@@ -176,7 +176,7 @@ func TestServerCrashDoesNotReplayServiceEffect(t *testing.T) {
 		"arguments": map[string]any{"text": "crash", "behavior": "hang_after_effect"},
 	}
 	status, admitted := api.requestHeaders(http.MethodPost, "/v1/services/"+serviceID+"/commands",
-		request, operator, map[string]string{"Idempotency-Key": "c3-server-crash"})
+		request, operator, map[string]string{"Idempotency-Key": "plugin-server-crash"})
 	if status != http.StatusCreated {
 		t.Fatalf("crash command admission status=%d response=%#v", status, admitted)
 	}
@@ -214,7 +214,7 @@ func TestServerCrashDoesNotReplayServiceEffect(t *testing.T) {
 		t.Fatalf("reconciled command status=%d response=%#v effects=%q", status, reconciled, readEffects(t, effects))
 	}
 	status, replayed := restartedAPI.requestHeaders(http.MethodPost, "/v1/services/"+serviceID+"/commands",
-		request, restartedOperator, map[string]string{"Idempotency-Key": "c3-server-crash"})
+		request, restartedOperator, map[string]string{"Idempotency-Key": "plugin-server-crash"})
 	if status != http.StatusOK || serviceCommandDocument(t, replayed)["command_id"] != commandID ||
 		countEffect(t, effects, commandID) != 1 {
 		t.Fatalf("post-crash replay status=%d response=%#v effects=%q", status, replayed, readEffects(t, effects))
@@ -263,7 +263,7 @@ func TestOrderlyShutdownDoesNotReplayServiceEffect(t *testing.T) {
 		"arguments": map[string]any{"text": "shutdown", "behavior": "hang_after_effect"},
 	}
 	status, admitted := api.requestHeaders(http.MethodPost, "/v1/services/"+serviceID+"/commands",
-		request, operator, map[string]string{"Idempotency-Key": "c3-orderly-shutdown"})
+		request, operator, map[string]string{"Idempotency-Key": "plugin-orderly-shutdown"})
 	if status != http.StatusCreated {
 		t.Fatalf("shutdown command admission status=%d response=%#v", status, admitted)
 	}
@@ -285,7 +285,7 @@ func TestOrderlyShutdownDoesNotReplayServiceEffect(t *testing.T) {
 		t.Fatalf("shutdown reconciliation status=%d response=%#v effects=%q", status, reconciled, readEffects(t, effects))
 	}
 	status, replayed := restartedAPI.requestHeaders(http.MethodPost, "/v1/services/"+serviceID+"/commands",
-		request, restartedOperator, map[string]string{"Idempotency-Key": "c3-orderly-shutdown"})
+		request, restartedOperator, map[string]string{"Idempotency-Key": "plugin-orderly-shutdown"})
 	if status != http.StatusOK || serviceCommandDocument(t, replayed)["command_id"] != commandID ||
 		countEffect(t, effects, commandID) != 1 {
 		t.Fatalf("post-shutdown replay status=%d response=%#v effects=%q", status, replayed, readEffects(t, effects))
@@ -395,7 +395,7 @@ func TestEnableDisableEventSnapshotAndLiveFence(t *testing.T) {
 
 func TestExternalCredentialBoundary(t *testing.T) {
 	harness := newConformanceHarness(t)
-	const ambientSecret = "c3-ambient-secret-must-not-cross-host-boundary"
+	const ambientSecret = "ambient-secret-must-not-cross-host-boundary"
 	harness.env = append(harness.env, "TEAMUP_C3_AMBIENT_SECRET="+ambientSecret)
 	pluginDirectory := filepath.Join(harness.root, "boundary-fixture")
 	if err := os.Mkdir(pluginDirectory, 0o700); err != nil {
@@ -806,10 +806,10 @@ func TestProjectPluginEnablementCheckpoint(t *testing.T) {
 		t.Fatalf("service operations result = %#v", operationsResult)
 	}
 	invoked := decodeObject(t, harness.run(t, project, "service", "invoke", "fixture.service", "fixture.echo",
-		"--input", `{"text":"hello from C3"}`, "--idempotency-key", "c3-cli-success", "--json"))
+		"--input", `{"text":"hello from the service fixture"}`, "--idempotency-key", "plugin-cli-success", "--json"))
 	invokedCommand := serviceCommandDocument(t, invoked)
 	result, _ := invokedCommand["result"].(map[string]any)
-	if invoked["outcome"] != "succeeded" || invokedCommand["state"] != "succeeded" || result["text"] != "hello from C3" {
+	if invoked["outcome"] != "succeeded" || invokedCommand["state"] != "succeeded" || result["text"] != "hello from the service fixture" {
 		t.Fatalf("service invoke result = %#v", invoked)
 	}
 
@@ -820,12 +820,12 @@ func TestProjectPluginEnablementCheckpoint(t *testing.T) {
 		"arguments": map[string]any{"text": "idempotent"},
 	}
 	status, firstAdmission := api.requestHeaders(http.MethodPost, "/v1/services/"+serviceID+"/commands",
-		request, operator, map[string]string{"Idempotency-Key": "c3-idempotent"})
+		request, operator, map[string]string{"Idempotency-Key": "plugin-idempotent"})
 	if status != http.StatusCreated {
 		t.Fatalf("first command admission status=%d response=%#v", status, firstAdmission)
 	}
 	status, replayedAdmission := api.requestHeaders(http.MethodPost, "/v1/services/"+serviceID+"/commands",
-		request, operator, map[string]string{"Idempotency-Key": "c3-idempotent"})
+		request, operator, map[string]string{"Idempotency-Key": "plugin-idempotent"})
 	firstCommand := serviceCommandDocument(t, firstAdmission)
 	replayedCommand := serviceCommandDocument(t, replayedAdmission)
 	if status != http.StatusOK || replayedAdmission["idempotency_replayed"] != true ||
@@ -839,7 +839,7 @@ func TestProjectPluginEnablementCheckpoint(t *testing.T) {
 	}
 
 	failedOutput, failedErr := harness.runResult(project, "service", "invoke", serviceID, "fixture.echo",
-		"--input", `{"text":"fail","behavior":"fail"}`, "--idempotency-key", "c3-fail", "--json")
+		"--input", `{"text":"fail","behavior":"fail"}`, "--idempotency-key", "plugin-fail", "--json")
 	if failedErr == nil || exitCode(failedErr) != 6 {
 		t.Fatalf("definite failure exit=%v output=%s", failedErr, failedOutput)
 	}
@@ -852,7 +852,7 @@ func TestProjectPluginEnablementCheckpoint(t *testing.T) {
 	// uncertainty, never replays it on explicit restart, and an identical-key
 	// retry returns the same record without a second effect.
 	unknownOutput, unknownErr := harness.runResult(project, "service", "invoke", "fixture.service", "fixture.echo",
-		"--input", `{"text":"uncertain","behavior":"exit_after_effect"}`, "--idempotency-key", "c3-unknown", "--json")
+		"--input", `{"text":"uncertain","behavior":"exit_after_effect"}`, "--idempotency-key", "plugin-uncertain", "--json")
 	if unknownErr == nil || exitCode(unknownErr) != 7 {
 		t.Fatalf("unknown outcome exit=%v output=%s", unknownErr, unknownOutput)
 	}
@@ -866,7 +866,7 @@ func TestProjectPluginEnablementCheckpoint(t *testing.T) {
 	harness.run(t, project, "plugin", "restart", "fixture.service", "--json")
 	waitServiceAvailability(t, api, operator, serviceID, "ready")
 	replayOutput, replayErr := harness.runResult(project, "service", "invoke", serviceID, "fixture.echo",
-		"--input", `{"text":"uncertain","behavior":"exit_after_effect"}`, "--idempotency-key", "c3-unknown", "--json")
+		"--input", `{"text":"uncertain","behavior":"exit_after_effect"}`, "--idempotency-key", "plugin-uncertain", "--json")
 	if replayErr == nil || exitCode(replayErr) != 7 {
 		t.Fatalf("unknown replay exit=%v output=%s", replayErr, replayOutput)
 	}

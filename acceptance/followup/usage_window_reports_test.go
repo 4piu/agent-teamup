@@ -285,7 +285,7 @@ d=sqlite3.connect(p/'opencode.db');s.backup(d);s.close();d.close()
 		if at, ok := got[name]; ok {
 			t.Logf("%s: report complete %.1fs after running·idle: %s", name, at.Seconds(), raw)
 		} else {
-			t.Errorf("QS-1/3/5: %s report lacks its windows/context within 30 s of running·idle: %s", name, raw)
+			t.Errorf("%s report lacks its windows/context within 30 s of running·idle: %s", name, raw)
 		}
 	}
 

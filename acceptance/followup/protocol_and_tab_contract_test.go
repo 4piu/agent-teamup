@@ -20,7 +20,7 @@ func TestNoSendRateLimit(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.operator()
-	to := f.enroll("fuc2a", "FUC2a Agent")
+	to := f.enroll("addressed", "Addressed Agent")
 	sender := f.sender()
 	channel := f.channelID(op)
 	const n = 200
@@ -40,7 +40,7 @@ func TestNoSendRateLimit(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			m, status, retry, raw, err := f.postAttempt(sender, channel, to, fmt.Sprintf("fuc2a-%03d", i), nil, "")
+			m, status, retry, raw, err := f.postAttempt(sender, channel, to, fmt.Sprintf("addressed-%03d", i), nil, "")
 			if err != nil {
 				raw = err.Error()
 			}
@@ -66,8 +66,8 @@ func TestNoSendRateLimit(t *testing.T) {
 		seen[text] = true
 	}
 	for i := 0; i < n; i++ {
-		if !seen[fmt.Sprintf("fuc2a-%03d", i)] {
-			t.Fatalf("message fuc2a-%03d missing from history", i)
+		if !seen[fmt.Sprintf("addressed-%03d", i)] {
+			t.Fatalf("message addressed-%03d missing from history", i)
 		}
 	}
 }
@@ -78,7 +78,7 @@ func TestMinimumProtocolOnEveryRoute(t *testing.T) {
 	f.up()
 	op := f.operator()
 	before := len(f.members(op))
-	enrolled := f.enroll("fuc3a", "FUC3a Agent")
+	enrolled := f.enroll("agent-protocol", "Agent Protocol Agent")
 	before++
 	for _, proto := range []int{0, 1, 2} {
 		wantAccept := proto != 0
@@ -87,14 +87,14 @@ func TestMinimumProtocolOnEveryRoute(t *testing.T) {
 				return f.do(http.MethodPost, "/v1/sessions/operator", "", map[string]any{"attach_human": false, "connector_protocol": proto})
 			},
 			"/v1/sessions/agent": func() apiResult {
-				b := agentBody("fuc3a", "FUC3a Agent")
+				b := agentBody("agent-protocol", "Agent Protocol Agent")
 				b["connector_protocol"] = proto
 				return f.do(http.MethodPost, "/v1/sessions/agent", "", b)
 			},
 			"/v1/sessions/agent:join": func() apiResult {
-				b := agentBody(fmt.Sprintf("fuc3a-join-%d", proto), "FUC3a Join")
+				b := agentBody(fmt.Sprintf("agent-protocol-join-%d", proto), "Agent Protocol Join")
 				b["connector_protocol"] = proto
-				b["idempotency_key"] = fmt.Sprintf("fuc3a-join-%d", proto)
+				b["idempotency_key"] = fmt.Sprintf("agent-protocol-join-%d", proto)
 				return f.do(http.MethodPost, "/v1/sessions/agent:join", "", b)
 			},
 		}
@@ -167,16 +167,16 @@ func TestProtocolFieldShapes(t *testing.T) {
 			case "/v1/sessions/operator":
 				body = map[string]any{"attach_human": false}
 			case "/v1/sessions/agent":
-				body = agentBody("fuc3d-agent", "FUC3d Agent")
+				body = agentBody("browser-protocol-agent", "Browser Protocol Agent")
 			default:
-				body = agentBody(fmt.Sprintf("fuc3d-join-%d", n), "FUC3d Join")
-				body["idempotency_key"] = fmt.Sprintf("fuc3d-join-%d", n)
+				body = agentBody(fmt.Sprintf("browser-protocol-join-%d", n), "Browser Protocol Join")
+				body["idempotency_key"] = fmt.Sprintf("browser-protocol-join-%d", n)
 			}
 			if a.literal != "" {
 				body["connector_protocol"] = json.RawMessage(a.literal)
 			}
 			if route == "/v1/sessions/agent" && a.accept {
-				f.enroll("fuc3d-agent", "FUC3d Agent")
+				f.enroll("browser-protocol-agent", "Browser Protocol Agent")
 			}
 			r := f.do(http.MethodPost, route, "", body)
 			if a.accept {

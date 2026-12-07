@@ -102,6 +102,6 @@ func TestAddressedMailAddressedNeverOnServiceStream(t *testing.T) {
 		t.Fatalf("PRECONDITION NOT MET: the service stream did not show the message %s:\n%.600s", m.ID, out.Frames)
 	}
 	if strings.Contains(out.Frames, `"addressed"`) {
-		t.Errorf("a service stream carries `addressed` (R-4: member streams only):\n%.800s", out.Frames)
+		t.Errorf("a service stream carries `addressed` (member streams only):\n%.800s", out.Frames)
 	}
 }

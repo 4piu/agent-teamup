@@ -47,13 +47,13 @@ func TestReplacedClientStaysDown(t *testing.T) {
 	op := f.sender()
 	const session = "5a1c0de0-1111-4222-8333-944455566677"
 	first := f.startClaude(session)
-	first.join("p3-c2-first")
+	first.join("open-first-room-connection")
 	if text, isErr := first.inbox(); isErr {
 		t.Fatalf("fixture precondition: the first connector cannot read its inbox: %s", text)
 	}
 	watch := f.openLedger(op, f.through(op))
 	second := f.startClaude(session)
-	second.join("p3-c2-second")
+	second.join("open-second-room-connection")
 	if text, isErr := second.inbox(); isErr {
 		t.Fatalf("fixture precondition: the second connector cannot read its inbox: %s", text)
 	}
@@ -99,18 +99,18 @@ func TestRemovedMemberRefused(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.sender()
-	memberID, conn := f.connectOrFatal("c5", "C5 Agent")
+	memberID, conn := f.connectOrFatal("c5", "Reconnecting agent")
 	stream := f.openLedger(conn.Handle, f.through(op))
 	m := f.member(op, memberID)
 	r := f.do(http.MethodPost, "/v1/members/"+memberID+":dismiss", op, map[string]any{
 		"expected_revision": m.Revision, "confirm": true,
-		"options": map[string]any{"delete_native_session": false}, "idempotency_key": "p3-c5-dismiss",
+		"options": map[string]any{"delete_native_session": false}, "idempotency_key": "dismiss-receipt",
 	})
 	if r.Status >= 300 {
 		t.Fatalf("fixture precondition: dismiss: %d %s", r.Status, r.Body)
 	}
 	f.waitFor(5*time.Second, func() bool { _, ended := stream.ended(); return ended }, "the removed member's stream closing within 5 s")
-	again := f.connect("c5", "C5 Agent", nil)
+	again := f.connect("c5", "Reconnecting agent", nil)
 	if again.Result.Status < 400 || again.Result.errorCode() != "not_a_member" {
 		t.Fatalf("reconnect after removal: want a refusal with error code not_a_member, got %d %s", again.Result.Status, again.Result.Body)
 	}
@@ -163,7 +163,7 @@ func TestUpgradedRoomRefusesRunningConnector(t *testing.T) {
 	room1 := f.roomPID()
 	coreBefore := sha256File(t, f.selectedCore())
 	host := f.startClaude("c7c7c7c7-1111-4222-8333-944455566677")
-	host.join("p3-c7-upgrade")
+	host.join("post-upgrade")
 	if text, isErr := host.inbox(); isErr {
 		t.Fatalf("fixture precondition: the connector cannot read its inbox before the upgrade: %s", text)
 	}
@@ -202,8 +202,8 @@ func TestUpgradedRoomRefusesRunningConnector(t *testing.T) {
 	}
 	// The room must now expect protocol 2: a protocol-1 bootstrap is refused.
 	probe := f.do(http.MethodPost, "/v1/sessions/agent", "", map[string]any{
-		"adapter_id": "p3-scripted", "adapter_version": "1", "subject_namespace": "p3", "subject_value": "c7-probe",
-		"display_name": "C7 Probe", "connector_protocol": 1,
+		"adapter_id": "scripted-log-writer", "adapter_version": "1", "subject_namespace": "p3", "subject_value": "post-upgrade-probe",
+		"display_name": "Upgrade probe", "connector_protocol": 1,
 	})
 	if probe.errorCode() != "teamup_updated" {
 		t.Fatalf("PRECONDITION NOT MET: the upgraded room does not expect protocol 2 (a protocol-1 bootstrap got %d %s)", probe.Status, probe.Body)

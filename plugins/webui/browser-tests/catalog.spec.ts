@@ -82,9 +82,9 @@ for (const surface of surfaces) for (const theme of themes) {
       const picker = page.getByRole("dialog", {name: "Reactions", exact: true});
       const pane = (await page.locator("#message-scroller").boundingBox())!;
       const box = (await picker.boundingBox())!;
-      await info.attach("W5-T9-geometry", {body: JSON.stringify({pane, picker: box}), contentType: "application/json"});
-      expect(box.x, "W5-T9: picker left stays inside message pane").toBeGreaterThanOrEqual(pane.x);
-      expect(box.x + box.width, "W5-T9: picker right stays inside message pane").toBeLessThanOrEqual(pane.x + pane.width);
+      await info.attach("recipient-picker-geometry", {body: JSON.stringify({pane, picker: box}), contentType: "application/json"});
+      expect(box.x, "picker left stays inside message pane").toBeGreaterThanOrEqual(pane.x);
+      expect(box.x + box.width, "picker right stays inside message pane").toBeLessThanOrEqual(pane.x + pane.width);
       await expect(picker).toBeInViewport({ratio: 1});
     }
     const tag = `${info.project.name}-${theme}-${surface.id}`;

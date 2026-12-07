@@ -57,7 +57,7 @@ func (f *fixture) startClaudeWith(exe, sessionID string) *claudeHost {
 			scanner := bufio.NewScanner(conn)
 			scanner.Buffer(make([]byte, 4096), 1<<20)
 			var auth struct{ Type, Token string }
-			if scanner.Scan() && json.Unmarshal(scanner.Bytes(), &auth) == nil && auth.Token == "p3-token" && scanner.Scan() {
+			if scanner.Scan() && json.Unmarshal(scanner.Bytes(), &auth) == nil && auth.Token == "connector-fixture-token" && scanner.Scan() {
 				var frame struct {
 					Message struct{ Content string }
 				}
@@ -71,7 +71,7 @@ func (f *fixture) startClaudeWith(exe, sessionID string) *claudeHost {
 	cmd := exec.Command(exe, "connector", "claude", "mcp")
 	cmd.Dir = f.project
 	cmd.Env = append(append([]string{}, f.env...), "CLAUDE_CODE_SESSION_ID="+sessionID, "CLAUDE_PROJECT_DIR="+f.project,
-		"TEAMUP_EXPECTED_ROOM_ID="+f.projectID(), "CLAUDE_CODE_MESSAGING_SOCKET="+socket, "CLAUDE_CODE_MESSAGING_TOKEN=p3-token")
+		"TEAMUP_EXPECTED_ROOM_ID="+f.projectID(), "CLAUDE_CODE_MESSAGING_SOCKET="+socket, "CLAUDE_CODE_MESSAGING_TOKEN=connector-fixture-token")
 	errFile, err := os.Create(h.stderr)
 	if err != nil {
 		f.t.Fatal(err)
@@ -80,7 +80,7 @@ func (f *fixture) startClaudeWith(exe, sessionID string) *claudeHost {
 	cmd.Stderr = errFile
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	client := mcp.NewClient(&mcp.Implementation{Name: "p3-controlled-host", Version: "1"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "controlled-test-host", Version: "1"}, nil)
 	if h.session, err = client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil); err != nil {
 		f.t.Fatalf("fixture precondition: connect to the connector's MCP server: %v", err)
 	}

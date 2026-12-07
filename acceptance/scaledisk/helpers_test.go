@@ -110,7 +110,7 @@ func (f *fixture) postAttempt(handle, channel, to, text string, file []byte, pri
 		header.Set("Content-Type", "application/json")
 		part, _ := w.CreatePart(header)
 		_ = json.NewEncoder(part).Encode(payload)
-		fw, _ := w.CreateFormFile("file", "p3.bin")
+		fw, _ := w.CreateFormFile("file", "attachment.bin")
 		_, _ = fw.Write(file)
 		_ = w.Close()
 		contentType = w.FormDataContentType()

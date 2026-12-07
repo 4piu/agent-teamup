@@ -276,13 +276,13 @@ func assertOwnClaudeC1(t *testing.T, route string) {
 	}
 	person, channel := f.sender(), f.channelID(c.operator)
 	start := time.Now()
-	a := f.post(person, channel, c.member, "cl-c1-first", nil)
+	a := f.post(person, channel, c.member, "cl-first-addressed", nil)
 	time.Sleep(2 * time.Second)
-	b := f.post(person, channel, c.member, "cl-c1-second", nil)
+	b := f.post(person, channel, c.member, "cl-second-addressed", nil)
 	f.waitFor(9*time.Second, func() bool { return len(c.prompts()) == 1 }, "actual native prompt receipt captured")
 	p := c.prompts()[0]
 	elapsed := time.Unix(0, p.At).Sub(start)
-	if elapsed < 4*time.Second || elapsed > 6*time.Second || strings.Count(p.Prompt, a.ID) != 1 || strings.Count(p.Prompt, b.ID) != 1 || strings.Index(p.Prompt, "cl-c1-first") > strings.Index(p.Prompt, "cl-c1-second") {
+	if elapsed < 4*time.Second || elapsed > 6*time.Second || strings.Count(p.Prompt, a.ID) != 1 || strings.Count(p.Prompt, b.ID) != 1 || strings.Index(p.Prompt, "cl-first-addressed") > strings.Index(p.Prompt, "cl-second-addressed") {
 		t.Fatalf("native batch delay%s prompt%s", elapsed, p.Prompt)
 	}
 	if c.seen(a.ID) || c.seen(b.ID) {
@@ -409,7 +409,7 @@ func TestIntegrationClaudeOwnUrgentFlushesWaitingMail(t *testing.T) {
 	a := f.post(person, channel, c.member, "cl-c3-waiting", nil)
 	time.Sleep(100 * time.Millisecond)
 	start := time.Now()
-	b, err := f.postPriority(person, channel, c.member, "cl-c3-urgent", nil, "urgent")
+	b, err := f.postPriority(person, channel, c.member, "cl-interrupting-urgent", nil, "urgent")
 	if err != nil {
 		t.Fatal(err)
 	}

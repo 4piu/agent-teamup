@@ -4,7 +4,7 @@ import {copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, 
 import {dirname, join, resolve} from "node:path";
 import {expect, type Page} from "@playwright/test";
 import {pairFromTerminal} from "./auth-helpers";
-import {W6RealRoom} from "./room-connection-real-fixture";
+import {RealBrowserRoom} from "./room-connection-real-fixture";
 import {createHash} from "node:crypto";
 import {PluginReleaseServer} from "./pluginpage-release-server";
 
@@ -12,7 +12,7 @@ import {PluginReleaseServer} from "./pluginpage-release-server";
 process.umask(0o077);
 
 export const productRoot = resolve(import.meta.dirname, "..");
-export class PluginPageRoom extends W6RealRoom {
+export class PluginPageRoom extends RealBrowserRoom {
   release?: PluginReleaseServer;
   sourcePlugins: string[] = [];
   private roomStartedAt = 0;

@@ -2,12 +2,12 @@ import {expect, test} from "./csp-test";
 import {dirname, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {pairFromTerminal} from "./auth-helpers";
-import {W6RealRoom} from "./room-connection-real-fixture";
+import {RealBrowserRoom} from "./room-connection-real-fixture";
 
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-let room: W6RealRoom;
+let room: RealBrowserRoom;
 test.beforeEach(async ({}, info) => {
-  room = new W6RealRoom(`${info.project.name}-attachment-settings`, pluginRoot);
+  room = new RealBrowserRoom(`${info.project.name}-attachment-settings`, pluginRoot);
   await room.start(pluginRoot);
   // Nondefault values prove the display uses the current room, rather than a
   // hardcoded default. Restart applies them even if a setting is start-only.

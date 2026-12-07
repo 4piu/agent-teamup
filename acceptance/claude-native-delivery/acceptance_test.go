@@ -266,7 +266,7 @@ func TestHooksRealConnector(t *testing.T) {
 			t.Errorf("tool %s exposes session_id", tool.Name)
 		}
 	}
-	joined := call(t, s, "join", map[string]any{"idempotency_key": "claude-native-delivery-a1-join"})
+	joined := call(t, s, "join", map[string]any{"idempotency_key": "claude-native-delivery-join"})
 	if !strings.Contains(joined, "joined_ready") {
 		t.Fatal(joined)
 	}

@@ -71,7 +71,7 @@ room_id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["proje
 sqlite3 "$run/copy/room.sqlite3" "SELECT migration_number, migration_name FROM schema_migrations ORDER BY migration_number DESC LIMIT 2;" >> "$run/evidence/migration.txt"
 find "$run/copy" -maxdepth 2 >> "$run/evidence/migration.txt"
 command cp -a "$live/data/attachments" "$run/copy/attachments"
-# Manager copy (S6 opens a real worker's conversation): a read-only snapshot of the live manager store, upgraded by
+# Manager copy (opening a real worker conversation): a read-only snapshot of the live manager store, upgraded by
 # hand from 18 to the candidate's 19 with the candidate's own upgradeV19 text, then validated with store.Open.
 # start.sh needs MANAGER_COPY=1 and UNSHARE_PID=1, because this store names live worker PIDs.
 manager_live=$live/plugin-config/teamup.session-manager/active/session-manager.sqlite3

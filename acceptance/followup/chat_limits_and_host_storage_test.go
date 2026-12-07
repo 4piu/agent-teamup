@@ -115,7 +115,7 @@ func TestOtherChatCommandsNeverRateRefused(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.operator()
-	agentID := f.enroll("fuc2c", "FUC2c Agent")
+	agentID := f.enroll("stored-message", "Stored Message Agent")
 	person := f.sender()
 	channel := f.channelID(op)
 	socket := f.socket()
@@ -129,7 +129,7 @@ func TestOtherChatCommandsNeverRateRefused(t *testing.T) {
 	for i := 0; i < n; i++ {
 		body := map[string]any{
 			"channel_id": channel, "recipient_member_ids": []string{agentID}, "priority": "normal",
-			"content":        map[string]any{"format": "text/plain", "text": fmt.Sprintf("fuc2c-q-%03d", i)},
+			"content":        map[string]any{"format": "text/plain", "text": fmt.Sprintf("stored-message-q-%03d", i)},
 			"question_batch": map[string]any{"answerer_member_id": agentID, "questions": []map[string]any{{"id": "q", "prompt": "ok?"}}},
 		}
 		for {
@@ -153,7 +153,7 @@ func TestOtherChatCommandsNeverRateRefused(t *testing.T) {
 
 	// The agent connects only now: a session left idle through a slow setup
 	// would time out and answer 401.
-	agent := f.connect("fuc2c", "FUC2c Agent", nil)
+	agent := f.connect("stored-message", "Stored Message Agent", nil)
 	if agent.Handle == "" {
 		t.Fatalf("fixture precondition: agent connection refused: %d %s", agent.Result.Status, agent.Result.Body)
 	}
@@ -203,12 +203,12 @@ func TestSendsDuringBackup(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.operator()
-	to := f.enroll("fuc2e", "FUC2e Agent")
+	to := f.enroll("single-send", "Single Send Agent")
 	person := f.sender()
 	channel := f.channelID(op)
 	const seed, n = 20, 200
 	for i := 0; i < seed; i++ {
-		f.post(person, channel, to, fmt.Sprintf("fuc2e-seed-%03d", i), nil)
+		f.post(person, channel, to, fmt.Sprintf("single-send-seed-%03d", i), nil)
 	}
 	projectID := f.projectID()
 	socket := f.socket()
@@ -229,7 +229,7 @@ func TestSendsDuringBackup(t *testing.T) {
 		done <- r
 	}()
 	results, elapsed := burst(n, 16, func(i int) burstResult {
-		m, status, _, raw, err := f.postAttempt(person, channel, to, fmt.Sprintf("fuc2e-%03d", i), nil, "")
+		m, status, _, raw, err := f.postAttempt(person, channel, to, fmt.Sprintf("single-send-%03d", i), nil, "")
 		_ = m
 		sendEnd.Store(time.Now().UnixNano())
 		return burstResult{status, raw, err}
@@ -279,13 +279,13 @@ func TestCommandLineShowsNoRetryText(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.operator()
-	to := f.enroll("fuc2f", "FUC2f Agent")
+	to := f.enroll("repeated-send", "Repeated Send Agent")
 	channel := f.channelID(op)
 	const n = 60
 	start := time.Now()
 	var all strings.Builder
 	for i := 0; i < n; i++ {
-		out, code := f.sendCLI(channel, to, fmt.Sprintf("fuc2f-%03d", i))
+		out, code := f.sendCLI(channel, to, fmt.Sprintf("repeated-send-%03d", i))
 		all.WriteString(out)
 		if code != 0 {
 			t.Fatalf("`teamup send` %d exited %d:\n%s", i, code, out)
@@ -526,7 +526,7 @@ func TestBridgeCreateNeverRateRefused(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.operator()
-	to := f.enroll("fuc2c-bridge", "FUC2c Bridge Target")
+	to := f.enroll("stored-message-bridge", "Stored Message Bridge Target")
 	channel := f.channelID(op)
 	cs := f.installChangeServiceWith("manifest-bridge.json")
 	const n = 200
@@ -582,7 +582,7 @@ func TestConnectorShowsNoRetryText(t *testing.T) {
 	for i := 0; i < n; i++ {
 		text, isErr := host.try("send", map[string]any{
 			"session_id": session, "idempotency_key": fmt.Sprintf("fu-2f-%03d", i), "channel_id": channel,
-			"recipient_member_ids": []string{person}, "text": fmt.Sprintf("fuc2f-%03d", i),
+			"recipient_member_ids": []string{person}, "text": fmt.Sprintf("repeated-send-%03d", i),
 		})
 		all.WriteString(text + "\n")
 		if isErr {

@@ -161,10 +161,10 @@ func tfTurns(first string, rest ...string) []string {
 // Unauthorized shape.
 func TestTurnfailUnauthorizedStopsTheWorker(t *testing.T) {
 	r := newTFRoom(t, tfTurns("complete", "fail_unauthorized"), false)
-	m := r.createCodex("tf-a1", "auto")
-	first := r.f.post(r.person, r.channel, m, "(TF-A1-1) Reply with OK.", nil)
+	m := r.createCodex("unauthorized-worker", "auto")
+	first := r.f.post(r.person, r.channel, m, "(UNAUTHORIZED) Reply with OK.", nil)
 	r.f.waitFor(30*time.Second, func() bool { s, _, _ := r.worker(m); return s == "needs_you" },
-		"TF-2: the worker reads needs_you after the unauthorized turn")
+		"the worker reads needs_you after the unauthorized turn")
 	if got := r.reasonOf(m); got != tfSignIn {
 		t.Errorf("needs_you text = %q, want %q", got, tfSignIn)
 	}
@@ -172,7 +172,7 @@ func TestTurnfailUnauthorizedStopsTheWorker(t *testing.T) {
 		t.Errorf("the host trace has no `turn ended for <batch>: failed` row:\n%s", tr)
 	}
 	// The next mail is held for the stopped worker, never offered to the app.
-	second := r.f.post(r.person, r.channel, m, "(TF-A1-2) Reply with OK.", nil)
+	second := r.f.post(r.person, r.channel, m, "(MAIL-WAITING-FOR-SIGN-IN) Reply with OK.", nil)
 	time.Sleep(5 * time.Second)
 	if _, seen := r.seenBy(second.ID, m); seen {
 		t.Errorf("the second mail was seen by the stopped worker")
@@ -183,9 +183,9 @@ func TestTurnfailUnauthorizedStopsTheWorker(t *testing.T) {
 // One turn fails another way, the next succeeds.
 func TestTurnfailOtherFailureWarnsThenClears(t *testing.T) {
 	r := newTFRoom(t, []string{"complete", "fail_server_overloaded", "complete", "complete", "complete", "complete", "complete", "complete"}, false)
-	m := r.createCodex("tf-a2", "auto")
-	first := r.f.post(r.person, r.channel, m, "(TF-A2-1) Reply with OK.", nil)
-	r.f.waitFor(30*time.Second, func() bool { return r.reasonOf(m) == tfLastFail }, "TF-3: the warning after the failed turn")
+	m := r.createCodex("overloaded-worker", "auto")
+	first := r.f.post(r.person, r.channel, m, "(OVERLOADED) Reply with OK.", nil)
+	r.f.waitFor(30*time.Second, func() bool { return r.reasonOf(m) == tfLastFail }, "the warning after the failed turn")
 	if s, sub, _ := r.worker(m); s != "running" || sub != "idle" {
 		t.Errorf("the worker stays usable, got %s · %s", s, sub)
 	}
@@ -195,15 +195,15 @@ func TestTurnfailOtherFailureWarnsThenClears(t *testing.T) {
 	if log := r.hostLog(); !strings.Contains(log, "Codex's turn failed:") {
 		t.Errorf("the host log has no `worker <id>: Codex's turn failed: <message>` line")
 	}
-	second := r.f.post(r.person, r.channel, m, "(TF-A2-2) Reply with OK.", nil)
-	r.f.waitFor(30*time.Second, func() bool { _, seen := r.seenBy(second.ID, m); return seen }, "TF-3: mail flows after the failed turn")
-	r.f.waitFor(30*time.Second, func() bool { return r.reasonOf(m) == "" }, "TF-3: the warning clears once a later turn succeeds")
+	second := r.f.post(r.person, r.channel, m, "(RECOVERY) Reply with OK.", nil)
+	r.f.waitFor(30*time.Second, func() bool { _, seen := r.seenBy(second.ID, m); return seen }, "mail flows after the failed turn")
+	r.f.waitFor(30*time.Second, func() bool { return r.reasonOf(m) == "" }, "the warning clears once a later turn succeeds")
 }
 
 // The setup turn of a Clear fails.
 func TestTurnfailClearWithFailedSetupTurnFails(t *testing.T) {
 	r := newTFRoom(t, tfTurns("complete", "fail_unauthorized"), false)
-	m := r.createCodex("tf-a3", "auto")
+	m := r.createCodex("clear-setup-worker", "auto")
 	old := r.thread(m)
 	c := r.run(m, "clear", nil, 120*time.Second)
 	if c.State != "failed" || c.text() != tfSignIn {

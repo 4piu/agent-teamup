@@ -65,7 +65,7 @@ func TestWorkerHostManagedAttachBySubject(t *testing.T) {
 		Revision int `json:"revision"`
 	}
 	r.f.do(http.MethodGet, "/v1/members/"+c.MemberID, r.owner, nil).decode(t, &member)
-	if d := r.f.do(http.MethodPost, "/v1/members/"+c.MemberID+":dismiss", r.owner, map[string]any{"expected_revision": member.Revision, "confirm": true, "idempotency_key": "p6-b12-dismiss", "options": map[string]any{"delete_native_session": false}}); d.Status != http.StatusOK {
+	if d := r.f.do(http.MethodPost, "/v1/members/"+c.MemberID+":dismiss", r.owner, map[string]any{"expected_revision": member.Revision, "confirm": true, "idempotency_key": "dismiss-linked-worker", "options": map[string]any{"delete_native_session": false}}); d.Status != http.StatusOK {
 		t.Fatalf("fixture precondition: dismiss = %d %s", d.Status, d.Body)
 	}
 	expectRefusal(t, "a dismissed worker's subject", r.f.do(http.MethodPost, "/v1/sessions/agent", "", managedAttachBody(value)), http.StatusForbidden, "forbidden", "This agent was removed from the room.")
@@ -200,7 +200,7 @@ func TestWorkerHostManagedStartAttachesBeforeAnyToolCall(t *testing.T) {
 	cmd := exec.Command(r.f.executable(), "connector", "claude", "mcp", "--managed", "--project", r.f.project)
 	cmd.Dir = r.f.project
 	cmd.Env = append(append([]string{}, r.f.env...), managedEnv(link.path, c.MemberID, nonce, p6Namespace+":"+value, "")...)
-	client := mcp.NewClient(&mcp.Implementation{Name: "p6-b13", Version: "1"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "admission-link-client", Version: "1"}, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)

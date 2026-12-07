@@ -25,7 +25,7 @@ func (r *p6Room) command(member, kind string, args map[string]any) apiResult {
 // Delivery_paused.
 func TestWorkerHostPauseResumeRoomKinds(t *testing.T) {
 	r := newP6Room(t)
-	c := r.create("c6-worker")
+	c := r.create("model-refusal-worker")
 	for _, step := range []struct {
 		kind   string
 		paused bool
@@ -53,12 +53,12 @@ func TestWorkerHostPauseResumeRoomKinds(t *testing.T) {
 	}
 }
 
-// G4: a host command on an agent the person runs themselves is
+// A host command on an agent the person runs themselves is
 // Refused at once with byoc_worker.
 func TestWorkerHostHostCommandOnOwnApp(t *testing.T) {
 	r := newP6Room(t)
-	id := r.f.enroll("p6-g4-own", "p6-g4-own")
-	r.f.connect("p6-g4-own", "p6-g4-own", nil)
+	id := r.f.enroll("owner-run-command-target", "owner-run-command-target")
+	r.f.connect("owner-run-command-target", "owner-run-command-target", nil)
 	for _, kind := range []string{"start", "stop", "clear", "compact", "stop_task"} {
 		expectRefusal(t, kind+" on an own-app agent", r.command(id, kind, nil), http.StatusConflict, "byoc_worker", "This agent runs outside Teamup. Start or stop it in its own app.")
 	}
@@ -113,7 +113,7 @@ func TestWorkerHostHostOffline(t *testing.T) {
 	}
 }
 
-// H1: history is newest first, pages by limit with has_more, and the
+// History is newest first, pages by limit with has_more, and the
 // Before cursor continues without repeats.
 func TestWorkerHostHistoryOrderAndPaging(t *testing.T) {
 	r := newP6Room(t)
@@ -186,7 +186,7 @@ func TestWorkerHostWorkerMovedToAnotherHost(t *testing.T) {
 	}
 	r.f.do(http.MethodGet, "/v1/hosts", r.owner, nil).decode(t, &hosts)
 	if len(hosts.Hosts) != 2 {
-		t.Errorf("A4: both connected hosts are listed, got %+v", hosts)
+		t.Errorf("both connected hosts are listed, got %+v", hosts)
 	}
 	c := r.create("c22-worker")
 	r.reportRunning(r.host, c.MemberID)
@@ -207,12 +207,12 @@ func TestWorkerHostWorkerMovedToAnotherHost(t *testing.T) {
 // Stop may not.
 func TestWorkerHostRemoveResultAndRetry(t *testing.T) {
 	r := newP6Room(t)
-	c := r.create("c9-worker")
+	c := r.create("delivery-history-worker")
 	r.reportRunning(r.host, c.MemberID)
 	var remove p6Command
 	r.command(c.MemberID, "remove", map[string]any{"conversation": "keep"}).decode(t, &remove)
 	failed := r.host.call(http.MethodPost, "/v1/hosts/self/commands/"+remove.CommandID+":result", map[string]any{
-		"outcome": "failed", "text": "Removing c9-worker: the folder is busy", "result": map[string]any{"type": "remove", "conversation": "unchanged", "reason": "the folder is busy"}})
+		"outcome": "failed", "text": "Removing delivery-history-worker: the folder is busy", "result": map[string]any{"type": "remove", "conversation": "unchanged", "reason": "the folder is busy"}})
 	if failed.Status != http.StatusNoContent {
 		t.Fatalf("failed remove result = %d %s", failed.Status, failed.Body)
 	}
@@ -250,7 +250,7 @@ func TestWorkerHostRemoveResultAndRetry(t *testing.T) {
 			t.Errorf("a removed member never appears in member lists")
 		}
 	}
-	d := r.create("c9-other")
+	d := r.create("other-history-worker")
 	r.reportRunning(r.host, d.MemberID)
 	var stop p6Command
 	r.command(d.MemberID, "stop", nil).decode(t, &stop)
@@ -266,9 +266,9 @@ func TestWorkerHostRemoveResultAndRetry(t *testing.T) {
 func TestWorkerHostCommandFromSomeoneNotAllowed(t *testing.T) {
 	r := newP6Room(t)
 	c := r.create("c14-worker")
-	r.f.enroll("p6-c14-agent", "p6-c14-agent")
-	conn := r.f.connect("p6-c14-agent", "p6-c14-agent", nil)
-	res := r.f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", conn.Handle, map[string]any{"kind": "stop", "args": map[string]any{}, "idempotency_key": "p6-c14-stop"})
+	r.f.enroll("owner-run-stop-target", "owner-run-stop-target")
+	conn := r.f.connect("owner-run-stop-target", "owner-run-stop-target", nil)
+	res := r.f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", conn.Handle, map[string]any{"kind": "stop", "args": map[string]any{}, "idempotency_key": "stop-owner-run-worker"})
 	expectRefusal(t, "stop from a member without the right", res, http.StatusForbidden, "forbidden", "You can't control this worker.")
 	for _, cmd := range r.host.pending() {
 		if cmd.Kind == "stop" {
@@ -277,7 +277,7 @@ func TestWorkerHostCommandFromSomeoneNotAllowed(t *testing.T) {
 	}
 }
 
-// I1: the worker object is null until the first report, then carries
+// The worker object is null until the first report, then carries
 // exactly the interface's fields; its context is the latest report's
 
 func TestWorkerHostWorkerObject(t *testing.T) {

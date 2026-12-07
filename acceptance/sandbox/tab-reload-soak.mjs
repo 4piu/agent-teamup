@@ -1,21 +1,21 @@
 // One tab left open, through the sticky relay, with 5 reloads and 3 hides (30 s, 2 min, 4 min > the 3 min lease).
 // Pass: the notice never appears; the probe shows core holding the tab's one stream (plus, for at most the lease
 // after a reload, the retained stream of the page it replaced); one alive per ~30 s; service commands <= 60/min.
-// Usage (inside ns.sh): RUN=<run> node S1-soak.mjs <relay-port> [scale=1]
+// Usage (inside ns.sh): RUN=<run> node tab-reload-soak.mjs <relay-port> [scale=1]
 import {join} from "node:path";
 import {writeFileSync} from "node:fs";
 import {chromium, newContext, notes, shooter, probe, eventsURLFrom, readLog, sleep, launchURL, evidence, run, setHidden, pairIfNeeded} from "./lib.mjs";
 
 const [relayPort, scaleArg] = process.argv.slice(2);
 const scale = Number(scaleArg ?? 1);
-const {note} = notes("S1-soak");
+const {note} = notes("tab-reload-soak");
 const direct = launchURL();
 const viaRelay = direct.replace(/:\d+\//, `:${relayPort}/`);
 const browser = await chromium.launch({headless: true, channel: "chromium"});
 // Through the relay the page is its own origin, so it is paired there once, as the owner paired through the forward.
-const {context, logFile, storageFile} = await newContext(browser, {name: "S1-soak", storage: join(run, "storage-relay.json")});
+const {context, logFile, storageFile} = await newContext(browser, {name: "tab-reload-soak", storage: join(run, "storage-relay.json")});
 const page = await context.newPage(); page.__accName = "soak";
-const shot = shooter(page, "S1-soak");
+const shot = shooter(page, "tab-reload-soak");
 const directEvents = () => eventsURLFrom(logFile).replace(/:\d+\//, new URL(direct).port ? `:${new URL(direct).port}/` : "/");
 let t0 = Date.now();
 const at = (seconds) => sleep(Math.max(0, t0 + seconds * 1000 * scale - Date.now()));
@@ -28,7 +28,7 @@ const hide = async (sleepLike = false) => {
   await setHidden(page, true); note(`hidden${sleepLike ? " (keep-alive blocked)" : ""}: visibility=${await visibility()}`);
 };
 const show = async () => { await page.unroute(alive).catch(() => {}); await setHidden(page, false); await sleep(300); note(`shown: visibility=${await visibility()}`); };
-const check = async (label) => { const p = probe(`S1 ${label}`, join(run, "storage-desktop.json"), directEvents()); note(`probe ${label}: core_held=${p.core_held} accepted=${p.accepted} refused_with=${p.refused_with}`); };
+const check = async (label) => { const p = probe(`desktop tab soak: ${label}`, join(run, "storage-desktop.json"), directEvents()); note(`probe ${label}: core_held=${p.core_held} accepted=${p.accepted} refused_with=${p.refused_with}`); };
 
 await page.goto(viaRelay);
 note(`paired through the relay: ${await pairIfNeeded(page, context, storageFile, "Acceptance relay")}`);
@@ -65,6 +65,6 @@ const result = {duration_s: Math.round((Date.now() - t0) / 1000), alive: count(/
   events_opens: count(/\/api\/v1\/events\b/), presence_opens: count(/browser-presence/), service_commands_per_minute: perMinute,
   notice_appearances: notices.length, notice_samples: notices.slice(0, 5), overlay_or_inert: overlays.length, heap_used_bytes_after_gc: heap,
   errors_4xx_5xx: log.filter((e) => e.kind === "response" && e.t >= t0).map((e) => `${e.status} ${e.url.replace(/^https?:\/\/[^/]+/, "")}`)};
-writeFileSync(join(evidence, "S1-soak.result.json"), JSON.stringify(result, null, 2));
+writeFileSync(join(evidence, "tab-reload-soak.result.json"), JSON.stringify(result, null, 2));
 note(`result ${JSON.stringify(result)}`);
 await browser.close();

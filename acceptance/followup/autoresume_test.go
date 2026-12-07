@@ -325,7 +325,7 @@ func TestAutoresumeTryNow(t *testing.T) {
 		t.Fatalf("AUTORESUME_PRODUCT_FAILURE: Try now (start on a limited worker): status %d, state %q, text %q, want 201 and done", status, state, text)
 	}
 	if d := time.Since(began); d > time.Second+250*time.Millisecond {
-		t.Errorf("AUTORESUME_PRODUCT_FAILURE: Try now took %s to end done, want within 1 s (L-6: done at once)", d)
+		t.Errorf("AUTORESUME_PRODUCT_FAILURE: Try now took %s to end done, want within 1 s (done at once)", d)
 	}
 	frames := r.arWaitFrame(t, m, 2, 5*time.Second, "the note")
 	if frames[1].Text != arNote {

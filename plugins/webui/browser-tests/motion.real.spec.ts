@@ -37,7 +37,7 @@ async function openSettings(page:Page) {
 async function choice(page:Page,value:"System"|"Normal"|"Fast"|"Off",leave=false) {
   await openSettings(page);const dialog=page.getByRole("dialog",{name:"Settings",exact:true});
   const group=dialog.getByRole("radiogroup",{name:"Animations",exact:true});
-  await expect(group,"MO-6 permanent fail-before: Appearance has Animations").toBeVisible();
+  await expect(group,"permanent fail-before: Appearance has Animations").toBeVisible();
   await setChoiceByHit(group.getByRole("radio",{name:value,exact:true}));
   if(!leave){await dialog.getByRole("button",{name:"Close",exact:true}).click();await expect(dialog).toHaveCount(0);}
   return group;
@@ -91,7 +91,7 @@ for(const width of [1440,390]) {
    await expect(page.locator(".tooltip-layer")).toBeVisible();checkMotion(await takeMotion(page,info,"tooltip-open"),120,false);
    await armMotion(page,".tooltip-layer");await page.mouse.move(0,0);checkMotion(await takeMotion(page,info,"tooltip-close"),120,true);
   }
-  expect(await boundsFindings(page,`popover-motion B-1 ${width}`)).toEqual([]);
+  expect(await boundsFindings(page,`popover-motion ${width}`)).toEqual([]);
  });
  test(`page-drawn recipient and mention lists ${width}`,async({page},info)=>{
   await page.setViewportSize({width,height:900});await choice(page,"Normal");await closePhonePane(page);

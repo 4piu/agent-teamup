@@ -98,7 +98,7 @@ func newConnectorRoomAs(t *testing.T, f *fixture, subject string) *connectorRoom
 	ctx := context.Background()
 	options := localroom.Options{
 		ProjectRoot: f.project, Subject: subject,
-		Profile: connectorchat.Profile{AdapterID: "teamup.fixture", AdapterVersion: "1", SubjectNamespace: "fixture", DisplayPrefix: "P4a2", Description: "P4a-2 stand-in"},
+		Profile: connectorchat.Profile{AdapterID: "teamup.fixture", AdapterVersion: "1", SubjectNamespace: "fixture", DisplayPrefix: "Fixture", Description: "addressed-mail adapter fixture"},
 	}
 	// Attaching needs a joined member: join first (a replay when the subject
 	// already joined).
@@ -153,7 +153,7 @@ func TestAddressedMailCountZeroAndRange(t *testing.T) {
 		t.Fatalf("want the count-only landing and no message body, got:\n%s", got)
 	}
 	if !strings.HasPrefix(c.app.text(0), "Teamup mail · batch ") {
-		t.Errorf("a count-only landing's header is `Teamup mail · batch <id>` (G-2), got:\n%s", c.app.text(0))
+		t.Errorf("a count-only landing's header is `Teamup mail · batch <id>`, got:\n%s", c.app.text(0))
 	}
 	for _, bad := range []string{"101", "-1"} {
 		f.writeCfg("settings.json", settingsJSON("land_message_count", bad))
@@ -205,20 +205,20 @@ func TestAddressedMailUrgentTakesEverything(t *testing.T) {
 	f.up()
 	c := newConnectorRoom(t, f)
 	c.setLanding(t, "normal_delay_ms", "60000", "low_delay_ms", "120000")
-	c.send("c3-normal-1")
-	c.send("c3-normal-2")
+	c.send("queued-normal-1")
+	c.send("queued-normal-2")
 	time.Sleep(1500 * time.Millisecond)
 	if c.app.count() != 0 {
 		t.Fatalf("normal mail landed before its window closed")
 	}
 	start := time.Now()
-	c.f.postPriority(c.person, c.chanID, c.member, "c3-urgent", nil, "urgent")
+	c.f.postPriority(c.person, c.chanID, c.member, "interrupting-urgent", nil, "urgent")
 	c.waitLanding(t, 1, 5*time.Second)
 	if took := time.Since(start); took > 2*time.Second {
 		t.Errorf("urgent mail landed after %s, want under 1 s (2 s allowed for the send round trip)", took)
 	}
 	got := c.app.text(0)
-	for _, want := range []string{"c3-normal-1", "c3-normal-2", "c3-urgent"} {
+	for _, want := range []string{"queued-normal-1", "queued-normal-2", "interrupting-urgent"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the urgent landing must take everything waiting; %s missing:\n%s", want, got)
 		}
@@ -429,7 +429,7 @@ func TestAddressedMailLostHint(t *testing.T) {
 	}
 	proxy.mu.Unlock()
 	start := time.Now()
-	c.send("c6-lost-hint")
+	c.send("lost-addressed-hint")
 	c.waitLanding(t, 1, 15*time.Second)
 	proxy.mu.Lock()
 	n := dropped
@@ -440,7 +440,7 @@ func TestAddressedMailLostHint(t *testing.T) {
 	if took := time.Since(start); took > 1*time.Second+2*time.Second+3*time.Second {
 		t.Errorf("a lost hint must land no later than the window plus one fetch interval (3 s), took %s", took)
 	}
-	if !strings.Contains(c.app.text(0), "c6-lost-hint") {
+	if !strings.Contains(c.app.text(0), "lost-addressed-hint") {
 		t.Errorf("the landing lacks the message:\n%s", c.app.text(0))
 	}
 }
@@ -558,16 +558,16 @@ func TestAddressedMailNormalLanding(t *testing.T) {
 	c := newConnectorRoom(t, f)
 	c.setLanding(t, "normal_delay_ms", "5000")
 	start := time.Now()
-	c.send("c1-first")
+	c.send("first-addressed")
 	time.Sleep(2 * time.Second)
-	c.send("c1-second")
+	c.send("second-addressed")
 	c.waitLanding(t, 1, 15*time.Second)
 	took := time.Since(start)
 	if took < 4*time.Second || took > 6500*time.Millisecond {
 		t.Errorf("the landing came %s after the first message, want 5 s (+-1 s)", took)
 	}
 	got := c.app.text(0)
-	i1, i2 := strings.Index(got, "c1-first"), strings.Index(got, "c1-second")
+	i1, i2 := strings.Index(got, "first-addressed"), strings.Index(got, "second-addressed")
 	if i1 < 0 || i2 < 0 || i1 > i2 {
 		t.Errorf("one landing holding both, oldest first; got:\n%s", got)
 	}
@@ -585,20 +585,20 @@ func TestAddressedMailLowMail(t *testing.T) {
 	c := newConnectorRoom(t, f)
 	c.setLanding(t, "normal_delay_ms", "5000", "low_delay_ms", "20000")
 	start := time.Now()
-	c.f.postPriority(c.person, c.chanID, c.member, "c2-low-alone", nil, "low")
+	c.f.postPriority(c.person, c.chanID, c.member, "low-priority-alone", nil, "low")
 	c.waitLanding(t, 1, 40*time.Second)
 	if took := time.Since(start); took < 18*time.Second || took > 23*time.Second {
 		t.Errorf("a lone low message landed after %s, want 20 s", took)
 	}
 	start = time.Now()
-	c.f.postPriority(c.person, c.chanID, c.member, "c2-low", nil, "low")
+	c.f.postPriority(c.person, c.chanID, c.member, "queued-low-priority", nil, "low")
 	time.Sleep(time.Second)
-	c.send("c2-normal")
+	c.send("queued-normal-priority")
 	c.waitLanding(t, 2, 40*time.Second)
 	if took := time.Since(start); took > 9*time.Second {
 		t.Errorf("low then normal landed after %s, want the normal window (5 s)", took)
 	}
-	if got := c.app.text(1); !strings.Contains(got, "c2-low") || !strings.Contains(got, "c2-normal") {
+	if got := c.app.text(1); !strings.Contains(got, "queued-low-priority") || !strings.Contains(got, "queued-normal-priority") {
 		t.Errorf("the second landing holds both:\n%s", got)
 	}
 }
@@ -612,7 +612,7 @@ func TestAddressedMailUrgentBusy(t *testing.T) {
 	c.app.setBusy(true, true)
 	c.room.DeliveryChanged()
 	c.setLanding(t, "normal_delay_ms", "60000")
-	c.f.postPriority(c.person, c.chanID, c.member, "c4-urgent", nil, "urgent")
+	c.f.postPriority(c.person, c.chanID, c.member, "urgent-during-turn", nil, "urgent")
 	c.waitLanding(t, 1, 5*time.Second)
 	if !c.app.isUrgent(0) {
 		t.Errorf("an urgent landing into a running turn must be handed over as urgent")
@@ -628,7 +628,7 @@ func TestAddressedMailNormalBusy(t *testing.T) {
 	c.app.setBusy(true, false)
 	c.room.DeliveryChanged()
 	c.setLanding(t, "normal_delay_ms", "1000")
-	c.send("c5-normal")
+	c.send("normal-during-turn")
 	time.Sleep(4 * time.Second)
 	if n := c.app.count(); n != 0 {
 		t.Fatalf("a normal landing happened during a turn (%d)", n)
@@ -753,8 +753,8 @@ func TestAddressedMailEventsDoNotWake(t *testing.T) {
 	if r := c.f.do(http.MethodPost, "/v1/messages/"+m.ID+"/reactions", c.person, map[string]any{"emoji": "\U0001F44D"}); r.Status >= 300 {
 		t.Fatalf("fixture precondition: reaction: %d %s", r.Status, r.Body)
 	}
-	c.f.enroll("p4a2-c12-other", "C12 Other")
-	c.f.connect("p4a2-c12-other", "C12 Other", nil)
+	c.f.enroll("p4a2-c12-other", "Other worker")
+	c.f.connect("p4a2-c12-other", "Other worker", nil)
 	c.setLanding(t, "normal_delay_ms", "1500")
 	time.Sleep(30 * time.Second)
 	if n := c.app.count(); n != 1 {
@@ -776,14 +776,14 @@ func TestAddressedMailInstructionsRideAlong(t *testing.T) {
 		Revision int64 `json:"revision"`
 	}
 	c.f.do(http.MethodGet, "/v1/room/instructions", c.person, nil).decode(t, &room)
-	if r := c.f.do(http.MethodPut, "/v1/room/instructions", c.f.operator(), map[string]any{"expected_revision": room.Revision, "text": "C-14 room instructions"}); r.Status >= 300 {
+	if r := c.f.do(http.MethodPut, "/v1/room/instructions", c.f.operator(), map[string]any{"expected_revision": room.Revision, "text": "room instructions"}); r.Status >= 300 {
 		t.Fatalf("fixture precondition: room instructions: %d %s", r.Status, r.Body)
 	}
 	var ch struct {
 		Revision int64 `json:"revision"`
 	}
 	c.f.do(http.MethodGet, "/v1/channels/"+c.chanID+"/instructions", c.person, nil).decode(t, &ch)
-	if r := c.f.do(http.MethodPut, "/v1/channels/"+c.chanID+"/instructions", c.f.operator(), map[string]any{"expected_revision": ch.Revision, "text": "C-14 channel instructions"}); r.Status >= 300 {
+	if r := c.f.do(http.MethodPut, "/v1/channels/"+c.chanID+"/instructions", c.f.operator(), map[string]any{"expected_revision": ch.Revision, "text": "channel instructions"}); r.Status >= 300 {
 		t.Fatalf("fixture precondition: channel instructions: %d %s", r.Status, r.Body)
 	}
 	time.Sleep(10 * time.Second)
@@ -1144,11 +1144,11 @@ func TestAddressedMailInstructionsInSeveralPlaces(t *testing.T) {
 	c.send("c37-before")
 	c.waitLanding(t, 1, 15*time.Second)
 	change := func(tag string) {
-		c.setInstructions(t, "/v1/room/instructions", "C-37 room "+tag)
+		c.setInstructions(t, "/v1/room/instructions", "room "+tag)
 		time.Sleep(50 * time.Millisecond)
-		c.setInstructions(t, "/v1/channels/"+c.chanID+"/instructions", "C-37 base "+tag)
+		c.setInstructions(t, "/v1/channels/"+c.chanID+"/instructions", "base "+tag)
 		time.Sleep(50 * time.Millisecond)
-		c.setInstructions(t, "/v1/channels/"+second+"/instructions", "C-37 second "+tag)
+		c.setInstructions(t, "/v1/channels/"+second+"/instructions", "second "+tag)
 	}
 	change("one")
 	time.Sleep(3 * time.Second)
@@ -1265,11 +1265,11 @@ func TestAddressedMailRoomRestart(t *testing.T) {
 	f.up()
 	c := newConnectorRoom(t, f)
 	c.setLanding(t, "normal_delay_ms", "5000")
-	c.send("c9-waiting")
+	c.send("waiting-for-delivery")
 	f.restart()
-	c.f.waitFor(40*time.Second, func() bool { return countIn(c.app.accepted(), "c9-waiting") > 0 }, "the waiting message to land after the reconnect")
+	c.f.waitFor(40*time.Second, func() bool { return countIn(c.app.accepted(), "waiting-for-delivery") > 0 }, "the waiting message to land after the reconnect")
 	time.Sleep(8 * time.Second)
-	if n := countIn(c.app.accepted(), "c9-waiting"); n != 1 {
+	if n := countIn(c.app.accepted(), "waiting-for-delivery"); n != 1 {
 		t.Errorf("mail waiting across a room restart must land exactly once, landed %d times", n)
 	}
 }

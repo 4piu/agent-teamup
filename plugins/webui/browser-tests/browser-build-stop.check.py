@@ -1,4 +1,4 @@
-"""Bounded S-4 probe. Pass an owned detached candidate checkout without node_modules.
+"""Browser preparation shutdown probe. Pass an owned detached candidate checkout without node_modules.
 
 No browser, Docker container, native app or real Go build is run. Docker image
 lookup and Python preparation are stubbed; preparation starts one long-lived
@@ -43,7 +43,7 @@ try:
     state = stat.read_text().rsplit(')', 1)[1].split()[0] if stat.exists() else None
     result = {'runnerExit': code, 'childStateAfterExit': state, 'leftRunning': state not in [None, 'Z']}
     print(json.dumps(result), flush=True)
-    assert not result['leftRunning'], 'S-4: preparation descendant survived runner shutdown.'
+    assert not result['leftRunning'], 'preparation descendant survived runner shutdown.'
 finally:
     if runner and runner.poll() is None:
         runner.kill()

@@ -193,7 +193,7 @@ func pruneAfterStart(t *testing.T, floorAboveOldEvents bool) {
 	t.Logf("events: %d before, %d after", eventsBefore, eventsAfter)
 	if floorAboveOldEvents {
 		if n := f.dbQueryInt(`SELECT count(*) FROM durable_events WHERE sequence <= ? AND committed_at_us >= ?`, startFloor, keepAfter); n < recentBelow {
-			t.Errorf("recent events at or below the floor were pruned: %d before, %d after (B-2: they stay until they age out)", recentBelow, n)
+			t.Errorf("recent events at or below the floor were pruned: %d before, %d after (they stay until they age out)", recentBelow, n)
 		}
 	}
 	minSeq := f.dbQueryInt(`SELECT MIN(sequence) FROM durable_events`)
@@ -349,7 +349,7 @@ func TestReplayBound(t *testing.T) {
 			case tc.reset && (snap != 1 || !resetFrame):
 				t.Errorf("%d changes passed: want one live.snapshot with cursor_reset true, got %d snapshot frames (reset %v)", tc.extra, snap, resetFrame)
 			case !tc.reset && (snap != 1 || resetFrame):
-				t.Errorf("%d changes passed: want a replay after one non-reset snapshot (LIVEFIRST L-2), got %d snapshot frames (reset %v)", tc.extra, snap, resetFrame)
+				t.Errorf("%d changes passed: want a replay after one non-reset snapshot, got %d snapshot frames (reset %v)", tc.extra, snap, resetFrame)
 			}
 			if !tc.reset {
 				if got := stream.count("durable.event"); got < tc.extra {

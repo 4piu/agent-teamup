@@ -1,11 +1,11 @@
 {
   "manifest_version": 2,
-  "plugin_id": "p2.fixture",
+  "plugin_id": "fixture.configuration",
   "component_kind": "service",
-  "display_name": "P2 configuration fixture service",
+  "display_name": "Room configuration fixture service",
   "plugin_version": "1.0.0",
   "protocol": {"min": 2, "max": 2},
-  "entrypoint": {"executable": "teamup-p2-fixture-service", "arguments": []},
+  "entrypoint": {"executable": "teamup-config-fixture-service", "arguments": []},
   "operations": [
     {
       "id": "fixture.echo",

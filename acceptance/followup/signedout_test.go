@@ -34,7 +34,7 @@ func TestSignedoutWorkerNeedsYouWithoutMail(t *testing.T) {
 	res.decode(t, &c)
 	r.f.t.Cleanup(func() { r.noteThread(c.MemberID) })
 	r.f.waitFor(30*time.Second, func() bool { s, _, _ := r.worker(c.MemberID); return s == "needs_you" },
-		"SO-1: the worker reads needs_you within 30 s of start, with no mail sent")
+		"the worker reads needs_you within 30 s of start, with no mail sent")
 	if got := r.reasonOf(c.MemberID); got != tfSignIn {
 		t.Errorf("needs_you text = %q, want %q", got, tfSignIn)
 	}

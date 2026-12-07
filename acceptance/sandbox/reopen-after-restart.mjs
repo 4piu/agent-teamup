@@ -2,12 +2,12 @@
 // switch away and back with a delayed answer; unreachable for good (then Try again); a revoked browser.
 // Pass: no overlay and no inert app during any successful episode; "Can't reach the room." with Try again and no link
 // when unreachable; the revoked browser gets its message and "Open project address".
-// Usage (inside ns.sh): RUN=<run> node S3-reopen.mjs <desktop|phone>
+// Usage (inside ns.sh): RUN=<run> node reopen-after-restart.mjs <desktop|phone>
 import {join} from "node:path";
 import {chromium, newContext, notes, readLog, sleep, launchURL, evidence, run, pairIfNeeded, setHidden} from "./lib.mjs";
 
 const viewport = process.argv[2] ?? "desktop";
-const {note} = notes(`S3-reopen-${viewport}`);
+const {note} = notes(`reopen-after-restart-${viewport}`);
 const url = launchURL();
 const browser = await chromium.launch({headless: true, channel: "chromium"});
 const activate = "**/browser-session:activate";
@@ -49,7 +49,7 @@ await variant("unreachable", (page) => page.route(activate, (route) => route.abo
   const before = Date.now();
   await overlay.getByRole("button", {name: "Try again"}).click();
   await sleep(4000);
-  note(`unreachable: Try again made ${readLog(join(evidence, `S3-unreachable-${viewport}.ndjson`)).filter((e) => e.kind === "request" && e.t >= before && /browser-session:activate/.test(e.url)).length} activation POSTs`);
+  note(`unreachable: Try again made ${readLog(join(evidence, `reopen-while-unreachable-${viewport}.ndjson`)).filter((e) => e.kind === "request" && e.t >= before && /browser-session:activate/.test(e.url)).length} activation POSTs`);
   await page.unroute(activate);
   await overlay.getByRole("button", {name: "Try again"}).click();
   await sleep(4000);
@@ -59,11 +59,11 @@ await variant("unreachable", (page) => page.route(activate, (route) => route.abo
 // A revoked browser: pair a throwaway browser, revoke it from the trusted one, reopen the throwaway.
 const revokedStorage = join(run, `storage-revoke-${viewport}.json`);
 {
-  const {context} = await newContext(browser, {name: "S3-revoke-pair", viewport, storage: revokedStorage});
+  const {context} = await newContext(browser, {name: "revoke-browser-pair", viewport, storage: revokedStorage});
   const page = await context.newPage(); page.__accName = "revoke-pair";
   await page.goto(url);
-  note(`revoke: paired throwaway ${await pairIfNeeded(page, context, revokedStorage, `S3 revoke ${viewport}`)}`);
+  note(`revoke: paired throwaway ${await pairIfNeeded(page, context, revokedStorage, `revoked browser ${viewport}`)}`);
   await context.close();
 }
-note("revoke: now revoke it from Settings › Access in the trusted browser (S3-revoke step)");
+note("revoke: now revoke it from Settings › Access in the trusted browser (revoke-browser step)");
 await browser.close();

@@ -1,7 +1,7 @@
 import {expect, test, type Page, type Locator} from "./csp-test";
 import {dirname, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import {W3Room} from "./worker-card-states-real-fixture";
+import {WorkerBrowserRoom} from "./worker-card-states-real-fixture";
 import {cardEdit, openMemberCard, personRow} from "./member-card-helpers";
 
 // + 99a348b, p7-w3b.yaml.
@@ -9,15 +9,15 @@ import {cardEdit, openMemberCard, personRow} from "./member-card-helpers";
 const plugin=resolve(dirname(fileURLToPath(import.meta.url)),"..");
 const codex="codex-app-server",claude="claude-stream-json";
 const labels=["Start","Stop","Stop current task","Clear conversation","Compact","Change model","Change auto-compact limit"];
-let room:W3Room,serial=0;
-test.beforeAll(async({},info)=>{test.setTimeout(180000);room=new W3Room(`w3b-${info.project.name}-${info.workerIndex}`,plugin);await room.setup(plugin);});
+let room:WorkerBrowserRoom,serial=0;
+test.beforeAll(async({},info)=>{test.setTimeout(180000);room=new WorkerBrowserRoom(`worker-actions-${info.project.name}-${info.workerIndex}`,plugin);await room.setup(plugin);});
 test.beforeEach(async()=>{await room.resetOffers();});
 test.afterAll(async()=>{if(room)await room.cleanup();});
 const select=(dialog:Locator,label:string)=>dialog.getByRole("combobox",{name:label,exact:true});
 const field=(dialog:Locator,label:string)=>dialog.getByRole("textbox",{name:label,exact:true});
 const fact=(page:Page,card:Locator,label:string)=>card.locator(".fact").filter({has:page.locator("dt",{hasText:new RegExp(`^${label}$`)})});
 async function worker(page:Page,adapter=codex,patch:Record<string,unknown>={}) {
- const name=`W3b ${++serial}`,created=await room.create(name,false,adapter);
+ const name=`Action worker ${++serial}`,created=await room.create(name,false,adapter);
  await room.report(created.member_id,{adapter,model:adapter===codex?"gpt-5.6":room.model,...patch});
  await room.load(page);return {...created,name};
 }
@@ -51,7 +51,7 @@ async function add(page:Page,mode:"create"|"add_existing",template="w3codex") {
  const dialog=page.getByRole("dialog",{name:title,exact:true});
  await expect(select(dialog,"Template").locator(`option[value="${template}"]`)).toHaveCount(1);
  await select(dialog,"Template").selectOption(template);
- await field(dialog,"Name").fill(`W3b form ${++serial}`);
+ await field(dialog,"Name").fill(`Action worker form ${++serial}`);
  if(mode==="add_existing")await select(dialog,"Conversation").selectOption(`existing-${template==="w3codex"?codex:claude}`);
  return dialog;
 }
@@ -92,15 +92,15 @@ test("Codex busy Stop current task cancel and exact command; Claude omits it",as
  dialog=await choose(page,name,"Stop current task");const sent=await submit(page,dialog,"Stop current task",member_id);
  expect(sent.input).toEqual({kind:"stop_task",args:{},idempotency_key:expect.any(String)});
  await room.finish(sent.body.command_id);await expect(dialog).toHaveCount(0);
- const other=await room.create(`W3b Claude busy ${++serial}`);await room.report(other.member_id,{sub_state:"busy"});
- await exactActions(await openMenu(page,`W3b Claude busy ${serial}`),["Stop","Change model","Change auto-compact limit"]);
+ const other=await room.create(`Action worker Claude busy ${++serial}`);await room.report(other.member_id,{sub_state:"busy"});
+ await exactActions(await openMenu(page,`Action worker Claude busy ${serial}`),["Stop","Change model","Change auto-compact limit"]);
  // removing the adapter offer removes Change model for both busy workers.
  await page.keyboard.press("Escape");
  await room.setOffers(room.offers.map(offer=>({...offer,capabilities:{...offer.capabilities,change_model:false}})));
  await room.load(page);
  await exactActions(await openMenu(page,name),["Stop current task","Stop","Change auto-compact limit"]);
  await page.keyboard.press("Escape");
- await exactActions(await openMenu(page,`W3b Claude busy ${serial}`),["Stop","Change auto-compact limit"]);
+ await exactActions(await openMenu(page,`Action worker Claude busy ${serial}`),["Stop","Change auto-compact limit"]);
 
 });
 test("Compact title, body, cancel and exact command",async({page})=>{
