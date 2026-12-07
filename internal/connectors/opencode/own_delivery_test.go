@@ -21,12 +21,12 @@ func TestOpenCodeOwnDeliveryPortFramesAndOutcomes(t *testing.T) {
 				if busy && urgent {
 					want = "steer"
 				}
-				if land.BatchID != "bat_00000000000000000000000004" || land.Prompt != "private FMT-31 mail" || land.Delivery != want {
+				if land.BatchID != "bat_00000000000000000000000004" || land.Prompt != "private formatted mail" || land.Delivery != want {
 					t.Fatalf("landing = %+v", land)
 				}
 				return owner.landResult(json.RawMessage(`{"batch_id":"bat_00000000000000000000000004","outcome":"accepted"}`))
 			}
-			if got := owner.port.Submit(context.Background(), connectorchat.Prompt{BatchID: "bat_00000000000000000000000004", Text: "private FMT-31 mail"}, urgent); got.Outcome != localroom.DeliveryAccepted {
+			if got := owner.port.Submit(context.Background(), connectorchat.Prompt{BatchID: "bat_00000000000000000000000004", Text: "private formatted mail"}, urgent); got.Outcome != localroom.DeliveryAccepted {
 				t.Fatalf("outcome = %+v", got)
 			}
 			if owner.port.State().Busy || owner.port.Capacity() != 1048576 {

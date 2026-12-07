@@ -262,7 +262,7 @@ paths:
       summary: A removed member's dismissal record
       responses:
         "200":
-          description: kind is one of the Dismissal enum; no other value (old rows are mapped by P8's migration)
+          description: kind is one of the Dismissal enum; no other value
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Dismissal'}

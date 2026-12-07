@@ -63,7 +63,7 @@ func scaleActor(t *testing.T, s *HostStore, app *scaleArchiveApp, room *actorRoo
 	t.Cleanup(a.Close)
 	return a
 }
-func TestSCALEHOSTA9ArchiveFailureAndKilledPendingReplay(t *testing.T) {
+func TestWorkerRecoversFromArchiveFailureAndInterruptedPendingReplay(t *testing.T) {
 	t.Run("archive-error-continues", func(t *testing.T) {
 		s, _ := openActorStore(t)
 		w := scaleArchiveWorker()

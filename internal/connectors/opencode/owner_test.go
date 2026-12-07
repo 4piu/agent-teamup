@@ -637,7 +637,7 @@ func TestBYOCBridgeRoundTripsMailLanding(t *testing.T) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		result <- owner.port.Submit(ctx, connectorchat.Prompt{BatchID: "bat_00000000000000000000000004", Text: "FMT-31 mail"}, false)
+		result <- owner.port.Submit(ctx, connectorchat.Prompt{BatchID: "bat_00000000000000000000000004", Text: "Formatted mail"}, false)
 	}()
 	var frame bridgeFrame
 	for frame.Method != "mail.land" {
@@ -646,7 +646,7 @@ func TestBYOCBridgeRoundTripsMailLanding(t *testing.T) {
 		}
 	}
 	var payload map[string]any
-	if err := json.Unmarshal(frame.Payload, &payload); err != nil || len(payload) != 3 || payload["delivery"] != "queue" || payload["prompt"] != "FMT-31 mail" || payload["batch_id"] != "bat_00000000000000000000000004" {
+	if err := json.Unmarshal(frame.Payload, &payload); err != nil || len(payload) != 3 || payload["delivery"] != "queue" || payload["prompt"] != "Formatted mail" || payload["batch_id"] != "bat_00000000000000000000000004" {
 		t.Fatalf("land frame = %s, %v", frame.Payload, err)
 	}
 	if _, err := io.WriteString(inputWriter, `{"version":1,"kind":"event","method":"mail.land_result","payload":{"batch_id":"bat_00000000000000000000000004","outcome":"accepted"}}`+"\n"); err != nil {

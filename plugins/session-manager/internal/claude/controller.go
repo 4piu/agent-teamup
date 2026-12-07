@@ -890,7 +890,7 @@ func (c *Controller) accept(event streamEnvelope) error {
 		c.initialized = true
 	case "command_lifecycle":
 		if c.managed {
-			// Claude took a queued prompt into a turn (SEEN-1).
+			// Claude took a queued prompt into a turn.
 			if event.State == "started" && canonicalID.MatchString(event.CommandUUID) {
 				taken = event.CommandUUID
 			}

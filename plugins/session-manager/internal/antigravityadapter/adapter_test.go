@@ -147,7 +147,7 @@ func TestStaticIsRuleAG1(t *testing.T) {
 	}
 }
 
-func TestCapabilitiesListModelsInOrder(t *testing.T) { // U-4
+func TestCapabilitiesListModelsInOrder(t *testing.T) {
 	r := newRig(t, nil)
 	c, err := r.Capabilities(ctx(t))
 	if err != nil {
@@ -169,7 +169,7 @@ func TestCapabilitiesListModelsInOrder(t *testing.T) { // U-4
 	}
 }
 
-func TestCapabilitiesFailures(t *testing.T) { // U-4
+func TestCapabilitiesFailures(t *testing.T) {
 	for name, settings := range map[string]map[string]string{
 		"no tab":     {"FAKE_AGY_MODELS": "gemini-a Gemini\n"},
 		"repeated":   {"FAKE_AGY_MODELS": "a\tA\na\tA\n"},
@@ -216,7 +216,7 @@ func listRows(project string, rows ...[2]string) string { // id suffix, folder|u
 	return string(b)
 }
 
-func TestCandidatesAreTheProjectsRowsNewestFirst(t *testing.T) { // U-5
+func TestCandidatesAreTheProjectsRowsNewestFirst(t *testing.T) {
 	r := newRig(t, nil)
 	rows := listRows(r.Project,
 		[2]string{"a", "|2026-11-29T01:00:00Z"}, [2]string{"b", t.TempDir() + "|2026-11-29T05:00:00Z"},
@@ -252,7 +252,7 @@ func TestCandidatesAreTheProjectsRowsNewestFirst(t *testing.T) { // U-5
 	}
 }
 
-func TestCreate(t *testing.T) { // U-6
+func TestCreate(t *testing.T) {
 	r := newRig(t, nil)
 	s, err := r.Create(ctx(t), r.Project, nil, "gemini-3.8-flash-low", nil)
 	if err != nil || s != (adapter.Subject{Namespace: "antigravity", Value: sessionUUID}) {
@@ -266,7 +266,7 @@ func TestCreate(t *testing.T) { // U-6
 	}
 }
 
-func TestCreateRefusedModelDeletesTheConversation(t *testing.T) { // U-6
+func TestCreateRefusedModelDeletesTheConversation(t *testing.T) {
 	r := newRig(t, map[string]string{"FAKE_AGY_REFUSE_MODELS": "nope"})
 	_, err := r.Create(ctx(t), r.Project, nil, "nope", nil)
 	var action *adapter.UserActionError
@@ -278,7 +278,7 @@ func TestCreateRefusedModelDeletesTheConversation(t *testing.T) { // U-6
 	}
 }
 
-func TestCreateWithEffortStartsNothing(t *testing.T) { // U-6
+func TestCreateWithEffortStartsNothing(t *testing.T) {
 	r := newRig(t, nil)
 	effort := "high"
 	if _, err := r.Create(ctx(t), r.Project, nil, "m", &effort); !errors.Is(err, adapter.ErrUnsupported) {
@@ -289,7 +289,7 @@ func TestCreateWithEffortStartsNothing(t *testing.T) { // U-6
 	}
 }
 
-func TestStartLoadsWithTeamupToolsAndSetsModelAndMode(t *testing.T) { // U-7
+func TestStartLoadsWithTeamupToolsAndSetsModelAndMode(t *testing.T) {
 	r := newRig(t, nil)
 	events := r.start(t, "gemini-3.8-flash-low")
 	got := until(t, events, kind(adapter.Idle))
@@ -315,7 +315,7 @@ func TestStartLoadsWithTeamupToolsAndSetsModelAndMode(t *testing.T) { // U-7
 	}
 }
 
-func TestStartLeavesAMatchingModelAndModeAlone(t *testing.T) { // U-7
+func TestStartLeavesAMatchingModelAndModeAlone(t *testing.T) {
 	r := newRig(t, map[string]string{"FAKE_AGY_CURRENT_MODEL": "gemini-3.8-flash-low", "FAKE_AGY_CURRENT_MODE": "auto"})
 	until(t, r.start(t, "gemini-3.8-flash-low"), kind(adapter.Idle))
 	if got := strings.Join(r.methods()[:2], ","); got != "initialize,session/load" {
@@ -328,7 +328,7 @@ func TestStartLeavesAMatchingModelAndModeAlone(t *testing.T) { // U-7
 	}
 }
 
-func TestStartWithoutAutoMode(t *testing.T) { // U-7
+func TestStartWithoutAutoMode(t *testing.T) {
 	r := newRig(t, map[string]string{"FAKE_AGY_MODES": `["default","plan"]`})
 	_, err := r.Start(ctx(t), r.launch("gemini-4-hydrogen-high"))
 	var action *adapter.UserActionError
@@ -340,7 +340,7 @@ func TestStartWithoutAutoMode(t *testing.T) { // U-7
 	}
 }
 
-func TestStartSignedOutIsAuthRequired(t *testing.T) { // U-7
+func TestStartSignedOutIsAuthRequired(t *testing.T) {
 	r := newRig(t, map[string]string{"FAKE_AGY_LOAD_ERROR": "-32603:Failed to read session x", "FAKE_AGY_MODELS": "", "FAKE_AGY_MODELS_EXIT": "1", "FAKE_AGY_MODELS_STDERR": "Error: Please sign in to view available models. Launch the CLI without arguments to sign in."})
 	_, err := r.Start(ctx(t), r.launch(""))
 	if err == nil || r.Classify(err) != adapter.AuthRequired {
@@ -358,7 +358,7 @@ func TestStartSignedOutIsAuthRequired(t *testing.T) { // U-7
 	}
 }
 
-func TestStartLoadErrorsAreClassified(t *testing.T) { // U-7, U-13
+func TestStartLoadErrorsAreClassified(t *testing.T) {
 	for load, want := range map[string]adapter.Class{
 		"-32002:Session not found: " + sessionUUID: adapter.ConversationUnavailable,
 		"-32000:Authentication required":           adapter.AuthRequired,
@@ -371,7 +371,7 @@ func TestStartLoadErrorsAreClassified(t *testing.T) { // U-7, U-13
 	}
 }
 
-func TestPermissionsAreAnsweredAllowOnce(t *testing.T) { // U-8
+func TestPermissionsAreAnsweredAllowOnce(t *testing.T) {
 	r := newRig(t, nil)
 	events := r.start(t, "")
 	until(t, events, kind(adapter.Idle))
@@ -398,7 +398,7 @@ func TestPermissionsAreAnsweredAllowOnce(t *testing.T) { // U-8
 	}
 }
 
-func TestLandTakesInAndEnds(t *testing.T) { // U-9
+func TestLandTakesInAndEnds(t *testing.T) {
 	r := newRig(t, nil)
 	events := r.start(t, "")
 	until(t, events, kind(adapter.Idle))
@@ -418,7 +418,7 @@ func TestLandTakesInAndEnds(t *testing.T) { // U-9
 	}
 }
 
-func TestAbortAndBusy(t *testing.T) { // U-9
+func TestAbortAndBusy(t *testing.T) {
 	r := newRig(t, nil)
 	events := r.start(t, "")
 	until(t, events, kind(adapter.Idle))
@@ -441,7 +441,7 @@ func TestAbortAndBusy(t *testing.T) { // U-9
 	}
 }
 
-func TestStoppedOperations(t *testing.T) { // U-9
+func TestStoppedOperations(t *testing.T) {
 	a := &Adapter{}
 	for _, err := range []error{a.Land(context.Background(), "r", "m"), a.AbortTurn(context.Background(), adapter.Subject{}), a.SetModel(context.Background(), adapter.Subject{}, "m", nil)} {
 		if err == nil || err.Error() != "Antigravity is not running." {
@@ -453,7 +453,7 @@ func TestStoppedOperations(t *testing.T) { // U-9
 	}
 }
 
-func TestSetModel(t *testing.T) { // U-10
+func TestSetModel(t *testing.T) {
 	r := newRig(t, map[string]string{"FAKE_AGY_REFUSE_MODELS": "nope"})
 	until(t, r.start(t, ""), kind(adapter.Idle))
 	if err := r.SetModel(ctx(t), adapter.Subject{}, "gemini-3.8-flash-low", nil); err != nil {
@@ -475,7 +475,7 @@ func TestSetModel(t *testing.T) { // U-10
 	}
 }
 
-func TestContextAndActivityAreLiveOnly(t *testing.T) { // U-11
+func TestContextAndActivityAreLiveOnly(t *testing.T) {
 	r := newRig(t, nil)
 	events := r.start(t, "")
 	seen := until(t, events, func(e adapter.Event) bool { return e.Kind == adapter.Context })
@@ -501,7 +501,7 @@ func TestContextAndActivityAreLiveOnly(t *testing.T) { // U-11
 	}
 }
 
-func TestUsageWindowsAreReportedAtStart(t *testing.T) { // U-12
+func TestUsageWindowsAreReportedAtStart(t *testing.T) {
 	r := newRig(t, nil)
 	seen := until(t, r.start(t, ""), kind(adapter.Limits))
 	w := seen[len(seen)-1].Windows
@@ -513,7 +513,7 @@ func TestUsageWindowsAreReportedAtStart(t *testing.T) { // U-12
 	}
 }
 
-func TestParseUsageSkipsWhatItCannotRead(t *testing.T) { // U-12
+func TestParseUsageSkipsWhatItCannotRead(t *testing.T) {
 	var skipped []string
 	good := "Gemini Models\tWeekly Limit Remaining\t98%\t2026-12-06T00:55:54Z"
 	input := strings.Join([]string{good, good, "Odd\tMonthly Limit Remaining\t1%\t2026-12-06T00:55:54Z", "short\tline", strings.Repeat("g", 129) + "\tWeekly Limit Remaining\t1%\t2026-12-06T00:55:54Z", "G\tWeekly Limit Remaining\t100%\tnever"}, "\n")
@@ -523,7 +523,7 @@ func TestParseUsageSkipsWhatItCannotRead(t *testing.T) { // U-12
 	}
 }
 
-func TestPromptErrorAtZeroPercentIsLimited(t *testing.T) { // U-12
+func TestPromptErrorAtZeroPercentIsLimited(t *testing.T) {
 	r := newRig(t, nil)
 	events := r.start(t, "")
 	until(t, events, kind(adapter.Limits))
@@ -548,7 +548,7 @@ func TestPromptErrorAtZeroPercentIsLimited(t *testing.T) { // U-12
 	}
 }
 
-func TestPromptErrorAtZeroPercentResetsAtTheLaterWindow(t *testing.T) { // U-12
+func TestPromptErrorAtZeroPercentResetsAtTheLaterWindow(t *testing.T) {
 	r := newRig(t, nil)
 	events := r.start(t, "")
 	until(t, events, kind(adapter.Limits))
@@ -562,7 +562,7 @@ func TestPromptErrorAtZeroPercentResetsAtTheLaterWindow(t *testing.T) { // U-12
 	}
 }
 
-func TestUnreadableUsageLineIsLoggedOncePerProcess(t *testing.T) { // U-12, AG-15
+func TestUnreadableUsageLineIsLoggedOncePerProcess(t *testing.T) {
 	var buf strings.Builder
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
@@ -578,7 +578,7 @@ func TestUnreadableUsageLineIsLoggedOncePerProcess(t *testing.T) { // U-12, AG-1
 	}
 }
 
-func TestPromptErrorWithWindowsLeftIsAnError(t *testing.T) { // U-12
+func TestPromptErrorWithWindowsLeftIsAnError(t *testing.T) {
 	r := newRig(t, nil)
 	events := r.start(t, "")
 	until(t, events, kind(adapter.Limits))
@@ -593,7 +593,7 @@ func TestPromptErrorWithWindowsLeftIsAnError(t *testing.T) { // U-12
 	}
 }
 
-func TestPromptErrorWithLateUsageReadIsAnError(t *testing.T) { // U-12
+func TestPromptErrorWithLateUsageReadIsAnError(t *testing.T) {
 	r := newRig(t, nil)
 	events := r.start(t, "")
 	until(t, events, kind(adapter.Limits))
@@ -608,7 +608,7 @@ func TestPromptErrorWithLateUsageReadIsAnError(t *testing.T) { // U-12
 	}
 }
 
-func TestFailedUsagePollReportsUsageFailureAndNoLimits(t *testing.T) { // U-12, QS-6
+func TestFailedUsagePollReportsUsageFailureAndNoLimits(t *testing.T) {
 	r := newRig(t, map[string]string{"FAKE_AGY_USAGE_EXIT": "1", "FAKE_AGY_USAGE": ""})
 	var mu sync.Mutex
 	var failures []error
@@ -646,7 +646,7 @@ func TestFailedUsagePollReportsUsageFailureAndNoLimits(t *testing.T) { // U-12, 
 	}
 }
 
-func TestClassify(t *testing.T) { // U-13
+func TestClassify(t *testing.T) {
 	a := &Adapter{}
 	remote := func(code int64, message string) error {
 		return fmt.Errorf("wrapped: %w", &acp.ControllerError{Kind: acp.ErrorRemote, Code: code, Message: message})
@@ -670,7 +670,7 @@ func TestClassify(t *testing.T) { // U-13
 	}
 }
 
-func TestDeleteAndTheRest(t *testing.T) { // U-14
+func TestDeleteAndTheRest(t *testing.T) {
 	r := newRig(t, nil)
 	s := adapter.Subject{Namespace: "antigravity", Value: sessionUUID}
 	if err := r.DeleteSession(ctx(t), s); err != nil {
@@ -701,7 +701,7 @@ func TestDeleteAndTheRest(t *testing.T) { // U-14
 	}
 }
 
-func TestStopTwiceAfterStart(t *testing.T) { // U-14
+func TestStopTwiceAfterStart(t *testing.T) {
 	r := newRig(t, nil)
 	until(t, r.start(t, ""), kind(adapter.Idle))
 	s := adapter.Subject{Namespace: "antigravity", Value: sessionUUID}
@@ -716,7 +716,7 @@ func TestStopTwiceAfterStart(t *testing.T) { // U-14
 	}
 }
 
-func TestExitedIsReported(t *testing.T) { // AG-7
+func TestExitedIsReported(t *testing.T) {
 	r := newRig(t, nil)
 	events := r.start(t, "")
 	until(t, events, kind(adapter.Idle))

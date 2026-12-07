@@ -13,7 +13,7 @@ import (
 // In a Claude Code own session, a message of
 // 16 384 bytes and ten of 16 000 bytes land whole, with no pointer line and no
 // count line.
-func TestLandwholeA1ClaudeWholeBodies(t *testing.T) {
+func TestLandwholeClaudeKeepsWholeMessageBodies(t *testing.T) {
 	r := newP4bRoom(t, "lw-claude", p4bRoute{socket: true, sessionTail: "21", settings: map[string]int64{
 		"normal_delay_ms": 3000, "max_message_bytes": 16384, "max_tool_result_bytes": 4 << 20}})
 	one := "lw-one-" + strings.Repeat("o", 16384-len("lw-one-"))
@@ -45,7 +45,7 @@ func TestLandwholeA1ClaudeWholeBodies(t *testing.T) {
 	}
 	r.hook(got)
 	for i, id := range ids {
-		r.waitSeen(id, 10*time.Second) // L-3: every shown message is Seen when the landing is accepted
+		r.waitSeen(id, 10*time.Second) // Accepted landing marks every shown message Seen.
 		_ = i
 	}
 	if len(got) > 327680 {

@@ -44,7 +44,7 @@ func addPart(t *testing.T, db *sql.DB, msg string, ordinal int, data string) {
 	}
 }
 
-func TestOpenCodePartsFillAnEmptyAssistantRow(t *testing.T) { // U-1: OC-1, OC-2
+func TestOpenCodePartsFillAnEmptyAssistantRow(t *testing.T) {
 	path, db := partsDB(t, true)
 	addRow(t, db, "u1", 1, "user", `{"time":{"created":1000},"text":"mail"}`)
 	addRow(t, db, "a1", 2, "assistant", `{"time":{"created":2000},"content":[]}`)
@@ -77,7 +77,7 @@ func TestOpenCodePartsFillAnEmptyAssistantRow(t *testing.T) { // U-1: OC-1, OC-2
 	}
 }
 
-func TestOpenCodeWithoutPartTableReadsAsBefore(t *testing.T) { // U-2: OC-3
+func TestOpenCodeWithoutPartTableReadsAsBefore(t *testing.T) {
 	path, db := partsDB(t, false)
 	addRow(t, db, "a1", 1, "assistant", `{"content":[{"type":"text","text":"inline"}]}`)
 	addRow(t, db, "a2", 2, "assistant", `{"content":[]}`)
@@ -87,7 +87,7 @@ func TestOpenCodeWithoutPartTableReadsAsBefore(t *testing.T) { // U-2: OC-3
 	}
 }
 
-func TestOpenCodePartsPageWithTheirRowWithStableIDs(t *testing.T) { // U-2: OC-2
+func TestOpenCodePartsPageWithTheirRowWithStableIDs(t *testing.T) {
 	path, db := partsDB(t, true)
 	for r := 1; r <= 3; r++ {
 		id := fmt.Sprint("row", r)
@@ -125,7 +125,7 @@ func TestOpenCodePartsPageWithTheirRowWithStableIDs(t *testing.T) { // U-2: OC-2
 	}
 }
 
-func TestOpenCodeOversizedPartShowsTheGapItem(t *testing.T) { // U-1: OC-2
+func TestOpenCodeOversizedPartShowsTheGapItem(t *testing.T) {
 	path, db := partsDB(t, true)
 	addRow(t, db, "a3", 4, "assistant", `{"time":{"created":4000}}`)
 	addPart(t, db, "a3", 0, `{"type":"text","text":"`+strings.Repeat("x", 8<<20)+`"}`)
@@ -136,7 +136,7 @@ func TestOpenCodeOversizedPartShowsTheGapItem(t *testing.T) { // U-1: OC-2
 	}
 }
 
-func TestOpenCodePartsOverTheReadBudgetShowOneGapItem(t *testing.T) { // U-2: OC-2
+func TestOpenCodePartsOverTheReadBudgetShowOneGapItem(t *testing.T) {
 	path, db := partsDB(t, true)
 	addRow(t, db, "a1", 1, "assistant", `{"content":[]}`)
 	for n := 0; n < 3; n++ { // each part is under 8 MiB, the three together are over
@@ -148,7 +148,7 @@ func TestOpenCodePartsOverTheReadBudgetShowOneGapItem(t *testing.T) { // U-2: OC
 	}
 }
 
-func TestOpenCodePartQueryErrorFailsThePage(t *testing.T) { // U-2: OC-3
+func TestOpenCodePartQueryErrorFailsThePage(t *testing.T) {
 	path, db := partsDB(t, false)
 	if _, e := db.Exec(`CREATE TABLE session_part(message_id TEXT, data TEXT)`); e != nil { // no ordinal column
 		t.Fatal(e)

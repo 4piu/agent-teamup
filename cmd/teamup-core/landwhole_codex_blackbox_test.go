@@ -14,7 +14,7 @@ import (
 // messages of 16 000 bytes: the newest that fit land whole and the rest are
 // counted. One 200 000-byte message (max_message_bytes raised) does not fit
 // and is a count.
-func TestLandwholeA1CodexCapacity(t *testing.T) {
+func TestLandwholeCodexFitsWholeMessagesWithinArgumentCapacity(t *testing.T) {
 	r := newP4cOwnRoom(t, "lw-codex", map[string]int64{
 		"normal_delay_ms": 3000, "max_message_bytes": 262144, "max_tool_result_bytes": 4 << 20,
 	})

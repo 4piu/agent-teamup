@@ -76,7 +76,7 @@ func expectStatuses(t *testing.T, fixture *waitFixture, want ...string) {
 	}
 }
 
-func TestApprovalWaitApprovedTurn(t *testing.T) { // U-1 (a)
+func TestApprovalWaitApprovedTurn(t *testing.T) {
 	fixture := newWaitFixture(t)
 	t0 := fixture.rollout("task_started", "t1")
 	t1 := fixture.hook("t1", "permission_request")
@@ -94,7 +94,7 @@ func TestApprovalWaitApprovedTurn(t *testing.T) { // U-1 (a)
 	}
 }
 
-func TestApprovalWaitRefusedTurn(t *testing.T) { // U-1 (b)
+func TestApprovalWaitRefusedTurn(t *testing.T) {
 	fixture := newWaitFixture(t)
 	fixture.rollout("task_started", "t1")
 	fixture.hook("t1", "permission_request")
@@ -105,7 +105,7 @@ func TestApprovalWaitRefusedTurn(t *testing.T) { // U-1 (b)
 	}
 }
 
-func TestApprovalWaitStaysForRecordsAtOrBeforeIt(t *testing.T) { // U-1 (c)
+func TestApprovalWaitStaysForRecordsAtOrBeforeIt(t *testing.T) {
 	fixture := newWaitFixture(t)
 	at := fixture.hook("t1", "permission_request")
 	for _, stamp := range []time.Time{at, at.Add(-time.Millisecond)} {
@@ -121,7 +121,7 @@ func TestApprovalWaitStaysForRecordsAtOrBeforeIt(t *testing.T) { // U-1 (c)
 	expectStatuses(t, fixture, "waiting", "busy")
 }
 
-func TestApprovalWaitEndsByALaterRolloutRecord(t *testing.T) { // CW-3
+func TestApprovalWaitEndsByALaterRolloutRecord(t *testing.T) {
 	fixture := newWaitFixture(t)
 	fixture.rollout("task_started", "t1")
 	at := fixture.hook("t1", "permission_request")
@@ -135,7 +135,7 @@ func TestApprovalWaitEndsByALaterRolloutRecord(t *testing.T) { // CW-3
 	}
 }
 
-func TestApprovalWaitLateHookNeverRevivesAnEndedTurn(t *testing.T) { // U-1 (d)
+func TestApprovalWaitLateHookNeverRevivesAnEndedTurn(t *testing.T) {
 	fixture := newWaitFixture(t)
 	fixture.rollout("task_started", "t1")
 	fixture.rollout("turn_aborted", "t1")
@@ -150,7 +150,7 @@ func TestApprovalWaitLateHookNeverRevivesAnEndedTurn(t *testing.T) { // U-1 (d)
 	expectStatuses(t, fixture, "busy", "idle")
 }
 
-func TestApprovalWaitTwoRequestsOneEnd(t *testing.T) { // U-1 (e)
+func TestApprovalWaitTwoRequestsOneEnd(t *testing.T) {
 	fixture := newWaitFixture(t)
 	fixture.rollout("task_started", "t1")
 	first := fixture.hook("t1", "permission_request")
@@ -293,7 +293,7 @@ func resultText(result *mcp.CallToolResult) string {
 	return result.Content[0].(*mcp.TextContent).Text
 }
 
-func TestSessionEventTool(t *testing.T) { // U-3
+func TestSessionEventTool(t *testing.T) {
 	rooms := map[string]*waitTestRoom{testThreadID: {routerTestRoom: newRouterTestRoom(testThreadID)}, secondRouterThread: {routerTestRoom: newRouterTestRoom(secondRouterThread)}}
 	client := newWaitRouter(t, rooms)
 	args := func(subject, turn, event string) map[string]any {
@@ -340,7 +340,7 @@ func TestSessionEventTool(t *testing.T) { // U-3
 	}
 }
 
-func TestSessionEventManagedConnectorAnswersEmpty(t *testing.T) { // U-3
+func TestSessionEventManagedConnectorAnswersEmpty(t *testing.T) {
 	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return &fakeRoom{}, nil })
 	connector.managed = true
 	client := connectTestMCP(t, connector)
@@ -458,7 +458,7 @@ const wantHooksJSON = `{
 }
 `
 
-func TestCodexInstallWritesFourOwnedGroups(t *testing.T) { // U-4
+func TestCodexInstallWritesFourOwnedGroups(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -491,7 +491,7 @@ func TestCodexInstallWritesFourOwnedGroups(t *testing.T) { // U-4
 	}
 }
 
-func TestCodexInstallFromOldAttachOnlyProjectReadsInvalidUntilReinstalled(t *testing.T) { // U-4
+func TestCodexInstallFromOldAttachOnlyProjectReadsInvalidUntilReinstalled(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -521,7 +521,7 @@ func TestCodexInstallFromOldAttachOnlyProjectReadsInvalidUntilReinstalled(t *tes
 	}
 }
 
-func TestCodexInstallKeepsTheUsersOwnGroupsAndRefusesMixedOnes(t *testing.T) { // U-4
+func TestCodexInstallKeepsTheUsersOwnGroupsAndRefusesMixedOnes(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -562,7 +562,7 @@ func TestCodexInstallKeepsTheUsersOwnGroupsAndRefusesMixedOnes(t *testing.T) { /
 	}
 }
 
-func TestCodexInstallRefreshesAnOlderOwnedGroupInPlace(t *testing.T) { // U-4
+func TestCodexInstallRefreshesAnOlderOwnedGroupInPlace(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

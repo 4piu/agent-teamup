@@ -35,7 +35,7 @@ CREATE TABLE workers (
   reason              TEXT,
   recovering_since_us INTEGER,
   resumes_at_us       INTEGER,
-  launch_nonce        TEXT,                                     -- 64 hex chars; NULL when no app is running (R-38)
+  launch_nonce        TEXT,                                     -- 64 hex chars; NULL when no app is running
   created_at_us       INTEGER NOT NULL,
   updated_at_us       INTEGER NOT NULL,
   app_version         TEXT    CHECK (app_version IS NULL OR length(CAST(app_version AS BLOB)) <= 128),
@@ -60,7 +60,7 @@ CREATE TABLE operation (
   commit_state   TEXT    NOT NULL CHECK (commit_state IN ('none','in_flight','committed')),
   started_at_us  INTEGER NOT NULL,
   CHECK ((phase = 'undo') = (failure_text IS NOT NULL)),
-  CHECK (phase = 'forward' OR commit_state <> 'committed')     -- a committed operation never undoes (D-R26)
+  CHECK (phase = 'forward' OR commit_state <> 'committed')     -- a committed operation never undoes
 );
 
 -- Finished outcomes. A row is deleted only when a pending-command list fetched after its acked_at_us

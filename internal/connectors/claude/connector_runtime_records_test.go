@@ -191,7 +191,7 @@ func TestTranscriptTitleCluster(t *testing.T) {
 
 // The hooks record the three items end to end through the session context
 // command, and a turn hook with nothing to change writes no state.
-func TestSessionContextRecordsS3Items(t *testing.T) {
+func TestSessionContextRecordsRuntimeDetails(t *testing.T) {
 	root := statusLineProject(t)
 	run := func(input string) {
 		t.Helper()

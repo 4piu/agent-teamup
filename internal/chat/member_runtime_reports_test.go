@@ -13,7 +13,7 @@ func s3Item(at time.Time, fields map[string]any) map[string]any {
 	return fields
 }
 
-func TestRuntimeS3Validation(t *testing.T) {
+func TestRuntimeReportDetailsValidation(t *testing.T) {
 	valid := runtimeJSON(t, map[string]any{
 		"subagents":  s3Item(testEpoch, map[string]any{"running": 0}),
 		"compaction": s3Item(testEpoch, map[string]any{"in_progress": nil, "last_finished_at": testEpoch.Add(-time.Hour)}),
@@ -55,7 +55,7 @@ func TestRuntimeS3Validation(t *testing.T) {
 	}
 }
 
-func TestRuntimeS3IndependentOrderingHistoryAndRemoval(t *testing.T) {
+func TestRuntimeReportDetailsIndependentOrderingHistoryAndRemoval(t *testing.T) {
 	hub := newRuntimeHub(t)
 	hub.replaceMember("a", true, "s1", true, Member{ID: "a", Kind: MemberAgent, Membership: MemberActive})
 	at := testEpoch.Add(-time.Hour)
@@ -104,7 +104,7 @@ func TestRuntimeS3IndependentOrderingHistoryAndRemoval(t *testing.T) {
 	}
 }
 
-func TestRuntimeS3ProjectionIncludesNullsWithoutAliasing(t *testing.T) {
+func TestRuntimeReportDetailsProjectionIncludesNullsWithoutAliasing(t *testing.T) {
 	items, err := prepareRuntime(runtimeJSON(t, map[string]any{"model": modelItem("m", testEpoch)}), testEpoch, DefaultAgentEvidenceSkew)
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +130,7 @@ func TestRuntimeS3ProjectionIncludesNullsWithoutAliasing(t *testing.T) {
 	}
 }
 
-func TestRuntimeS3MergedBudgetRefusalIsAtomic(t *testing.T) {
+func TestRuntimeReportDetailsMergedBudgetRefusalIsAtomic(t *testing.T) {
 	hub := newRuntimeHub(t)
 	hub.replaceMember("a", true, "s", true, Member{ID: "a", Kind: MemberAgent, Membership: MemberActive})
 	request := validAgentStatus(testEpoch)

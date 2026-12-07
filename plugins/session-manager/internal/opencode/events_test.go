@@ -105,7 +105,7 @@ func TestStreamReadinessPrecedesEventsAndIsOnce(t *testing.T) {
 	}
 }
 
-// The frame is the installed OpenCode's own (2.0.32, recorded in SEEN-1).
+// The installed OpenCode 2.0.32 emitted this frame.
 func TestInboxDeliveredNamesTheMessageATurnTook(t *testing.T) {
 	stream := `data: {"id":"evt_9","created":1793747273354,"type":"session.inbox.delivered","data":{"sessionID":"ses_eb3d","inboxID":"msg_taken"},"durable":{"seq":3}}
 

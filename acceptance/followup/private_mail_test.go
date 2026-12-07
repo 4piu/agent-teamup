@@ -371,7 +371,7 @@ func (r *privateMailRoom) hiddenFrom(v privateMailViewer, m privateMailMail) {
 	noLeak("the member's question batches", "/v1/members/"+m.ownerID+"/question-batches")
 	// Write paths answer the same 404 with the hidden error.
 	// A service has no room write credentials: authentication comes first and
-	// is unchanged, so its writes are 401 .
+	// is unchanged, so its writes are refused with 401.
 	write := exact
 	if v.service {
 		write = func(what, method, path string, body any) {

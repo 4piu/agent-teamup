@@ -39,7 +39,7 @@ import (
 
 var copilotSubjectRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-// Records the native Copilot launch arguments.
+// Managed Copilot launches in ACP mode with automatic updates and custom instructions disabled.
 var copilotLaunch = []string{"--acp", "--allow-all", "--no-custom-instructions", "--no-auto-update", "--no-color"}
 
 const (

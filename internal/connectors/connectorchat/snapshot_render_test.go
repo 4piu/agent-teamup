@@ -284,7 +284,7 @@ func TestCompactRuntimeSummary(t *testing.T) {
 }
 
 // The compact summary keeps null in-progress and a removed title explicit.
-func TestCompactRuntimeS3Items(t *testing.T) {
+func TestCompactSnapshotIncludesRuntimeDetails(t *testing.T) {
 	summary := compactRuntime(map[string]any{
 		"subagents":  map[string]any{"running": json.Number("2"), "observed_at": "t", "historical": false, "source": "s"},
 		"compaction": map[string]any{"in_progress": nil, "last_finished_at": "f", "observed_at": "t", "historical": true, "source": "s"},

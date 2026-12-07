@@ -33,7 +33,7 @@ func TestMembersTableKeepsPerItemHistoryAndResetAge(t *testing.T) {
 	}
 }
 
-func TestMembersTableRuntimeS3IsIndependentlyHistorical(t *testing.T) {
+func TestMembersTableRuntimeDetailsAreIndependentlyHistorical(t *testing.T) {
 	now := time.Date(2026, 10, 12, 0, 0, 0, 0, time.UTC)
 	for _, progress := range []any{true, false, nil} {
 		for _, historical := range []bool{false, true} {

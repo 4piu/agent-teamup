@@ -62,7 +62,7 @@ func (r *scaleObservedRoom) Publish(context.Context, bool, []teamup.PublishedOpe
 
 // Actual host loop, store, actors and managed-link sockets. Only the
 // room transport and deliberately slow app are replaced.
-func TestSCALEHOSTA5BlockedReadCoalescesAndKeepsThirtyWorkerReports(t *testing.T) {
+func TestBlockedCandidateReadCoalescesAndKeepsThirtyWorkerReports(t *testing.T) {
 	b, base, _ := serviceFixture(t)
 	base.reports = make(chan teamup.WorkerReport, 10000)
 	base.results = make(chan teamup.WorkerCommandResult, 1000)

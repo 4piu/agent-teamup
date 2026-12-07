@@ -1,5 +1,5 @@
 {
-  "purpose": "Exact public mailbox examples (P2 M1 wire); each must validate against protocol/openapi-v1.json.",
+  "purpose": "Public mailbox examples that validate against protocol/openapi-v1.json.",
   "send_request": {
     "channel_id": "chn_00000000000000000000000001",
     "recipient_member_ids": [

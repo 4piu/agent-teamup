@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:teamup:p4a2:delivery-record",
-  "title": "P4a-2 delivery record field-name freeze for P4 A28/A32/A33",
+  "title": "Persisted delivery record field names",
   "description": "Compact JSON is limited to32768 bytes by the encoder unit; room PUT limit remains65536. Cross-field relations and ID uniqueness by ID are checked by typed validation/model tests. sd is the scalar current Seen-loss episode count; omitted/zero means no active warning. No instructions keys means no announcement; ins gives explicit references; ic gives a collapsed count.",
   "type": "object",
   "additionalProperties": false,

@@ -15,7 +15,7 @@ import (
 
 // Claude's subagent, compaction and title hooks, run as installed, reach the
 // member object through the real connector and core.
-func TestClaudeS3HooksReachTheMemberBlackBox(t *testing.T) {
+func TestClaudeHooksReportRuntimeDetailsToTheMemberBlackBox(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping Claude BYOC connector process fixture in short mode")
 	}
@@ -91,12 +91,12 @@ func TestClaudeS3HooksReachTheMemberBlackBox(t *testing.T) {
 				runtime.Title.Kind != nil && *runtime.Title.Kind == "custom" {
 				table := harness.mustRun(t, projectPath, "members")
 				if !strings.Contains(table, "SUBAGENTS") || !strings.Contains(table, "compacting") {
-					t.Fatalf("default table lacks the S3 items:\n%s", table)
+					t.Fatalf("default table lacks the runtime details:\n%s", table)
 				}
 				return
 			}
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	t.Fatalf("S3 items never reached the member; last runtime = %s", last)
+	t.Fatalf("runtime details never reached the member; last runtime = %s", last)
 }

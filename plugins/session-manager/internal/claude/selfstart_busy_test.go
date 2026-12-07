@@ -8,10 +8,10 @@ import (
 	"testing"
 )
 
-const p413PromptID = "dd8d3aa8-267a-4520-9c0c-13299972e6b4"
+const backgroundPromptID = "dd8d3aa8-267a-4520-9c0c-13299972e6b4"
 
 func TestSelfStartedTurnReportsBusyAndIdle(t *testing.T) {
-	// P-413 stdout lines 3–17, with local paths and credential metadata redacted.
+	// Recorded Claude stdout, with local paths and credential metadata redacted.
 	frames := recording(t, "background_completion_turn.jsonl")
 	c := runtimeController()
 	c.managed = true
@@ -19,7 +19,7 @@ func TestSelfStartedTurnReportsBusyAndIdle(t *testing.T) {
 
 	var kinds []string
 	c.observe = func(kind string, _ error) { kinds = append(kinds, kind) }
-	if err := c.Land(context.Background(), p413PromptID, "Run sleep 20 in the background"); err != nil {
+	if err := c.Land(context.Background(), backgroundPromptID, "Run sleep 20 in the background"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -55,12 +55,12 @@ func TestLandedTurnReportsBusyOnce(t *testing.T) {
 	if len(kinds) != 0 {
 		t.Fatalf("first init produced callbacks %v", kinds)
 	}
-	if err := c.Land(context.Background(), p413PromptID, "mail"); err != nil {
+	if err := c.Land(context.Background(), backgroundPromptID, "mail"); err != nil {
 		t.Fatal(err)
 	}
 	c.readLoop(strings.NewReader(strings.Join([]string{
-		`{"type":"system","subtype":"init","session_id":"` + runtimeSession + `","user_message_uuids":["` + p413PromptID + `"]}`,
-		`{"type":"result","subtype":"success","session_id":"` + runtimeSession + `","user_message_uuid":"` + p413PromptID + `"}`,
+		`{"type":"system","subtype":"init","session_id":"` + runtimeSession + `","user_message_uuids":["` + backgroundPromptID + `"]}`,
+		`{"type":"result","subtype":"success","session_id":"` + runtimeSession + `","user_message_uuid":"` + backgroundPromptID + `"}`,
 	}, "\n")))
 	if !slices.Equal(kinds, []string{"busy", "idle"}) {
 		t.Fatalf("landed turn callbacks = %v, want [busy idle]", kinds)
@@ -82,7 +82,7 @@ func TestQueuedLandingAcrossSelfStartedResult(t *testing.T) {
 
 			var kinds []string
 			c.observe = func(kind string, _ error) { kinds = append(kinds, kind) }
-			if err := c.Land(context.Background(), p413PromptID, "Run sleep 20 in the background"); err != nil {
+			if err := c.Land(context.Background(), backgroundPromptID, "Run sleep 20 in the background"); err != nil {
 				t.Fatal(err)
 			}
 
@@ -97,8 +97,8 @@ func TestQueuedLandingAcrossSelfStartedResult(t *testing.T) {
 				}
 			}
 
-			queuedInit := strings.ReplaceAll(frames[0], p413PromptID, queuedID)
-			queuedResult := strings.ReplaceAll(frames[7], p413PromptID, queuedID)
+			queuedInit := strings.ReplaceAll(frames[0], backgroundPromptID, queuedID)
+			queuedResult := strings.ReplaceAll(frames[7], backgroundPromptID, queuedID)
 			want := []string{"busy", "idle", "busy", "idle"}
 			if anotherSelfStart {
 				// This init has no caller UUID, despite the queued prompt.

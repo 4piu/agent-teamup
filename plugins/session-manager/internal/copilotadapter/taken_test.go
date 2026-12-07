@@ -23,8 +23,8 @@ func startedAdapter(t *testing.T, hold bool) (*Adapter, <-chan adapter.Event, ad
 	return a, events, subject
 }
 
-// The first update after the prompt is Copilot's sign that the turn began
-// (SEEN-1); the turn is still running when it is reported.
+// The first update after the prompt is Copilot's sign that the turn began.
+// The turn is still running when the adapter reports it.
 func TestFirstUpdateAfterThePromptReportsTheLandingTaken(t *testing.T) {
 	t.Setenv("P62B_UPDATE", "1")
 	a, events, _ := startedAdapter(t, true)

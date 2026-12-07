@@ -76,7 +76,7 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 			var declaration bytes.Buffer
 			err := format.Node(&declaration, token.NewFileSet(), fn)
 			if err != nil || filepath.ToSlash(filepath.Clean(path)) != "../chat/workerview.go" || declaration.String() != workerviewBusyDeclaration {
-				bad = append(bad, "WV-12a busy predicate has another body, signature or location")
+				bad = append(bad, "busy predicate has another body, signature or location")
 			}
 			continue
 		}
@@ -91,7 +91,7 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 		})
 		ast.Inspect(decl, func(n ast.Node) bool {
 			if id, ok := n.(*ast.Ident); ok && id.Name == "workerRunningBusy" && (!calls[id] || !workerviewBusyCaller(path, fn)) {
-				bad = append(bad, "WV-12a busy predicate used outside its two activity callers")
+				bad = append(bad, "busy predicate used outside its two activity callers")
 			}
 			return true
 		})
@@ -248,7 +248,7 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 			}
 			if !p6DeadlineEngineFile(path) && fn != nil {
 				if comparison, ok := n.(*ast.BinaryExpr); ok && workerviewBusyCaller(path, fn) && isPredicate(comparison) && hasState(comparison) {
-					bad = append(bad, "WV-12a activity caller compares worker state directly")
+					bad = append(bad, "activity caller compares worker state directly")
 				}
 				var decision ast.Node
 				switch x := n.(type) {

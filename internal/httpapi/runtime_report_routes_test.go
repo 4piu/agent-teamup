@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func TestRuntimeS3HTTPContractAndMemberSurfaces(t *testing.T) {
+func TestRuntimeReportDetailsHTTPContractAndMemberSurfaces(t *testing.T) {
 	f := newMailboxAPIFixture(t)
 	at := time.Now().UTC()
 	item := func(fields map[string]any) map[string]any {

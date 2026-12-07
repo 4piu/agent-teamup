@@ -115,14 +115,14 @@ func TestOpenCodeOwnPluginAdmissionUsesExactResolvedItem(t *testing.T) {
 				body += `setTimeout(()=>emit("session.inbox.enqueued",{sessionID,inboxID:input.id}),40);`
 			}
 			body += `return {id:input.id,sessionID}; };` + ownLandStart + `await sleep(250);`
-			got := runOwnLandPlugin(t, body, `[{"batch_id":"`+id+`","prompt":"FMT-31 private mail","delivery":"steer"}]`)
+			got := runOwnLandPlugin(t, body, `[{"batch_id":"`+id+`","prompt":"Formatted private mail","delivery":"steer"}]`)
 			calls := got["calls"].([]any)
 			results := got["results"].([]any)
 			if len(calls) != 1 || len(results) != 1 {
 				t.Fatalf("admission = %v", got)
 			}
 			call := calls[0].(map[string]any)
-			if len(call) != 5 || call["sessionID"] != "ses_0123456789abcdefghijklmnop" || call["id"] != "msg_00000000000000000000000004" || call["text"] != "FMT-31 private mail" || call["delivery"] != "steer" || call["resume"] != false {
+			if len(call) != 5 || call["sessionID"] != "ses_0123456789abcdefghijklmnop" || call["id"] != "msg_00000000000000000000000004" || call["text"] != "Formatted private mail" || call["delivery"] != "steer" || call["resume"] != false {
 				t.Fatalf("native call = %v", call)
 			}
 			result := results[0].(map[string]any)

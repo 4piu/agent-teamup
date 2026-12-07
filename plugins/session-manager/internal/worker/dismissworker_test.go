@@ -56,7 +56,7 @@ func (r *dismissRoom) PutWorkerReport(ctx context.Context, member string, body j
 	return nil
 }
 
-func TestDismissWorkerA1ReportRemoval(t *testing.T) {
+func TestDismissWorkerReportsRemoval(t *testing.T) {
 	for _, state := range []string{"running", "recovering"} {
 		for _, retry := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/retry=%t", state, retry), func(t *testing.T) {
@@ -132,7 +132,7 @@ func TestDismissWorkerA1ReportRemoval(t *testing.T) {
 	}
 }
 
-func TestDismissWorkerA2UnsupportedOptionKeepsConversation(t *testing.T) {
+func TestDismissWorkerUnsupportedOptionKeepsConversation(t *testing.T) {
 	for _, tc := range []struct {
 		id, name, option string
 		supported        []string
@@ -175,7 +175,7 @@ func TestDismissWorkerA2UnsupportedOptionKeepsConversation(t *testing.T) {
 	}
 }
 
-func TestDismissWorkerA3StartupChecksEveryWorker(t *testing.T) {
+func TestDismissWorkerStartupChecksEveryWorker(t *testing.T) {
 	ctx := context.Background()
 	s, _ := openActorStore(t)
 	room := &dismissRoom{dismissed: "dismissed"}
@@ -319,7 +319,7 @@ func TestDismissWorkerStartupReportsBeforeFailedResume(t *testing.T) {
 	}
 }
 
-func TestDismissWorkerA1FetchedRemoveOwnsCleanup(t *testing.T) {
+func TestDismissWorkerFetchedRemoveOwnsCleanup(t *testing.T) {
 	for _, tc := range []struct {
 		id, name, option, conversation string
 		supported                      []string
@@ -381,7 +381,7 @@ func TestDismissWorkerA1FetchedRemoveOwnsCleanup(t *testing.T) {
 
 // The host can fetch the remove while this actor is still waiting for a
 // report's response. Its queued mailbox notice already counts as host knowledge.
-func TestDismissWorkerA1FetchedRemoveDuringReport(t *testing.T) {
+func TestDismissWorkerFetchedRemoveDuringReport(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	s, _ := openActorStore(t)

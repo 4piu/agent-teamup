@@ -42,7 +42,7 @@ rl.on("line", line => {
  const frame = JSON.parse(line);
  if (frame.kind === "hello") {
   event("bridge.ready",{adapter_id:"teamup.copilot",adapter_version:"1",native_subject:frame.payload.session_id,chat_enabled:true});
-  const first = {batch_id:"bat_first",prompt:"FMT-31 exact body é"};
+  const first = {batch_id:"bat_first",prompt:"Formatted body é"};
   if (process.env.P4E_MODE === "content") first.content = "removed field";
   if (process.env.P4E_MODE === "old_wake") event("mailbox.wake",{prompt:"obsolete"});
   else if (process.env.P4E_MODE === "policy_hint") event("room.instructions.changed",{prompt:"obsolete"});
@@ -197,7 +197,7 @@ export async function joinSession() {
 		t.Fatalf("calls=%s", rawCalls)
 	}
 	for i, call := range observed.Calls {
-		prompt := "FMT-31 exact body é"
+		prompt := "Formatted body é"
 		if i == 1 {
 			prompt = "second body"
 		}

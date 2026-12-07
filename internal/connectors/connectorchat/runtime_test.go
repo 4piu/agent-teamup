@@ -89,9 +89,9 @@ func TestRuntimeRefusesNonFiniteNumbers(t *testing.T) {
 	}
 }
 
-// The S3 items validate their own bounds, merge strictly later each, and
+// Runtime report details validate their own bounds, merge strictly later each, and
 // deep-copy their pointer fields.
-func TestRuntimeS3Items(t *testing.T) {
+func TestRuntimeDetailsValidateAndMergeIndependently(t *testing.T) {
 	at := time.Date(2026, 10, 12, 3, 0, 0, 0, time.UTC)
 	str := func(value string) *string { return &value }
 	truth := true

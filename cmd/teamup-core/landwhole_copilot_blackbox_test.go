@@ -17,7 +17,7 @@ import (
 // messages of 16 000 bytes land whole; then twenty (land_message_count 20): as
 // many whole as fit the route, the rest counted, nothing cut, and no
 // "accepts at most" diagnostic.
-func TestLandwholeA5CopilotCapacity(t *testing.T) {
+func TestLandwholeCopilotFitsWholeMessagesWithinPromptCapacity(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping connector process fixture in short mode")
 	}

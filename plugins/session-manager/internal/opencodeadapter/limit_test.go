@@ -172,7 +172,7 @@ func assertRefused(t *testing.T, a *Adapter, e adapter.Event, message string) {
 	}
 }
 
-func TestQuota402IsAModelRefusalRegardlessOfUsage(t *testing.T) { // U-1
+func TestQuota402IsAModelRefusalRegardlessOfUsage(t *testing.T) {
 	f := newFake()
 	f.usage = opencode.Usage{Go: map[string]opencode.UsageMeter{"weekly": {Limited: true, ResetsAt: time.UnixMilli(1794182400000)}}}
 	e, a := refuse(t, f, refusedStream(1793936224212, quota402Error))
@@ -182,7 +182,7 @@ func TestQuota402IsAModelRefusalRegardlessOfUsage(t *testing.T) { // U-1
 	}
 }
 
-func TestQuotaWithoutA402IsAModelRefusalOnlyWhenTheReadShowsNoLimit(t *testing.T) { // U-2
+func TestQuotaWithoutA402IsAModelRefusalOnlyWhenTheReadShowsNoLimit(t *testing.T) {
 	quota := strings.Replace(freeError, "provider.free-limit", "provider.quota", 1)
 	idle := map[string]opencode.UsageMeter{"weekly": {ResetsAt: time.UnixMilli(1794182400000)}}
 	limited := map[string]opencode.UsageMeter{"weekly": {Limited: true, ResetsAt: time.UnixMilli(1794182400000)}}
