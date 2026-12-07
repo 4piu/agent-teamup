@@ -26,7 +26,7 @@ func startedAdapter(t *testing.T, hold bool) (*Adapter, <-chan adapter.Event, ad
 // The first update after the prompt is Copilot's sign that the turn began.
 // The turn is still running when the adapter reports it.
 func TestFirstUpdateAfterThePromptReportsTheLandingTaken(t *testing.T) {
-	t.Setenv("P62B_UPDATE", "1")
+	t.Setenv("COPILOT_ADAPTER_FIXTURE_UPDATE", "1")
 	a, events, _ := startedAdapter(t, true)
 	if err := a.Land(context.Background(), "request-1", "hello"); err != nil {
 		t.Fatal(err)
@@ -58,7 +58,7 @@ func TestACompletedTurnWithoutAnUpdateIsTakenBeforeItIsIdle(t *testing.T) {
 func TestATurnThatEndsWithAnyStopReasonIsTaken(t *testing.T) {
 	for _, stop := range []string{"cancelled", "refusal", "max_tokens", "max_turn_requests"} {
 		t.Run(stop, func(t *testing.T) {
-			t.Setenv("P62B_STOP", stop)
+			t.Setenv("COPILOT_ADAPTER_FIXTURE_STOP", stop)
 			a, events, _ := startedAdapter(t, false)
 			if err := a.Land(context.Background(), "request-1", "hello"); err != nil {
 				t.Fatal(err)

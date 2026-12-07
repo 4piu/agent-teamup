@@ -34,8 +34,8 @@ func runOwnExtensionOutcome(t *testing.T, mode string) {
 const fs = require("node:fs");
 const rl = require("node:readline").createInterface({input:process.stdin});
 const receipts = [];
-const want = Number(process.env.P4E_WANT);
-const calls = () => { try { return JSON.parse(fs.readFileSync(process.env.P4E_CALLS,"utf8")); } catch { return {}; } };
+const want = Number(process.env.COPILOT_EXTENSION_FIXTURE_WANT);
+const calls = () => { try { return JSON.parse(fs.readFileSync(process.env.COPILOT_EXTENSION_FIXTURE_CALLS,"utf8")); } catch { return {}; } };
 const finish = () => event("mail.land",{});
 const event = (method,payload) => process.stdout.write(JSON.stringify({version:2,kind:"event",method,payload})+"\n");
 rl.on("line", line => {
@@ -43,25 +43,25 @@ rl.on("line", line => {
  if (frame.kind === "hello") {
   event("bridge.ready",{adapter_id:"teamup.copilot",adapter_version:"1",native_subject:frame.payload.session_id,chat_enabled:true});
   const first = {batch_id:"bat_first",prompt:"Formatted body é"};
-  if (process.env.P4E_MODE === "content") first.content = "removed field";
-  if (process.env.P4E_MODE === "old_wake") event("mailbox.wake",{prompt:"obsolete"});
-  else if (process.env.P4E_MODE === "policy_hint") event("room.instructions.changed",{prompt:"obsolete"});
+  if (process.env.COPILOT_EXTENSION_FIXTURE_MODE === "content") first.content = "removed field";
+  if (process.env.COPILOT_EXTENSION_FIXTURE_MODE === "old_wake") event("mailbox.wake",{prompt:"obsolete"});
+  else if (process.env.COPILOT_EXTENSION_FIXTURE_MODE === "policy_hint") event("room.instructions.changed",{prompt:"obsolete"});
   else event("mail.land",first);
-  if (process.env.P4E_MODE === "serial") event("mail.land",{batch_id:"bat_second",prompt:"second body"});
+  if (process.env.COPILOT_EXTENSION_FIXTURE_MODE === "serial") event("mail.land",{batch_id:"bat_second",prompt:"second body"});
   // Shutdown follows evidence: the receipt(s) wanted, or the fake SDK reaching its
   // settle point. Only cases with no deadline or receipt keep a fixed delay.
-  if (process.env.P4E_MODE === "serial" || want > 0) {}
-  else if (process.env.P4E_SETTLE) { const poll = () => calls()[process.env.P4E_SETTLE] ? setTimeout(finish,100) : setTimeout(poll,2); poll(); }
+  if (process.env.COPILOT_EXTENSION_FIXTURE_MODE === "serial" || want > 0) {}
+  else if (process.env.COPILOT_EXTENSION_FIXTURE_SETTLE) { const poll = () => calls()[process.env.COPILOT_EXTENSION_FIXTURE_SETTLE] ? setTimeout(finish,100) : setTimeout(poll,2); poll(); }
   else setTimeout(finish,150);
  } else if (frame.kind === "event" && frame.method === "mail.land_result") {
   receipts.push(frame.payload);
   // Serialization finishes on evidence, never an elapsed-time guess.
-  if (process.env.P4E_MODE === "serial" && receipts.length === 2) finish();
+  if (process.env.COPILOT_EXTENSION_FIXTURE_MODE === "serial" && receipts.length === 2) finish();
   // The grace period lets a stray extra receipt arrive before shutdown.
-  else if (process.env.P4E_MODE !== "serial" && want > 0 && receipts.length === want) setTimeout(finish,100);
+  else if (process.env.COPILOT_EXTENSION_FIXTURE_MODE !== "serial" && want > 0 && receipts.length === want) setTimeout(finish,100);
  }
  else if (frame.kind === "request") process.stdout.write(JSON.stringify({version:2,kind:"response",id:frame.id,payload:{}})+"\n");
- else if (frame.kind === "goodbye") { fs.writeFileSync(process.env.P4E_RECEIPTS,JSON.stringify(receipts)); process.exit(0); }
+ else if (frame.kind === "goodbye") { fs.writeFileSync(process.env.COPILOT_EXTENSION_FIXTURE_RECEIPTS,JSON.stringify(receipts)); process.exit(0); }
 });
 `
 	bridgeSource = strings.Replace(bridgeSource, "NODE", node, 1)
@@ -79,14 +79,14 @@ rl.on("line", line => {
 export async function joinSession() {
  const calls = []; let active=0; let sawOverlap=false; const settled = {};
  // Overlap is sticky: a later snapshot must not erase an earlier overlap.
- const save = overlap => { sawOverlap = sawOverlap || overlap; fs.writeFileSync(process.env.P4E_CALLS,JSON.stringify({calls,overlap:sawOverlap,...settled})); };
+ const save = overlap => { sawOverlap = sawOverlap || overlap; fs.writeFileSync(process.env.COPILOT_EXTENSION_FIXTURE_CALLS,JSON.stringify({calls,overlap:sawOverlap,...settled})); };
  save(false);
  const session = {sessionId:"SESSION",log:async()=>{},on:()=>()=>{}};
- if(process.env.P4E_MODE !== "missing") session.send = async (input) => {
+ if(process.env.COPILOT_EXTENSION_FIXTURE_MODE !== "missing") session.send = async (input) => {
   const overlap = active++ > 0;
   calls.push(input);
   save(overlap);
-  const mode = process.env.P4E_MODE;
+  const mode = process.env.COPILOT_EXTENSION_FIXTURE_MODE;
   if (mode === "rejected") throw new Error("native rejected");
   if (mode === "string_error") throw "plain rejection";
   if (mode === "long_error") throw new Error("é".repeat(400));
@@ -151,8 +151,8 @@ export async function joinSession() {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, plan.Changes[0].Path)
 	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "P4E_MODE="+mode, "P4E_RECEIPTS="+bridgeResult, "P4E_CALLS="+sdkResult,
-		"P4E_WANT="+strconv.Itoa(wantReceipts), "P4E_SETTLE="+settle)
+	cmd.Env = append(os.Environ(), "COPILOT_EXTENSION_FIXTURE_MODE="+mode, "COPILOT_EXTENSION_FIXTURE_RECEIPTS="+bridgeResult, "COPILOT_EXTENSION_FIXTURE_CALLS="+sdkResult,
+		"COPILOT_EXTENSION_FIXTURE_WANT="+strconv.Itoa(wantReceipts), "COPILOT_EXTENSION_FIXTURE_SETTLE="+settle)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("extension: %v\n%s", err, output)

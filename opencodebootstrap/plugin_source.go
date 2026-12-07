@@ -4,7 +4,7 @@ import "strings"
 
 //go:generate go run ../internal/connectors/connectorchat/cmd/worker-tools
 
-var pluginSource = strings.Replace(pluginSourceTemplate, "      /* P6_WORKER_TOOLS */", workerToolRegistrations, 1)
+var pluginSource = strings.Replace(pluginSourceTemplate, "      /* WORKER_TOOL_REGISTRATIONS */", workerToolRegistrations, 1)
 
 const pluginSourceTemplate = `
 // The bridge carries whole model-facing results, so its frames are sized
@@ -570,7 +570,7 @@ export default {
       add("set_room_instructions", "Replace the whole room policy; empty text clears it (coordinators only). expected_revision is the room policy revision from read_instructions with room:true or room_snapshot. Returns the whole revised policy; a stale revision is refused.", object({ expected_revision: integer, text: { type: "string" } }, ["expected_revision", "text"]));
       add("set_channel_agents", "Set exactly which agents are in a channel (coordinators only). member_ids replaces the whole list; an empty list removes all. expected_revision is the channel revision from room_snapshot; a stale one is refused.", object({ channel_id: { type: "string" }, expected_revision: { type: "integer", minimum: 1 }, member_ids: { type: "array", uniqueItems: true, items: { type: "string" } } }, ["channel_id", "expected_revision", "member_ids"]));
       add("archive_channel", "Archive a channel: it becomes read-only and its history is kept (coordinators only). Deleting a channel is left to the room owner. expected_revision is the channel revision from room_snapshot.", object({ channel_id: { type: "string" }, expected_revision: { type: "integer", minimum: 1 } }, ["channel_id", "expected_revision"]));
-      /* P6_WORKER_TOOLS */
+      /* WORKER_TOOL_REGISTRATIONS */
       add("react_add", "Add your emoji reaction to a Teamup message: exactly one standard emoji, fully qualified (❤️ is U+2764 U+FE0F). A reaction lands with the recipient's next batch, so it is no substitute for a reply someone has to act on. Adding one already there changes nothing. Reuse the exact idempotency_key and fields after an uncertain response.", object({ message_id: { type: "string" }, emoji: { type: "string" }, idempotency_key: { type: "string", pattern: "^[A-Za-z0-9._~-]{1,128}$" } }, ["message_id", "emoji", "idempotency_key"]));
       add("react_remove", "Remove your emoji reaction from a Teamup message. Removing one that is not there changes nothing. Reuse the exact idempotency_key and fields after an uncertain response.", object({ message_id: { type: "string" }, emoji: { type: "string" }, idempotency_key: { type: "string", pattern: "^[A-Za-z0-9._~-]{1,128}$" } }, ["message_id", "emoji", "idempotency_key"]));
       add("reactions", "List a Teamup message's reactions: without emoji, every emoji with its count and first reactors; with emoji, who reacted with it, with member IDs. Follow the returned cursor for more; if the reactions changed meanwhile, start again without it. A reaction lands with the recipient's next batch, so it is no substitute for a reply someone has to act on.", object({ message_id: { type: "string" }, emoji: { type: "string" }, cursor: { type: "string" } }, ["message_id"]));

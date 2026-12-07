@@ -27,13 +27,13 @@ import (
 //
 // Run: go test -tags codex_own_delivery -count=1 -timeout 30m -run '^TestCodexOwnDelivery' -v ./cmd/teamup-core
 
-const p4cOwnSubject = "123e4567-e89b-12d3-a456-4266141740c4"
+const codexOwnSubject = "123e4567-e89b-12d3-a456-4266141740c4"
 
-var p4cOwnHeader = regexp.MustCompile(`^Teamup mail(: (1 message|\d+ messages))? · batch (bat_[0-9a-z]{26})\n`)
+var codexOwnHeader = regexp.MustCompile(`^Teamup mail(: (1 message|\d+ messages))? · batch (bat_[0-9a-z]{26})\n`)
 
-// p4cOwnRoom is one project with a Codex own-session connector driven through
+// codexOwnRoom is one project with a Codex own-session connector driven through
 // MCP, a fake codex that records every call, and the member it joined as.
-type p4cOwnRoom struct {
+type codexOwnRoom struct {
 	t        *testing.T
 	harness  *runtimeHarness
 	project  string
@@ -76,20 +76,20 @@ hang) exec sleep 45 ;;
 esac
 `
 
-func newP4cOwnRoom(t *testing.T, name string, settings map[string]int64) *p4cOwnRoom {
+func newCodexOwnRoom(t *testing.T, name string, settings map[string]int64) *codexOwnRoom {
 	t.Helper()
 	harness := newRuntimeHarness(t)
 	// The harness stops an idle room after 200 ms; these cases wait on
 	// windows and timeouts, so the room stays up for the whole case.
 	harness.env = append(harness.env, "TEAMUP_TEST_IDLE_TIMEOUT=10m")
-	r := &p4cOwnRoom{t: t, harness: harness, settings: settings}
+	r := &codexOwnRoom{t: t, harness: harness, settings: settings}
 	r.project = harness.newProject(t, name)
 	harness.deferDown(t, r.project)
 	for key, value := range settings {
 		setConfigInt(t, r.project, key, value)
 	}
-	writeCodexSessionMeta(t, harness, p4cOwnSubject, `"exec"`)
-	r.rollout = filepath.Join(harness.root, "home", ".codex", "sessions", "2026", "09", "20", "rollout-2026-09-20T00-00-00-"+p4cOwnSubject+".jsonl")
+	writeCodexSessionMeta(t, harness, codexOwnSubject, `"exec"`)
+	r.rollout = filepath.Join(harness.root, "home", ".codex", "sessions", "2026", "09", "20", "rollout-2026-09-20T00-00-00-"+codexOwnSubject+".jsonl")
 	r.activity("task_started", "previous-turn")
 	r.activity("task_complete", "previous-turn")
 	r.calls = filepath.Join(harness.root, "codex-calls")
@@ -108,14 +108,14 @@ func newP4cOwnRoom(t *testing.T, name string, settings map[string]int64) *p4cOwn
 	}
 	r.roomID = selected.Binding.ProjectID
 	r.start()
-	joinCodexMCP(t, r.client, p4cOwnSubject, "p4c-own-join")
+	joinCodexMCP(t, r.client, codexOwnSubject, "codex-own-join")
 	r.member = r.memberID()
 	r.channel = blackboxChannelID(t, harness, r.project, "global")
 	return r
 }
 
 // start runs a fresh `connector codex mcp` process and binds it to the thread.
-func (r *p4cOwnRoom) start() {
+func (r *codexOwnRoom) start() {
 	r.t.Helper()
 	r.command = r.harness.command(r.project, []string{"CODEX_HOME=" + filepath.Join(r.harness.root, "home", ".codex")},
 		"connector", "codex", "mcp", "--codex-bin", r.binary, "--expected-room-id", r.roomID)
@@ -126,7 +126,7 @@ func (r *p4cOwnRoom) start() {
 }
 
 // kill ends the connector process at once (SIGKILL), as a crash does.
-func (r *p4cOwnRoom) kill() {
+func (r *codexOwnRoom) kill() {
 	r.t.Helper()
 	if r.command == nil || r.command.Process == nil {
 		r.t.Fatal("fixture precondition: no connector process to kill")
@@ -137,7 +137,7 @@ func (r *p4cOwnRoom) kill() {
 
 // dumpOnFailure logs the evidence a failed case needs: each connector
 // process's stderr, the connector log file and the codex calls.
-func (r *p4cOwnRoom) dumpOnFailure() {
+func (r *codexOwnRoom) dumpOnFailure() {
 	if !r.t.Failed() {
 		return
 	}
@@ -153,7 +153,7 @@ func (r *p4cOwnRoom) dumpOnFailure() {
 	}
 }
 
-func (r *p4cOwnRoom) killHanging() {
+func (r *codexOwnRoom) killHanging() {
 	files, _ := filepath.Glob(filepath.Join(r.calls, "call-*.pid"))
 	for _, f := range files {
 		data, _ := os.ReadFile(f)
@@ -168,14 +168,14 @@ func (r *p4cOwnRoom) killHanging() {
 	}
 }
 
-func (r *p4cOwnRoom) setMode(mode string) {
+func (r *codexOwnRoom) setMode(mode string) {
 	r.t.Helper()
 	if err := os.WriteFile(filepath.Join(r.calls, "mode"), []byte(mode), 0o600); err != nil {
 		r.t.Fatal(err)
 	}
 }
 
-func (r *p4cOwnRoom) activity(kind, turn string) {
+func (r *codexOwnRoom) activity(kind, turn string) {
 	r.t.Helper()
 	r.ordinal++
 	file, err := os.OpenFile(r.rollout, os.O_APPEND|os.O_WRONLY, 0)
@@ -190,7 +190,7 @@ func (r *p4cOwnRoom) activity(kind, turn string) {
 	}
 }
 
-func (r *p4cOwnRoom) memberID() string {
+func (r *codexOwnRoom) memberID() string {
 	r.t.Helper()
 	var roster struct {
 		Members []struct {
@@ -202,7 +202,7 @@ func (r *p4cOwnRoom) memberID() string {
 		r.t.Fatal(err)
 	}
 	for _, m := range roster.Members {
-		if m.Name == "Codex "+p4cOwnSubject[:8] {
+		if m.Name == "Codex "+codexOwnSubject[:8] {
 			return m.ID
 		}
 	}
@@ -211,19 +211,19 @@ func (r *p4cOwnRoom) memberID() string {
 }
 
 // busy starts a native turn and waits until the room shows the member busy.
-func (r *p4cOwnRoom) busy() {
+func (r *codexOwnRoom) busy() {
 	r.t.Helper()
-	r.activity("task_started", "p4c-turn")
+	r.activity("task_started", "codex-turn")
 	r.waitActivity("busy")
 }
 
-func (r *p4cOwnRoom) idle() {
+func (r *codexOwnRoom) idle() {
 	r.t.Helper()
-	r.activity("task_complete", "p4c-turn")
+	r.activity("task_complete", "codex-turn")
 	r.waitActivity("idle")
 }
 
-func (r *p4cOwnRoom) waitActivity(want string) {
+func (r *codexOwnRoom) waitActivity(want string) {
 	r.t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -252,7 +252,7 @@ func (r *p4cOwnRoom) waitActivity(want string) {
 	}
 }
 
-func (r *p4cOwnRoom) send(text, priority string) string {
+func (r *codexOwnRoom) send(text, priority string) string {
 	r.t.Helper()
 	args := []string{"send", "--channel", r.channel, "--to", r.member, "--text", text, "--json"}
 	if priority != "" {
@@ -261,7 +261,7 @@ func (r *p4cOwnRoom) send(text, priority string) string {
 	return decodeBlackboxAdmission(r.t, r.harness.mustRun(r.t, r.project, args...), r.member).Message.ID
 }
 
-type p4cOwnCall struct {
+type codexOwnCall struct {
 	n       int
 	argc    string
 	args    []string
@@ -269,10 +269,10 @@ type p4cOwnCall struct {
 }
 
 // queueCalls returns every recorded call in order.
-func (r *p4cOwnRoom) queueCalls() []p4cOwnCall {
+func (r *codexOwnRoom) queueCalls() []codexOwnCall {
 	r.t.Helper()
 	files, _ := filepath.Glob(filepath.Join(r.calls, "call-*.args"))
-	var out []p4cOwnCall
+	var out []codexOwnCall
 	for _, f := range files {
 		n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(filepath.Base(f), "call-"), ".args"))
 		if err != nil {
@@ -281,13 +281,13 @@ func (r *p4cOwnRoom) queueCalls() []p4cOwnCall {
 		data, _ := os.ReadFile(f)
 		msg, _ := os.ReadFile(filepath.Join(r.calls, fmt.Sprintf("call-%d.msg", n)))
 		argc, _ := os.ReadFile(filepath.Join(r.calls, fmt.Sprintf("call-%d.argc", n)))
-		out = append(out, p4cOwnCall{n: n, argc: strings.TrimSpace(string(argc)), args: strings.Split(strings.TrimSuffix(string(data), "\n"), "\n"), message: string(msg)})
+		out = append(out, codexOwnCall{n: n, argc: strings.TrimSpace(string(argc)), args: strings.Split(strings.TrimSuffix(string(data), "\n"), "\n"), message: string(msg)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].n < out[j].n })
 	return out
 }
 
-func (r *p4cOwnRoom) waitCalls(n int, within time.Duration) []p4cOwnCall {
+func (r *codexOwnRoom) waitCalls(n int, within time.Duration) []codexOwnCall {
 	r.t.Helper()
 	deadline := time.Now().Add(within)
 	for {
@@ -304,24 +304,24 @@ func (r *p4cOwnRoom) waitCalls(n int, within time.Duration) []p4cOwnCall {
 // checkHandOver asserts the exact hand-over: `codex queue --thread <thread
 // id> --message <prompt>` with the formatted mail prompt as one argument. It returns
 // the batch ID.
-func (r *p4cOwnRoom) checkHandOver(c p4cOwnCall) string {
+func (r *codexOwnRoom) checkHandOver(c codexOwnCall) string {
 	r.t.Helper()
-	if c.argc != "5" || len(c.args) < 4 || c.args[0] != "queue" || c.args[1] != "--thread" || c.args[2] != p4cOwnSubject || c.args[3] != "--message" {
-		r.t.Fatalf("call %d: want exactly `codex queue --thread %s --message <prompt>` (5 arguments), got %s arguments %q", c.n, p4cOwnSubject, c.argc, c.args)
+	if c.argc != "5" || len(c.args) < 4 || c.args[0] != "queue" || c.args[1] != "--thread" || c.args[2] != codexOwnSubject || c.args[3] != "--message" {
+		r.t.Fatalf("call %d: want exactly `codex queue --thread %s --message <prompt>` (5 arguments), got %s arguments %q", c.n, codexOwnSubject, c.argc, c.args)
 	}
-	m := p4cOwnHeader.FindStringSubmatch(c.message)
+	m := codexOwnHeader.FindStringSubmatch(c.message)
 	if m == nil {
 		r.t.Fatalf("call %d: the --message argument is not a formatted mail prompt: %.300q", c.n, c.message)
 	}
 	return m[3]
 }
 
-func (r *p4cOwnRoom) seen(id string) bool {
+func (r *codexOwnRoom) seen(id string) bool {
 	r.t.Helper()
 	return blackboxSeen(r.t, r.harness, r.project, id, r.member)
 }
 
-func (r *p4cOwnRoom) waitSeen(id string, within time.Duration) {
+func (r *codexOwnRoom) waitSeen(id string, within time.Duration) {
 	r.t.Helper()
 	deadline := time.Now().Add(within)
 	for !r.seen(id) {
@@ -335,9 +335,9 @@ func (r *p4cOwnRoom) waitSeen(id string, within time.Duration) {
 // diagnostics returns the texts of the connector's log lines
 // (<project>/.teamup/logs/connectors/<member_id>.log, `<RFC 3339 UTC time with
 // milliseconds> <text>`, mode 0600), failing on a line of the wrong shape.
-var p4cOwnDiagLine = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z) (.+)$`)
+var codexOwnDiagLine = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z) (.+)$`)
 
-func (r *p4cOwnRoom) diagnostics() []string {
+func (r *codexOwnRoom) diagnostics() []string {
 	r.t.Helper()
 	path := filepath.Join(r.project, ".teamup", "logs", "connectors", r.member+".log")
 	info, err := os.Stat(path)
@@ -356,7 +356,7 @@ func (r *p4cOwnRoom) diagnostics() []string {
 		if line == "" {
 			continue
 		}
-		m := p4cOwnDiagLine.FindStringSubmatch(line)
+		m := codexOwnDiagLine.FindStringSubmatch(line)
 		if m == nil {
 			r.t.Errorf("diagnostics line is not `<RFC 3339 UTC time> <text>`: %q", line)
 			continue
@@ -370,7 +370,7 @@ func (r *p4cOwnRoom) diagnostics() []string {
 }
 
 // waitDiagnostic waits for a connector log line matching re.
-func (r *p4cOwnRoom) waitDiagnostic(re *regexp.Regexp, within time.Duration) {
+func (r *codexOwnRoom) waitDiagnostic(re *regexp.Regexp, within time.Duration) {
 	r.t.Helper()
 	deadline := time.Now().Add(within)
 	for {
@@ -389,13 +389,13 @@ func (r *p4cOwnRoom) waitDiagnostic(re *regexp.Regexp, within time.Duration) {
 
 // checkStderr asserts diagnostic output on stderr: the diagnostic text is
 // also written to a connector process's stderr.
-func (r *p4cOwnRoom) checkStderr(text string) {
+func (r *codexOwnRoom) checkStderr(text string) {
 	r.t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		for _, b := range r.stderr {
 			for _, line := range strings.Split(b.snapshot(), "\n") {
-				if m := p4cOwnDiagLine.FindStringSubmatch(line); m != nil && m[2] == text {
+				if m := codexOwnDiagLine.FindStringSubmatch(line); m != nil && m[2] == text {
 					return
 				}
 			}
@@ -409,11 +409,11 @@ func (r *p4cOwnRoom) checkStderr(text string) {
 }
 
 // tool calls one of the connector's tools for the thread and returns its text.
-func (r *p4cOwnRoom) tool(name string, arguments map[string]any) string {
+func (r *codexOwnRoom) tool(name string, arguments map[string]any) string {
 	r.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	result, err := r.client.CallTool(ctx, &mcp.CallToolParams{Name: name, Meta: mcp.Meta{"threadId": p4cOwnSubject}, Arguments: arguments})
+	result, err := r.client.CallTool(ctx, &mcp.CallToolParams{Name: name, Meta: mcp.Meta{"threadId": codexOwnSubject}, Arguments: arguments})
 	if err != nil || result == nil || result.IsError {
 		r.t.Fatalf("%s: %+v %v", name, result, err)
 	}
@@ -421,11 +421,11 @@ func (r *p4cOwnRoom) tool(name string, arguments map[string]any) string {
 }
 
 // status returns the text of the status tool.
-func (r *p4cOwnRoom) status() string { return r.tool("status", map[string]any{}) }
+func (r *codexOwnRoom) status() string { return r.tool("status", map[string]any{}) }
 
 // sendAPI sends a normal message as the operator through POST /v1/messages,
 // for texts over the CLI's 64 KiB --text bound.
-func (r *p4cOwnRoom) sendAPI(text string) string {
+func (r *codexOwnRoom) sendAPI(text string) string {
 	r.t.Helper()
 	api := newExternalAPIClient(externalStatus(r.t, r.harness, r.project).SocketPath)
 	// An operator session as the CLI opens one (internal/cli/chat_client.go).
@@ -442,7 +442,7 @@ func (r *p4cOwnRoom) sendAPI(text string) string {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	code, data = api.request(r.t, "POST", "/v1/messages", string(body), operator, map[string]string{"Idempotency-Key": fmt.Sprintf("p4c-own-%d", time.Now().UnixNano())})
+	code, data = api.request(r.t, "POST", "/v1/messages", string(body), operator, map[string]string{"Idempotency-Key": fmt.Sprintf("codex-own-%d", time.Now().UnixNano())})
 	var sent struct {
 		Message struct {
 			ID string `json:"id"`
@@ -454,7 +454,7 @@ func (r *p4cOwnRoom) sendAPI(text string) string {
 	return sent.Message.ID
 }
 
-func countCalls(calls []p4cOwnCall, part string) int {
+func countCalls(calls []codexOwnCall, part string) int {
 	n := 0
 	for _, c := range calls {
 		n += strings.Count(c.message, part)
@@ -468,11 +468,11 @@ func countCalls(calls []p4cOwnCall, part string) int {
 // apart while Codex is idle: one `codex queue` call at the first + 5 s (±1 s)
 // holding both oldest first; accepted by `Queued message <id>`, so both Seen.
 func TestCodexOwnDeliveryLandsNormalMailWhileIdle(t *testing.T) {
-	r := newP4cOwnRoom(t, "p4c-own-c1", map[string]int64{"normal_delay_ms": 5000})
+	r := newCodexOwnRoom(t, "codex-idle-batch", map[string]int64{"normal_delay_ms": 5000})
 	start := time.Now()
-	a := r.send("p4c-c1-first", "")
+	a := r.send("idle-batch-first", "")
 	time.Sleep(2 * time.Second)
-	b := r.send("p4c-c1-second", "")
+	b := r.send("idle-batch-second", "")
 	calls := r.waitCalls(1, 15*time.Second)
 	if took := time.Since(start); took < 4*time.Second || took > 7*time.Second {
 		t.Errorf("the landing came %s after the first message, want 5 s (±1 s)", took)
@@ -482,7 +482,7 @@ func TestCodexOwnDeliveryLandsNormalMailWhileIdle(t *testing.T) {
 	if !strings.HasPrefix(msg, "Teamup mail: 2 messages · batch ") {
 		t.Errorf("want one landing holding both: %.300q", msg)
 	}
-	if i, j := strings.Index(msg, "p4c-c1-first"), strings.Index(msg, "p4c-c1-second"); i < 0 || j < 0 || i > j {
+	if i, j := strings.Index(msg, "idle-batch-first"), strings.Index(msg, "idle-batch-second"); i < 0 || j < 0 || i > j {
 		t.Errorf("both messages, oldest first: %.600q", msg)
 	}
 	r.waitSeen(a, 10*time.Second)
@@ -497,16 +497,16 @@ func TestCodexOwnDeliveryLandsNormalMailWhileIdle(t *testing.T) {
 // due landing is handed over at once while Codex is busy (no wait for the
 // turn to end), and accepted.
 func TestCodexOwnDeliveryBusyNormalHandedAtOnce(t *testing.T) {
-	r := newP4cOwnRoom(t, "p4c-own-busy", map[string]int64{"normal_delay_ms": 1000})
+	r := newCodexOwnRoom(t, "codex-own-busy", map[string]int64{"normal_delay_ms": 1000})
 	r.busy()
 	start := time.Now()
-	id := r.send("p4c-busy-normal", "")
+	id := r.send("codex-busy-normal", "")
 	calls := r.waitCalls(1, 6*time.Second)
 	if took := time.Since(start); took > 4*time.Second {
 		t.Errorf("a due landing on a native-queue route must be handed over at once while busy; took %s", took)
 	}
 	r.checkHandOver(calls[0])
-	if !strings.Contains(calls[0].message, "p4c-busy-normal") {
+	if !strings.Contains(calls[0].message, "codex-busy-normal") {
 		t.Errorf("the landing lacks the message: %.300q", calls[0].message)
 	}
 	r.waitSeen(id, 10*time.Second)
@@ -515,10 +515,10 @@ func TestCodexOwnDeliveryBusyNormalHandedAtOnce(t *testing.T) {
 // Urgent mail is handed over at once through the queue; no steer on this
 // route: every call the connector makes to codex is the queue hand-over.
 func TestCodexOwnDeliveryBusyUrgentQueuedNoSteer(t *testing.T) {
-	r := newP4cOwnRoom(t, "p4c-own-urgent", map[string]int64{"normal_delay_ms": 60000})
+	r := newCodexOwnRoom(t, "codex-own-urgent", map[string]int64{"normal_delay_ms": 60000})
 	r.busy()
 	start := time.Now()
-	r.send("p4c-busy-urgent", "urgent")
+	r.send("codex-busy-urgent", "urgent")
 	calls := r.waitCalls(1, 5*time.Second)
 	if took := time.Since(start); took > 3*time.Second {
 		t.Errorf("urgent mail while busy must be handed over at once; took %s", took)
@@ -538,21 +538,21 @@ func TestCodexOwnDeliveryBusyUrgentQueuedNoSteer(t *testing.T) {
 // normal mail waiting, then one urgent: one hand-over
 // within 1 s (2 s allowed for the send) holding all of it.
 func TestCodexOwnDeliveryUrgentMailTakesWaitingMail(t *testing.T) {
-	r := newP4cOwnRoom(t, "p4c-own-c3", map[string]int64{"normal_delay_ms": 60000})
-	r.send("p4c-c3-normal-1", "")
-	r.send("p4c-c3-normal-2", "")
+	r := newCodexOwnRoom(t, "codex-urgent-with-waiting-mail", map[string]int64{"normal_delay_ms": 60000})
+	r.send("waiting-batch-normal-1", "")
+	r.send("waiting-batch-normal-2", "")
 	time.Sleep(1500 * time.Millisecond)
 	if n := len(r.queueCalls()); n != 0 {
 		t.Fatalf("normal mail was handed over before its window closed (%d calls)", n)
 	}
 	start := time.Now()
-	r.send("p4c-c3-urgent", "urgent")
+	r.send("waiting-batch-urgent", "urgent")
 	calls := r.waitCalls(1, 5*time.Second)
 	if took := time.Since(start); took > 2*time.Second {
 		t.Errorf("urgent mail was handed over after %s, want under 1 s", took)
 	}
 	r.checkHandOver(calls[0])
-	for _, want := range []string{"p4c-c3-normal-1", "p4c-c3-normal-2", "p4c-c3-urgent"} {
+	for _, want := range []string{"waiting-batch-normal-1", "waiting-batch-normal-2", "waiting-batch-urgent"} {
 		if !strings.Contains(calls[0].message, want) {
 			t.Errorf("the urgent landing takes everything waiting; %s missing", want)
 		}
@@ -572,9 +572,9 @@ func TestCodexOwnDeliveryRefused(t *testing.T) {
 	}
 	for _, mode := range []string{"refuse", "silent", "noline"} {
 		t.Run(mode, func(t *testing.T) {
-			r := newP4cOwnRoom(t, "p4c-own-"+mode, map[string]int64{"normal_delay_ms": 1000})
+			r := newCodexOwnRoom(t, "codex-own-"+mode, map[string]int64{"normal_delay_ms": 1000})
 			r.setMode(mode)
-			id := r.send("p4c-refused-"+mode, "")
+			id := r.send("codex-refused-"+mode, "")
 			first := r.waitCalls(1, 10*time.Second)[0]
 			refusedBatch := r.checkHandOver(first)
 			time.Sleep(time.Second)
@@ -585,7 +585,7 @@ func TestCodexOwnDeliveryRefused(t *testing.T) {
 			calls := r.waitCalls(2, 60*time.Second)
 			last := calls[len(calls)-1]
 			batch := r.checkHandOver(last)
-			if batch == refusedBatch || !strings.Contains(last.message, "p4c-refused-"+mode) {
+			if batch == refusedBatch || !strings.Contains(last.message, "codex-refused-"+mode) {
 				t.Errorf("the re-planned landing carries the same message under a new batch ID (was %s, now %s)", refusedBatch, batch)
 			}
 			r.waitSeen(id, 10*time.Second)
@@ -603,9 +603,9 @@ func TestCodexOwnDeliveryRefused(t *testing.T) {
 // restart check, so the same batch lands again (same messages, new batch ID),
 // and the message is Seen only after an accepted hand-over.
 func TestCodexOwnDeliveryUncertainTimeout(t *testing.T) {
-	r := newP4cOwnRoom(t, "p4c-own-timeout", map[string]int64{"normal_delay_ms": 1000})
+	r := newCodexOwnRoom(t, "codex-own-timeout", map[string]int64{"normal_delay_ms": 1000})
 	r.setMode("hang")
-	id := r.send("p4c-uncertain-timeout", "")
+	id := r.send("codex-uncertain-timeout", "")
 	first := r.waitCalls(1, 10*time.Second)[0]
 	started := time.Now()
 	hungBatch := r.checkHandOver(first)
@@ -621,7 +621,7 @@ func TestCodexOwnDeliveryUncertainTimeout(t *testing.T) {
 		t.Errorf("after the 30 s uncertain wait the same messages land again at once, took %s", took)
 	}
 	batch := r.checkHandOver(calls[1])
-	if batch == hungBatch || !strings.Contains(calls[1].message, "p4c-uncertain-timeout") {
+	if batch == hungBatch || !strings.Contains(calls[1].message, "codex-uncertain-timeout") {
 		t.Errorf("after an uncertain hand-over the same messages land again under a new batch ID (was %s, now %s)", hungBatch, batch)
 	}
 	r.waitSeen(id, 10*time.Second)
@@ -631,11 +631,11 @@ func TestCodexOwnDeliveryUncertainTimeout(t *testing.T) {
 // be started: <error>.` in diagnostics, the batch cleared and re-planned, so
 // the mail lands once codex can be started.
 func TestCodexOwnDeliveryRefusedCannotStart(t *testing.T) {
-	r := newP4cOwnRoom(t, "p4c-own-nostart", map[string]int64{"normal_delay_ms": 1000, "fetch_interval_ms": 2000})
+	r := newCodexOwnRoom(t, "codex-own-nostart", map[string]int64{"normal_delay_ms": 1000, "fetch_interval_ms": 2000})
 	if err := os.Chmod(r.binary, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	id := r.send("p4c-uncertain-nostart", "")
+	id := r.send("codex-uncertain-nostart", "")
 	time.Sleep(5 * time.Second)
 	if n := len(r.queueCalls()); n != 0 {
 		t.Fatalf("fixture precondition: the fake ran while not executable (%d calls)", n)
@@ -649,7 +649,7 @@ func TestCodexOwnDeliveryRefusedCannotStart(t *testing.T) {
 	}
 	calls := r.waitCalls(1, 60*time.Second)
 	r.checkHandOver(calls[0])
-	if !strings.Contains(calls[0].message, "p4c-uncertain-nostart") {
+	if !strings.Contains(calls[0].message, "codex-uncertain-nostart") {
 		t.Errorf("the mail lands once codex starts: %.300q", calls[0].message)
 	}
 	r.waitSeen(id, 10*time.Second)
@@ -661,12 +661,12 @@ func TestCodexOwnDeliveryRefusedCannotStart(t *testing.T) {
 // LANDWHOLE: the two land_* byte settings are removed, so they leave the
 // settings, and the split diagnostic no longer exists (it is asserted absent).
 func TestCodexOwnDeliveryCapacity(t *testing.T) {
-	r := newP4cOwnRoom(t, "p4c-own-cap", map[string]int64{
+	r := newCodexOwnRoom(t, "codex-queue-capacity", map[string]int64{
 		"normal_delay_ms": 3000, "max_message_bytes": 65536, "max_tool_result_bytes": 1 << 20,
 	})
 	filler := strings.Repeat("z", 60000-16)
 	for i := 0; i < 4; i++ {
-		r.send(fmt.Sprintf("p4c-cap-%d-%s", i, filler), "")
+		r.send(fmt.Sprintf("cap-msg-%d-%s", i, filler), "")
 	}
 	calls := r.waitCalls(1, 20*time.Second)
 	r.checkHandOver(calls[0])
@@ -674,7 +674,7 @@ func TestCodexOwnDeliveryCapacity(t *testing.T) {
 	if len(msg) > 131071 {
 		t.Errorf("the --message argument is %d bytes, over the route's 131071-byte capacity", len(msg))
 	}
-	if !strings.Contains(msg, "p4c-cap-3-") {
+	if !strings.Contains(msg, "cap-msg-3-") {
 		t.Errorf("the newest message is shown")
 	}
 	if !regexp.MustCompile(`\d+ earlier messages? (is|are) waiting\. Read (it|them) with the inbox tool\.`).MatchString(msg) {
@@ -692,14 +692,14 @@ func TestCodexOwnDeliveryCapacity(t *testing.T) {
 // smaller (the argument stays within 131 071 bytes and the body is
 // not shown whole). The prompt overhead is measured from an earlier landing.
 func TestCodexOwnDeliveryCapacityBoundary(t *testing.T) {
-	r := newP4cOwnRoom(t, "p4c-own-edge", map[string]int64{
+	r := newCodexOwnRoom(t, "codex-own-edge", map[string]int64{
 		"normal_delay_ms": 1000, "max_message_bytes": 200000, "max_tool_result_bytes": 4 << 20,
 	})
 	// The first landing also carries the room's instruction line, so the
 	// overhead is measured on a second landing, sent the same way as the
 	// boundary messages.
 	var overhead int
-	for i, cal := range []string{"p4c-edge-cal-1", "p4c-edge-cal-2"} {
+	for i, cal := range []string{"codex-edge-cal-1", "codex-edge-cal-2"} {
 		calID := r.sendAPI(cal)
 		c := r.waitCalls(i+1, 10*time.Second)[i]
 		r.checkHandOver(c)
@@ -737,20 +737,20 @@ func TestCodexOwnDeliveryCapacityBoundary(t *testing.T) {
 // the connector is killed with mail waiting and restarted:
 // each message is handed over exactly once.
 func TestCodexOwnDeliveryRestartWithMailWaiting(t *testing.T) {
-	r := newP4cOwnRoom(t, "p4c-own-c7", map[string]int64{"normal_delay_ms": 4000})
-	r.send("p4c-c7-a", "")
-	r.send("p4c-c7-b", "")
+	r := newCodexOwnRoom(t, "codex-restart-with-waiting-mail", map[string]int64{"normal_delay_ms": 4000})
+	r.send("restart-waiting-first", "")
+	r.send("restart-waiting-second", "")
 	time.Sleep(time.Second)
 	r.kill()
 	if n := len(r.queueCalls()); n != 0 {
 		t.Fatalf("fixture precondition: the mail was handed over before the kill (%d calls)", n)
 	}
 	r.start()
-	joinCodexMCP(t, r.client, p4cOwnSubject, "p4c-own-join")
+	joinCodexMCP(t, r.client, codexOwnSubject, "codex-own-join")
 	r.waitCalls(1, 30*time.Second)
 	time.Sleep(6 * time.Second)
 	calls := r.queueCalls()
-	for _, want := range []string{"p4c-c7-a", "p4c-c7-b"} {
+	for _, want := range []string{"restart-waiting-first", "restart-waiting-second"} {
 		if n := countCalls(calls, want); n != 1 {
 			t.Errorf("%s must be handed over exactly once across the restart, got %d", want, n)
 		}
@@ -761,19 +761,19 @@ func TestCodexOwnDeliveryRestartWithMailWaiting(t *testing.T) {
 // (codex hangs): after restart exactly one more hand-over with the same
 // message under a new batch ID (this route has no restart check), then none.
 func TestCodexOwnDeliveryCrashDuringHandover(t *testing.T) {
-	r := newP4cOwnRoom(t, "p4c-own-c8", map[string]int64{"normal_delay_ms": 1000})
+	r := newCodexOwnRoom(t, "codex-restart-with-in-flight-mail", map[string]int64{"normal_delay_ms": 1000})
 	r.setMode("hang")
-	id := r.send("p4c-c8-inflight", "")
+	id := r.send("restart-in-flight-mail", "")
 	first := r.waitCalls(1, 10*time.Second)[0]
 	inflight := r.checkHandOver(first)
 	r.kill()
 	r.killHanging()
 	r.setMode("accept")
 	r.start()
-	joinCodexMCP(t, r.client, p4cOwnSubject, "p4c-own-join")
+	joinCodexMCP(t, r.client, codexOwnSubject, "codex-own-join")
 	calls := r.waitCalls(2, 30*time.Second)
 	batch := r.checkHandOver(calls[1])
-	if batch == inflight || !strings.Contains(calls[1].message, "p4c-c8-inflight") {
+	if batch == inflight || !strings.Contains(calls[1].message, "restart-in-flight-mail") {
 		t.Errorf("after a crash in flight, the same message lands again under a new batch ID (was %s, now %s)", inflight, batch)
 	}
 	r.waitSeen(id, 10*time.Second)
@@ -787,9 +787,9 @@ func TestCodexOwnDeliveryCrashDuringHandover(t *testing.T) {
 // refusals, `status` shows `Recent problems:` then those diagnostic lines,
 // newest first.
 func TestCodexOwnDeliveryStatusRecentProblems(t *testing.T) {
-	r := newP4cOwnRoom(t, "p4c-own-status", map[string]int64{"normal_delay_ms": 1000})
+	r := newCodexOwnRoom(t, "codex-own-status", map[string]int64{"normal_delay_ms": 1000})
 	r.setMode("silent")
-	r.send("p4c-status", "")
+	r.send("codex-status", "")
 	r.waitCalls(1, 10*time.Second)
 	older := "Codex didn't accept the mail (exit 3)."
 	r.waitDiagnostic(regexp.MustCompile("^"+regexp.QuoteMeta(older)+"$"), 5*time.Second)
@@ -816,19 +816,19 @@ func TestCodexOwnDeliveryStatusRecentProblems(t *testing.T) {
 // handed to codex; the next message is still handed over once; server.log
 // holds no message body.
 func TestCodexOwnDeliveryReadAheadNeverLands(t *testing.T) {
-	r := newP4cOwnRoom(t, "p4c-own-ahead", map[string]int64{"normal_delay_ms": 5000})
-	first := r.send("p4c-ahead-read-first", "")
-	if text := r.tool("message", map[string]any{"id": first}); !strings.Contains(text, "p4c-ahead-read-first") {
+	r := newCodexOwnRoom(t, "codex-own-ahead", map[string]int64{"normal_delay_ms": 5000})
+	first := r.send("codex-ahead-read-first", "")
+	if text := r.tool("message", map[string]any{"id": first}); !strings.Contains(text, "codex-ahead-read-first") {
 		t.Fatalf("fixture precondition: the message tool shows the whole body: %.300s", text)
 	}
 	time.Sleep(8 * time.Second)
 	if n := len(r.queueCalls()); n != 0 {
 		t.Fatalf("mail read whole before its landing must never be handed over; %d codex calls: %.300q", n, r.queueCalls()[0].message)
 	}
-	r.send("p4c-ahead-next", "")
+	r.send("codex-ahead-next", "")
 	calls := r.waitCalls(1, 15*time.Second)
 	r.checkHandOver(calls[0])
-	if !strings.Contains(calls[0].message, "p4c-ahead-next") || strings.Contains(calls[0].message, "p4c-ahead-read-first") {
+	if !strings.Contains(calls[0].message, "codex-ahead-next") || strings.Contains(calls[0].message, "codex-ahead-read-first") {
 		t.Errorf("the next message is handed over, without the one read ahead: %.400q", calls[0].message)
 	}
 	time.Sleep(4 * time.Second)
@@ -839,7 +839,7 @@ func TestCodexOwnDeliveryReadAheadNeverLands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(server), "p4c-ahead-") {
+	if strings.Contains(string(server), "codex-ahead-") {
 		t.Errorf("server.log holds a message body")
 	}
 }

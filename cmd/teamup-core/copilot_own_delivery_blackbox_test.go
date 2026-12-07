@@ -22,10 +22,10 @@ import (
 
 // A fake extension drives the real connector and room without an app or SDK.
 
-const p4eSubject = "44444444-4444-4444-8444-444444444444"
-const p4eOldVersion = "The Teamup extension for Copilot is out of date. Run `teamup-core connector copilot install` in this project again."
+const copilotOwnSubject = "44444444-4444-4444-8444-444444444444"
+const copilotOwnOldVersion = "The Teamup extension for Copilot is out of date. Run `teamup-core connector copilot install` in this project again."
 
-type p4ePeer struct {
+type copilotOwnPeer struct {
 	t       *testing.T
 	cmd     *exec.Cmd
 	in      io.WriteCloser
@@ -36,7 +36,7 @@ type p4ePeer struct {
 	pending []copilotBridgeFrame
 }
 
-func p4eStart(t *testing.T, h *runtimeHarness, path string, version int) *p4ePeer {
+func startCopilotOwnPeer(t *testing.T, h *runtimeHarness, path string, version int) *copilotOwnPeer {
 	t.Helper()
 	selected, err := project.Discover(context.Background(), path)
 	if err != nil {
@@ -51,7 +51,7 @@ func p4eStart(t *testing.T, h *runtimeHarness, path string, version int) *p4ePee
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &p4ePeer{t: t, cmd: cmd, in: in, frames: make(chan copilotBridgeFrame, 128), done: make(chan struct{}), stderr: &codexWakeTraceBuffer{}}
+	p := &copilotOwnPeer{t: t, cmd: cmd, in: in, frames: make(chan copilotBridgeFrame, 128), done: make(chan struct{}), stderr: &codexWakeTraceBuffer{}}
 	cmd.Stderr = p.stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -84,10 +84,10 @@ func p4eStart(t *testing.T, h *runtimeHarness, path string, version int) *p4ePee
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.write(map[string]any{"version": version, "kind": "hello", "payload": map[string]any{"session_id": p4eSubject, "project_root": root, "extension_pid": os.Getpid(), "expected_room_id": selected.Binding.ProjectID, "child_generation": 1}})
+	p.write(map[string]any{"version": version, "kind": "hello", "payload": map[string]any{"session_id": copilotOwnSubject, "project_root": root, "extension_pid": os.Getpid(), "expected_room_id": selected.Binding.ProjectID, "child_generation": 1}})
 	return p
 }
-func (p *p4ePeer) write(v any) {
+func (p *copilotOwnPeer) write(v any) {
 	p.t.Helper()
 	b, e := json.Marshal(v)
 	if e != nil {
@@ -97,7 +97,7 @@ func (p *p4ePeer) write(v any) {
 		p.t.Fatal(e)
 	}
 }
-func (p *p4ePeer) read(d time.Duration) copilotBridgeFrame {
+func (p *copilotOwnPeer) read(d time.Duration) copilotBridgeFrame {
 	p.t.Helper()
 	select {
 	case f, ok := <-p.frames:
@@ -113,10 +113,10 @@ func (p *p4ePeer) read(d time.Duration) copilotBridgeFrame {
 	}
 	return copilotBridgeFrame{}
 }
-func (p *p4ePeer) call(method string, payload any) copilotBridgeFrame {
+func (p *copilotOwnPeer) call(method string, payload any) copilotBridgeFrame {
 	p.t.Helper()
 	p.serial++
-	id := fmt.Sprintf("p4e-%d", p.serial)
+	id := fmt.Sprintf("fixture-call-%d", p.serial)
 	p.write(map[string]any{"version": 2, "kind": "request", "id": id, "method": method, "payload": payload})
 	for {
 		f := p.read(10 * time.Second)
@@ -131,7 +131,7 @@ func (p *p4ePeer) call(method string, payload any) copilotBridgeFrame {
 		}
 	}
 }
-func (p *p4ePeer) kill() {
+func (p *copilotOwnPeer) kill() {
 	p.t.Helper()
 	if err := p.cmd.Process.Kill(); err != nil {
 		p.t.Fatal(err)
@@ -139,18 +139,18 @@ func (p *p4ePeer) kill() {
 	<-p.done
 }
 
-type p4eRoom struct {
+type copilotOwnRoom struct {
 	t                     *testing.T
 	h                     *runtimeHarness
 	path, member, channel string
-	p                     *p4ePeer
+	p                     *copilotOwnPeer
 }
 
-func p4eRoomStart(t *testing.T, delay int64, capacity bool) *p4eRoom {
+func newCopilotOwnRoom(t *testing.T, delay int64, capacity bool) *copilotOwnRoom {
 	t.Helper()
 	h := newRuntimeHarness(t)
 	h.env = append(h.env, "TEAMUP_TEST_IDLE_TIMEOUT=10m")
-	path := h.newProject(t, "p4e-own")
+	path := h.newProject(t, "copilot-own")
 	h.deferDown(t, path)
 	setConfigInt(t, path, "normal_delay_ms", delay)
 	setConfigInt(t, path, "fetch_interval_ms", 2000)
@@ -159,20 +159,20 @@ func p4eRoomStart(t *testing.T, delay int64, capacity bool) *p4eRoom {
 		setConfigInt(t, path, "max_message_bytes", 32768)
 	}
 	h.mustRun(t, path, "start")
-	r := &p4eRoom{t: t, h: h, path: path}
+	r := &copilotOwnRoom{t: t, h: h, path: path}
 	r.resume()
 	r.channel = blackboxChannelID(t, h, path, "global")
 	return r
 }
-func (r *p4eRoom) resume() {
+func (r *copilotOwnRoom) resume() {
 	r.t.Helper()
-	p := p4eStart(r.t, r.h, r.path, 2)
+	p := startCopilotOwnPeer(r.t, r.h, r.path, 2)
 	r.p = p
 	f := p.read(5 * time.Second)
 	if f.Kind != "event" || f.Method != "bridge.ready" {
 		r.t.Fatalf("expected v2 bridge.ready: %+v", f)
 	}
-	f = p.call("chat.join", map[string]any{"idempotency_key": "p4e-join"})
+	f = p.call("chat.join", map[string]any{"idempotency_key": "copilot-join"})
 	var v map[string]any
 	if json.Unmarshal(f.Payload, &v) != nil || v["outcome"] != "joined_ready" {
 		r.t.Fatalf("join=%s", f.Payload)
@@ -186,7 +186,7 @@ func (r *p4eRoom) resume() {
 	}
 	r.member = member
 }
-func (r *p4eRoom) send(text, priority string) string {
+func (r *copilotOwnRoom) send(text, priority string) string {
 	r.t.Helper()
 	args := []string{"send", "--channel", r.channel, "--to", r.member, "--text", text, "--json"}
 	if priority != "" {
@@ -195,12 +195,12 @@ func (r *p4eRoom) send(text, priority string) string {
 	return decodeBlackboxAdmission(r.t, r.h.mustRun(r.t, r.path, args...), r.member).Message.ID
 }
 
-type p4eLand struct {
+type copilotOwnLanding struct {
 	BatchID string `json:"batch_id"`
 	Prompt  string `json:"prompt"`
 }
 
-func (r *p4eRoom) land(d time.Duration) p4eLand {
+func (r *copilotOwnRoom) land(d time.Duration) copilotOwnLanding {
 	r.t.Helper()
 	deadline := time.Now().Add(d)
 	for {
@@ -218,7 +218,7 @@ func (r *p4eRoom) land(d time.Duration) p4eLand {
 			continue
 		}
 		var raw map[string]json.RawMessage
-		var l p4eLand
+		var l copilotOwnLanding
 		if f.Kind != "event" || f.ID != "" || f.Error != nil || json.Unmarshal(f.Payload, &raw) != nil || len(raw) != 2 || json.Unmarshal(f.Payload, &l) != nil || !regexp.MustCompile(`^bat_[0-9a-z]{26}$`).MatchString(l.BatchID) || l.Prompt == "" {
 			r.t.Fatalf("invalid mail.land envelope/payload: %+v", f)
 		}
@@ -226,14 +226,14 @@ func (r *p4eRoom) land(d time.Duration) p4eLand {
 		return l
 	}
 }
-func (r *p4eRoom) result(l p4eLand, outcome, reason string) {
+func (r *copilotOwnRoom) result(l copilotOwnLanding, outcome, reason string) {
 	v := map[string]string{"batch_id": l.BatchID, "outcome": outcome}
 	if outcome == "refused" {
 		v["reason"] = reason
 	}
 	r.p.write(map[string]any{"version": 2, "kind": "event", "method": "mail.land_result", "payload": v})
 }
-func (r *p4eRoom) seen(id string, want bool) {
+func (r *copilotOwnRoom) seen(id string, want bool) {
 	r.t.Helper()
 	end := time.Now().Add(5 * time.Second)
 	for {
@@ -247,7 +247,7 @@ func (r *p4eRoom) seen(id string, want bool) {
 		time.Sleep(30 * time.Millisecond)
 	}
 }
-func (r *p4eRoom) quiet(d time.Duration) {
+func (r *copilotOwnRoom) quiet(d time.Duration) {
 	r.t.Helper()
 	timer := time.NewTimer(d)
 	defer timer.Stop()
@@ -266,16 +266,16 @@ func (r *p4eRoom) quiet(d time.Duration) {
 	}
 }
 func TestCopilotOwnDeliveryNormalBatch(t *testing.T) {
-	r := p4eRoomStart(t, 5000, false)
+	r := newCopilotOwnRoom(t, 5000, false)
 	start := time.Now()
-	a := r.send("p4e-first", "")
+	a := r.send("copilot-first", "")
 	time.Sleep(2 * time.Second)
-	b := r.send("p4e-second", "")
+	b := r.send("copilot-second", "")
 	l := r.land(8 * time.Second)
 	if d := time.Since(start); d < 4*time.Second || d > 6*time.Second {
 		t.Errorf("normal delay=%s want5s±1s", d)
 	}
-	i, j := strings.Index(l.Prompt, "p4e-first"), strings.Index(l.Prompt, "p4e-second")
+	i, j := strings.Index(l.Prompt, "copilot-first"), strings.Index(l.Prompt, "copilot-second")
 	if i < 0 || j <= i || !strings.Contains(l.Prompt, a) || !strings.Contains(l.Prompt, b) {
 		t.Fatalf("not ordered whole-message batch: %q", l.Prompt)
 	}
@@ -287,10 +287,10 @@ func TestCopilotOwnDeliveryNormalBatch(t *testing.T) {
 	r.quiet(time.Second)
 }
 func TestCopilotOwnDeliveryUrgentFlush(t *testing.T) {
-	r := p4eRoomStart(t, 60000, false)
-	a := r.send("p4e-waiting", "")
+	r := newCopilotOwnRoom(t, 60000, false)
+	a := r.send("copilot-waiting", "")
 	start := time.Now()
-	b := r.send("p4e-urgent", "urgent")
+	b := r.send("copilot-urgent", "urgent")
 	l := r.land(2 * time.Second)
 	if d := time.Since(start); d >= time.Second {
 		t.Errorf("urgent delay=%s want<1s", d)
@@ -304,8 +304,8 @@ func TestCopilotOwnDeliveryUrgentFlush(t *testing.T) {
 	r.quiet(time.Second)
 }
 func TestCopilotOwnDeliveryRestartWithWaitingMail(t *testing.T) {
-	r := p4eRoomStart(t, 5000, false)
-	a := r.send("p4e-restart-waiting", "")
+	r := newCopilotOwnRoom(t, 5000, false)
+	a := r.send("copilot-restart-waiting", "")
 	r.p.kill()
 	r.resume()
 	l := r.land(9 * time.Second)
@@ -317,8 +317,8 @@ func TestCopilotOwnDeliveryRestartWithWaitingMail(t *testing.T) {
 	r.quiet(time.Second)
 }
 func TestCopilotOwnDeliveryRestartRetriesInFlightWithNewID(t *testing.T) {
-	r := p4eRoomStart(t, 0, false)
-	a := r.send("p4e-restart-in-flight", "")
+	r := newCopilotOwnRoom(t, 0, false)
+	a := r.send("copilot-restart-in-flight", "")
 	first := r.land(5 * time.Second)
 	r.seen(a, false)
 	r.p.kill()
@@ -333,9 +333,9 @@ func TestCopilotOwnDeliveryRestartRetriesInFlightWithNewID(t *testing.T) {
 }
 func TestCopilotOwnDeliveryVersion1Refusal(t *testing.T) {
 	h := newRuntimeHarness(t)
-	path := h.newProject(t, "p4e-old-extension")
+	path := h.newProject(t, "copilot-old-extension")
 	h.deferDown(t, path)
-	p := p4eStart(t, h, path, 1)
+	p := startCopilotOwnPeer(t, h, path, 1)
 	_ = p.in.Close()
 	select {
 	case <-p.done:
@@ -348,13 +348,13 @@ func TestCopilotOwnDeliveryVersion1Refusal(t *testing.T) {
 	for f := range p.frames {
 		t.Errorf("v1 refusal must send nothing, got %+v", f)
 	}
-	if !strings.Contains(p.stderr.snapshot(), p4eOldVersion) {
+	if !strings.Contains(p.stderr.snapshot(), copilotOwnOldVersion) {
 		t.Errorf("missing exact version diagnostic: %s", p.stderr.snapshot())
 	}
 }
 func TestCopilotOwnDeliveryRefusedOutcomeText(t *testing.T) {
-	r := p4eRoomStart(t, 0, false)
-	id := r.send("p4e-refuse", "")
+	r := newCopilotOwnRoom(t, 0, false)
+	id := r.send("copilot-refuse", "")
 	l := r.land(5 * time.Second)
 	r.result(l, "refused", "fixture denied")
 	want := "Copilot didn't accept the mail: fixture denied."
@@ -373,14 +373,14 @@ func TestCopilotOwnDeliveryRefusedOutcomeText(t *testing.T) {
 	r.seen(id, false)
 }
 func TestCopilotOwnDeliveryCapacityAndRoute(t *testing.T) {
-	r := p4eRoomStart(t, 60000, true)
+	r := newCopilotOwnRoom(t, 60000, true)
 	var ids []string
 	for i := 0; i < 10; i++ {
 		priority := ""
 		if i == 9 {
 			priority = "urgent"
 		}
-		ids = append(ids, r.send(fmt.Sprintf("p4e-cap-%02d ", i)+strings.Repeat("x", 24000), priority))
+		ids = append(ids, r.send(fmt.Sprintf("cap-msg-%02d ", i)+strings.Repeat("x", 24000), priority))
 	}
 	//
 	// accepted advances the fixed window; counted mail is not re-landed.
@@ -392,7 +392,7 @@ func TestCopilotOwnDeliveryCapacityAndRoute(t *testing.T) {
 	shown := map[string]bool{}
 	for i, id := range ids {
 		if strings.Contains(l.Prompt, id) {
-			whole := fmt.Sprintf("p4e-cap-%02d ", i) + strings.Repeat("x", 24000)
+			whole := fmt.Sprintf("cap-msg-%02d ", i) + strings.Repeat("x", 24000)
 			if strings.Count(l.Prompt, id) != 1 || !strings.Contains(l.Prompt, whole) {
 				t.Fatalf("message %s is duplicated or not shown whole", id)
 			}

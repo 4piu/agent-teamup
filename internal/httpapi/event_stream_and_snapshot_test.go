@@ -513,7 +513,7 @@ func TestEventStreamRoleAudience(t *testing.T) {
 	fixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
 	operator, _ := bootstrapOperator(t, fixture, true)
 	unattached, _ := bootstrapOperator(t, fixture, false)
-	agent, _ := bootstrapTestAgent(t, fixture, "p6-stream-audience")
+	agent, _ := bootstrapTestAgent(t, fixture, "stream-audience")
 	var after int64
 	if err := fixture.store.DB().QueryRow(`SELECT next-1 FROM project_sequence`).Scan(&after); err != nil {
 		t.Fatal(err)

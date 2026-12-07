@@ -8,8 +8,8 @@ import (
 
 func TestSeenRemovesReceiptFromInbox(t *testing.T) {
 	room := newRoomFixture(t)
-	agent := mustAttachAgent(t, room, "p5-seen")
-	sent := simplifiedSend(t, room, agent.Member.ID, "p5-seen", "urgent", "")
+	agent := mustAttachAgent(t, room, "seen-receipt")
+	sent := simplifiedSend(t, room, agent.Member.ID, "seen-receipt", "urgent", "")
 	items, err := room.repo.MarkInboxSeen(room.ctx, ActorFromSession(agent.Issued.Session), agent.Member.ID, []string{sent.Message.ID})
 	if err != nil || len(items) != 1 || items[0].State != "seen" || items[0].SeenAt == nil {
 		t.Fatalf("seen = %#v, %v", items, err)

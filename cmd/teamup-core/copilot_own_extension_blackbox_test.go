@@ -33,21 +33,21 @@ func TestCopilotOwnDeliveryExtensionOutcomes(t *testing.T) {
 			fake := filepath.Join(root, "teamup")
 			bridge := `#!NODE
 const fs=require('node:fs'),rl=require('node:readline').createInterface({input:process.stdin});
-const frames=[]; const save=()=>fs.writeFileSync(process.env.P4E_BRIDGE,JSON.stringify(frames));
+const frames=[]; const save=()=>fs.writeFileSync(process.env.COPILOT_FIXTURE_BRIDGE,JSON.stringify(frames));
 const event=(method,payload)=>process.stdout.write(JSON.stringify({version:2,kind:'event',method,payload})+'\n');
 const batch='bat_00000000000000000000000001';
 let finished=false;const finish=()=>{if(finished)return;finished=true;save();process.stdout.end();rl.close();setTimeout(()=>process.exit(0),100);};
 rl.on('line',line=>{const f=JSON.parse(line);frames.push(f);save();
  if(f.kind==='hello') {
   event('bridge.ready',{adapter_id:'teamup.copilot',adapter_version:'1',native_subject:f.payload.session_id,chat_enabled:true});
-  event('mail.land',{batch_id:batch,prompt:'FMT31 fixture first — exact bytes'});
-  if(process.env.P4E_SCENARIO==='arrival-order')event('mail.land',{batch_id:'bat_00000000000000000000000002',prompt:'FMT31 fixture second'});
-  setTimeout(finish,process.env.P4E_SCENARIO==='uncertain-late-resolution'?32500:3000);
+  event('mail.land',{batch_id:batch,prompt:'mail fixture first — exact bytes'});
+  if(process.env.COPILOT_FIXTURE_SCENARIO==='arrival-order')event('mail.land',{batch_id:'bat_00000000000000000000000002',prompt:'mail fixture second'});
+  setTimeout(finish,process.env.COPILOT_FIXTURE_SCENARIO==='uncertain-late-resolution'?32500:3000);
  } else if(f.kind==='request') {
   process.stdout.write(JSON.stringify({version:2,kind:'response',id:f.id,payload:f.method==='bridge.ping'?{ok:true,chat_enabled:true}:{}})+'\n');
  } else if(f.method==='mail.land_result') {
   const count=frames.filter(x=>x.method==='mail.land_result').length;
-  if(process.env.P4E_SCENARIO!=='uncertain-late-resolution'&&count===(process.env.P4E_SCENARIO==='arrival-order'?2:1))setTimeout(finish,50);
+  if(process.env.COPILOT_FIXTURE_SCENARIO!=='uncertain-late-resolution'&&count===(process.env.COPILOT_FIXTURE_SCENARIO==='arrival-order'?2:1))setTimeout(finish,50);
  } else if(f.kind==='goodbye') finish();
 });
 `
@@ -64,8 +64,8 @@ rl.on('line',line=>{const f=JSON.parse(line);frames.push(f);save();
 			}
 			sdk := `import fs from 'node:fs';
 export async function joinSession(){
- const scenario=process.env.P4E_SCENARIO,calls=[];let active=0,overlap=false;
- const save=()=>fs.writeFileSync(process.env.P4E_SDK,JSON.stringify({calls,overlap}));save();
+ const scenario=process.env.COPILOT_FIXTURE_SCENARIO,calls=[];let active=0,overlap=false;
+ const save=()=>fs.writeFileSync(process.env.COPILOT_FIXTURE_SDK,JSON.stringify({calls,overlap}));save();
  const session={sessionId:'44444444-4444-4444-8444-444444444444',log:async()=>{},on:()=>()=>{}};
  if(scenario!=='missing-send')session.send=async(input)=>{
    active++;if(active>1)overlap=true;calls.push(input);save();
@@ -102,7 +102,7 @@ export async function joinSession(){
 			defer cancel()
 			cmd := exec.CommandContext(ctx, node, filepath.Join(root, ".github", "extensions", "teamup", "extension.mjs"))
 			cmd.Dir = root
-			cmd.Env = append(os.Environ(), "P4E_BRIDGE="+bridgeFile, "P4E_SDK="+sdkFile, "P4E_SCENARIO="+scenario)
+			cmd.Env = append(os.Environ(), "COPILOT_FIXTURE_BRIDGE="+bridgeFile, "COPILOT_FIXTURE_SDK="+sdkFile, "COPILOT_FIXTURE_SCENARIO="+scenario)
 			var out bytes.Buffer
 			cmd.Stdout = &out
 			cmd.Stderr = &out
@@ -135,9 +135,9 @@ export async function joinSession(){
 				t.Fatalf("session.send calls=%d want%d; frames=%+v output=%s", len(native.Calls), wantCalls, frames, out.String())
 			}
 			for i, input := range native.Calls {
-				prompt := "FMT31 fixture first — exact bytes"
+				prompt := "mail fixture first — exact bytes"
 				if i == 1 {
-					prompt = "FMT31 fixture second"
+					prompt = "mail fixture second"
 				}
 				want := map[string]any{"prompt": prompt, "source": "agent-teamup", "mode": "enqueue"}
 				if !reflect.DeepEqual(input, want) {

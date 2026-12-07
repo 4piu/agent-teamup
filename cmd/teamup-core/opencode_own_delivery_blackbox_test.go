@@ -21,26 +21,26 @@ import (
 // process. Run with go test -tags opencode_own_delivery -count=1 -timeout 15m
 // -run '^TestOpenCodeOwn(Delivery|Plugin)' -v ./cmd/teamup-core ./opencodebootstrap.
 
-type p4dOwnRoom struct {
+type opencodeOwnRoom struct {
 	t                     *testing.T
 	h                     *runtimeHarness
 	path, member, channel string
 	peer                  *openCodeBridge
 	stderr                *codexWakeTraceBuffer
 }
-type p4dLand struct {
+type opencodeOwnLanding struct {
 	BatchID  string `json:"batch_id"`
 	Prompt   string `json:"prompt"`
 	Delivery string `json:"delivery"`
 }
 
-var p4dBatch = regexp.MustCompile(`^bat_[0-9a-z]{26}$`)
+var opencodeOwnBatch = regexp.MustCompile(`^bat_[0-9a-z]{26}$`)
 
-func p4dRoom(t *testing.T, delay int64) *p4dOwnRoom {
+func newOpenCodeOwnRoom(t *testing.T, delay int64) *opencodeOwnRoom {
 	t.Helper()
 	h := newRuntimeHarness(t)
 	h.env = append(h.env, "TEAMUP_TEST_IDLE_TIMEOUT=10m")
-	path := h.newProject(t, "p4d-own")
+	path := h.newProject(t, "opencode-own")
 	h.deferDown(t, path)
 	setConfigInt(t, path, "normal_delay_ms", delay)
 	setConfigInt(t, path, "fetch_interval_ms", 2000)
@@ -48,8 +48,8 @@ func p4dRoom(t *testing.T, delay int64) *p4dOwnRoom {
 	if err != nil {
 		t.Fatal(err)
 	}
-	peer, stderr := p4dStartBridge(t, h, path, "ses_p4down0123456789abcdefghijkl", selected.Binding.ProjectID)
-	joined, why := p4dCall(peer, "chat.join", `{"idempotency_key":"p4d-own-join"}`)
+	peer, stderr := startOpenCodeOwnBridge(t, h, path, "ses_ownapp0123456789abcdefghijkl", selected.Binding.ProjectID)
+	joined, why := callOpenCodeFixture(peer, "chat.join", `{"idempotency_key":"opencode-own-join"}`)
 	if why != "" || joined["outcome"] != "joined_ready" {
 		t.Fatalf("setup: join=%v %q", joined, why)
 	}
@@ -57,18 +57,18 @@ func p4dRoom(t *testing.T, delay int64) *p4dOwnRoom {
 	if member == "" {
 		t.Fatal("setup: missing member")
 	}
-	r := &p4dOwnRoom{t, h, path, member, blackboxChannelID(t, h, path, "global"), peer, stderr}
+	r := &opencodeOwnRoom{t, h, path, member, blackboxChannelID(t, h, path, "global"), peer, stderr}
 	r.signal("idle")
 	return r
 }
-func (r *p4dOwnRoom) signal(kind string) {
+func (r *opencodeOwnRoom) signal(kind string) {
 	r.t.Helper()
-	_, why := p4dCall(r.peer, "session.signal", fmt.Sprintf(`{"kind":%q}`, kind))
+	_, why := callOpenCodeFixture(r.peer, "session.signal", fmt.Sprintf(`{"kind":%q}`, kind))
 	if why != "" {
 		r.t.Fatalf("setup: signal: %s", why)
 	}
 }
-func (r *p4dOwnRoom) send(text, priority string) string {
+func (r *opencodeOwnRoom) send(text, priority string) string {
 	r.t.Helper()
 	args := []string{"send", "--channel", r.channel, "--to", r.member, "--text", text, "--json"}
 	if priority != "" {
@@ -76,7 +76,7 @@ func (r *p4dOwnRoom) send(text, priority string) string {
 	}
 	return decodeBlackboxAdmission(r.t, r.h.mustRun(r.t, r.path, args...), r.member).Message.ID
 }
-func (r *p4dOwnRoom) land(within time.Duration) p4dLand {
+func (r *opencodeOwnRoom) land(within time.Duration) opencodeOwnLanding {
 	r.t.Helper()
 	timer := time.NewTimer(within)
 	defer timer.Stop()
@@ -100,15 +100,15 @@ func (r *p4dOwnRoom) land(within time.Duration) p4dLand {
 			if json.Unmarshal(f.Payload, &raw) != nil || len(raw) != 3 {
 				r.t.Fatalf("mail.land interface fields: %s", line)
 			}
-			var p p4dLand
-			if json.Unmarshal(f.Payload, &p) != nil || !p4dBatch.MatchString(p.BatchID) || p.Prompt == "" || (p.Delivery != "queue" && p.Delivery != "steer") {
+			var p opencodeOwnLanding
+			if json.Unmarshal(f.Payload, &p) != nil || !opencodeOwnBatch.MatchString(p.BatchID) || p.Prompt == "" || (p.Delivery != "queue" && p.Delivery != "steer") {
 				r.t.Fatalf("invalid mail.land: %s", line)
 			}
 			if f.Version != 1 || f.Kind != "event" || f.ID != "" || f.Error != nil {
 				r.t.Fatalf("invalid land envelope: %s", line)
 			}
 			if !strings.Contains(p.Prompt, "batch "+p.BatchID) {
-				r.t.Errorf("FMT31 prompt omits stable batch: %q", p.Prompt)
+				r.t.Errorf("formatted prompt omits stable batch: %q", p.Prompt)
 			}
 			r.t.Logf("mail.land batch=%s delivery=%s bytes=%d", p.BatchID, p.Delivery, len(p.Prompt))
 			return p
@@ -117,7 +117,7 @@ func (r *p4dOwnRoom) land(within time.Duration) p4dLand {
 		}
 	}
 }
-func (r *p4dOwnRoom) result(p p4dLand, outcome, reason string) {
+func (r *opencodeOwnRoom) result(p opencodeOwnLanding, outcome, reason string) {
 	r.t.Helper()
 	payload := map[string]string{"batch_id": p.BatchID, "outcome": outcome}
 	if outcome == "refused" {
@@ -126,7 +126,7 @@ func (r *p4dOwnRoom) result(p p4dLand, outcome, reason string) {
 	b, _ := json.Marshal(map[string]any{"version": 1, "kind": "event", "method": "mail.land_result", "payload": payload})
 	r.peer.write(string(b))
 }
-func (r *p4dOwnRoom) seen(id string, want bool) {
+func (r *opencodeOwnRoom) seen(id string, want bool) {
 	r.t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -140,7 +140,7 @@ func (r *p4dOwnRoom) seen(id string, want bool) {
 		time.Sleep(30 * time.Millisecond)
 	}
 }
-func (r *p4dOwnRoom) quiet(d time.Duration) {
+func (r *opencodeOwnRoom) quiet(d time.Duration) {
 	r.t.Helper()
 	timer := time.NewTimer(d)
 	defer timer.Stop()
@@ -159,16 +159,16 @@ func (r *p4dOwnRoom) quiet(d time.Duration) {
 	}
 }
 func TestOpenCodeOwnDeliveryAcceptsIdleBatchAndMarksSeen(t *testing.T) {
-	r := p4dRoom(t, 5000)
+	r := newOpenCodeOwnRoom(t, 5000)
 	start := time.Now()
-	a := r.send("p4d-first", "")
+	a := r.send("opencode-first", "")
 	time.Sleep(2 * time.Second)
-	b := r.send("p4d-second", "")
+	b := r.send("opencode-second", "")
 	p := r.land(10 * time.Second)
 	if elapsed := time.Since(start); elapsed < 4*time.Second || elapsed > 7*time.Second {
 		t.Errorf("batch delay=%s, want5s±1s", elapsed)
 	}
-	i, j := strings.Index(p.Prompt, "p4d-first"), strings.Index(p.Prompt, "p4d-second")
+	i, j := strings.Index(p.Prompt, "opencode-first"), strings.Index(p.Prompt, "opencode-second")
 	if i < 0 || j < i || p.Delivery != "queue" {
 		t.Errorf("not one ordered normal batch: %+v", p)
 	}
@@ -182,7 +182,7 @@ func TestOpenCodeOwnDeliveryAcceptsIdleBatchAndMarksSeen(t *testing.T) {
 func TestOpenCodeOwnDeliveryBusyDelivery(t *testing.T) {
 	for _, c := range []struct{ priority, delivery string }{{"normal", "queue"}, {"urgent", "steer"}} {
 		t.Run(c.priority, func(t *testing.T) {
-			r := p4dRoom(t, 0)
+			r := newOpenCodeOwnRoom(t, 0)
 			r.signal("working")
 			id := r.send("busy-"+c.priority, c.priority)
 			p := r.land(5 * time.Second)
@@ -195,8 +195,8 @@ func TestOpenCodeOwnDeliveryBusyDelivery(t *testing.T) {
 	}
 }
 func TestOpenCodeOwnDeliveryUncertain35SecondsSameBatch(t *testing.T) {
-	r := p4dRoom(t, 0)
-	id := r.send("p4d-uncertain", "")
+	r := newOpenCodeOwnRoom(t, 0)
+	id := r.send("opencode-uncertain", "")
 	a := r.land(5 * time.Second)
 	start := time.Now()
 	r.seen(id, false)
@@ -206,7 +206,7 @@ func TestOpenCodeOwnDeliveryUncertain35SecondsSameBatch(t *testing.T) {
 	if elapsed < 34*time.Second || elapsed > 38*time.Second {
 		t.Errorf("retry after%s, want35s", elapsed)
 	}
-	if a.BatchID != b.BatchID || a.Delivery != b.Delivery || !strings.Contains(b.Prompt, "p4d-uncertain") {
+	if a.BatchID != b.BatchID || a.Delivery != b.Delivery || !strings.Contains(b.Prompt, "opencode-uncertain") {
 		t.Fatalf("uncertain replay changed batch identity, delivery or message: %#v => %#v", a, b)
 	} // §4.2 re-renders the stored batch and increments attempt; prompt bytes may change.
 	r.result(b, "accepted", "")
@@ -214,10 +214,10 @@ func TestOpenCodeOwnDeliveryUncertain35SecondsSameBatch(t *testing.T) {
 	r.quiet(time.Second)
 }
 func TestOpenCodeOwnDeliveryRefusedDiagnosticsNewestTen(t *testing.T) {
-	r := p4dRoom(t, 0)
+	r := newOpenCodeOwnRoom(t, 0)
 	var texts []string
 	var ids []string
-	var lastRefused p4dLand
+	var lastRefused opencodeOwnLanding
 	for i := 0; i < 12; i++ {
 		id := r.send(fmt.Sprintf("refusal-%02d", i), "")
 		ids = append(ids, id)
@@ -274,7 +274,7 @@ func TestOpenCodeOwnDeliveryRefusedDiagnosticsNewestTen(t *testing.T) {
 			t.Errorf("not RFC3339UTC: %q", line)
 		}
 	}
-	status, why := p4dTool(r.peer, "chat.status", `{}`)
+	status, why := callOpenCodeFixtureTool(r.peer, "chat.status", `{}`)
 	if why != "" || !strings.Contains(status, "Recent problems:") {
 		t.Fatalf("status lacks Recent problems: %q %q", status, why)
 	}
@@ -310,7 +310,7 @@ func TestOpenCodeOwnDeliveryRefusedDiagnosticsNewestTen(t *testing.T) {
 
 // Capture stderr as well as the native bridge frames; the connector log must match
 // the file byte for byte. This peer is the actual parent PID of the bridge.
-func p4dStartBridge(t *testing.T, h *runtimeHarness, path, subject, roomID string) (*openCodeBridge, *codexWakeTraceBuffer) {
+func startOpenCodeOwnBridge(t *testing.T, h *runtimeHarness, path, subject, roomID string) (*openCodeBridge, *codexWakeTraceBuffer) {
 	t.Helper()
 	cmd := h.command(path, nil, "connector", "opencode", "bridge")
 	input, err := cmd.StdinPipe()
@@ -362,10 +362,10 @@ func p4dStartBridge(t *testing.T, h *runtimeHarness, path, subject, roomID strin
 
 // The pin is member identity only. The older shared reader requires the
 // removed authority_epoch; keep this tester fixture strict to the actual pin.
-func p4dResponse(b *openCodeBridge, method, payload string) copilotBridgeFrame {
+func openCodeFixtureResponse(b *openCodeBridge, method, payload string) copilotBridgeFrame {
 	b.t.Helper()
 	b.serial++
-	id := fmt.Sprintf("p4d-%d", b.serial)
+	id := fmt.Sprintf("fixture-call-%d", b.serial)
 	b.write(fmt.Sprintf(`{"version":1,"kind":"request","id":%q,"method":%q,"payload":%s}`, id, method, payload))
 	for {
 		f := b.frame()
@@ -388,8 +388,8 @@ func p4dResponse(b *openCodeBridge, method, payload string) copilotBridgeFrame {
 		}
 	}
 }
-func p4dCall(b *openCodeBridge, method, payload string) (map[string]any, string) {
-	f := p4dResponse(b, method, payload)
+func callOpenCodeFixture(b *openCodeBridge, method, payload string) (map[string]any, string) {
+	f := openCodeFixtureResponse(b, method, payload)
 	if f.Error != nil {
 		return nil, f.Error.Message
 	}
@@ -399,8 +399,8 @@ func p4dCall(b *openCodeBridge, method, payload string) (map[string]any, string)
 	}
 	return value, ""
 }
-func p4dTool(b *openCodeBridge, method, payload string) (string, string) {
-	f := p4dResponse(b, method, payload)
+func callOpenCodeFixtureTool(b *openCodeBridge, method, payload string) (string, string) {
+	f := openCodeFixtureResponse(b, method, payload)
 	if f.Error != nil {
 		return "", f.Error.Message
 	}

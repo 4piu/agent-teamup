@@ -102,7 +102,7 @@ func (r *clifixMailboxRoom) land(within time.Duration) clifixLanding {
 				r.t.Fatalf("invalid land envelope: %s", line)
 			}
 			if !strings.Contains(p.Prompt, "batch "+p.BatchID) {
-				r.t.Errorf("FMT31 prompt omits stable batch: %q", p.Prompt)
+				r.t.Errorf("formatted prompt omits stable batch: %q", p.Prompt)
 			}
 			r.t.Logf("mail.land batch=%s delivery=%s bytes=%d", p.BatchID, p.Delivery, len(p.Prompt))
 			return p
@@ -158,7 +158,7 @@ func (r *clifixMailboxRoom) quiet(d time.Duration) {
 func clifixBridgeResponse(b *openCodeBridge, method, payload string) copilotBridgeFrame {
 	b.t.Helper()
 	b.serial++
-	id := fmt.Sprintf("p4d-%d", b.serial)
+	id := fmt.Sprintf("fixture-call-%d", b.serial)
 	b.write(fmt.Sprintf(`{"version":1,"kind":"request","id":%q,"method":%q,"payload":%s}`, id, method, payload))
 	for {
 		f := b.frame()

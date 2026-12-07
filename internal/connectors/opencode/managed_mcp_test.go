@@ -20,7 +20,7 @@ func TestManagedToolCatalog(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- managedServer(room, t.TempDir()).Run(ctx, serverTransport) }()
-	client := mcp.NewClient(&mcp.Implementation{Name: "p63-test", Version: "1"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "managed-mcp-fixture", Version: "1"}, nil)
 	session, err := client.Connect(ctx, clientTransport, nil)
 	if err != nil {
 		cancel()
@@ -60,7 +60,7 @@ func TestManagedDeliveryWaitsForCatalog(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- server.Run(ctx, st) }()
-	client := mcp.NewClient(&mcp.Implementation{Name: "p63-delivery-test", Version: "1"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "managed-delivery-fixture", Version: "1"}, nil)
 	session, err := client.Connect(ctx, ct, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -142,7 +142,7 @@ func TestFailedCatalogDoesNotReleaseDelivery(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- server.Run(ctx, st) }()
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "p63-failed-catalog", Version: "1"}, nil).Connect(ctx, ct, nil)
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "managed-catalog-failure", Version: "1"}, nil).Connect(ctx, ct, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

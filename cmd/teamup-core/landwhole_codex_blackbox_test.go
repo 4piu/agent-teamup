@@ -15,7 +15,7 @@ import (
 // counted. One 200 000-byte message (max_message_bytes raised) does not fit
 // and is a count.
 func TestLandwholeCodexFitsWholeMessagesWithinArgumentCapacity(t *testing.T) {
-	r := newP4cOwnRoom(t, "lw-codex", map[string]int64{
+	r := newCodexOwnRoom(t, "lw-codex", map[string]int64{
 		"normal_delay_ms": 3000, "max_message_bytes": 262144, "max_tool_result_bytes": 4 << 20,
 	})
 	var bodies []string

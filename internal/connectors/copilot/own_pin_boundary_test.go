@@ -70,12 +70,12 @@ func testOwnPinModes(t *testing.T, modes []string) {
 			os.WriteFile(filepath.Join(module, "package.json"), []byte(`{"type":"module","exports":{"./extension":"./extension.mjs"}}`), 0600)
 			sdk := `import fs from "node:fs";
 const state={calls:[],logs:[]};
-const save=()=>fs.writeFileSync(process.env.P4E_PIN_RESULT,JSON.stringify(state)); save();
+const save=()=>fs.writeFileSync(process.env.COPILOT_PIN_FIXTURE_RESULT,JSON.stringify(state)); save();
 export async function joinSession(options){
  const id="SESSION";
- const session={sessionId:id,on:()=>()=>{},log:async(text,options)=>{if(process.env.P4E_PIN_MODE==="stop_signal_async")await new Promise(r=>setTimeout(r,40));state.logs.push({text,...options});save();if(process.env.P4E_PIN_MODE==="stop_signal_hunglog")await new Promise(()=>{});},send:async(input)=>{state.calls.push(input);save();const mode=process.env.P4E_PIN_MODE;if(mode==="refuse_blank_message")throw {message:"  ",toString:()=>"  fallback reason  "};if(mode==="refuse_unicode")throw new Error(" "+"a".repeat(511)+"😀 tail ");if(mode==="refuse_cut_space")throw new Error(" "+"a".repeat(510)+" 😀 tail ");}};
- if(process.env.P4E_PIN_MODE.startsWith("stop_signal_"))setTimeout(()=>process.kill(process.pid,process.env.P4E_PIN_MODE==="stop_signal_int"?"SIGINT":"SIGTERM"),100);
- if(!process.env.P4E_PIN_MODE.startsWith("stop_")) setTimeout(async()=>{
+ const session={sessionId:id,on:()=>()=>{},log:async(text,options)=>{if(process.env.COPILOT_PIN_FIXTURE_MODE==="stop_signal_async")await new Promise(r=>setTimeout(r,40));state.logs.push({text,...options});save();if(process.env.COPILOT_PIN_FIXTURE_MODE==="stop_signal_hunglog")await new Promise(()=>{});},send:async(input)=>{state.calls.push(input);save();const mode=process.env.COPILOT_PIN_FIXTURE_MODE;if(mode==="refuse_blank_message")throw {message:"  ",toString:()=>"  fallback reason  "};if(mode==="refuse_unicode")throw new Error(" "+"a".repeat(511)+"😀 tail ");if(mode==="refuse_cut_space")throw new Error(" "+"a".repeat(510)+" 😀 tail ");}};
+ if(process.env.COPILOT_PIN_FIXTURE_MODE.startsWith("stop_signal_"))setTimeout(()=>process.kill(process.pid,process.env.COPILOT_PIN_FIXTURE_MODE==="stop_signal_int"?"SIGINT":"SIGTERM"),100);
+ if(!process.env.COPILOT_PIN_FIXTURE_MODE.startsWith("stop_")) setTimeout(async()=>{
   try{
    let permission;
    for(let i=0;i<200;i++){
@@ -106,7 +106,7 @@ export async function joinSession(options){
 			defer cancel()
 			cmd := exec.CommandContext(ctx, node, plan.Changes[0].Path)
 			cmd.Dir = root
-			cmd.Env = append(os.Environ(), "P4E_PIN_CHILD=1", "P4E_PIN_MODE="+mode, "P4E_PIN_TRACE="+trace, "P4E_PIN_RESULT="+result)
+			cmd.Env = append(os.Environ(), "COPILOT_PIN_FIXTURE_CHILD=1", "COPILOT_PIN_FIXTURE_MODE="+mode, "COPILOT_PIN_FIXTURE_TRACE="+trace, "COPILOT_PIN_FIXTURE_RESULT="+result)
 			started := time.Now()
 			if output, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("extension=%v %s", err, output)
@@ -210,7 +210,7 @@ export async function joinSession(options){
 }
 
 func TestOwnPinBridgeProcess(t *testing.T) {
-	if os.Getenv("P4E_PIN_CHILD") != "1" {
+	if os.Getenv("COPILOT_PIN_FIXTURE_CHILD") != "1" {
 		return
 	}
 	// Never allow the Go test runner to print PASS into the wire stream.
@@ -220,7 +220,7 @@ func TestOwnPinBridgeProcess(t *testing.T) {
 func ownPinBridgeProcess() int {
 	timer := time.AfterFunc(4*time.Second, func() { os.Exit(3) })
 	defer timer.Stop()
-	mode := os.Getenv("P4E_PIN_MODE")
+	mode := os.Getenv("COPILOT_PIN_FIXTURE_MODE")
 	encoder, decoder := NewEncoder(os.Stdout), NewDecoder(os.Stdin)
 	var hello Frame
 	if err := decoder.Decode(&hello); err != nil {
@@ -262,7 +262,7 @@ func ownPinBridgeProcess() int {
 		fmt.Fprintln(os.Stderr, "this conversation has not joined the Teamup room; expected_room_id is invalid")
 		consumed := false
 		for until := time.Now().Add(2 * time.Second); time.Now().Before(until); {
-			b, _ := os.ReadFile(os.Getenv("P4E_PIN_RESULT"))
+			b, _ := os.ReadFile(os.Getenv("COPILOT_PIN_FIXTURE_RESULT"))
 			var state struct{ Logs []struct{ Text string } }
 			if json.Unmarshal(b, &state) == nil && len(state.Logs) > 0 {
 				consumed = true
@@ -318,7 +318,7 @@ func ownPinBridgeProcess() int {
 		Hello   json.RawMessage
 		Pin     json.RawMessage
 	}{Hello: hello.Payload, Pin: pinWire}
-	save := func() { b, _ := json.Marshal(trace); _ = os.WriteFile(os.Getenv("P4E_PIN_TRACE"), b, 0600) }
+	save := func() { b, _ := json.Marshal(trace); _ = os.WriteFile(os.Getenv("COPILOT_PIN_FIXTURE_TRACE"), b, 0600) }
 	for {
 		var frame Frame
 		if err := decoder.Decode(&frame); err != nil {

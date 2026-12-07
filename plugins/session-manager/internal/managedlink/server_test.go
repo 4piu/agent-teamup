@@ -14,7 +14,7 @@ import (
 )
 
 func TestManagedLinkProtocolAndCleanup(t *testing.T) {
-	dir, err := os.MkdirTemp("", "p6-link-")
+	dir, err := os.MkdirTemp("", "ownlink-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestManagedLinkProtocolAndCleanup(t *testing.T) {
 }
 
 func TestManagedLinkFrameByteBoundary(t *testing.T) {
-	dir, err := os.MkdirTemp("", "p6-cap-")
+	dir, err := os.MkdirTemp("", "ml-cap-")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -26,9 +26,9 @@ import (
 //
 // Run: go test -tags claude_own_delivery -count=1 -timeout 30m -run '^TestClaudeOwnDelivery' -v ./cmd/teamup-core
 
-var p4bHeader = regexp.MustCompile(`(?m)^Teamup mail(: (1 message|\d+ messages))? · batch (bat_[0-9a-z]{26})$`)
+var claudeOwnHeader = regexp.MustCompile(`(?m)^Teamup mail(: (1 message|\d+ messages))? · batch (bat_[0-9a-z]{26})$`)
 
-type p4bRoom struct {
+type claudeOwnRoom struct {
 	t       *testing.T
 	harness *runtimeHarness
 	project string
@@ -41,7 +41,7 @@ type p4bRoom struct {
 	tmuxLog string
 }
 
-type p4bRoute struct {
+type claudeOwnRoute struct {
 	socket      bool   // serve a fake messaging socket
 	badSocket   bool   // point CLAUDE_CODE_MESSAGING_SOCKET at nothing usable
 	tmuxPane    string // set TMUX_PANE
@@ -51,11 +51,11 @@ type p4bRoute struct {
 	sessionTail string
 }
 
-func newP4bRoom(t *testing.T, name string, route p4bRoute) *p4bRoom {
+func newClaudeOwnRoom(t *testing.T, name string, route claudeOwnRoute) *claudeOwnRoom {
 	t.Helper()
 	harness := newRuntimeHarness(t)
 	harness.env = append(harness.env, "TEAMUP_TEST_IDLE_TIMEOUT=10m")
-	r := &p4bRoom{t: t, harness: harness, session: "423e4567-e89b-12d3-a456-4266141740" + route.sessionTail}
+	r := &claudeOwnRoom{t: t, harness: harness, session: "423e4567-e89b-12d3-a456-4266141740" + route.sessionTail}
 	r.project = harness.newProject(t, name)
 	harness.deferDown(t, r.project)
 	setConfigInt(t, r.project, "fetch_interval_ms", 2000)
@@ -109,7 +109,7 @@ exit 0
 		env = append(env, "TMUX_PANE="+route.tmuxPane, "TMUX=/tmp/fake-tmux,1,0", "PATH="+bin+":"+os.Getenv("PATH"))
 	}
 	command := harness.command(r.project, env, "connector", "claude", "mcp")
-	client := mcp.NewClient(&mcp.Implementation{Name: "p4b-own", Version: "1"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "claude-own", Version: "1"}, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	r.client, err = client.Connect(ctx, &mcp.CommandTransport{Command: command}, nil)
 	cancel()
@@ -128,7 +128,7 @@ exit 0
 
 // serveSocket is Claude Code's messaging socket: each hand-over is one
 // connection with an auth line and a user line (interface socket_frames).
-func (r *p4bRoom) serveSocket() string {
+func (r *claudeOwnRoom) serveSocket() string {
 	path := filepath.Join(r.harness.root, "claude-msg.sock")
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
@@ -167,13 +167,13 @@ func (r *p4bRoom) serveSocket() string {
 	return path
 }
 
-func (r *p4bRoom) got() []string {
+func (r *claudeOwnRoom) got() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]string(nil), r.prompts...)
 }
 
-func (r *p4bRoom) waitPrompts(n int, within time.Duration) []string {
+func (r *claudeOwnRoom) waitPrompts(n int, within time.Duration) []string {
 	r.t.Helper()
 	deadline := time.Now().Add(within)
 	for len(r.got()) < n {
@@ -185,7 +185,7 @@ func (r *p4bRoom) waitPrompts(n int, within time.Duration) []string {
 	return r.got()
 }
 
-func (r *p4bRoom) send(text, priority string) string {
+func (r *claudeOwnRoom) send(text, priority string) string {
 	r.t.Helper()
 	args := []string{"send", "--channel", r.channel, "--to", r.member, "--text", text, "--json"}
 	if priority != "" {
@@ -196,7 +196,7 @@ func (r *p4bRoom) send(text, priority string) string {
 
 // hook calls the UserPromptSubmit hook entry with the prompt Claude Code
 // received, and returns the hook's text.
-func (r *p4bRoom) hook(prompt string) string {
+func (r *claudeOwnRoom) hook(prompt string) string {
 	r.t.Helper()
 	result, err := r.client.CallTool(context.Background(), &mcp.CallToolParams{Name: "session_event", Arguments: map[string]any{
 		"native_subject": r.session, "event": "user_prompt_submit", "prompt": prompt,
@@ -207,13 +207,13 @@ func (r *p4bRoom) hook(prompt string) string {
 	return claudeToolText(result)
 }
 
-func (r *p4bRoom) seen(id string) bool {
+func (r *claudeOwnRoom) seen(id string) bool {
 	r.t.Helper()
 	seen := blackboxSeen(r.t, r.harness, r.project, id, r.member)
 	return seen
 }
 
-func (r *p4bRoom) waitSeen(id string, within time.Duration) {
+func (r *claudeOwnRoom) waitSeen(id string, within time.Duration) {
 	r.t.Helper()
 	deadline := time.Now().Add(within)
 	for !r.seen(id) {
@@ -224,10 +224,10 @@ func (r *p4bRoom) waitSeen(id string, within time.Duration) {
 	}
 }
 
-var p4bDiagLine = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z) (.+)$`)
+var claudeOwnDiagLine = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z) (.+)$`)
 
 // diagnostics returns the texts of the connector log lines.
-func (r *p4bRoom) diagnostics() []string {
+func (r *claudeOwnRoom) diagnostics() []string {
 	r.t.Helper()
 	data, err := os.ReadFile(filepath.Join(r.project, ".teamup", "logs", "connectors", r.member+".log"))
 	if err != nil {
@@ -235,7 +235,7 @@ func (r *p4bRoom) diagnostics() []string {
 	}
 	var out []string
 	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
-		if m := p4bDiagLine.FindStringSubmatch(line); m != nil {
+		if m := claudeOwnDiagLine.FindStringSubmatch(line); m != nil {
 			out = append(out, m[2])
 		} else if line != "" {
 			r.t.Errorf("diagnostics line is not `<RFC 3339 UTC time with milliseconds> <text>`: %q", line)
@@ -244,7 +244,7 @@ func (r *p4bRoom) diagnostics() []string {
 	return out
 }
 
-func (r *p4bRoom) waitDiagnostic(re *regexp.Regexp, within time.Duration) {
+func (r *claudeOwnRoom) waitDiagnostic(re *regexp.Regexp, within time.Duration) {
 	r.t.Helper()
 	deadline := time.Now().Add(within)
 	for {
@@ -277,11 +277,11 @@ func countLines(lines []string, re *regexp.Regexp) int {
 // UserPromptSubmit hook for this session carries the batch's header line;
 // then it is Seen and nothing repeats.
 func TestClaudeOwnDeliverySocketAcceptedByHook(t *testing.T) {
-	r := newP4bRoom(t, "p4b-socket", p4bRoute{socket: true, sessionTail: "01", settings: map[string]int64{"normal_delay_ms": 1000}})
-	id := r.send("p4b-socket-body", "")
+	r := newClaudeOwnRoom(t, "claude-socket", claudeOwnRoute{socket: true, sessionTail: "01", settings: map[string]int64{"normal_delay_ms": 1000}})
+	id := r.send("claude-socket-body", "")
 	prompts := r.waitPrompts(1, 15*time.Second)
-	m := p4bHeader.FindStringSubmatch(prompts[0])
-	if m == nil || !strings.Contains(prompts[0], "p4b-socket-body") {
+	m := claudeOwnHeader.FindStringSubmatch(prompts[0])
+	if m == nil || !strings.Contains(prompts[0], "claude-socket-body") {
 		t.Fatalf("the socket user line carries the formatted mail prompt with the body: %.300q", prompts[0])
 	}
 	time.Sleep(2 * time.Second)
@@ -302,16 +302,16 @@ func TestClaudeOwnDeliverySocketAcceptedByHook(t *testing.T) {
 // ID (ReplayNewID), with the same message; the hook for the new batch
 // accepts it.
 func TestClaudeOwnDeliveryUncertaintyRetriesWithNewBatchID(t *testing.T) {
-	r := newP4bRoom(t, "p4b-uncertain", p4bRoute{socket: true, sessionTail: "02", settings: map[string]int64{"normal_delay_ms": 1000}})
-	id := r.send("p4b-uncertain-body", "")
+	r := newClaudeOwnRoom(t, "claude-uncertain", claudeOwnRoute{socket: true, sessionTail: "02", settings: map[string]int64{"normal_delay_ms": 1000}})
+	id := r.send("claude-uncertain-body", "")
 	first := r.waitPrompts(1, 15*time.Second)[0]
 	start := time.Now()
 	second := r.waitPrompts(2, 90*time.Second)[1]
 	if took := time.Since(start); took < 58*time.Second || took > 70*time.Second {
 		t.Errorf("the replay comes after the 60 s bound, took %s", took)
 	}
-	a, b := p4bHeader.FindStringSubmatch(first), p4bHeader.FindStringSubmatch(second)
-	if a == nil || b == nil || a[3] == b[3] || !strings.Contains(second, "p4b-uncertain-body") {
+	a, b := claudeOwnHeader.FindStringSubmatch(first), claudeOwnHeader.FindStringSubmatch(second)
+	if a == nil || b == nil || a[3] == b[3] || !strings.Contains(second, "claude-uncertain-body") {
 		t.Fatalf("the replay carries the same message under a new batch ID: %.200q / %.200q", first, second)
 	}
 	if r.seen(id) {
@@ -325,8 +325,8 @@ func TestClaudeOwnDeliveryUncertaintyRetriesWithNewBatchID(t *testing.T) {
 // with display-message, and each hand-over is load-buffer (prompt on stdin),
 // paste-buffer -p -d, then send-keys Enter, in that order; the hook accepts.
 func TestClaudeOwnDeliveryTmuxRoute(t *testing.T) {
-	r := newP4bRoom(t, "p4b-tmux", p4bRoute{tmuxPane: "%7", sessionTail: "03", settings: map[string]int64{"normal_delay_ms": 1000}})
-	id := r.send("p4b-tmux-body", "")
+	r := newClaudeOwnRoom(t, "claude-tmux", claudeOwnRoute{tmuxPane: "%7", sessionTail: "03", settings: map[string]int64{"normal_delay_ms": 1000}})
+	id := r.send("claude-tmux-body", "")
 	var log string
 	deadline := time.Now().Add(15 * time.Second)
 	for !strings.Contains(log, "argv:send-keys") {
@@ -339,7 +339,7 @@ func TestClaudeOwnDeliveryTmuxRoute(t *testing.T) {
 	}
 	re := regexp.MustCompile(`(?s)argv:display-message -p -t %7 #\{pane_id\} #\{pane_pid\}\n.*argv:load-buffer -b (teamup-\S+) -\nstdin:(.*?)\nargv:paste-buffer -p -d -b (teamup-\S+) -t %7\nargv:send-keys -t %7 Enter\n`)
 	m := re.FindStringSubmatch(log)
-	if m == nil || m[1] != m[3] || !strings.Contains(m[2], "p4b-tmux-body") || p4bHeader.FindStringSubmatch(m[2]) == nil {
+	if m == nil || m[1] != m[3] || !strings.Contains(m[2], "claude-tmux-body") || claudeOwnHeader.FindStringSubmatch(m[2]) == nil {
 		t.Fatalf("tmux commands in the interface's order with the prompt on load-buffer's stdin:\n%s", log)
 	}
 	r.hook(m[2])
@@ -350,11 +350,11 @@ func TestClaudeOwnDeliveryTmuxRoute(t *testing.T) {
 // Seen, still readable), and one diagnostic per start, shown under
 // `Recent problems:` in status.
 func TestClaudeOwnDeliveryNoRouteWaitsWithOneDiagnostic(t *testing.T) {
-	r := newP4bRoom(t, "p4b-none", p4bRoute{sessionTail: "04", settings: map[string]int64{"normal_delay_ms": 1000}})
-	id := r.send("p4b-none-body", "")
+	r := newClaudeOwnRoom(t, "claude-none", claudeOwnRoute{sessionTail: "04", settings: map[string]int64{"normal_delay_ms": 1000}})
+	id := r.send("claude-none-body", "")
 	text := "Claude Code offers no way to receive mail in this session; read it with the inbox tool."
 	r.waitDiagnostic(regexp.MustCompile("^"+regexp.QuoteMeta(text)+"$"), 10*time.Second)
-	r.send("p4b-none-second", "")
+	r.send("claude-none-second", "")
 	time.Sleep(4 * time.Second)
 	if n := countLines(r.diagnostics(), regexp.MustCompile("^"+regexp.QuoteMeta(text)+"$")); n != 1 {
 		t.Errorf("the no-route diagnostic is written once per start, got %d", n)
@@ -368,7 +368,7 @@ func TestClaudeOwnDeliveryNoRouteWaitsWithOneDiagnostic(t *testing.T) {
 	}
 }
 
-func (r *p4bRoom) tool(name string, args map[string]any) string {
+func (r *claudeOwnRoom) tool(name string, args map[string]any) string {
 	r.t.Helper()
 	result, err := r.client.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
 	if err != nil || result == nil || result.IsError {
@@ -385,22 +385,22 @@ func (r *p4bRoom) tool(name string, args map[string]any) string {
 // never pasted into.
 func TestClaudeOwnDeliveryRouteConstructionFailures(t *testing.T) {
 	t.Run("socket", func(t *testing.T) {
-		r := newP4bRoom(t, "p4b-badsock", p4bRoute{badSocket: true, tmuxPane: "%8", sessionTail: "05", settings: map[string]int64{"normal_delay_ms": 1000}})
+		r := newClaudeOwnRoom(t, "claude-badsock", claudeOwnRoute{badSocket: true, tmuxPane: "%8", sessionTail: "05", settings: map[string]int64{"normal_delay_ms": 1000}})
 		r.waitDiagnostic(regexp.MustCompile(`^Claude Code's message socket isn't usable: .+\.$`), 10*time.Second)
-		r.send("p4b-badsock-body", "")
+		r.send("claude-badsock-body", "")
 		time.Sleep(4 * time.Second)
 		if data, _ := os.ReadFile(r.tmuxLog); strings.Contains(string(data), "load-buffer") {
 			t.Errorf("no fallback to tmux after a socket construction failure:\n%s", data)
 		}
 	})
 	t.Run("tmux", func(t *testing.T) {
-		r := newP4bRoom(t, "p4b-badpane", p4bRoute{tmuxPane: "%9", tmuxBroken: true, sessionTail: "06", settings: map[string]int64{"normal_delay_ms": 1000}})
+		r := newClaudeOwnRoom(t, "claude-badpane", claudeOwnRoute{tmuxPane: "%9", tmuxBroken: true, sessionTail: "06", settings: map[string]int64{"normal_delay_ms": 1000}})
 		r.waitDiagnostic(regexp.MustCompile(`^The tmux pane %9 isn't usable: .+\.$`), 10*time.Second)
 	})
 	t.Run("foreign pane", func(t *testing.T) {
-		r := newP4bRoom(t, "p4b-foreignpane", p4bRoute{tmuxPane: "%4", tmuxForeign: true, sessionTail: "11", settings: map[string]int64{"normal_delay_ms": 1000}})
+		r := newClaudeOwnRoom(t, "claude-foreignpane", claudeOwnRoute{tmuxPane: "%4", tmuxForeign: true, sessionTail: "11", settings: map[string]int64{"normal_delay_ms": 1000}})
 		r.waitDiagnostic(regexp.MustCompile(`^The tmux pane %4 isn't usable: it isn't running this Claude Code\.$`), 10*time.Second)
-		r.send("p4b-foreignpane-body", "")
+		r.send("claude-foreignpane-body", "")
 		time.Sleep(4 * time.Second)
 		if data, _ := os.ReadFile(r.tmuxLog); strings.Contains(string(data), "load-buffer") || strings.Contains(string(data), "paste-buffer") {
 			t.Errorf("a pane that doesn't run this Claude Code is never pasted into:\n%s", data)
@@ -413,11 +413,11 @@ func TestClaudeOwnDeliveryRouteConstructionFailures(t *testing.T) {
 // LANDWHOLE: land_message_bytes and land_batch_bytes no longer exist, so the
 // settings drop them; every expectation is unchanged.
 func TestClaudeOwnDeliveryRespectsCapacity(t *testing.T) {
-	r := newP4bRoom(t, "p4b-cap", p4bRoute{socket: true, sessionTail: "07", settings: map[string]int64{
+	r := newClaudeOwnRoom(t, "claude-socket-capacity", claudeOwnRoute{socket: true, sessionTail: "07", settings: map[string]int64{
 		"normal_delay_ms": 3000, "max_message_bytes": 65536, "max_tool_result_bytes": 4 << 20}})
 	filler := strings.Repeat("c", 60000-16)
 	for i := 0; i < 3; i++ {
-		r.send(fmt.Sprintf("p4b-cap-%d-%s", i, filler), "")
+		r.send(fmt.Sprintf("cap-msg-%d-%s", i, filler), "")
 	}
 	prompt := r.waitPrompts(1, 20*time.Second)[0]
 	if len(prompt) > 327680 || len(prompt) < 180000 || strings.Contains(prompt, "earlier message") {
@@ -434,8 +434,8 @@ func TestClaudeOwnDeliveryRespectsCapacity(t *testing.T) {
 // prompt on the socket) and no unread summary in the hook's
 // additionalContext.
 func TestClaudeOwnDeliveryNoWakeNoAdditionalContext(t *testing.T) {
-	r := newP4bRoom(t, "p4b-nowake", p4bRoute{socket: true, sessionTail: "08", settings: map[string]int64{"normal_delay_ms": 1000}})
-	r.send("p4b-nowake-body", "")
+	r := newClaudeOwnRoom(t, "claude-nowake", claudeOwnRoute{socket: true, sessionTail: "08", settings: map[string]int64{"normal_delay_ms": 1000}})
+	r.send("claude-nowake-body", "")
 	prompts := r.waitPrompts(1, 15*time.Second)
 	for _, p := range prompts {
 		if regexp.MustCompile(`^Teamup: \d+ unread`).MatchString(p) {
@@ -448,7 +448,7 @@ func TestClaudeOwnDeliveryNoWakeNoAdditionalContext(t *testing.T) {
 }
 
 // event sends a Claude lifecycle hook (busy: pre_tool_use; idle: stop).
-func (r *p4bRoom) event(name string) {
+func (r *claudeOwnRoom) event(name string) {
 	r.t.Helper()
 	result, err := r.client.CallTool(context.Background(), &mcp.CallToolParams{Name: "session_event", Arguments: map[string]any{
 		"native_subject": r.session, "event": name,
@@ -458,7 +458,7 @@ func (r *p4bRoom) event(name string) {
 	}
 }
 
-func (r *p4bRoom) tmuxHandovers() int {
+func (r *claudeOwnRoom) tmuxHandovers() int {
 	data, _ := os.ReadFile(r.tmuxLog)
 	return strings.Count(string(data), "argv:send-keys")
 }
@@ -469,25 +469,25 @@ func (r *p4bRoom) tmuxHandovers() int {
 // queue, so a due landing is handed over at once while busy.
 func TestClaudeOwnDeliveryBusySocketGatedTmuxQueue(t *testing.T) {
 	t.Run("socket", func(t *testing.T) {
-		r := newP4bRoom(t, "p4b-busy-sock", p4bRoute{socket: true, sessionTail: "09", settings: map[string]int64{"normal_delay_ms": 1000}})
+		r := newClaudeOwnRoom(t, "claude-busy-sock", claudeOwnRoute{socket: true, sessionTail: "09", settings: map[string]int64{"normal_delay_ms": 1000}})
 		r.event("pre_tool_use")
-		r.send("p4b-busy-normal", "")
+		r.send("claude-busy-normal", "")
 		time.Sleep(4 * time.Second)
 		if n := len(r.got()); n != 0 {
 			t.Fatalf("normal mail is not handed over through the socket during a turn: %d hand-overs", n)
 		}
-		r.send("p4b-busy-urgent", "urgent")
+		r.send("claude-busy-urgent", "urgent")
 		first := r.waitPrompts(1, 5*time.Second)[0]
-		if !strings.Contains(first, "p4b-busy-urgent") || !strings.Contains(first, " · PRIORITY") {
+		if !strings.Contains(first, "claude-busy-urgent") || !strings.Contains(first, " · PRIORITY") {
 			t.Errorf("urgent mail is handed over at once while busy (a steer), with everything waiting: %.300q", first)
 		}
 		r.hook(first)
 	})
 	t.Run("tmux", func(t *testing.T) {
-		r := newP4bRoom(t, "p4b-busy-tmux", p4bRoute{tmuxPane: "%5", sessionTail: "10", settings: map[string]int64{"normal_delay_ms": 1000}})
+		r := newClaudeOwnRoom(t, "claude-busy-tmux", claudeOwnRoute{tmuxPane: "%5", sessionTail: "10", settings: map[string]int64{"normal_delay_ms": 1000}})
 		r.event("pre_tool_use")
 		start := time.Now()
-		r.send("p4b-busy-tmux-normal", "")
+		r.send("claude-busy-tmux-normal", "")
 		deadline := time.Now().Add(6 * time.Second)
 		for r.tmuxHandovers() == 0 {
 			if time.Now().After(deadline) {

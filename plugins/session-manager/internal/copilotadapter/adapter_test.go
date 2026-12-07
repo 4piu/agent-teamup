@@ -105,7 +105,7 @@ func TestCandidatesStops(t *testing.T) {
 const ownedID = "12345678-1234-1234-1234-123456789abc"
 
 func TestACPHelper(t *testing.T) {
-	if os.Getenv("P62B_HELPER") != "1" {
+	if os.Getenv("COPILOT_ADAPTER_FIXTURE_HELPER") != "1" {
 		return
 	}
 	reader := bufio.NewScanner(os.Stdin)
@@ -120,7 +120,7 @@ func TestACPHelper(t *testing.T) {
 		if json.Unmarshal(reader.Bytes(), &r) != nil {
 			os.Exit(3)
 		}
-		if path := os.Getenv("P62B_LOG"); path != "" {
+		if path := os.Getenv("COPILOT_ADAPTER_FIXTURE_LOG"); path != "" {
 			f, _ := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 			f.Write(append(append([]byte{}, reader.Bytes()...), '\n'))
 			f.Close()
@@ -133,7 +133,7 @@ func TestACPHelper(t *testing.T) {
 			reply(r.ID, map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"name": "copilot", "version": "future-unpinned"}})
 		case "session/new":
 			res := map[string]any{"sessionId": ownedID}
-			switch v := os.Getenv("P62B_MODELS"); v {
+			switch v := os.Getenv("COPILOT_ADAPTER_FIXTURE_MODELS"); v {
 			case "none":
 			case "null":
 				res["models"] = nil
@@ -163,16 +163,16 @@ func TestACPHelper(t *testing.T) {
 		case "session/list":
 			reply(r.ID, map[string]any{"sessions": []any{}})
 		case "session/prompt":
-			if to := os.Getenv("P62B_APPEND_TO"); to != "" {
-				if from := os.Getenv("P62B_APPEND_DATA"); from != "" {
+			if to := os.Getenv("COPILOT_ADAPTER_FIXTURE_APPEND_TO"); to != "" {
+				if from := os.Getenv("COPILOT_ADAPTER_FIXTURE_APPEND_DATA"); from != "" {
 					f, _ := os.OpenFile(to, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 					f.WriteString(from)
 					f.Close()
 				}
-				if os.Getenv("P62B_TRUNCATE") == "1" {
+				if os.Getenv("COPILOT_ADAPTER_FIXTURE_TRUNCATE") == "1" {
 					_ = os.Truncate(to, 1)
 				}
-				if os.Getenv("P62B_UNREADABLE") == "1" {
+				if os.Getenv("COPILOT_ADAPTER_FIXTURE_UNREADABLE") == "1" {
 					if err := os.Rename(to, to+".original"); err != nil {
 						os.Exit(5)
 					}
@@ -181,13 +181,13 @@ func TestACPHelper(t *testing.T) {
 					}
 				}
 			}
-			if os.Getenv("P62B_UPDATE") == "1" {
+			if os.Getenv("COPILOT_ADAPTER_FIXTURE_UPDATE") == "1" {
 				_ = writer.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": ownedID, "update": map[string]any{"sessionUpdate": "usage_update"}}})
 			}
-			if os.Getenv("P62B_HOLD") == "1" {
+			if os.Getenv("COPILOT_ADAPTER_FIXTURE_HOLD") == "1" {
 				pending = r.ID
 			} else {
-				stop := os.Getenv("P62B_STOP")
+				stop := os.Getenv("COPILOT_ADAPTER_FIXTURE_STOP")
 				if stop == "" {
 					stop = "end_turn"
 				}
@@ -216,9 +216,9 @@ func helperLauncher(t *testing.T, hold bool, log string) Launcher {
 		if err != nil {
 			return nil, err
 		}
-		env := append(os.Environ(), "P62B_HELPER=1", "P62B_LOG="+log)
+		env := append(os.Environ(), "COPILOT_ADAPTER_FIXTURE_HELPER=1", "COPILOT_ADAPTER_FIXTURE_LOG="+log)
 		if hold {
-			env = append(env, "P62B_HOLD=1")
+			env = append(env, "COPILOT_ADAPTER_FIXTURE_HOLD=1")
 		}
 		return acp.Launch(ctx, acp.LaunchOptions{Executable: exe, Args: []string{"-test.run=^TestACPHelper$"}, Directory: o.Directory, Environment: env, CloseGrace: 2 * time.Second})
 	}
@@ -346,7 +346,7 @@ func TestCreateChecksCopilotModelList(t *testing.T) {
 		{name: "unlisted model with effort reports the model", model: "gpt-5-mini", effort: new(string)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			t.Setenv("P62B_MODELS", c.models)
+			t.Setenv("COPILOT_ADAPTER_FIXTURE_MODELS", c.models)
 			project := t.TempDir()
 			log := filepath.Join(project, "acp.jsonl")
 			a := &Adapter{Project: project, Executable: "/fake", Launch: helperLauncher(t, false, log)}

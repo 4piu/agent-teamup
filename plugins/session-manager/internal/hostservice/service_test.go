@@ -146,7 +146,7 @@ func (r *serviceRoom) ListPendingHostCommands(ctx context.Context) ([]teamup.Hos
 }
 func serviceFixture(t *testing.T) (teamup.Bootstrap, *serviceRoom, *serviceApp) {
 	t.Helper()
-	project, err := os.MkdirTemp("", "p6-host-")
+	project, err := os.MkdirTemp("", "manager-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +290,7 @@ func TestWorkerCommandEventsCoalesceDuringPendingFetch(t *testing.T) {
 func TestCreateModelDisappearedFailsBeforeReserveOrLaunch(t *testing.T) {
 	b, room, app := serviceFixture(t)
 	// Both the folder and model are invalid: the frozen model check runs first.
-	room.commands = []teamup.HostCommand{{ID: "create", MemberID: "member", Kind: "create", Args: json.RawMessage(`{"host":"host","template":"template","folder":"/missing-p6-unit-folder","model":"vanished","effort":null,"autocompact":"auto"}`)}}
+	room.commands = []teamup.HostCommand{{ID: "create", MemberID: "member", Kind: "create", Args: json.RawMessage(`{"host":"host","template":"template","folder":"/missing-manager-fixture","model":"vanished","effort":null,"autocompact":"auto"}`)}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
@@ -552,7 +552,7 @@ func TestHelloOperationalFailureDoesNotClaimUnknownMember(t *testing.T) {
 
 func TestHelloOperationalFailureClosesSocketWithoutFrame(t *testing.T) {
 	logs := captureLog(t)
-	dir, err := os.MkdirTemp("", "p6-error-")
+	dir, err := os.MkdirTemp("", "mgr-err-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -746,7 +746,7 @@ func TestStreamOpeningCountsAsAWakeOfEachKind(t *testing.T) {
 	}
 	// Admitted after the connect fetch and before the stream's opening frame: no event ever names it.
 	room.mu.Lock()
-	room.commands = []teamup.HostCommand{{ID: "create", MemberID: "member", Kind: "create", Args: json.RawMessage(`{"host":"host","template":"template","folder":"/missing-p6-unit-folder","model":"vanished","effort":null,"autocompact":"auto"}`)}}
+	room.commands = []teamup.HostCommand{{ID: "create", MemberID: "member", Kind: "create", Args: json.RawMessage(`{"host":"host","template":"template","folder":"/missing-manager-fixture","model":"vanished","effort":null,"autocompact":"auto"}`)}}
 	room.mu.Unlock()
 	watch(teamup.Event{EventType: teamup.StreamOpenedEvent})
 	if result := receive(t, room.results); result.Outcome != "refused" {

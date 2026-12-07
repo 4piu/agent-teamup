@@ -45,8 +45,8 @@ func runTurn(t *testing.T, before *string, add string, env map[string]string) ad
 	} else if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("P62B_APPEND_TO", path)
-	t.Setenv("P62B_APPEND_DATA", add)
+	t.Setenv("COPILOT_ADAPTER_FIXTURE_APPEND_TO", path)
+	t.Setenv("COPILOT_ADAPTER_FIXTURE_APPEND_DATA", add)
 	for k, v := range env {
 		t.Setenv(k, v)
 	}
@@ -175,7 +175,7 @@ func runTurn2(t *testing.T, home string) adapter.Event {
 
 func TestALogThatCannotBeReadAfterThePromptIsJudgedByTheAnswer(t *testing.T) {
 	before := nl(`{"type":"session.start","data":{}}`)
-	e := runTurn(t, &before, nl(userLine, rateLine), map[string]string{"P62B_UNREADABLE": "1"})
+	e := runTurn(t, &before, nl(userLine, rateLine), map[string]string{"COPILOT_ADAPTER_FIXTURE_UNREADABLE": "1"})
 	if e.Kind != adapter.Idle || e.TraceNote != unreadableLogNote {
 		t.Fatalf("%+v", e)
 	}
@@ -183,7 +183,7 @@ func TestALogThatCannotBeReadAfterThePromptIsJudgedByTheAnswer(t *testing.T) {
 
 func TestALogShorterThanItsStartingPointIsJudgedByTheAnswer(t *testing.T) {
 	before := nl(`{"type":"session.start","data":{}}`, `{"type":"x","data":{}}`)
-	e := runTurn(t, &before, "", map[string]string{"P62B_TRUNCATE": "1"})
+	e := runTurn(t, &before, "", map[string]string{"COPILOT_ADAPTER_FIXTURE_TRUNCATE": "1"})
 	if e.Kind != adapter.Idle || e.TraceNote != unreadableLogNote {
 		t.Fatalf("%+v", e)
 	}
