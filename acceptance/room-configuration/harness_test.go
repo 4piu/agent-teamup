@@ -90,7 +90,7 @@ func newFixture(t *testing.T) *fixture {
 }
 
 func (f *fixture) selectedCore() string {
-	return filepath.Join(f.project, ".teamup", "bin", "teamup-core")
+	return filepath.Join(f.project, ".teamup", "programs", "core", toolchain.ProgramName("teamup-core"))
 }
 
 // installSelectedCore uses the baseline core installer directly. It does not
