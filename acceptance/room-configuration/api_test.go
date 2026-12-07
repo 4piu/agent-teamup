@@ -90,6 +90,11 @@ func (f *fixture) do(method, path, handle string, body any) apiResult {
 	if socket == "" {
 		f.t.Fatalf("%s %s: no running room", method, path)
 	}
+	return f.doAtSocket(socket, method, path, handle, body)
+}
+
+func (f *fixture) doAtSocket(socket, method, path, handle string, body any) apiResult {
+	f.t.Helper()
 	transport := f.transport(socket)
 	defer transport.CloseIdleConnections()
 	var data []byte
@@ -150,6 +155,7 @@ type configEntry struct {
 type configDocument struct {
 	Revision  string                     `json:"revision"`
 	Entries   []configEntry              `json:"entries"`
+	Problems  []string                   `json:"problems"`
 	Templates json.RawMessage            `json:"templates"`
 	Plugins   map[string]json.RawMessage `json:"plugins"`
 }

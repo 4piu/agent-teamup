@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -76,21 +78,71 @@ func (f *fixture) serverPID() int {
 	return status.PID
 }
 
-func TestBadFileStopsTheStart(t *testing.T) {
+func (f *fixture) startWithWarnings() configDocument {
+	f.t.Helper()
+	f.up()
+	if !f.serverUp() {
+		f.t.Fatal("start returned success without a running room")
+	}
+	return f.doc(f.operator())
+}
+
+func (f *fixture) expectStartupWarning(doc configDocument, file, key, reason string) {
+	f.t.Helper()
+	prefix := file + ": "
+	if key != "" {
+		prefix += key + ": "
+	}
+	log, err := os.ReadFile(filepath.Join(f.project, ".teamup", "logs", "server.log"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	logLines := strings.Split(string(log), "\n")
+	for _, line := range doc.Problems {
+		if actual, found := strings.CutPrefix(line, prefix); found && strings.TrimSpace(actual) != "" && (reason == "" || actual == reason) {
+			if !slices.Contains(logLines, "teamup: warning: "+line) {
+				f.t.Fatalf("server log is missing the startup warning %q:\n%s", line, log)
+			}
+			return
+		}
+	}
+	f.t.Fatalf("configuration problems lack %q with reason %q: %v", prefix, reason, doc.Problems)
+}
+
+func expectRunningDefault(t *testing.T, doc configDocument, key string) {
+	t.Helper()
+	entry := doc.entry(t, key)
+	if !reflect.DeepEqual(entry.Running, entry.Default) {
+		t.Fatalf("running %s is %v, want default %v", key, entry.Running, entry.Default)
+	}
+}
+
+func expectNoSetting(t *testing.T, doc configDocument, key string) {
+	t.Helper()
+	for _, entry := range doc.Entries {
+		if entry.Key == key {
+			t.Fatalf("%s must have no running entry, got %v", key, entry.Running)
+		}
+	}
+}
+
+const removedUnusedSetting = "was removed; nothing used this setting; delete the key"
+
+func TestInvalidConfigurationAtStartup(t *testing.T) {
 	type defect struct {
-		name, file, content, key string
-		unreadable               bool
+		name, file, content, key, reason string
+		refuses, unreadable              bool
 	}
 	defects := []defect{
-		{name: "unparseable", file: "settings.json", content: "{ not json"},
-		{name: "unknown key", file: "settings.json", content: settingsWith("bogus_key", "1"), key: "bogus_key"},
-		{name: "duplicate key", file: "settings.json", content: "{\"format_version\":2,\"idle_timeout_ms\":20000,\"idle_timeout_ms\":30000}", key: "idle_timeout_ms"},
+		{name: "unparseable", file: "settings.json", content: "{ not json", refuses: true},
+		{name: "unknown key", file: "settings.json", content: settingsWith("bogus_key", "1"), key: "bogus_key", reason: "unknown key"},
+		{name: "duplicate key", file: "settings.json", content: "{\"format_version\":2,\"idle_timeout_ms\":20000,\"idle_timeout_ms\":30000}", key: "idle_timeout_ms", refuses: true},
 		{name: "wrong type", file: "settings.json", content: settingsWith("idle_timeout_ms", `"soon"`), key: "idle_timeout_ms"},
 		{name: "out of range", file: "settings.json", content: settingsWith("idle_timeout_ms", "5"), key: "idle_timeout_ms"},
-		{name: "retired key", file: "settings.json", content: settingsWith("watch_inline_observation_ms", "1"), key: "watch_inline_observation_ms"},
+		{name: "retired key", file: "settings.json", content: settingsWith("watch_inline_observation_ms", "1"), key: "watch_inline_observation_ms", reason: removedUnusedSetting},
 		{name: "whitespace-only instruction", file: "instructions/room.md", content: "   \n\t\n"},
 		{name: "bad template format", file: "templates.json", content: `{"dev":{"adapter":"nope"}}`, key: "/dev/adapter"},
-		{name: "unreadable", file: "settings.json", content: settingsWith(), unreadable: true},
+		{name: "unreadable", file: "settings.json", content: settingsWith(), refuses: true, unreadable: true},
 	}
 	for _, d := range defects {
 		t.Run(d.name, func(t *testing.T) {
@@ -107,6 +159,22 @@ func TestBadFileStopsTheStart(t *testing.T) {
 				if err := os.Chmod(f.configPath(d.file), 0); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if !d.refuses {
+				doc := f.startWithWarnings()
+				f.expectStartupWarning(doc, d.file, d.key, d.reason)
+				switch d.key {
+				case "idle_timeout_ms":
+					expectRunningDefault(t, doc, d.key)
+				case "bogus_key", "watch_inline_observation_ms":
+					expectNoSetting(t, doc, d.key)
+				case "/dev/adapter":
+					var templates map[string]json.RawMessage
+					if err := json.Unmarshal(doc.Templates, &templates); err != nil || len(templates) != 0 {
+						t.Fatalf("invalid templates applied at startup: %s (%v)", doc.Templates, err)
+					}
+				}
+				return
 			}
 			out, errOut, code := f.run("start")
 			if code == 0 {
@@ -130,17 +198,10 @@ func TestBadFileStopsTheStart(t *testing.T) {
 		f.installService(sessionManagerID)
 		f.writeConfig("settings.json", settingsWith("bogus_key", "1"))
 		f.writeConfig("templates.json", `{"dev":{"adapter":"nope"}}`)
-		out, errOut, code := f.run("start")
-		if code == 0 {
-			t.Fatal("start succeeded with two bad files")
-		}
-		all := out + "\n" + errOut
-		if len(problemLines(all, "settings.json")) == 0 || len(problemLines(all, "templates.json")) == 0 {
-			t.Fatalf("both files must be reported:\n%s", all)
-		}
-		if f.serverUp() {
-			t.Fatal("a server remained after a refused start")
-		}
+		doc := f.startWithWarnings()
+		f.expectStartupWarning(doc, "settings.json", "bogus_key", "unknown key")
+		f.expectStartupWarning(doc, "templates.json", "/dev/adapter", "")
+		expectNoSetting(t, doc, "bogus_key")
 	})
 }
 
@@ -202,10 +263,14 @@ func TestInvalidReloadChangesNothing(t *testing.T) {
 			if !sameSnapshot(written, f.snapshot()) {
 				t.Fatal("files are not byte-identical to what the user wrote")
 			}
-			// restart reads the written end state visibly: the start refuses it
 			f.must("stop")
-			if out, errOut, code := f.run("start"); code == 0 || !strings.Contains(out+errOut, "settings.json: idle_timeout_ms: ") {
-				t.Fatalf("restart must refuse the written file with its problem line (exit %d):\n%s%s", code, out, errOut)
+			started := f.startWithWarnings()
+			f.expectStartupWarning(started, "settings.json", "idle_timeout_ms", "")
+			expectRunningDefault(t, started, "idle_timeout_ms")
+			for key, want := range map[string]string{"normal_delay_ms": "1500", "excerpt_bytes": "300"} {
+				if running := fmt.Sprint(started.entry(t, key).Running); running != want {
+					t.Fatalf("running %s after restart is %s, want %s", key, running, want)
+				}
 			}
 		})
 	}
@@ -286,12 +351,24 @@ func TestWritePersistsAndDispatches(t *testing.T) {
 	// a read-only folder refuses visibly, with the file and running value unchanged
 	t.Run("read-only folder", func(t *testing.T) {
 		notRoot(t)
+		f := *f
+		f.t = t
+		// Resolve the live endpoint while status can still validate the directory mode.
+		socket := f.socket()
+		if socket == "" {
+			t.Fatal("room is down before making its configuration directory read-only")
+		}
 		if err := os.Chmod(f.configDir(), 0o500); err != nil {
 			t.Fatal(err)
 		}
 		defer os.Chmod(f.configDir(), 0o700)
-		bad := f.put(handle, "settings", after.Revision, map[string]any{"normal_delay_ms": 3000})
-		_ = os.Chmod(f.configDir(), 0o700)
+		bad := f.doAtSocket(socket, http.MethodPut, "/v1/config/settings", handle, map[string]any{
+			"expected_revision": after.Revision,
+			"values":            map[string]any{"normal_delay_ms": 3000},
+		})
+		if err := os.Chmod(f.configDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
 		if bad.Status < 400 {
 			t.Fatalf("write into a read-only folder: %d %s", bad.Status, bad.Body)
 		}
@@ -568,11 +645,9 @@ func TestRemovedSettingsAndRoutes(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			f := newFixture(t)
 			f.resetConfig(settingsWith(key, "1"))
-			out, errOut, code := f.run("start")
-			all := out + "\n" + errOut
-			if code == 0 || !strings.Contains(all, "settings.json: "+key+": was removed; ") {
-				t.Fatalf("retired key %s must stop the start with the retired-key message (exit %d):\n%s", key, code, all)
-			}
+			doc := f.startWithWarnings()
+			f.expectStartupWarning(doc, "settings.json", key, removedUnusedSetting)
+			expectNoSetting(t, doc, key)
 		})
 	}
 	t.Run("routes", func(t *testing.T) {
