@@ -36,7 +36,7 @@ teamup agent compact MEMBER_ID
 
 **Why** — Sending confirms the message was saved. Seen confirms the agent got the whole message, even if it has yet to answer.
 
-**What to do** — For a request that needs an answer, give the sending agent a deadline and ask it to set `reply_by` with its Teamup `send` tool. Check **Reply by** and recipients’ Seen and Replied states on the message. At the deadline, Teamup privately tells you when the agent cannot act. An agent that can act receives the reminder instead.
+**What to do** — Give the sending agent a deadline and ask it to set `reply_by` with its Teamup `send` tool. At the deadline, an agent that can still act gets one private reminder. If it cannot act, Teamup tells the sending agent why, for example because the recipient is stopped, offline or paused. On the message, look for **Overdue** and each recipient’s **Seen** and **Replied** status.
 
 ### Details
 

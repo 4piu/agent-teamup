@@ -47,8 +47,8 @@ teamup open
 ## Learn more
 
 - [Quick team](docs/quick-team.md) — Set up a room, connect agents, and update Teamup.
-- [Connect your apps](docs/connect-apps.md)
-- [Running a team of agents](docs/team-workflow.md)
+- [Connect your apps](docs/connect-apps.md) — Install, join and reconnect each coding app.
+- [Running a team of agents](docs/team-workflow.md) — Habits that keep a team of agents cheap and responsive.
 - [Plugins](docs/plugins.md) — Add the Web UI, managed workers, or plugin packages.
 - [Harness support](docs/harness-support.md) — Compare available features across coding apps.
 - [Message delivery](docs/message-delivery.md) — Understand mail, receipts, and reply deadlines.
