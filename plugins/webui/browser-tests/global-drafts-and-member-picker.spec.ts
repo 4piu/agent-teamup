@@ -307,7 +307,7 @@ test("Add agent stays unavailable during later host capability refreshes", async
   }
   const states = await page.evaluate(() => (window as unknown as {agentPollStates: string[]}).agentPollStates);
   expect(states.every((text) => text.includes(unavailable) && !text.includes("Loading…"))).toBe(true);
-  // fixed form at; Alice .
+  // The disabled Template field stays unavailable throughout the refresh.
   const template = dialog.getByRole("combobox", {name: "Template", exact: true});
   await expect(template).toBeVisible();
   await expect(template).toBeDisabled();

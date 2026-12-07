@@ -31,7 +31,7 @@ async function openSettings(page:Page) {
   const phone=compactPhone(page);
   // The real room can report a release update while the motion test runs.
   await page.getByRole("button",{name:phone?/^More(?:, update available)?$/:/^Settings(?:, update available)?$/}).click();
-  if (phone) await page.getByRole("menuitem",{name:"Settings",exact:true}).click();
+  if (phone) await page.getByRole("menuitem",{name:/^Settings(?:, update available)?$/}).click();
   await expect(page.getByRole("dialog",{name:"Settings",exact:true})).toBeVisible();
 }
 async function choice(page:Page,value:"System"|"Normal"|"Fast"|"Off",leave=false) {

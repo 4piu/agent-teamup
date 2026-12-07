@@ -183,7 +183,6 @@ test("Message from the menu names the channel it goes to", async ({page}) => {
   await expect(page.getByRole("menuitem", {name: "Message Codex 01a0b89d in # global"})).toBeVisible();
 });
 
-// at; Alice .
 
 for (const colorScheme of ["light", "dark"] as const) {
   test(`this round's views have no axe violations in the ${colorScheme} theme`, async ({page}) => {
