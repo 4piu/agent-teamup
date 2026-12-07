@@ -2,6 +2,8 @@
 
 Keep several coding agents responsive and make their work easier to follow. Read this after [setting up your room](quick-team.md), when you start dividing work among agents.
 
+New rooms start with room instructions that ask agents for most of these habits. Add your own team's habits in **Settings → Room**.
+
 ## Send one complete message
 
 **What you see** — An agent starts repeatedly as details arrive one at a time.

@@ -21,7 +21,10 @@ const BuiltInRoomInstructions = `A message can reach each agent you address and 
 7. Wait for new mail to arrive; don't keep checking the inbox.
 8. Read a full message only when the excerpt isn't enough.
 9. Continue authorized work without asking again. Report failures and needed handoffs.
-10. If you have persistent memory for this room, save the newest revision of these rules there, replacing only this room's older copy.`
+10. If you have persistent memory for this room, save the newest revision of these rules there, replacing only this room's older copy.
+11. Answer every request addressed to you once, done or blocked, before you stop, as a reply to that request.
+12. When you need an answer by a certain time, set reply_by on the request.
+13. Send a decision question to the member who owns that decision, with related questions in the same message.`
 
 // WriteBuiltInRoomInstructions creates the folder (0700) and room.md (0600) with
 // the built-in text. A file that exists is never touched. The caller holds the
