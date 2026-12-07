@@ -4,10 +4,11 @@ export const compactPhone = (page: Page) => page.viewportSize()!.width <= 640;
 
 /** Follow the specified phone entry points; wider windows retain their existing controls. */
 export async function openSettings(page: Page) {
+  const settingsName = /^Settings(?:, update available)?$/;
   if (compactPhone(page)) {
-    await page.getByRole("button", {name: "More", exact: true}).click();
-    await page.getByRole("menuitem", {name: "Settings", exact: true}).click();
-  } else await page.getByRole("button", {name: "Settings", exact: true}).click();
+    await page.getByRole("button", {name: /^More(?:, update available)?$/}).click();
+    await page.getByRole("menuitem", {name: settingsName}).click();
+  } else await page.getByRole("button", {name: settingsName}).click();
   await expect(page.getByRole("dialog", {name: "Settings", exact: true})).toBeVisible();
 }
 
