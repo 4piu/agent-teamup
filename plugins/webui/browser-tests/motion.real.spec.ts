@@ -4,7 +4,7 @@ import {fileURLToPath} from "node:url";
 import AxeBuilder from "./axe";
 import {WorkerviewRoom,type WVWorker} from "./workerview-fixture";
 import {personRow,openMemberCard} from "./member-card-helpers";
-import {openSettings as openSettingsControl} from "./phone-controls";
+import {compactPhone} from "./phone-controls";
 import {messageAction} from "./message-actions";
 import {clearDefaultRecipients} from "./composer-helpers";
 import {boundsFindings} from "./bounds";
@@ -26,7 +26,14 @@ async function closePhonePane(page:Page) {
     await expect(page.locator(".drawer-scrim")).not.toBeVisible();
   }
 }
-async function openSettings(page:Page) {await closePhonePane(page);await openSettingsControl(page);}
+async function openSettings(page:Page) {
+  await closePhonePane(page);
+  const phone=compactPhone(page);
+  // The real room can report a release update while the motion test runs.
+  await page.getByRole("button",{name:phone?/^More(?:, update available)?$/:/^Settings(?:, update available)?$/}).click();
+  if (phone) await page.getByRole("menuitem",{name:"Settings",exact:true}).click();
+  await expect(page.getByRole("dialog",{name:"Settings",exact:true})).toBeVisible();
+}
 async function choice(page:Page,value:"System"|"Normal"|"Fast"|"Off",leave=false) {
   await openSettings(page);const dialog=page.getByRole("dialog",{name:"Settings",exact:true});
   const group=dialog.getByRole("radiogroup",{name:"Animations",exact:true});
