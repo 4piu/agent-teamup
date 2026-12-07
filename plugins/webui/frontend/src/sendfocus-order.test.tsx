@@ -9,7 +9,7 @@ import type {ConfigDocument, Member, RoomSnapshot, RoomView} from "./types";
 const config = (name: string | null, revision = "opaque-a"): ConfigDocument => ({revision, templates: {}, plugins: {}, entries: [{key: "display_name", running: name, saved: "Not running"} as ConfigDocument["entries"][number]]});
 function transport(answer: () => Promise<unknown> = async () => config("Apollo")) {
   const fetchJSON = vi.fn(async (_path: string, _init?: RequestInit) => answer());
-  return {fetchJSON, eventSource: vi.fn(), now: () => 0, setTimer: vi.fn(), clearTimer: vi.fn()} as unknown as RoomTransport & {fetchJSON: typeof fetchJSON};
+  return {fetchJSON, eventSource: vi.fn(), now: () => 0, later: vi.fn(() => 1), cancelLater: vi.fn()} as unknown as RoomTransport & {fetchJSON: typeof fetchJSON};
 }
 const member = (extra: Partial<Member> = {}): Member => ({id: "member", kind: "human", display_name: "Ada", description: "Original", avatar_seed: "kept-seed", revision: 3, membership: "active", presence: "online", activity: null, runtime: null, mail_paused:false,worker:null, control_mode: null, authority_epoch: 1, created_at: "2026-10-29T00:00:00Z", updated_at: "2026-10-29T00:00:00Z", last_online_at: null, ...extra});
 
