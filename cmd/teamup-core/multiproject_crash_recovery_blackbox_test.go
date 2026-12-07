@@ -18,11 +18,11 @@ import (
 )
 
 const (
-	r8StressProjects = 4
-	r8CrashRounds    = 6
+	stressProjectCount = 4
+	crashRounds    = 6
 )
 
-type r8ProjectRuntime struct {
+type crashTestProject struct {
 	path, marker, projectID, socket, handle string
 	pid                                     int
 }
@@ -32,10 +32,10 @@ func TestMultiProjectCrashLoopAndResourceRecovery(t *testing.T) {
 		t.Skip("skipping process stress fixture")
 	}
 	harness := newRuntimeHarness(t)
-	projects := make([]r8ProjectRuntime, r8StressProjects)
+	projects := make([]crashTestProject, stressProjectCount)
 	for index := range projects {
-		projects[index].path = harness.newProject(t, fmt.Sprintf("r8-stress-%d", index))
-		projects[index].marker = fmt.Sprintf("r8-project-marker-%d", index)
+		projects[index].path = harness.newProject(t, fmt.Sprintf("crash-run-%d", index))
+		projects[index].marker = fmt.Sprintf("crash-room-marker-%d", index)
 		harness.deferDown(t, projects[index].path)
 	}
 
@@ -71,7 +71,7 @@ func TestMultiProjectCrashLoopAndResourceRecovery(t *testing.T) {
 	}
 	assertR8RuntimeIdentities(t, projects)
 
-	for round := 0; round < r8CrashRounds; round++ {
+	for round := 0; round < crashRounds; round++ {
 		for index := range projects {
 			oldPID, oldHandle := projects[index].pid, projects[index].handle
 			otherPIDs := make(map[int]int)
@@ -146,7 +146,7 @@ func TestMultiProjectCrashLoopAndResourceRecovery(t *testing.T) {
 	}
 }
 
-func seedR8Project(t *testing.T, runtime *r8ProjectRuntime) {
+func seedR8Project(t *testing.T, runtime *crashTestProject) {
 	t.Helper()
 	client := newExternalAPIClient(runtime.socket)
 	handle, memberID := externalOperator(t, client, true)
@@ -162,14 +162,14 @@ func seedR8Project(t *testing.T, runtime *r8ProjectRuntime) {
 	body := fmt.Sprintf(`{"channel_id":%q,"recipient_member_ids":[%q],"priority":"normal","content":{"format":"text/plain","text":%q}}`,
 		channels.Channels[0].ID, memberID, runtime.marker)
 	code, response := client.request(t, http.MethodPost, "/v1/messages", body, handle,
-		map[string]string{"Idempotency-Key": "r8-project-seed"})
+		map[string]string{"Idempotency-Key": "crash-room-seed"})
 	if code != http.StatusCreated {
 		t.Fatalf("seed message status=%d body=%s", code, response)
 	}
 	runtime.handle = handle
 }
 
-func assertR8ProjectHistory(t *testing.T, client *externalAPIClient, handle string, projects []r8ProjectRuntime, owner int) {
+func assertR8ProjectHistory(t *testing.T, client *externalAPIClient, handle string, projects []crashTestProject, owner int) {
 	t.Helper()
 	code, body := client.request(t, http.MethodGet, "/v1/messages?limit=100", "", handle, nil)
 	if code != http.StatusOK || !bytes.Contains(body, []byte(projects[owner].marker)) {
@@ -182,7 +182,7 @@ func assertR8ProjectHistory(t *testing.T, client *externalAPIClient, handle stri
 	}
 }
 
-func assertR8RuntimeIdentities(t *testing.T, projects []r8ProjectRuntime) {
+func assertR8RuntimeIdentities(t *testing.T, projects []crashTestProject) {
 	t.Helper()
 	pids, sockets, projectIDs := map[int]bool{}, map[string]bool{}, map[string]bool{}
 	for index, runtime := range projects {

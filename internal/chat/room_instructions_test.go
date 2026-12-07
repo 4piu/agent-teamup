@@ -22,7 +22,7 @@ func TestRoomInstructionsDefaultEditClearAndReopen(t *testing.T) {
 		if err != nil || changed.Revision != initial.Revision+1 || changed.Text != text || changed.AuthorRole != "operator" || changed.AuthorMemberID != room.boot.Human.ID {
 			t.Fatalf("edit=%+v err=%v", changed, err)
 		}
-		restartR8Room(t, room, Config{}, fmt.Sprintf("policy-%d", changed.Revision))
+		restartFixtureRoom(t, room, Config{}, fmt.Sprintf("policy-%d", changed.Revision))
 		if _, err := room.repo.BootstrapProject(room.ctx, "Owner", ""); err != nil {
 			t.Fatal(err)
 		}
@@ -147,7 +147,7 @@ func TestRoomInstructionsUninitializedIsNotReseeded(t *testing.T) {
 	if _, err := room.store.DB().Exec("DELETE FROM room_instructions"); err != nil {
 		t.Fatal(err)
 	}
-	restartR8Room(t, room, Config{}, "policy-uninitialized")
+	restartFixtureRoom(t, room, Config{}, "policy-uninitialized")
 	if _, err := room.repo.BootstrapProject(room.ctx, "Owner", ""); err != nil {
 		t.Fatal(err)
 	}

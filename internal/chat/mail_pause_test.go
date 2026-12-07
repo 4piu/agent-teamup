@@ -93,7 +93,7 @@ func TestMailPauseFailureAndRestart(t *testing.T) {
 	if !live.Member.MailPaused {
 		t.Fatal("failed write changed live state")
 	}
-	restartR8Room(t, room, Config{}, "pause-restart")
+	restartFixtureRoom(t, room, Config{}, "pause-restart")
 	m, err := room.repo.GetMember(room.ctx, a.Member.ID)
 	if err != nil || !m.MailPaused {
 		t.Fatalf("restart lost flag: %+v %v", m, err)

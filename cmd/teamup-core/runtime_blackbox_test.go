@@ -611,7 +611,7 @@ func newRuntimeHarness(t *testing.T) *runtimeHarness {
 	// The scratch root follows TMPDIR (else /tmp), so a runner can put it on
 	// a disk-backed volume. Keep TMPDIR short: the harness's Unix sockets live
 	// under it and a socket path is limited to 108 bytes.
-	root, err := os.MkdirTemp("", "tu-r1-")
+	root, err := os.MkdirTemp("", "tu-bb-")
 	if err != nil {
 		t.Fatal(err)
 	}

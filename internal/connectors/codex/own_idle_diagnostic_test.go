@@ -21,7 +21,7 @@ func TestOwnQueueIdleDiagnosticOncePerProcess(t *testing.T) {
 	const diagnostic = "Codex reads new Teamup messages at once while this conversation is open in Codex. While it isn't open, they wait until you next send it a message there."
 	// A child process gives the process-lifetime diagnostic its own lifetime,
 	// independent of other queue tests and repeated test runs.
-	if os.Getenv("TEAMUP_R56_UNIT_CHILD") != "1" {
+	if os.Getenv("TEAMUP_IDLE_DIAGNOSTIC_TEST_CHILD") != "1" {
 		binary, err := os.Executable()
 		if err != nil {
 			t.Fatal(err)
@@ -29,7 +29,7 @@ func TestOwnQueueIdleDiagnosticOncePerProcess(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), localRequestTimeout)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, binary, "-test.run=^TestOwnQueueIdleDiagnosticOncePerProcess$", "-test.count=1")
-		cmd.Env = append(os.Environ(), "TEAMUP_R56_UNIT_CHILD=1")
+		cmd.Env = append(os.Environ(), "TEAMUP_IDLE_DIAGNOSTIC_TEST_CHILD=1")
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
 		stdout, err := cmd.Output()

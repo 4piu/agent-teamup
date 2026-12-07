@@ -53,7 +53,7 @@ func TestLongHistoryPaginationRestartAndIntegrity(t *testing.T) {
 			recipients = []string{room.boot.Human.ID, secondAgent.ID}
 		}
 		request := SendMessageRequest{
-			IdempotencyKey: fmt.Sprintf("r8-history-%04d", index), ChannelID: channels[index%len(channels)],
+			IdempotencyKey: fmt.Sprintf("history-seed-%04d", index), ChannelID: channels[index%len(channels)],
 			RecipientIDs: recipients, ContentFormat: "text/plain",
 			ContentText: fmt.Sprintf("%04d:%s", index, strings.Repeat(string(rune('a'+index%26)), 1019)),
 			Priority:    priorities[index%len(priorities)],
@@ -61,7 +61,7 @@ func TestLongHistoryPaginationRestartAndIntegrity(t *testing.T) {
 		requests = append(requests, request)
 		if index == 600 {
 			oldHandle := room.operator.Handle
-			restartR8Room(t, room, config, "instance-r8-restart")
+			restartFixtureRoom(t, room, config, "instance-history-restart")
 			if _, err := room.repo.LookupSession(room.ctx, oldHandle); !errors.Is(err, session.ErrUnauthenticated) {
 				t.Fatalf("pre-restart handle: %v", err)
 			}
@@ -173,7 +173,7 @@ func TestRoomEntitiesOutgrowFormerLifetimeCaps(t *testing.T) {
 	firstWave := make([]Member, 0, agentWaveSize)
 	for index := 0; index < agentWaveSize; index++ {
 		member, created, err := room.repo.FindOrCreateAgent(room.ctx,
-			AgentSubject{Namespace: "fixture/r8-limit", Value: fmt.Sprintf("first-%03d", index)},
+			AgentSubject{Namespace: "fixture/member-capacity", Value: fmt.Sprintf("first-%03d", index)},
 			fmt.Sprintf("First %03d", index), "")
 		if err != nil || !created {
 			t.Fatalf("create first-wave agent %d: created=%t err=%v", index, created, err)
@@ -187,7 +187,7 @@ func TestRoomEntitiesOutgrowFormerLifetimeCaps(t *testing.T) {
 		}
 	}
 	// Dismissal is final: the subject is refused, never revived.
-	if _, _, err := room.repo.FindOrCreateAgent(room.ctx, AgentSubject{Namespace: "fixture/r8-limit", Value: "first-000"}, "First 000", ""); !errors.Is(err, ErrMemberDismissed) {
+	if _, _, err := room.repo.FindOrCreateAgent(room.ctx, AgentSubject{Namespace: "fixture/member-capacity", Value: "first-000"}, "First 000", ""); !errors.Is(err, ErrMemberDismissed) {
 		t.Fatalf("dismissed subject = %v", err)
 	}
 	retained, err := room.repo.GetMember(room.ctx, firstWave[0].ID)
@@ -197,7 +197,7 @@ func TestRoomEntitiesOutgrowFormerLifetimeCaps(t *testing.T) {
 	secondWave := make([]Member, 0, agentWaveSize)
 	for index := 0; index < agentWaveSize; index++ {
 		member, created, err := room.repo.FindOrCreateAgent(room.ctx,
-			AgentSubject{Namespace: "fixture/r8-limit", Value: fmt.Sprintf("second-%03d", index)},
+			AgentSubject{Namespace: "fixture/member-capacity", Value: fmt.Sprintf("second-%03d", index)},
 			fmt.Sprintf("Second %03d", index), "")
 		if err != nil || !created {
 			t.Fatalf("create retained member %d: created=%t err=%v", index, created, err)
@@ -282,7 +282,7 @@ func TestRoomEntitiesOutgrowFormerLifetimeCaps(t *testing.T) {
 	assertR8SQLiteIntegrity(t, room.store)
 }
 
-func restartR8Room(t *testing.T, room *roomFixture, config Config, instanceID string) {
+func restartFixtureRoom(t *testing.T, room *roomFixture, config Config, instanceID string) {
 	t.Helper()
 	if err := room.store.Close(); err != nil {
 		t.Fatal(err)
