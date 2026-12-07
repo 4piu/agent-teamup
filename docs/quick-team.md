@@ -205,9 +205,8 @@ is in progress and the session title; re-run the install to add them. Review the
 with `/mcp`, `/hooks` and `/help` in Claude. The
 interactive Claude installer also offers an optional idle-only tmux
 compatibility submission setting for Claude sessions running in their own
-tmux pane on macOS and Linux. Windows has no tmux, so an idle session's
-mail waits for its next prompt. Chat sends still use normal or urgent routing
-automatically.
+tmux pane on macOS and Linux. Windows has no tmux. Chat sends still use normal
+or urgent routing automatically.
 The Codex command updates Teamup-owned blocks in `.codex/config.toml` and
 `.codex/hooks.json`; review its SessionStart, PermissionRequest, PostToolUse and Stop hooks with `/hooks` in Codex. Its
 entry records this project's absolute path as the launch directory, so Codex
