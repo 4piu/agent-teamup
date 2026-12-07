@@ -89,7 +89,7 @@ func TestBadFileStopsTheStart(t *testing.T) {
 		{name: "out of range", file: "settings.json", content: settingsWith("idle_timeout_ms", "5"), key: "idle_timeout_ms"},
 		{name: "retired key", file: "settings.json", content: settingsWith("watch_inline_observation_ms", "1"), key: "watch_inline_observation_ms"},
 		{name: "whitespace-only instruction", file: "instructions/room.md", content: "   \n\t\n"},
-		{name: "bad template format", file: "templates.json", content: `{"dev":{"adapter":"nope"}}`, key: "dev.adapter"},
+		{name: "bad template format", file: "templates.json", content: `{"dev":{"adapter":"nope"}}`, key: "/dev/adapter"},
 		{name: "unreadable", file: "settings.json", content: settingsWith(), unreadable: true},
 	}
 	for _, d := range defects {
@@ -99,6 +99,9 @@ func TestBadFileStopsTheStart(t *testing.T) {
 			}
 			f := newFixture(t)
 			f.resetConfig(settingsWith())
+			if d.file == "templates.json" {
+				f.installService(sessionManagerID)
+			}
 			f.writeConfig(d.file, d.content)
 			if d.unreadable {
 				if err := os.Chmod(f.configPath(d.file), 0); err != nil {
@@ -123,7 +126,9 @@ func TestBadFileStopsTheStart(t *testing.T) {
 	}
 	t.Run("two bad files report both", func(t *testing.T) {
 		f := newFixture(t)
-		f.resetConfig(settingsWith("bogus_key", "1"))
+		f.resetConfig(settingsWith())
+		f.installService(sessionManagerID)
+		f.writeConfig("settings.json", settingsWith("bogus_key", "1"))
 		f.writeConfig("templates.json", `{"dev":{"adapter":"nope"}}`)
 		out, errOut, code := f.run("start")
 		if code == 0 {
@@ -593,6 +598,7 @@ func TestTemplatesFormatAndRoomSection(t *testing.T) {
 	// are exercised by the worker-host tests.
 	f := newFixture(t)
 	f.resetConfig(settingsWith())
+	f.installService(sessionManagerID)
 	f.up()
 	handle := f.operator()
 	l := f.openLedger(handle)
@@ -612,7 +618,7 @@ func TestTemplatesFormatAndRoomSection(t *testing.T) {
 	f.writeConfig("templates.json", bad)
 	written := f.snapshot()
 	out := f.refused("config", "reload")
-	if !strings.Contains(out, "Nothing applied.") || !strings.Contains(out, "templates.json: dev.adapter: ") {
+	if !strings.Contains(out, "Nothing applied.") || !hasKeyLine(problemLines(out, "templates.json"), "templates.json", "/dev/adapter") {
 		t.Fatalf("format-invalid template must be refused with its line:\n%s", out)
 	}
 	if !sameSnapshot(written, f.snapshot()) {
@@ -800,7 +806,7 @@ func TestHostReceivesTemplateChanges(t *testing.T) {
 
 	f.writeConfig("templates.json", template("model-c", "nope"))
 	out := f.refused("config", "reload")
-	if !strings.Contains(out, "Nothing applied.") || !strings.Contains(out, "templates.json: dev.adapter: ") {
+	if !strings.Contains(out, "Nothing applied.") || !hasKeyLine(problemLines(out, "templates.json"), "templates.json", "/dev/adapter") {
 		t.Fatalf("format-invalid template must be refused:\n%s", out)
 	}
 	host.expectAddressed(base, 1, noTurnWindow)
