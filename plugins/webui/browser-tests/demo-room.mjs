@@ -63,14 +63,14 @@ export function demoRoom() {
         seen_at: i > 70 ? null : new Date(Date.parse(at(i)) + 60_000).toISOString(),
         reply_state: null, replied_at: null}))};
   });
-  // 68ab605 / P5 R-28: only the caller's unseen receipts belong in its inbox.
+  // only the caller's unseen receipts belong in its inbox.
   const inboxMessages = history.filter(message => message.read_state.some(receipt => receipt.member_id === "human_self" && receipt.seen_at === null)).slice(-6);
   const inbox = {messages: inboxMessages, has_more: false, next_after_sequence: 80,
     unseen_total: inboxMessages.length, unseen_urgent: inboxMessages.filter((message) => message.priority === "urgent").length};
   return {snapshot, history, inbox, runtime: demoRuntime()};
 }
 
-// P6 wire fixture, independently authored from interfaces/p6-1.yaml and p6-2a.yaml. Native
+// wire fixture, independently authored from interfaces/p6-1.yaml and p6-2a.yaml. Native
 // adapters are capability data only; the demo never starts an app or model.
 export const demoHostID = "svc_00000000000000000000000001";
 export function demoWorker(adapter, state, sub_state) {
@@ -102,7 +102,7 @@ export function demoRuntime() {
   };
 }
 
-// ---- The `real` seed (UI-7): the demo room made as awkward as a real one -----------------------------------------------
+// ---- The `real` seed: the demo room made as awkward as a real one -----------------------------------------------
 // Long names, a historical offline member, a long
 // markdown message with a table and code, a message to eight recipients, an Urgent and a Low message, a reply chain, an
 // image, mentions and an open question batch.
@@ -177,7 +177,7 @@ export function realRoom() {
   ];
   room.history.push(...messages);
   snapshot.through_sequence = sequence + 120;
-  // 68ab605 / P5 R-28: preserve the four-item bound after filtering caller receipts.
+  // preserve the four-item bound after filtering caller receipts.
   const inboxMessages = messages.filter(message => message.read_state.some(receipt => receipt.member_id === "human_self" && receipt.seen_at === null)).slice(-4);
   room.inbox = {messages: inboxMessages, has_more: false, next_after_sequence: sequence,
     unseen_total: inboxMessages.length, unseen_urgent: inboxMessages.filter((message) => message.priority === "urgent").length};

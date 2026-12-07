@@ -3,8 +3,7 @@ import {openPaired} from "./auth-helpers";
 import {clearDefaultRecipients} from "./composer-helpers";
 import {settleSeen} from "./seen-helpers";
 
-// The recipient picker keeps no nodes or listeners after 50 open and close cycles (the Web UI's retention oracle, as for
-// the menus and the emoji picker). repro/base-ui-combobox/DECISION.md is why this picker stays custom: Base UI's Combobox does not pass it.
+// The custom recipient picker retains no nodes or listeners after repeated opens. Base UI's Combobox did not preserve recipient selection with pointer input.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 
 test("50 opens and closes of the recipient picker retain no DOM nodes or listeners", async ({page, request, browserName}, info) => {

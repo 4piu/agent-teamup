@@ -7,7 +7,7 @@ import AxeBuilder from "./axe";
 import {expect, test, type Page} from "./csp-test";
 import {chooseRecipient, clearDefaultRecipients} from "./composer-helpers";
 
-// AT-40: Settings → Access (pairing code, trusted browsers, expiry presets),
+// Settings → Access (pairing code, trusted browsers, expiry presets),
 // General's controls, and avatars in the recipient picker.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`, prefix = "/test-launch/";
 async function pair(page: Page, name = "My browser") {
@@ -39,7 +39,7 @@ test("Access follows General, holds every access control, and General holds none
   expect(tabs.slice(0, 3)).toEqual(["General", "Room", "Access"]);
   expect(tabs).toEqual(["General", "Room", "Access", "Attachments", "Plugins", "Diagnostics"].filter((name) => tabs.includes(name)));
   for (const gone of [panel.getByRole("region", {name: "Trusted browsers", exact: true}), panel.getByText("Pair a browser", {exact: true}).first(), panel.getByRole("switch", {name: "Automatically revoke if inactive", exact: true})]) await expect(gone).toHaveCount(0);
-  // R-8 / AT220-01: General has no room-name row; the Room tab owns it.
+  // / feedback-01: General has no room-name row; the Room tab owns it.
   await expect(panel.getByRole("group", {name: "Room name", exact: true})).toHaveCount(0);
   await expect(panel.locator(".project-name-value")).toHaveCount(0);
   await expect(panel.getByText("Change it with: teamup config set display_name <name>", {exact: true})).toHaveCount(0);
@@ -68,7 +68,7 @@ test("the pairing code is a selectable monospace chip, with an announced copy bu
   expect(style.size).toBe(style.base); // ST-7: text-base chip
   expect(style.background).not.toBe("rgba(0, 0, 0, 0)");
   expect(style.select).toBe("all");
-  // ST-7: one label, then the code chip, Copy and time-left text on the row.
+  // one label, then the code chip, Copy and time-left text on the row.
   const label = panel.getByText("Pair a browser", {exact: true});
   await expect(label).toHaveCount(1);
   const codeBox = (await code.boundingBox())!;
@@ -217,7 +217,7 @@ test("expiry presets save on select, keep a non-preset value, and show a failed 
   // A refused save shows its notice and leaves the stored value selected.
   await page.route(trustedPolicyURL, (route) => route.fulfill({status: 500, contentType: "application/json", body: '{"error":{"message":"Could not save the policy."}}'}));
   await again.getByRole("combobox", {name: "After", exact: true}).selectOption("30");
-  // ca46296 M-098: the 5xx sentence is shared; raw response text stays hidden.
+  // the 5xx sentence is shared; raw response text stays hidden.
   await expect(again.getByRole("alert").filter({hasText: "Something went wrong. Try again."})).toBeVisible();
   await expect(again.getByRole("alert")).not.toContainText("Could not save the policy.");
   await expect(again.getByRole("combobox", {name: "After", exact: true}).locator("option:checked")).toHaveText("14 days (current)");
@@ -259,27 +259,27 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(panel.getByRole("region", {name: "Trusted browsers", exact: true})).toBeVisible();
     await panel.evaluate(element => { element.scrollTop = element.scrollHeight; });
     expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include(".settings-panel").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
-    await page.screenshot({path: info.outputPath(`at60-two-browsers-unlocked-${colorScheme}-${info.project.name}.png`)});
+    await page.screenshot({path: info.outputPath(`browser-revocation-two-browsers-unlocked-${colorScheme}-${info.project.name}.png`)});
     for (let attempt = 0; attempt < 10; attempt++) await request.post(`${mock}${prefix}pair`, {headers: {origin: mock, "content-type": "application/json"}, data: {name: "Probe", code: "0000-0000"}});
     await request.post(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`, {data: {code_remaining_ms: 185_000}});
     await page.reload(); await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
     const locked = await openAccess(page);
     await expect(locked.locator(".pairing-code-state")).toHaveText(/^Locked · Reopens in 3:\d\d$/);
     await expect(locked.getByLabel("Current pairing code", {exact: true})).toHaveCount(0);
-    await page.screenshot({path: info.outputPath(`at60-locked-${colorScheme}-${info.project.name}.png`)});
+    await page.screenshot({path: info.outputPath(`browser-revocation-locked-${colorScheme}-${info.project.name}.png`)});
     await locked.getByRole("tab", {name: "Room", exact: true}).click();
     const draft = locked.getByRole("textbox", {name: "Room instructions", exact: true});
     await draft.fill("A draft instruction that is not saved yet.");
     await expect(locked.getByRole("button", {name: "Clear", exact: true})).toHaveCount(0);
     await expect(locked.getByRole("group", {name: "Room instructions", exact: true}).getByRole("button", {name: "Save", exact: true})).toBeVisible();
-    await page.screenshot({path: info.outputPath(`at60-instruction-draft-${colorScheme}-${info.project.name}.png`)});
+    await page.screenshot({path: info.outputPath(`browser-revocation-instruction-draft-${colorScheme}-${info.project.name}.png`)});
   });
 }
 
-// ST-6: the titled browser group has a name and facts followed by generic
+// the titled browser group has a name and facts followed by generic
 // actions; on phones the actions wrap under the facts.
 for (const width of [1280, 390]) {
-  test(`Settings → Access follows ST-6 at ${width} px`, async ({page, request}, info) => {
+  test(`Settings → Access keeps trusted-browser actions in bounds at ${width} px`, async ({page, request}, info) => {
     await page.setViewportSize({width, height: 800});
     await pair(page);
     const state = await (await request.get(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`)).json();
@@ -312,7 +312,7 @@ for (const width of [1280, 390]) {
   });
 }
 
-// UI round 2, C-10: a long browser name truncates with an ellipsis; the full name is its tooltip and accessible name, and
+// a long browser name truncates with an ellipsis; the full name is its tooltip and accessible name, and
 // "This browser" never shrinks.
 for (const width of [1280, 390]) {
   test(`a long trusted-browser name truncates at ${width} px and keeps This browser whole`, async ({page}) => {
@@ -378,7 +378,7 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
-test("AT-480 trusted browser icons label their actions and return keyboard focus", async ({page}, info) => {
+test("trusted browser icons label their actions and return keyboard focus", async ({page}, info) => {
   const phone = info.project.name === "phone";
   await page.setViewportSize({width: phone ? 390 : 1440, height: 844});
   await pair(page);

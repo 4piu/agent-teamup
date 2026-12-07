@@ -72,7 +72,7 @@ func hex26(n int64) string {
 }
 
 // room is a restored copy of a template: a project whose database already
-// holds the history. Members and channels are listed for the cases.
+// holds the history. Members and channels are listed for the
 type roomInfo struct {
 	Agents     []string // member IDs of the 30 agents
 	Person     string

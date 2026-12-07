@@ -4,7 +4,7 @@ import {copyFileSync, cpSync, mkdirSync, readFileSync, writeFileSync} from "node
 import {basename, join} from "node:path";
 import {PluginPageRoom, required} from "./pluginpage-fixture";
 
-/** The existing real-room/worker harness with PS-1's opt-in test CA. */
+/** The existing real-room/worker harness with opt-in test CA. */
 export class PluginSourceRoom extends PluginPageRoom {
   private packages?: Server;
   ca = "";
@@ -33,7 +33,7 @@ export class PluginSourceRoom extends PluginPageRoom {
     this.address = `https://127.0.0.1:${bound.port}/redirect`; this.servedBy = `127.0.0.2:${bound.port}`;
   }
   servicePackage(version: string, options: {defaults?: object; notices?: boolean; name?: string} = {}): string {
-    const source = join(this.productPluginRoot, "../../acceptance/p2-config/fixture-service");
+    const source = join(this.productPluginRoot, "../../acceptance/room-configuration/fixture-service");
     const bundle = join(this.root, "packages", options.name ?? `service-${version}`); mkdirSync(bundle);
     const manifest = JSON.parse(readFileSync(join(source, "manifest.json"), "utf8"));
     manifest.plugin_version = version;

@@ -19,7 +19,7 @@ const (
 )
 
 // sparseAttachments makes n sparse files of size bytes directly in
-// data/attachments (the folder the notice measures: R-19).
+// data/attachments.
 func (f *fixture) sparseAttachments(n int, size int64, first ...int) int64 {
 	f.t.Helper()
 	if err := os.MkdirAll(f.attachmentsDir(), 0o700); err != nil {
@@ -81,9 +81,9 @@ type storageJSON struct {
 	} `json:"storage"`
 }
 
-// A-16 (CLI and room): 20 GiB of sparse attachments at the defaults (R-19,
-// R-21, R-23). The page's text is checked in the browser spec.
-func TestA16AttachmentNoticeCLI(t *testing.T) {
+// The CLI and room see 20 GiB of sparse attachments at the defaults.
+// The browser spec checks the page text.
+func TestAttachmentNoticeCLI(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	want := f.sparse20GiB()
@@ -118,8 +118,8 @@ func TestA16AttachmentNoticeCLI(t *testing.T) {
 	}
 }
 
-// A-17 (CLI): raising attachments_warn_bytes above the size removes the line.
-func TestA17RaisedThresholdHidesNotice(t *testing.T) {
+// (CLI): raising attachments_warn_bytes above the size removes the line.
+func TestRaisedThresholdHidesNotice(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	f.sparse20GiB()
@@ -134,8 +134,8 @@ func TestA17RaisedThresholdHidesNotice(t *testing.T) {
 	}
 }
 
-// A-18: GET /v1/diagnostics/storage (R-19, R-20, R-21, interface).
-func TestA18StorageRoute(t *testing.T) {
+// GET /v1/diagnostics/storage.
+func TestStorageRoute(t *testing.T) {
 	notRoot(t)
 	f := newFixture(t)
 	f.up()

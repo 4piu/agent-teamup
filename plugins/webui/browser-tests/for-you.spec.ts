@@ -5,7 +5,7 @@ import AxeBuilder from "./axe";
 import {expect, test, type Page, type APIRequestContext} from "./csp-test";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 import {expectWindowCount, reachMessage, windowCount} from "./conversation-window";
-import {p5Receipt} from "./p5-receipt-fixture";
+import {p5Receipt} from "./receipt-fixture";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 function message(index: number, patch: Record<string, unknown> = {}) {
@@ -101,7 +101,7 @@ test("live refresh preserves loaded older pages and previews never mark hidden c
   await expect(page.locator("#messages-heading")).toHaveText("# global");
   await reachMessage(page, "msg_for_201");
   const before = await windowCount(page);
-  // R-1: the opened message is Seen once the person scrolls past it, so the channel gets later messages to read on through.
+  // the opened message is Seen once the person scrolls past it, so the channel gets later messages to read on through.
   for (let n = 202; n < 232; n++) await request.post(`${mock}/test/append-message`, {data: message(n, {accepted_sequence: n, channel_id: "chn_global", recipient_member_ids: [], read_state: []})});
   await expectWindowCount(page, before + 30);
   await readToLatest(page);
@@ -133,7 +133,7 @@ test("a stale older page cannot replace a fresh live result", async ({page, requ
   } finally { release(); }
 });
 
-test("a removed target reports failure and leaves the list (BASEFIXPAGE G-4)", async ({page, request}) => {
+test("a removed target reports failure and leaves the list", async ({page, request}) => {
   await load(page);
   await forYou(page);
   const target = page.locator('[data-for-you-id="msg_for_59"] button');

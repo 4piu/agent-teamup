@@ -1,15 +1,15 @@
-//go:build acceptance && p62a
+//go:build acceptance && managedagents
 
 package followup
 
-// HOSTFIX (AT-244) acceptance A-1 to A-3, on a scratch room with the real
+// HOSTFIX acceptance, on a scratch room with the real
 // session-manager host. Codex: the real app-server behind fake-codex-gate
 // (one onboarding turn per worker is its only model call) which withholds
 // the app's settings report or read-back on demand. OpenCode: the real server
 // behind fake-opencode-gate and a loopback provider stub. The operation runs
 // through the room API (the worker command), and the result is read there.
 //
-// Run: go test -tags 'acceptance p62a' -count=1 -timeout 30m -run '^TestHostfix' -v ./acceptance/followup
+// Run: go test -tags 'acceptance managedagents' -count=1 -timeout 30m -run '^TestHostfix' -v ./acceptance/followup
 
 import (
 	"encoding/json"
@@ -176,8 +176,8 @@ func hostfixSettings(recs []gateRecord) (updates []gateRecord) {
 	return updates
 }
 
-// A-1 (rule 22.4), Codex: the app never reports the new pair.
-func TestHostfixA1CodexUnconfirmedChangeIsUndone(t *testing.T) {
+// (rule 22.4), Codex: the app never reports the new pair.
+func TestHostfixCodexUnconfirmedChangeIsUndone(t *testing.T) {
 	r := hostfixCodexRoom(t)
 	m := r.createCodex("hf-a1", "auto")
 	model, effort := r.cheapModel()
@@ -233,8 +233,8 @@ func TestHostfixA1CodexUnconfirmedChangeIsUndone(t *testing.T) {
 	}
 }
 
-// A-2 (rule 4), Codex: the host dies after the update, before the read-back.
-func TestHostfixA2CodexRestartSettlesModelChange(t *testing.T) {
+// (rule 4), Codex: the host dies after the update, before the read-back.
+func TestHostfixCodexRestartSettlesModelChange(t *testing.T) {
 	r := hostfixCodexRoom(t)
 	m := r.createCodex("hf-a2", "auto")
 	model, effort := r.cheapModel()
@@ -274,9 +274,9 @@ func TestHostfixA2CodexRestartSettlesModelChange(t *testing.T) {
 	r.waitIdle(m, 120*time.Second)
 }
 
-// A-3 (rule 22), Codex: change_autocompact is answered from the last report
-// with no native call, even though a capability read would fail.
-func TestHostfixA3AutocompactNeedsNoNativeCall(t *testing.T) {
+// (rule 22), Codex: change_autocompact is answered from the last report
+// With no native call, even though a capability read would fail.
+func TestHostfixAutocompactNeedsNoNativeCall(t *testing.T) {
 	r := hostfixCodexRoom(t)
 	m := r.createCodex("hf-a3", 151337)
 	// A capability read starts a fresh codex through the stand-in; with the real
@@ -449,8 +449,8 @@ func ocSwitches(recs []gateRecord) (out []string) {
 	return out
 }
 
-// A-1 (rule 22.4), OpenCode: the app's answer to the read-back never comes.
-func TestHostfixA1OpenCodeUnconfirmedChangeIsUndone(t *testing.T) {
+// (rule 22.4), OpenCode: the app's answer to the read-back never comes.
+func TestHostfixOpenCodeUnconfirmedChangeIsUndone(t *testing.T) {
 	r := hostfixOpenCodeRoom(t)
 	m := r.create("hf-a1-oc")
 	rowModel, _ := r.pair(m)
@@ -470,8 +470,8 @@ func TestHostfixA1OpenCodeUnconfirmedChangeIsUndone(t *testing.T) {
 	}
 }
 
-// A-2 (rule 4), OpenCode: the host dies after the switch, before the read-back.
-func TestHostfixA2OpenCodeRestartSettlesModelChange(t *testing.T) {
+// (rule 4), OpenCode: the host dies after the switch, before the read-back.
+func TestHostfixOpenCodeRestartSettlesModelChange(t *testing.T) {
 	r := hostfixOpenCodeRoom(t)
 	m := r.create("hf-a2-oc")
 	rowModel, _ := r.pair(m)

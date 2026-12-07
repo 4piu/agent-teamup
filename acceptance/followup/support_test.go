@@ -23,7 +23,7 @@ func randomHex32() string {
 	return hex.EncodeToString(b)
 }
 
-// tabSession is one operator bootstrap carrying a client and a tab (A2 item 1, A3 Q1).
+// tabSession is one operator bootstrap carrying a client and a tab.
 type tabSession struct {
 	Result       apiResult
 	Handle       string
@@ -78,7 +78,7 @@ func (f *fixture) humanID(handle string) string {
 }
 
 // offlineEventFor is true when a live.member frame reads offline for member
-// (A4: the event is SSE live.member with data.id and data.presence).
+// The event is SSE live.member with data.id and data.presence.
 func offlineEventFor(l *ledger, member string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -98,7 +98,7 @@ func offlineEventFor(l *ledger, member string) bool {
 }
 
 // streamHasReplacedEvent requires the stream's last decoded event to be
-// connection.closed with reason replaced (P3 A9).
+// connection.closed with reason replaced.
 func streamHasReplacedEvent(l *ledger) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()

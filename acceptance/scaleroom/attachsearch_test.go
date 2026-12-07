@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// AT-165 ATTACHSEARCH A-2 (owner's path): a room built and filled at the BASE
+// ATTACHSEARCH (owner's path): a room built and filled at the BASE
 // core, stopped, given the Method's hand step (the candidate's embedded
 // 0049 bytes in one transaction plus its ledger row), then started on the
 // CANDIDATE core. A file name sent before the install is found; so is one
@@ -26,8 +26,8 @@ import (
 //
 // Inputs: SR_BASE_BINARY + SR_BASE_SHA256 (the core at main 16549d72),
 // SR_BINARY + SR_EXPECTED_SHA256 (the candidate), SR_MIGRATION_SQL (the
-// candidate's internal/storage/migrations/0049_attachment_search.sql).
-func TestASA2OwnerPathHandStep(t *testing.T) {
+// Candidate's internal/storage/migrations/0049_attachment_search.sql).
+func TestOwnerPathHandStep(t *testing.T) {
 	base, baseSHA, sqlPath := os.Getenv("SR_BASE_BINARY"), os.Getenv("SR_BASE_SHA256"), os.Getenv("SR_MIGRATION_SQL")
 	if base == "" || baseSHA == "" || sqlPath == "" {
 		t.Skip("SR_BASE_BINARY, SR_BASE_SHA256 and SR_MIGRATION_SQL not set: A-2 needs a base and a candidate core")
@@ -52,7 +52,7 @@ func TestASA2OwnerPathHandStep(t *testing.T) {
 	if r := f.do(http.MethodDelete, "/v1/attachments/"+before[2].Attachments[1], person, nil); r.Status/100 != 2 {
 		t.Fatalf("remove a file: %d %s", r.Status, r.Body)
 	}
-	// On the base a file name finds nothing: the premise of the whole case.
+	// On the base a file name finds nothing: the premise of the whole
 	if ids := f.searchIDs(person, "report"); len(ids) != 0 {
 		t.Fatalf("base core found a message by file name: %v", ids)
 	}

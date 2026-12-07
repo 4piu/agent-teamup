@@ -99,8 +99,7 @@ func (room *simplifiedFixtureRoom) pause(paused bool, key string) {
 //   - "clear replay preserves subsequent arrivals", "clear excludes executing
 //     input": the queue:clear route is gone.
 //
-// P4f removed the wake route, so the pause and offline subtests lost their
-// wake-up assertions (obsolete, P4f contract); their mail oracles stay.
+// The pause and offline subtests check message delivery without a wake route.
 func TestSimplifiedMessagingExternalOrderedCuts(t *testing.T) {
 	if testing.Short() {
 		t.Skip("external public connector fixture")

@@ -5,7 +5,7 @@ import {expect, test, type Page, type Locator} from "./csp-test";
 import {openMemberCard as openWideMemberCard, memberCard, closeMemberCard, personRow} from "./member-card-helpers";
 
 
-// P6 R-35 removes Settings' managed-worker section. Surviving profile,
+// removes Settings' managed-worker section. Surviving profile,
 // keyboard, launch, geometry and accessibility properties move to People/Add.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const name = "opencode-worker a1b2c3";
@@ -38,7 +38,7 @@ test.beforeEach(async ({request}) => {
 });
 test.afterAll(async ({request}) => {await request.post(`${mock}/test/reset`);});
 
-test("P6 R-35/R-36: each agent card shows report chips without removed binding internals", async ({page}) => {
+test("each agent card shows report chips without removed binding internals", async ({page}) => {
   await people(page);
   const working = await openProfile(page, personRow(page, name));
   await expect(working.locator(".member-card-chips")).toContainText("Busy");
@@ -53,7 +53,7 @@ test("P6 R-35/R-36: each agent card shows report chips without removed binding i
   await expect(page.getByRole("menuitem", {name:"Start", exact:true})).toHaveCount(0);
 });
 
-test("P6 R-36: cards keep room presence and historical activity apart from confirmed worker reports", async ({page, request}) => {
+test("cards keep room presence and historical activity apart from confirmed worker reports", async ({page, request}) => {
   await people(page);
   const offline = await openProfile(page, personRow(page, "claude-live 6b4ffc41"));
   await expect(offline.locator(".member-presence")).toHaveText(/^Offline · last seen /);
@@ -74,7 +74,7 @@ test("P6 R-36: cards keep room presence and historical activity apart from confi
 });
 
 
-test("P6 R-35: a keyboard user keeps their place when a card action disables its form while busy", async ({page, request}) => {
+test("a keyboard user keeps their place when a card action disables its form while busy", async ({page, request}) => {
   await request.post(`${mock}/test/worker-script`, {data:[{kind:"pause", state:"pending"}]});
   await people(page);
   const opener = personRow(page, name).getByRole("button", {name:`Actions for ${name}`});
@@ -93,7 +93,7 @@ test("P6 R-35: a keyboard user keeps their place when a card action disables its
   await expect(opener).toBeFocused();
 });
 
-test("P6 R-35: Settings Diagnostics contains no managed-worker secondary controls", async ({page}) => {
+test("Settings Diagnostics contains no managed-worker secondary controls", async ({page}) => {
   await people(page);
   const panel = await diagnostics(page);
   await expect(panel.locator(".worker-card")).toHaveCount(0);
@@ -104,7 +104,7 @@ test("P6 R-35: Settings Diagnostics contains no managed-worker secondary control
 
 
 for (const size of [{width:1440,height:900}, {width:850,height:900}, {width:833,height:700}, {width:390,height:844}, {width:320,height:568}, {width:640,height:360}]) {
-  test(`P6 R-35: surviving worker surfaces do not overflow at ${size.width}×${size.height} with everything open`, async ({page}) => {
+  test(`surviving worker surfaces do not overflow at ${size.width}×${size.height} with everything open`, async ({page}) => {
     await page.setViewportSize(size); await people(page);
     const card = await openProfile(page, personRow(page, name));
     expect(await card.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
@@ -122,7 +122,7 @@ for (const size of [{width:1440,height:900}, {width:850,height:900}, {width:833,
   });
 }
 for (const colorScheme of ["light", "dark"] as const) {
-  test(`P6 R-35: surviving worker surfaces have no axe violations in the ${colorScheme} theme`, async ({page}) => {
+  test(`surviving worker surfaces have no axe violations in the ${colorScheme} theme`, async ({page}) => {
     await page.emulateMedia({colorScheme}); await people(page);
     const card = await openProfile(page, personRow(page, name));
     const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];

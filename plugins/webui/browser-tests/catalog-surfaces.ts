@@ -9,7 +9,7 @@ import {openChannelDetails} from "./message-actions";
 import {reachMessage} from "./conversation-window";
 import {realRoom} from "./demo-room.mjs";
 
-// The catalog's surfaces (UI-7 7.3), shared by the catalog (screenshots) and the BOUNDS walk (layout bounds, in the default suite).
+// The catalog's surfaces, shared by the catalog (screenshots) and the BOUNDS walk (layout bounds, in the default suite).
 // Each suite calls useMock(origin) with its own mock server before opening a surface.
 
 let mock = "";
@@ -39,7 +39,7 @@ const settings = async (page: Page, tab: string) => {
   await page.waitForTimeout(300);
 };
 
-/** AT-500 S-2/S-3/T-1: the room's `GET /v1/config` catalog: key, label, group, unit, bounds, never, default, meaning, shown_with. */
+/** settings-catalog: the room's `GET /v1/config` catalog: key, label, group, unit, bounds, never, default, meaning, shown_with. */
 export const roomSettings: Array<[string, string, string, string, number | null, number | null, number | null, unknown, string, string | null]> = [
   ["display_name", "Room name", "room", "text", null, null, null, null, "The name shown at the top of the page and in the browser tab. Leave it empty for no name.", null],
   ["on_demand", "Auto start and stop", "room", "boolean", null, null, null, true, "On: the room starts by itself when an agent or the web page needs it, and stops after it has been unused for a while. Off: it runs only while you start it with teamup start.", null],
@@ -91,10 +91,10 @@ const roomTab = async (page: Page) => {
 };
 const card = async (page: Page, name: string) => { await members(page); await openMemberCard(page, personRow(page, name)); };
 const roomMessages = async (page: Page) => { await expect(page.locator("[data-message-id]").first()).toBeVisible(); };
-/** AT-314: these short seeded channels open at their first unread and have unread in another channel. */
+/** connector-catalog: these short seeded channels open at their first unread and have unread in another channel. */
 export const expectChannelSettled = async (page: Page, firstUnread: string) => {
   await expect(page.locator(`[data-message-id="${firstUnread}"] article`)).toBeFocused();
-  // AT-319 TD-6: the "Next unread channel" button is gone; another channel's unread shows as its row badge.
+  // the "Next unread channel" button is gone; another channel's unread shows as its row badge.
   await expect(page.getByRole("button", {name: /^Next unread channel:/})).toHaveCount(0);
 };
 const openCatalogChannel = async (page: Page, name: string, firstUnread: string) => {
@@ -113,7 +113,7 @@ const message = (id: string) => async (page: Page) => {
   await settleScroll(page);
   const row = await reachMessage(page, id);
   await expect(row).toBeVisible();
-  // W5: settle after this scroll, before a receipt/reaction/action interaction.
+  // Settle after this scroll, before a receipt/reaction/action interaction.
   await settleSeen(page);
   await settleScroll(page);
 };
@@ -137,9 +137,9 @@ export const surfaces: Surface[] = [
   {id: "room-long-channel", openedMessage: "msg_real_long_channel", open: async (page) => {
     await openCatalogChannel(page, "release-readiness-and-rollout-coordination-for-the-fourth-quarter-2026", "msg_real_long_channel");
     if (phone(page)) {
-      // IBF S-3: closing the channel drawer must not leave the click pointer over a message.
+      // closing the channel drawer must not leave the click pointer over a message.
       // Pin the neutral catalog state with native input; keep hover/focus styling observable.
-      // R-6 (AT-298): a channel with unread opens at its first unread, which holds the reading focus, so only the pointer is pinned.
+      // a channel with unread opens at its first unread, which holds the reading focus, so only the pointer is pinned.
       await page.mouse.move(0, 0);
       await expect(page.locator(".message-row:hover")).toHaveCount(0);
     }
@@ -171,7 +171,7 @@ export const surfaces: Surface[] = [
   {id: "search-results", scope: ".search-dropdown", open: async (page) => { await openPhoneSearch(page); const box = page.getByRole("combobox", {name: "Search messages"}); await box.fill("dashboard"); await page.waitForTimeout(800); }},
   {id: "roster", scope: "#roster-panel", open: async (page) => {
     await members(page);
-    // S-3: the drawer's Add agent control may appear under the opening pointer.
+    // the drawer's Add agent control may appear under the opening pointer.
     if (phone(page)) await page.mouse.move(1, 1);
   }},
   {id: "member-card-worker", scope: ".member-card, .member-sheet", open: (page) => card(page, worker)},
@@ -200,7 +200,7 @@ export const surfaces: Surface[] = [
     await members(page); await page.getByRole("button", {name: /^Usage: [0-9]+% highest$/}).click();
     await expect(page.getByRole("heading", {name: "Usage", exact: true})).toBeVisible();
   }},
-  // WORKERUI C-1 (AT-321): the side panel, on B-5's history (a group open, one closed) and on the command list.
+  // The side panel with one open history group, one closed group and the command list.
   {id: "worker-panel-conversation", scope: "dialog.worker-conversation-panel", open: async (page) => {
     const item = (id: string, kind: string, extra: Record<string, unknown> = {}) => ({id, kind, at: "2026-11-18T05:00:00Z", ...extra});
     const tool = (n: number, status = "done") => item(`t${n}`, "tool", {at: null, tool: {name: "Bash", summary: `go test ./pkg${n}`, status, input: `go test ./pkg${n}`, output: "ok", input_bytes: 14, output_bytes: 2}});
@@ -227,13 +227,13 @@ export const surfaces: Surface[] = [
     const panel = dialog(page, /Create agent/);
     await expect(panel).toBeVisible(); await page.waitForTimeout(500);
     if (phone(page)) {
-      // IBF C-031 / P6 R-46a: only the content area scrolls; header/footer stay visible.
+      // only the content area scrolls; header/footer stay visible.
       await expect(panel.locator(".ui-dialog-header")).toBeInViewport({ratio: 1});
       await expect(panel.locator(".dialog-actions")).toBeInViewport({ratio: 1});
       expect(await panel.evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
     }
   }},
-  // W4-1: Add existing has its own layout and header Close, so it has a
+  // Add existing has its own layout and header Close, so it has a
   // catalog surface as well as Create. Goldens are captured at the composed
   // reviewed head, twice with zero differing pixels, never at fail-first.
   {id: "dialog-add-existing", scope: actionDialogScope, open: async (page) => {
@@ -272,7 +272,7 @@ export const seedCatalogRoom = async (page: Page, request: APIRequestContext, hi
       inbox: {...seeded.inbox, messages: [], unseen_total: 0, unseen_urgent: 0},
     }});
   }
-  // C-020: OpenCode's runtime label must agree with its adapter and model.
+  // OpenCode's runtime label must agree with its adapter and model.
   const room = await (await request.get(`${origin}/test/snapshot`)).json();
   for (const list of [room.members, room.live.members]) {
     const member = list.find((m:{id:string}) => m.id === "mem_worker1");
@@ -291,7 +291,7 @@ export const settleScroll = (page: Page) => page.evaluate(() => new Promise<void
   requestAnimationFrame(frame);
 }));
 
-/** SCENESETTLE W-1: waits until the page has placed the channel on open (the scroller's height and position unchanged for 300 ms, 5 s limit), so a scene's own scroll cannot race the opening. Fails with the last height and position. */
+/** waits until the page has placed the channel on open (the scroller's height and position unchanged for 300 ms, 5 s limit), so a scene's own scroll cannot race the opening. Fails with the last height and position. */
 export const settleOpening = async (page: Page, conversationOptional = false) => {
   const read = () => page.evaluate(() => { const s = document.querySelector("#message-scroller"); return s && s.querySelector("li[data-message-id]") ? [s.scrollHeight, s.clientHeight, Math.round(s.scrollTop)] : null; });
   const key = (v: number[] | null) => JSON.stringify(v);
@@ -308,7 +308,7 @@ export const settleOpening = async (page: Page, conversationOptional = false) =>
   }
 };
 
-/** The worker-card scene shows its two usage windows through worker.limits (L-15). */
+/** The worker-card scene shows its two usage windows through worker.limits. */
 export const prepareWorkerCard = async (page: Page) => {
   const room = await (await page.request.get(`${mock}/test/snapshot`)).json();
   for (const list of [room.members, room.live.members]) {

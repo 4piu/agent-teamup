@@ -1,7 +1,7 @@
 //go:build acceptance
 
 // fake-codex-app stands in for `codex` as the host's codex_binary in TURNFAIL
-// (AT-327). It is model-free and reads no real Codex home. Run as
+// It is model-free and reads no real Codex home. Run as
 // `codex app-server --listen unix://<path>` it listens on that socket, speaks
 // WebSocket like the real app-server, and serves every request from the
 // repository's conformance fixture (`fixture-codex-app-server`, started as a

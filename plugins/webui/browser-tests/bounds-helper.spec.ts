@@ -2,8 +2,8 @@ import {expect, test} from "./csp-test";
 import {boundsFindings} from "./bounds";
 import {openPaired} from "./auth-helpers";
 
-// BOUNDS A-1 (fail before) and A-3 (no false alarms from layers). The helper itself is tested on a scratch page of its own, so a page
-// rebuild cannot change what these prove; A-2 (bounds-walk.spec.ts) runs the helper over the real screens.
+// These cases plant layout faults and intentional overlays on a scratch page.
+// bounds-walk.spec.ts runs the helper on the real screens.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 
 const clean = `
@@ -23,19 +23,19 @@ const clean = `
   <div class="card" id="card"><div class="inner" id="inner">Inside</div></div>
   <div class="strip" id="strip"><span class="tab" id="tab1">Alpha</span><span class="tab" id="tab2">Beta</span></div>`;
 
-/** The four planted faults: spec A-1. */
+/** Four layout faults planted to check detection. */
 const plant = `
   document.querySelector("#input").style.width = "calc(100% + 20px)";                   // an input 20 px wider than its dialog body
   document.querySelector("#row2").style.marginTop = "-8px";                              // two list rows overlapping by 4 px (row height 24 + margin 4 - 8)
   document.querySelector("#label").textContent = "A label that is much longer than its box";  // a label cut with overflow hidden, no ellipsis
   document.querySelector("#tab2").style.boxShadow = "0 0 0 2px rgb(0, 100, 255)";        // a ring 2 px outside a tab inside a clipping strip`;
 
-test("A-1: a clean page has no findings", async ({page}) => {
+test("a clean page has no findings", async ({page}) => {
   await page.setContent(clean);
   expect(await boundsFindings(page, "A-1 clean")).toEqual([]);
 });
 
-test("A-1: four planted faults give exactly one finding each, of their kind, naming the element", async ({page}) => {
+test("four planted faults give exactly one finding each, of their kind, naming the element", async ({page}) => {
   await page.setContent(clean);
   await page.evaluate(plant);
   const findings = await boundsFindings(page, "A-1 planted");
@@ -55,7 +55,7 @@ test("A-1: four planted faults give exactly one finding each, of their kind, nam
   }
 });
 
-test("A-1: each fault is found alone, and the fixes clear it", async ({page}) => {
+test("each fault is found alone, and the fixes clear it", async ({page}) => {
   const faults: Array<[string, string]> = [
     ["outside", `document.querySelector("#input").style.width = "calc(100% + 20px)"`],
     ["overlap", `document.querySelector("#row2").style.marginTop = "-8px"`],
@@ -81,7 +81,7 @@ test("A-1: each fault is found alone, and the fixes clear it", async ({page}) =>
   expect(await boundsFindings(page, "limits")).toEqual([]);
 });
 
-test("A-3: a menu over the sidebar, a tooltip, a dialog and a presence dot give no finding", async ({page}) => {
+test("a menu over the sidebar, a tooltip, a dialog and a presence dot give no finding", async ({page}) => {
   await page.setContent(`
     <style>
       body { margin: 0; font: 14px sans-serif; }
@@ -98,7 +98,7 @@ test("A-3: a menu over the sidebar, a tooltip, a dialog and a presence dot give 
   expect(await boundsFindings(page, "A-3 synthetic")).toEqual([]);
 });
 
-test("A-3: on the real page no layer or dot is itself reported", async ({page}, info) => {
+test("on the real page no layer or dot is itself reported", async ({page}, info) => {
   test.skip(info.project.name === "phone", "one viewport is enough here; the walk covers the widths");
   await page.request.post(`${mock}/test/reset`);
   await page.request.post(`${mock}/test/seed-demo`);
@@ -121,7 +121,7 @@ test("A-3: on the real page no layer or dot is itself reported", async ({page}, 
   expect(await layerFindings("A-3 dialog")).toEqual([]);
 });
 
-test("A-1 / BD-2a: an input wider than an auto-scrolling dialog body is one outside finding; deliberate scrollers are not", async ({page}) => {
+test("an input wider than an auto-scrolling dialog body is one outside finding; deliberate scrollers are not", async ({page}) => {
   await page.setContent(`
     <style> body { margin: 0; font: 14px sans-serif; } .body { width: 300px; height: 80px; overflow: auto; box-sizing: border-box; padding: 10px; }
       .field { display: block; width: 100%; box-sizing: border-box; } pre { width: 200px; overflow: auto; margin: 10px; } </style>
@@ -135,7 +135,7 @@ test("A-1 / BD-2a: an input wider than an auto-scrolling dialog body is one outs
   expect(await boundsFindings(page, "BD-2a marked")).toEqual([]);
 });
 
-test("BD-5a (page.md SP-2): an interactive value may bleed by its own padding, no more", async ({page}) => {
+test("an interactive value may bleed by its own padding, no more", async ({page}) => {
   // The column has no border, so the overshoot past it is exactly the negative margin. The value is a block `a[href]` that stretches,
   // so it bleeds on the right as well as the left, and on the top and bottom.
   const column = (inner: string) => `

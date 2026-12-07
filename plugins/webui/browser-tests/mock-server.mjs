@@ -14,11 +14,11 @@ import {memberHoverFixture} from "./member-hover-fixture.mjs";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const port = Number(process.env.TEAMUP_MOCK_PORT ?? 4179);
 const origin = `http://${process.env.TEAMUP_MOCK_HOST ?? "127.0.0.1"}:${port}`;
-const acceptedOrigins = new Set([origin, `http://at355.test:${port}`, `http://at356.test:${port}`]);
+const acceptedOrigins = new Set([origin, `http://insecure-http.test:${port}`, `http://phone-layout.test:${port}`]);
 const originAllowed = request => acceptedOrigins.has(request.headers.origin);
 const prefix = "/test-launch";
 const now = "2026-09-21T12:00:00Z";
-// S-3: catalog's server timestamps and pairing issue/expiry share its page clock.
+// catalog's server timestamps and pairing issue/expiry share its page clock.
 let fixtureClock;
 const clockNow = () => fixtureClock ?? Date.now();
 const clockStamp = () => new Date(clockNow()).toISOString();
@@ -40,7 +40,7 @@ const baselineSnapshot = {
 };
 let snapshot = structuredClone(baselineSnapshot);
 let recovery = {quiet:false,duplicate:false,recording:false,events:[]};
-// coreDown models the room having stopped behind the Web UI proxy (S1): every
+// coreDown models the room having stopped behind the Web UI proxy: every
 // API request fails as the proxy reports it, and open streams end.
 let coreDown = false;
 function stopCore(runtimeState) {
@@ -267,7 +267,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     client.last_used_at = clockStamp();
     if (local === "browser-session:alive" && request.method === "POST") {
       const input = await body(request);
-      // Follow-up A31 Q3: the lease belongs to this tab and this page load.
+      // The lease belongs to this tab and this page load.
       if (Object.keys(input).length !== 2 || !/^[0-9a-f]{32}$/.test(input.tab ?? "") || !/^[0-9a-f]{32}$/.test(input.load ?? "")) return json(response,{error:{code:"invalid_request"}},400);
       return json(response,{renew_after_ms:30000});
     }
@@ -413,7 +413,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     const {action} = await body(request);
     return json(response, memberHover.control(action));
   }
-  // P6 caller tests supply payload-free hints; no native/model process is used.
+  // Caller tests supply payload-free hints; no native/model process is used.
   if (url.pathname === "/test/p6-event" && request.method === "POST") {
     const hint = await body(request);
     snapshot = {...snapshot, through_sequence:snapshot.through_sequence + 1};
@@ -467,7 +467,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
   if (url.pathname === "/test/budget-event" && request.method === "POST") { snapshot={...snapshot,through_sequence:snapshot.through_sequence+1};const event={sequence:snapshot.through_sequence,event_type:"room.settings.updated",resource_type:"room",resource_id:"prj_browser_test"};for(const stream of roomStreams)stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);return json(response,{ok:true}); }
   if (url.pathname === "/test/invalid-durable-event" && request.method === "POST") { for(const stream of roomStreams)stream.write('event: durable.event\ndata: {"sequence":"fixture_secret"}\n\n');return json(response,{ok:true}); }
   if (url.pathname === "/test/seed-real" && request.method === "POST") { seedReal(); return json(response, {ok: true}); }
-  if (url.pathname === "/test/at12" && request.method === "POST") {
+  if (url.pathname === "/test/afterIdleReport" && request.method === "POST") {
     const input=await body(request);if(input.setting)agentsAfterRestart={...agentsAfterRestart,...input.setting};
     if(input.plugin&&workerRoom){workerRoom.plugins=workerRoom.plugins.map(plugin=>plugin.plugin_id==="teamup.session-manager"?{...plugin,...input.plugin}:plugin);}
     if(input.impact){const value=structuredClone(snapshot),live=value.live.members;const worker=live.find(member=>member.id==="mem_worker2");Object.assign(worker,{presence:"online",activity:{status:"busy",reason:null,observed_at:now,historical:true}});const base=structuredClone(live.find(member=>member.id==="mem_worker1"));Object.assign(base,{id:"mem_idle",display_name:"Idle managed",activity:{status:"idle",reason:null,observed_at:now,historical:false}});live.push(base);value.members=value.members.filter(member=>member.id!=="mem_worker2").concat(structuredClone(worker),structuredClone(base));publishSnapshot(value);}
@@ -479,7 +479,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     if (input.entries) attachmentFiles = new Map(input.entries.map(({base64, ...entry}) => [entry.id, {...entry, bytes: Buffer.from(base64 ?? "", "base64")}])) ;
     return json(response, {ok: true});
   }
-  // P5 R-33/R-35: a recipient's Seen/reply state changes, announced as
+  // a recipient's Seen/reply state changes, announced as
   // the core does: an envelope-only read-state event naming the message.
   if (url.pathname === "/test/update-read-state" && request.method === "POST") {
     const {id, read_state} = await body(request);
@@ -553,7 +553,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     return json(response, {ok: true});
   }
   // Explicit fixture control: pending/done/refused/failed/unknown, held
-  // admission and lost response. Scripts use P6 kind/args/result_text only.
+  // admission and lost response. Scripts use kind, args and result_text.
   if (url.pathname === "/test/worker-script" && request.method === "POST") {
     resetWorkerScript(); workerScript = await body(request); return json(response, {ok:true});
   }
@@ -848,7 +848,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     if(id==="human_former"){formerMemberReads++;if(failFormerMemberReads>0){failFormerMemberReads--;return json(response,{error:{code:"unavailable"}},503);}return json(response,{...members[0],id,display_name:"Former Teammate",membership:"dismissed",presence:"offline",last_online_at:now,dismissed_at:now});}
     return json(response,{error:{code:"not_found"}},404);
   }
-  // Q&A batches (AT-25): the answerer's queue, submit and withdraw with
+  // Q&A batches : the answerer's queue, submit and withdraw with
   // idempotent replay by key, and scripted outcomes. The mock keeps no rules
   // beyond what a test needs to observe.
   if (request.method === "GET" && path === "/api/v1/members/human_self/question-batches") {
@@ -921,7 +921,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     return json(response, result);
   }
   if (request.method === "GET" && path === "/api/v1/members/human_self/inbox") { readLog.push({path, query: url.search, at: Date.now()}); return json(response, derivedInbox ? derivedInboxPage(url) : inbox); }
-  // P5 R-22/R-28/R-34/R-35: the old acknowledgment route is removed.
+  // the old acknowledgment route is removed.
   if (request.method === "POST" && path === "/api/v1/members/human_self/inbox:seen") {
     const {ids} = await body(request);
     mailboxCalls.push({path, ids});
@@ -983,7 +983,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
   if (request.method === "GET" && path === "/api/v1/plugin-releases") return json(response, {releases_state:"none", accepts_releases:true, plugins:[]});
   if (request.method === "GET" && path === "/api/v1/plugins") return json(response, {plugins:workerRoom?.plugins ?? []});
   if (request.method === "GET" && path === "/api/v1/hosts") return json(response, {hosts:workerRoom?.hosts ?? []});
-  // SCALEHOST R-7: the browser asks the connected host for fresh candidates.
+  // the browser asks the connected host for fresh candidates.
   // Reading/reporting a changed list is a later host action (/test/hosts), not
   // a side effect fabricated by this room route.
   const candidateRefresh = path.match(/^\/api\/v1\/hosts\/([^/]+)\/candidates:refresh$/);
@@ -1120,7 +1120,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
   response.writeHead(404, securityHeaders); response.end();
 }).listen(port, "127.0.0.1");
 
-// Browser-only P6 command ledger. Host results and worker reports are
+// Browser-only command ledger. Host results and worker reports are
 // independent fixture inputs: a done command never invents a confirmed model.
 // D-R47 read-only fixture projection, including cursors which left the open set.
 function workerCommandPage(response,url,memberID) {
@@ -1159,7 +1159,7 @@ function patchWorkerMember(memberID, patch) {
   const member = value.live.members.find(member => member.id === memberID);
   if (member) for (const stream of roomStreams) stream.write(`event: live.member\ndata: ${JSON.stringify(member)}\n\n`);
 }
-// P6-2a host oracle (worker/autocompact.go); a successful change has no native effect.
+// 2a host oracle (worker/autocompact.go); a successful change has no native effect.
 function autocompactProblem(value, offer, adapter) {
   if (value === "auto") return null;
   if (typeof value !== "number" || !Number.isInteger(value) || value <= 0)
@@ -1239,7 +1239,7 @@ let qaLedger = [];
 let qaOperations = new Map();
 const qaHeld = [];
 let paginate = false;
-/** The `real` seed (UI-7): awkward surviving room/message/People surfaces. */
+/** The `real` seed: awkward surviving room/message/People surfaces. */
 function seedReal() {
   seedDemo();
   const room = realRoom();

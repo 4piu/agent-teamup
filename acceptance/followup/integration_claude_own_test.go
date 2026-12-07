@@ -296,7 +296,7 @@ func assertOwnClaudeC1(t *testing.T, route string) {
 	if len(c.prompts()) != 1 {
 		t.Fatal("extra native input")
 	}
-	t.Logf("C-1 actual native socket batch delay%s, whole ordered IDs, native prompt-bearing root hook, hold keeps unseen/forward then Seen/noack", elapsed)
+	t.Logf("actual native socket batch delay%s, whole ordered IDs, native prompt-bearing root hook, hold keeps unseen/forward then Seen/noack", elapsed)
 }
 
 // Helpers for the remaining native fault cases validate exact owned child
@@ -320,11 +320,11 @@ func killOwnClaudeMCP(t *testing.T, c *ownClaude) {
 	}
 }
 
-func TestIntegrationClaudeOwnC1Socket(t *testing.T) { assertOwnClaudeC1(t, "socket") }
-func TestIntegrationClaudeOwnC1Tmux(t *testing.T)   { assertOwnClaudeC1(t, "tmux") }
+func TestIntegrationClaudeOwnBatchesNormalMailSocket(t *testing.T) { assertOwnClaudeC1(t, "socket") }
+func TestIntegrationClaudeOwnBatchesNormalMailTmux(t *testing.T)   { assertOwnClaudeC1(t, "tmux") }
 
 // This is the current installed native app's capacity probe, separate from
-// the actor/receipt cases. It never reports a fabricated batch as delivered.
+// The actor/receipt cases. It never reports a fabricated batch as delivered.
 func TestIntegrationClaudeOwnNativeCapacity(t *testing.T) {
 	for _, route := range []string{"socket", "tmux"} {
 		t.Run(route, func(t *testing.T) {
@@ -399,7 +399,7 @@ func TestIntegrationClaudeOwnNativeCapacity(t *testing.T) {
 		})
 	}
 }
-func TestIntegrationClaudeOwnC3(t *testing.T) {
+func TestIntegrationClaudeOwnUrgentFlushesWaitingMail(t *testing.T) {
 	c := newOwnClaude(t, "socket", "60000")
 	f := c.f
 	if err := os.WriteFile(filepath.Join(f.root, "hold-result"), nil, 0600); err != nil {
@@ -430,7 +430,7 @@ func TestIntegrationClaudeOwnC3(t *testing.T) {
 	if len(c.prompts()) != 1 {
 		t.Fatal("extra native urgent input")
 	}
-	t.Logf("C-3 actual socket urgent delay%s, both whole messages, prompt-bearing root hook then Seen/noack", elapsed)
+	t.Logf("actual socket urgent delay%s, both whole messages, prompt-bearing root hook then Seen/noack", elapsed)
 }
 func (c *ownClaude) hookCount(kind string) int {
 	raw, _ := os.ReadFile(filepath.Join(c.f.root, "native-hooks.jsonl"))
@@ -480,7 +480,7 @@ func restartOwnClaude(t *testing.T, c *ownClaude) {
 	}
 	c.f.waitFor(25*time.Second, func() bool { return c.hookCount("Stop") > before }, "resumed native Stop makes route idle")
 }
-func TestIntegrationClaudeOwnC7(t *testing.T) {
+func TestIntegrationClaudeOwnRecoversAfterConnectorLoss(t *testing.T) {
 	c := newOwnClaude(t, "socket", "5000")
 	f := c.f
 	a := f.post(f.sender(), f.channelID(c.operator), c.member, "cl-c7-waiting", nil)
@@ -497,9 +497,9 @@ func TestIntegrationClaudeOwnC7(t *testing.T) {
 	if len(c.prompts()) != 1 {
 		t.Fatal("duplicate native waiting delivery")
 	}
-	t.Log("C-7 actual MCP killed waiting, native process resumed only own UUID/member, one prompt-bearing receipt then Seen/noack")
+	t.Log("actual MCP killed waiting, native process resumed only own UUID/member, one prompt-bearing receipt then Seen/noack")
 }
-func TestIntegrationClaudeOwnC8(t *testing.T) {
+func TestIntegrationClaudeOwnRefusedHandoverDoesNotMarkSeen(t *testing.T) {
 	c := newOwnClaude(t, "socket", "0")
 	f := c.f
 	if err := os.WriteFile(filepath.Join(f.root, "hold-result"), nil, 0600); err != nil {
@@ -523,7 +523,7 @@ func TestIntegrationClaudeOwnC8(t *testing.T) {
 	if len(c.prompts()) != 2 {
 		t.Fatal("extra native uncertain replay")
 	}
-	t.Log("C-8 actual hook lost across MCP kill/native resume, new batch bypasses duplicate-drop guard; matching new hook then Seen/noack")
+	t.Log("actual hook lost across MCP kill/native resume, new batch bypasses duplicate-drop guard; matching new hook then Seen/noack")
 }
 func TestIntegrationClaudeOwnMissingHook60s(t *testing.T) {
 	c := newOwnClaude(t, "socket", "0")

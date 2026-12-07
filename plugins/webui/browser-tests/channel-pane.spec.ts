@@ -1,6 +1,6 @@
 import {setChoiceByHit} from "./choice-hit";
 import {openSettings as openRoomSettings} from "./phone-controls";
-import {p5Receipt} from "./p5-receipt-fixture";
+import {p5Receipt} from "./receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type Page} from "./csp-test";
@@ -27,7 +27,7 @@ test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); }
 // and a >=24px target pin in both viewport projects.
 test("channel rows are compact with description tooltips and smaller reachable edit controls", async ({page, request}, testInfo) => {
   // b3758db: a genuinely unread message outside the loaded history page.
-  // W5-3: seed the unread state directly; loading the latest page no longer clears every loaded item.
+  // Seed the unread state directly; loading the latest page no longer clears every loaded item.
   const history = (await (await request.get(`${mock}/test/room/api/v1/messages?channel_id=chn_global&at_or_before_sequence=200&limit=100`)).json()).messages;
   const unread = {...history.find((item: {id: string}) => item.id === "msg_000"), read_state: [{member_id: "human_self", seen_at: null, reply_state: null, replied_at: null}]};
   expect(unread.id).toBe("msg_000");
@@ -42,7 +42,7 @@ test("channel rows are compact with description tooltips and smaller reachable e
   await expect(channel).toHaveAttribute("data-tooltip", "Room-wide coordination");
   await expect(channel).toHaveAccessibleDescription("Room-wide coordination");
   const touchDevice = await page.evaluate(() => matchMedia("(hover: none)").matches);
-  // TD-2: the badge never hides, on touch or with a pointer.
+  // the badge never hides, on touch or with a pointer.
   await expect(badge).toBeVisible();
   await expect(row.locator("button button")).toHaveCount(0);
   expect(await badge.evaluate(element => element.parentElement?.closest("button"))).toBeNull();
@@ -51,7 +51,7 @@ test("channel rows are compact with description tooltips and smaller reachable e
   expect(badgeSize.height).toBeGreaterThanOrEqual(24);
   await channel.hover();
   await expect(page.locator(".tooltip-layer")).toHaveText("Room-wide coordination");
-  // AT-319: the row's one ⋯ replaces the pencil; the badge stays and the tab order is link, badge, ⋯.
+  // the row's one ⋯ replaces the pencil; the badge stays and the tab order is link, badge, ⋯.
   const edit = row.getByRole("button", {name: "Actions for # global", exact: true});
   await expect(page.getByRole("button", {name: "Edit # global", exact: true})).toHaveCount(0);
   await edit.focus();
@@ -67,7 +67,7 @@ test("channel rows are compact with description tooltips and smaller reachable e
   await page.keyboard.press("Tab");
   await expect(edit).toBeFocused();
   const size = (await edit.boundingBox())!;
-  // Pointer: a small ⋯; touch: a real 44 px target (KA-8).
+  // Pointer: a small ⋯; touch: a real 44 px target.
   if (touchDevice) { expect(size.width).toBeGreaterThanOrEqual(44); expect(size.height).toBeGreaterThanOrEqual(44); }
   else { expect(size.width).toBeGreaterThanOrEqual(24); expect(size.width).toBeLessThanOrEqual(28); expect(size.height).toBeGreaterThanOrEqual(24); expect(size.height).toBeLessThanOrEqual(28); }
   const pane = await page.locator("#channel-panel").evaluate(element => ({
@@ -79,7 +79,7 @@ test("channel rows are compact with description tooltips and smaller reachable e
   else expect((await channel.boundingBox())!.height).toBeLessThanOrEqual(36);
   await page.screenshot({path: testInfo.outputPath("compact-channels.png")});
   if (await page.evaluate(() => matchMedia("(hover: none)").matches)) {
-    // CH-2 / TD-2: the unread open row on touch shows the one ⋯ (the row's only control besides the channel link).
+    // the unread open row on touch shows the one ⋯ (the row's only control besides the channel link).
     await expect(edit).toBeVisible();
   }
   await edit.press("Enter");
@@ -134,7 +134,7 @@ test("a long channel label ends before the row\'s ⋯ and unread badge (⋯ show
   await expect(badge).toHaveText("1");
   await expect(row.locator("button button")).toHaveCount(0);
   expect(await badge.evaluate(element => element.parentElement?.closest("button"))).toBeNull();
-  // TD-2: the row's ⋯ takes the badge's place on hover or focus; on touch only the open channel's row shows it, so the long row is opened first.
+  // the row's ⋯ takes the badge's place on hover or focus; on touch only the open channel's row shows it, so the long row is opened first.
   const touch = await page.evaluate(() => matchMedia("(hover: none)").matches);
   const edit = row.getByRole("button", {name: `Actions for # ${name}`, exact: true});
   await expect(page.getByRole("button", {name: `Edit # ${name}`, exact: true})).toHaveCount(0);
@@ -151,7 +151,7 @@ test("a long channel label ends before the row\'s ⋯ and unread badge (⋯ show
   expect(await label.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
   expect(await label.evaluate(element => getComputedStyle(element).textOverflow)).toBe("ellipsis");
   expect(labelBox.x + labelBox.width).toBeLessThan(editBox.x);
-  // TD-2: the badge stays at the right padding and the ⋯ sits 4 px left of it; the label ends before both and never pushes past them.
+  // the badge stays at the right padding and the ⋯ sits 4 px left of it; the label ends before both and never pushes past them.
   const badgeBox = (await badge.boundingBox())!;
   expect(labelBox.x + labelBox.width).toBeLessThan(badgeBox.x);
   expect(Math.abs(badgeBox.x - (editBox.x + editBox.width) - 4)).toBeLessThanOrEqual(1);
@@ -182,14 +182,14 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
-test("on touch only the current channel shows the ⋯; the other rows reach Edit through the row menu by a long press or right-click (P14)", async ({page, request}, testInfo) => {
+test("on touch only the current channel shows the ⋯; the other rows reach Edit through the row menu by a long press or right-click", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "phone", "touch project only");
   await drawer(page);
   const rows = page.locator(".channels-section .channel-row");
   const count = await rows.count();
   expect(count).toBeGreaterThan(2);
   const current = rows.filter({has: page.locator('[aria-current="page"]')});
-  // No pencil on any row (TD-1); the open row shows the one ⋯ (TD-2).
+  // No pencil on any row; the open row shows the one ⋯.
   await expect(rows.getByRole("button", {name: /^Edit # /})).toHaveCount(0);
   await expect(current.getByRole("button", {name: /^Actions for # /})).toBeVisible();
   // While the open channel has unread, its menu offers Mark all as read.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# UI-rework acceptance (checkpoint plan dev-notes eb2554c, step 3): build a candidate commit and start it against a
+# UI-rework acceptance : build a candidate commit and start it against a
 # read-only copy of the live room, isolated in its own user+network namespace.
 #
 # Usage: setup.sh <candidate-commit> <run-dir>
@@ -11,7 +11,7 @@
 #   can't collide with or reach the live room's, and nothing can reach a model provider;
 # - HOME, CODEX_HOME and XDG dirs point into the run dir; the live session-manager state, Claude state, trusted
 #   clients and listen port are never copied;
-# - the session manager starts with no bindings; AS-3 uses one fixture Codex worker (no model).
+# - the session manager starts with no bindings; uses one fixture Codex worker (no model).
 set -euo pipefail
 
 candidate=${1:?candidate commit}

@@ -5,7 +5,7 @@ import {settleSeen} from "./seen-helpers";
 import {prepareWorkerCard, seedCatalogRoom, settleOpening, settleScroll, surfaces, useMock} from "./catalog-surfaces";
 import {extras} from "./bounds-extras";
 
-// BOUNDS A-2 / BD-6(a): one walk over every screen the catalog reaches (channel view with messages, composer states, every Settings
+// Walk every screen the catalog reaches (channel view with messages, composer states, every Settings
 // section, member card, worker panel tabs, channel details, search with results, dialogs and menus), at 1440, 900 and 390 px,
 // light and dark. A finding fails the case for that screen and width; the findings are attached as JSON.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;

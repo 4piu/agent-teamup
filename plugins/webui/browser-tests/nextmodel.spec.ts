@@ -1,14 +1,14 @@
 import {expect, test} from "./csp-test";
-import {mock, p6Command, p6Fixture, p6Worker} from "./p6-fixture";
+import {mock, p6Command, p6Fixture, p6Worker} from "./worker-fixture";
 import {openPaired} from "./auth-helpers";
 import {cardEdit, openMemberCard, personRow} from "./member-card-helpers";
 
 const member = "mem_worker1", name = "opencode-worker a1b2c3";
 test.afterEach(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-// Page-boundary regressions only. A-1's actual room/host/app journey is separate.
+// These cases exercise the page boundary. Separate acceptance covers the room, host and app.
 for (const adapter of ["claude-stream-json", "codex-app-server", "opencode-service"]) {
-  test(`NEXTMODEL M-7: ${adapter} busy change closes on admission`, async ({page}) => {
+  test(`${adapter} busy change closes on admission`, async ({page}) => {
     const f = await p6Fixture(page);
     f.hosts[0].report.adapters[0].adapter = adapter;
     await f.member({control_mode:"managed", worker:{...p6Worker("running", "busy"), adapter}});
@@ -40,7 +40,7 @@ for (const adapter of ["claude-stream-json", "codex-app-server", "opencode-servi
     await expect(card.locator(".fact").filter({has:page.locator("dt", {hasText:/^Model$/})})).toContainText("model-a · high");
   });
 }
-for (const effort of [null, "low"]) test(`NEXTMODEL M-7: busy waiting card effort=${effort}`, async ({page}) => {
+for (const effort of [null, "low"]) test(`busy waiting card effort=${effort}`, async ({page}) => {
   const f = await p6Fixture(page);
   await f.member({control_mode:"managed", worker:p6Worker("running", "busy")});
   const pending = {...p6Command("change_model", {model:"requested/model", effort}), member_id:member};

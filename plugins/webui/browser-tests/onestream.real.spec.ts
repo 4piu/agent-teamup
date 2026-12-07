@@ -1,5 +1,5 @@
 import {openSettings as openRoomSettings} from "./phone-controls";
-import {test,expect} from './s1s2-fixture';
+import {test,expect} from './shell-and-storage-fixture';
 import {pairFromTerminal} from './auth-helpers';
 import {chooseRecipient,clearDefaultRecipients} from './composer-helpers';
 import type {Page} from '@playwright/test';
@@ -20,7 +20,7 @@ function traffic(page:Page){const rows:{at:number,path:string,method:string,done
  return {rows,active:()=>[...active.values()]};}
 function record(info:any,name:string,value:unknown){return info.attach(name,{body:JSON.stringify(value,null,2),contentType:'application/json'});}
 
-test('ONESTREAM A-1 four real desktop tabs receive; fifth waits and takes a released slot',async({context,page,room,agent},info)=>{
+test('four real desktop tabs receive; fifth waits and takes a released slot',async({context,page,room,agent},info)=>{
  test.skip(info.project.name!=='desktop','desktop journey');test.setTimeout(60000);
  const pages=[page];const logs=[traffic(page)];
  const session=await context.newCDPSession(page);const protocols:string[]=[];session.on('Network.responseReceived',event=>protocols.push(event.response.protocol));await session.send('Network.enable');
@@ -53,7 +53,7 @@ test('ONESTREAM A-1 four real desktop tabs receive; fifth waits and takes a rele
  }finally{await record(info,'native-browser-traffic',logs.map(log=>({requests:log.rows,pending:log.active()})));for(const tab of pages.slice(1))await tab.close();}
 });
 
-test('ONESTREAM A-2 real activity pulses stop after the final 180 s lease',async({page,room},info)=>{
+test('real activity pulses stop after the final 180 s lease',async({page,room},info)=>{
  test.skip(info.project.name!=='desktop','one real lease timing proof');test.setTimeout(270000);
  const pulses:number[]=[];const admissions:{at:number,before:string|null,after?:string|null,status?:number,error?:string}[]=[];
  const lastUse=()=>JSON.parse(room.teamup('status','--json')).last_use_at as string|null;
@@ -80,7 +80,7 @@ test('ONESTREAM A-2 real activity pulses stop after the final 180 s lease',async
  }finally{writeFileSync(join(room.evidence,'activity.json'),JSON.stringify({pulses,admissions,observedUntil:Date.now()}));await proxy.close();}
 });
 
-test('ONESTREAM A-3 real external revoke denies the open tab within one second',async({page,browser,room},info)=>{
+test('real external revoke denies the open tab within one second',async({page,browser,room},info)=>{
  const log=traffic(page);await pairFromTerminal(page,room.launchURL,()=>room.browserOutput,'ONESTREAM victim');await ready(page);
  const adminContext=await browser.newContext({viewport:page.viewportSize()!});
  try{const admin=await adminContext.newPage();await pairFromTerminal(admin,room.launchURL,()=>room.browserOutput,'ONESTREAM administrator');await ready(admin);const panel=await access(admin);
@@ -94,7 +94,7 @@ test('ONESTREAM A-3 real external revoke denies the open tab within one second',
  }finally{await adminContext.close();}
 });
 
-test('ONESTREAM A-4 two real phone tabs send and receive without overlays',async({page,context,room,agent},info)=>{
+test('two real phone tabs send and receive without overlays',async({page,context,room,agent},info)=>{
  test.skip(info.project.name!=='phone','phone journey');await pairFromTerminal(page,room.launchURL,()=>room.browserOutput,'ONESTREAM phone');await ready(page);const second=await context.newPage();
  try{await second.goto(page.url(),{waitUntil:'domcontentloaded'});await ready(second);
   void agent;await clearDefaultRecipients(page);await chooseRecipient(page,{label:'S1S2 Peer'});

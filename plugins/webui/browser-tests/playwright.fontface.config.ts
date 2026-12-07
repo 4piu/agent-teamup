@@ -1,5 +1,5 @@
 import {defineConfig} from "@playwright/test";
-// FONTFACE FF-3: one case that records the font Chromium renders for the page's text. Run by the shard runner before shard 1's cases;
+// one case that records the font Chromium renders for the page's text. Run by the shard runner before shard 1's cases;
 // the `.proof.ts` name keeps it out of the default and catalog collections.
 const port = Number(process.env.TEAMUP_MOCK_PORT ?? 4179), origin = `http://127.0.0.1:${port}`;
 export default defineConfig({

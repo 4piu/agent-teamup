@@ -41,7 +41,7 @@ func TestAttachmentTotalsQueryDoesNotWalkHistory(t *testing.T) {
 	}
 }
 
-// The AT-453 tracer records statements and their query plans from the SQLite
+// The SQL tracer records statements and their query plans from the SQLite
 // driver. Install it only in the child build so shipping queries run unchanged.
 func runAttachmentListWithTrace(t *testing.T) {
 	t.Helper()
@@ -76,7 +76,7 @@ func runAttachmentListWithTrace(t *testing.T) {
 	}
 	storagePath := filepath.Join(storage, "storage.go")
 	store := replace(read(storagePath), `sql.Open(cachedDriverName, sqliteDSN(absPath))`, `sql.Open(driverName(), sqliteDSN(absPath))`)
-	_, tracer, ok := strings.Cut(read(filepath.Join(root, "acceptance", "at453", "sqltrace.patch.txt")), "\npackage storage\n")
+	_, tracer, ok := strings.Cut(read(filepath.Join(root, "acceptance", "room-ui-scale", "sqltrace.patch.txt")), "\npackage storage\n")
 	if !ok {
 		t.Fatal("SQL trace fixture has no driver source")
 	}

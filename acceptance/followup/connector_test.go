@@ -18,7 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// A model-free controlled Claude host, as in AT-188 and the P2 acceptance: the
+// A model-free controlled Claude host, as in the room-settings and room-configuration cases: the
 // real `teamup connector claude mcp` server is driven over stdio by an MCP
 // client that plays the host, and a unix socket stands in for Claude's native
 // message intake. No model, credential or native application is involved.

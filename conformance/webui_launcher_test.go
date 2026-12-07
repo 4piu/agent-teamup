@@ -25,7 +25,7 @@ import (
 
 const webUIBrowserQuery = "?tab=0123456789abcdef0123456789abcdef&load=11111111111111111111111111111111"
 
-func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
+func TestWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping Web UI process conformance in short mode")
 	}
@@ -272,7 +272,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 		t.Fatalf("Web UI stopped on its own after the last tab closed: %v\n%s", err, commandOutput.String())
 	case <-time.After(12 * time.Second):
 	}
-	// O-1: closing streams does not cancel their leases. The periodic use
+	// closing streams does not cancel their leases. The periodic use
 	// still advances after both closes; once the final 180s lease expires,
 	// the human is offline and use stops, while the launcher remains running.
 	assertWebUIHumanOnline(true)
@@ -368,7 +368,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	}
 	presence := openWebUIEvents(t, secondClient, secondBase, secondOrigin, "0123456789abcdef0123456789abcdef")
 
-	// S1 D2: the room stops while this tab is open (here by an explicit down;
+	// The room stops while this tab is open (here by an explicit down;
 	// an unused room idles out the same way). Browser reads then fail through
 	// the proxy, which is the disconnected path the page shows, and neither
 	// those reads nor the launcher's passive heartbeat start the room again.

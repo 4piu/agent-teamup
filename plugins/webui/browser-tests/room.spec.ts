@@ -5,7 +5,7 @@ import AxeBuilder from "./axe";
 import {expect, test, type Locator, type Page} from "./csp-test";
 import {closeMemberCard, openMemberCard} from "./member-card-helpers";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
-// ca46296 M-090/M-091: event fixtures share this origin in both affected tests.
+// event fixtures share this origin in both affected tests.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 
 async function loadRoom(page: Page) {
@@ -21,7 +21,7 @@ async function expectAccessible(page: Page) {
 
 test.beforeEach(async ({request}) => { await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/reset`); });
 
-test("P6 R-31: BYOC dismissal retains the native conversation and offers no deletion", async ({page, request}, testInfo) => {
+test("BYOC dismissal retains the native conversation and offers no deletion", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   const original = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json();
   const worker = {id: "mem_dismiss", kind: "agent", display_name: "Dismiss worker", membership: "active", authority_epoch: 1,
@@ -79,7 +79,7 @@ test("an archived channel drops its unsent draft and opens the global channel em
   await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`, {data: {...original, through_sequence: 2,
     channels: [...original.channels, {...build, status: "archived", archived_at: "2026-09-21T12:00:01Z", revision: 2}]}});
   await request.post(`${mock}/test/p6-event`, {data:{event_type:"channel.updated",resource_type:"channel",resource_id:"chn_build"}});
-  // AT-412 rule 5: the archived channel's draft is removed; the composer is the open channel's own (empty).
+  // rule 5: the archived channel's draft is removed; the composer is the open channel's own (empty).
   await expect(page.locator("#messages-heading")).toHaveText("# global");
   await expect(page.getByText(/This draft was started in/)).toHaveCount(0);
   await expect(page.getByRole("textbox", {name: "Message"})).toHaveValue("");
@@ -152,7 +152,7 @@ test("empty instruction submits one ordinary update and refreshes its announceme
     return route.continue();
   });
   await page.route(url => url.pathname.endsWith("/api/v1/channels/chn_global/instructions"), async (route) => {
-    // ca46296 M-092: the editor's GET must reach the ordinary fixture.
+    // the editor's GET must reach the ordinary fixture.
     if (route.request().method() !== "PUT") return route.continue();
     expect(route.request().method()).toBe("PUT");
     const body = route.request().postDataJSON();
@@ -263,7 +263,7 @@ test("desktop supports secure bootstrap, keyboard composition, and modal focus",
   await page.keyboard.press("Escape"); await expect(details).toBeFocused();
 });
 
-test("P6 R-29/R-30/R-35: managed Pause is mail-only, and Stop current task is a separate command",async({page,request})=>{
+test("managed Pause is mail-only, and Stop current task is a separate command",async({page,request})=>{
   const mock=`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT??4179}`;
   await request.post(`${mock}/test/seed-demo`);
   const snapshot=await(await request.get(`${mock}/test/snapshot`)).json();
@@ -368,7 +368,7 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   const busy=roster.locator(".person").filter({hasText:"Busy worker"});
   // The row is a glance: the avatar with its dot, the name and the activity line;
   // the model, context, limit, subagents and compaction are in the card.
-  // ca46296 M-093 / P7 R-19: mail pause also qualifies the row badge.
+  // mail pause also qualifies the row badge.
   await expect(busy.locator(".person-badge")).toHaveText("Busy · messages paused");
   await expect(busy).not.toContainText("gpt-x");
   await expect(busy.locator(".session-title")).toHaveCount(0);
@@ -390,7 +390,7 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   await closeMemberCard(page);
   // An offline member shows a hollow dot and no activity line; the card has its retained last state and when it was last observed online.
   const offline=roster.locator(".person").filter({hasText:"Offline worker"});
-  // 68ab605 / P7 P-5: presence is a dot in the roster badge and text in the body.
+  // presence is a dot in the roster badge and text in the body.
   await expect(offline.locator(".person-badge")).toHaveCount(0);
   await expect(offline.getByRole("img", {name: "Offline", exact: true})).toHaveAttribute("data-presence", "offline");
   await expect(offline.locator(".person-body > small")).toHaveText(/^Last seen /);
@@ -414,7 +414,7 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   await page.getByRole("button",{name:"Send message"}).click();
   const article=page.getByRole("article",{name:"Message from Local Boss"});
   await expect(article.getByText("Retain all queued recipients")).toBeVisible();
-  // W5-2: recipients with no Seen mark retain the Sent footer.
+  // Recipients with no Seen mark retain the Sent footer.
   await expect(article.getByRole("button", {name: "Sent; show who", exact: true})).toBeVisible();
   for(const removed of ["Queued in Teamup","Recipient actions","Redeliver","Outcome unknown"]) await expect(page.getByText(removed)).toHaveCount(0);
   const body=await(await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/last-message`)).json();
@@ -422,7 +422,7 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   expect(Object.keys(body).sort()).toEqual(["channel_id","content","mentions","priority","recipient_member_ids","reply_to_message_id","selector_provenance"]);
 });
 
-// P5 R-22/R-23/R-28/R-34: Seen replaces acknowledgment; notices/dismissal
+// Seen replaces acknowledgment; notices/dismissal
 // are deleted as obsolete. Keep the avatars, unread and presentation oracles.
 test("read avatars, unread badge and presentation Seen without retired notices",async({page,request},testInfo)=>{
   test.skip(testInfo.project.name!=="desktop","desktop mailbox flow");
@@ -458,7 +458,7 @@ test("read avatars, unread badge and presentation Seen without retired notices",
   await expectAccessible(page);
 });
 
-test("P6 R-30/R-35: BYOC Pause/Resume uses worker commands and leaves native Stop separate",async({page,request},testInfo)=>{
+test("BYOC Pause/Resume uses worker commands and leaves native Stop separate",async({page,request},testInfo)=>{
   test.skip(testInfo.project.name!=="desktop","desktop control flow");
   const mock=`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT??4179}`;
   const original=await(await request.get(`${mock}/test/snapshot`)).json();

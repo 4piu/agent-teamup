@@ -1,4 +1,4 @@
-// S2: six tabs of one trusted browser through the sticky relay; close four. Each tab is its own Playwright context
+// Six tabs of one trusted browser through the sticky relay; close four. Each tab is its own Playwright context
 // sharing the paired storage (same trusted client), so Chromium's 6-connections-per-host pool doesn't hide the server
 // behaviour. Pass: no tab shows the notice; probe +6 while open, +2 within the lease (180 s) after closing four.
 // Then an observation only: four tabs in ONE context directly (the browser's own HTTP/1.1 pool).

@@ -20,7 +20,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// SCALECONN Claude Code cases (A-4, A-13). The hooks are the real command hook
+// SCALECONN Claude Code cases. The hooks are the real command hook
 // (`connector claude session-context`) with Claude Code's hook JSON on stdin,
 // run by the installed core in the fixture's project.
 
@@ -116,11 +116,11 @@ func (f *fixture) recordedTitle() string {
 	return rec.Title.Text
 }
 
-// A-4 (R-2): a 2 GiB transcript. The Stop and SessionStart hooks finish in
+// a 2 GiB transcript. The Stop and SessionStart hooks finish in
 // under 1 s and read at most the last 4 MiB; a title that is only in the first
 // 1 MiB leaves the recorded title unchanged; a newer title in the last 1 MiB
-// is recorded.
-func TestScaleconnA4TranscriptTail(t *testing.T) {
+// Is recorded.
+func TestScaleconnTranscriptTail(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	transcript := filepath.Join(f.root, "session.jsonl")
@@ -170,10 +170,10 @@ func TestScaleconnA4TranscriptTail(t *testing.T) {
 	}
 }
 
-// A-13 (R-11): one session runs 1,000 subagents in turn. The map never holds
+// one session runs 1,000 subagents in turn. The map never holds
 // more than the running subagents plus 256 stopped ones, and its file stays
-// under 64 KiB.
-func TestScaleconnA13SubagentMap(t *testing.T) {
+// Under 64 KiB.
+func TestScaleconnSubagentMap(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	state := filepath.Join(f.project, ".teamup", "data", "plugins", "claude", scaleSession+".s3.json")
@@ -262,11 +262,11 @@ func (f *fixture) sessionFiles(subject string) []string {
 	return out
 }
 
-// A-12 (R-10): 60 Claude Code sessions' record files, 3 sessions still running
+// 60 Claude Code sessions' record files, 3 sessions still running
 // (Claude Code's own per-process registry names them with a running pid). One
 // running session's member is removed: its files go at once. Then a connector
-// starts: only the records of the 2 live sessions remain, unchanged.
-func TestScaleconnA12SessionRecords(t *testing.T) {
+// Starts: only the records of the 2 live sessions remain, unchanged.
+func TestScaleconnSessionRecords(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	config := filepath.Join(f.root, "claude-config")

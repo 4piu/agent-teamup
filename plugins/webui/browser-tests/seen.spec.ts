@@ -2,10 +2,10 @@ import {openPaired} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test} from "./csp-test";
 import {receiptList, receiptsTrigger} from "./message-actions";
-import {p5Receipt} from "./p5-receipt-fixture";
+import {p5Receipt} from "./receipt-fixture";
 import {reachMessage, useDemoHistory} from "./conversation-window";
 
-// P5 R-22/R-35: presentation has one Seen fact; acknowledgment/Read is removed.
+// presentation has one Seen fact; acknowledgment/Read is removed.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const at = "2026-10-12T10:41:00Z";
 const message = (readState: unknown) => ({id: "msg_seen", accepted_sequence: 81, sender_member_id: "human_self", channel_id: "chn_global",
@@ -33,7 +33,7 @@ test("an unseen message becomes Seen live", async ({page, request}) => {
   let list = await receiptList(page, row);
   await expect(list.locator("li")).toContainText("Seen"); await expect(list.locator("li")).not.toContainText("Read");
   await expect(list.locator("time")).toHaveAttribute("datetime", new Date(at).toISOString());
-  // R-22 deletes the second acknowledgment/Read transition as obsolete.
+  // deletes the second acknowledgment/Read transition as obsolete.
 });
 
 for (const colorScheme of ["light", "dark"] as const) {

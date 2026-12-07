@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// SCALECONN Claude Code under tmux (A-7, A-8; R-6, R-9). The app is the real
+// SCALECONN Claude Code under tmux. The app is the real
 // Claude Code in a private tmux server with a local provider that answers no
 // model call (newOwnClaude). A pass-through tmux on the connector's PATH logs
 // every hand-over (load-buffer / paste-buffer / send-keys) with its time.
@@ -68,10 +68,10 @@ func (c *ownClaude) diagnosticHits() int {
 	return len(regexp.MustCompile(`hasn't confirmed the last mail`).FindAllString(text, -1))
 }
 
-// A-7 (R-6, R-9): a long turn. Each batch is pasted exactly once and waits in
+// a long turn. Each batch is pasted exactly once and waits in
 // Claude Code's input queue; after the turn every message reaches the
-// conversation exactly once and no "hasn't confirmed" diagnostic shows.
-func TestScaleconnA7ClaudeTmuxLongTurn(t *testing.T) {
+// Conversation exactly once and no "hasn't confirmed" diagnostic shows.
+func TestScaleconnClaudeTmuxLongTurn(t *testing.T) {
 	c := newOwnClaude(t, "tmux", "1000")
 	f := c.f
 	person, channel := f.sender(), f.channelID(c.operator)
@@ -136,11 +136,11 @@ func TestScaleconnA7ClaudeTmuxLongTurn(t *testing.T) {
 	}
 }
 
-// A-8 (R-6, R-9): idle session. The first paste is dropped; the second stays
+// idle session. The first paste is dropped; the second stays
 // in the input box (no Enter) until the person presses Enter. Exactly two
 // pastes, at least fetch_interval_ms apart; the diagnostic after the second
-// wait; the hook after Enter accepts the batch and the mail isn't pasted again.
-func TestScaleconnA8ClaudeTmuxDroppedAndUnsubmitted(t *testing.T) {
+// Wait; the hook after Enter accepts the batch and the mail isn't pasted again.
+func TestScaleconnClaudeTmuxDroppedAndUnsubmitted(t *testing.T) {
 	c := newOwnClaude(t, "tmux", "1000")
 	f := c.f
 	person, channel := f.sender(), f.channelID(c.operator)

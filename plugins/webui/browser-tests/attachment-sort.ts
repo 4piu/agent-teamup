@@ -1,6 +1,6 @@
 import {expect, type Locator} from "@playwright/test";
 
-// AT-365 ST-7: sorting is now a named icon button and checked menu choices.
+// sorting is now a named icon button and checked menu choices.
 export async function openAttachmentSort(list: Locator) {
   await list.getByRole("button", {name: /^Sort: (Largest first|Newest first)$/}).click();
   const choices = list.page().getByRole("menuitemradio");

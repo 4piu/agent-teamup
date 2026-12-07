@@ -1,7 +1,7 @@
 //go:build acceptance
 
 // Command fixture-service is the follow-up acceptance service for the plugin
-// resource-change limiter (FUC-11). It holds its own service session, declares
+// resource-change limiter. It holds its own service session, declares
 // one published resource type, and posts a batch of changes whenever the test
 // drops a command file into <state_dir>/cmd. It writes the exact status,
 // Retry-After header and body to <state_dir>/out/<name>.json. It decides

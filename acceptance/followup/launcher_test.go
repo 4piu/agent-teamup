@@ -30,7 +30,7 @@ const launcherMinimumLinkerSymbol = "github.com/4piu/agent-teamup/plugins/webui.
 // FU_WEBUI_BINARY is built from the product source with the launcher's own
 // -X github.com/4piu/agent-teamup/plugins/webui.minRoomProtocol=2.
 // Supplying inputs externally keeps this test from building a different head.
-func TestFUC3gLauncherRefusesOlderRoomWithoutRetry(t *testing.T) {
+func TestLauncherRefusesOlderRoomWithoutRetry(t *testing.T) {
 	t.Logf("launcher test-build override: -X %s=2", launcherMinimumLinkerSymbol)
 	webui := os.Getenv("FU_WEBUI_BINARY")
 	want := os.Getenv("FU_WEBUI_EXPECTED_SHA256")
@@ -260,7 +260,7 @@ func TestFUC3gLauncherRefusesOlderRoomWithoutRetry(t *testing.T) {
 			t.Fatalf("launcher bootstrapped %d times inside the 60 s refusal window; want exactly one", count)
 		}
 	}
-	t.Logf("FUC-3g launcher slice: real 409 room_too_old, exact session closed/401, no second bootstrap over %s", time.Since(started))
+	t.Logf("launcher slice: real 409 room_too_old, exact session closed/401, no second bootstrap over %s", time.Since(started))
 }
 
 var pairingPattern = regexp.MustCompile(`\b[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}\b`)

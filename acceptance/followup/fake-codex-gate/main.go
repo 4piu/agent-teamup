@@ -1,7 +1,7 @@
 //go:build acceptance
 
-// fake-codex-gate stands in for `codex` as the host's codex_binary in P6-2a
-// case K-14. Without the file `gate-on` beside this executable it execs the
+// fake-codex-gate stands in for `codex` as the host's codex_binary
+// case. Without the file `gate-on` beside this executable it execs the
 // real Codex named in `real-codex`, unchanged. With it, it relays the
 // app-server's WebSocket-over-Unix-socket traffic to a real app-server and
 // withholds the `turn/completed` notification of the onboarding turn only (the
@@ -414,7 +414,7 @@ func (g *gateState) hostfix(payload []byte) (answers [][]byte, drop bool) {
 	}
 	switch {
 	case m.Method == "account/rateLimits/read" && (g.flag("rate-limits-read-fail") || g.flag("rate-limits-read.json")):
-		// AUTORESUME2 X-2: the model-free account read is answered here, from
+		// the model-free account read is answered here, from
 		// rate-limits-read.json beside this executable, or fails (rate-limits-read-fail).
 		g.record("account_rate_limits_read", map[string]any{"params": json.RawMessage(rawParams(payload))})
 		if g.flag("rate-limits-read-fail") {

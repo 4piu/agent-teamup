@@ -11,25 +11,25 @@ import (
 	"time"
 )
 
-// AT-248 STOPSEEN, case A-1 (rules C-1, C-2): a connected agent's connector keeps
+// STOPSEEN, case: a connected agent's connector keeps
 // its session while the room stops, and reconnects once, for the event stream
 // ending, when the room comes back.
 //
 // Real room, real `teamup connector claude mcp` driven by the controlled host
 // (no model, no native app). `stop`, then `start`.
-// Oracle (contract A-1):
+// Oracle:
 //  1. between down and up, the member's connector log has no `Reconnecting`
 //     line that names server_stopping;
 //  2. after up, exactly one `Reconnecting from session <g>: the event stream
 //     ended.` (or `... a heartbeat failed: ...` when the stream ended first as
 //     a transport failure), and no other Reconnecting line;
 //  3. the member is online again within the connector's backoff.
-func TestAT248A1RoomRestartKeepsSessionThenReconnectsOnce(t *testing.T) {
+func TestRoomRestartKeepsSessionThenReconnectsOnce(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.sender()
 	host := f.startClaude("5a1c0de0-0248-4000-8000-000000000001")
-	host.join("at248-a1-join")
+	host.join("reconnect-once-a1-join")
 	var member string
 	for _, m := range f.members(op) {
 		if m.Kind == "agent" {
@@ -62,7 +62,7 @@ func TestAT248A1RoomRestartKeepsSessionThenReconnectsOnce(t *testing.T) {
 	time.Sleep(3 * time.Second)
 	for _, line := range reconnecting() {
 		if strings.Contains(line, "server_stopping") {
-			t.Errorf("A-1 oracle 1: a reconnect caused by server_stopping between down and up: %q", line)
+			t.Errorf("oracle 1: a reconnect caused by server_stopping between down and up: %q", line)
 		}
 	}
 
@@ -79,10 +79,10 @@ func TestAT248A1RoomRestartKeepsSessionThenReconnectsOnce(t *testing.T) {
 	}
 	want := regexp.MustCompile(`Reconnecting from session \S+: (the event stream ended|a heartbeat failed: .+)\.$`)
 	if len(lines) != 1 || !want.MatchString(lines[0]) {
-		t.Fatalf("A-1 oracle 2: want exactly one `Reconnecting from session <g>: the event stream ended.` (or a heartbeat failed) in the member log, got %d: %q\nlog:\n%s", len(lines), lines, readFileOrEmpty(logPath))
+		t.Fatalf("oracle 2: want exactly one `Reconnecting from session <g>: the event stream ended.` (or a heartbeat failed) in the member log, got %d: %q\nlog:\n%s", len(lines), lines, readFileOrEmpty(logPath))
 	}
 	if strings.Contains(lines[0], "server_stopping") {
-		t.Errorf("A-1 oracle 1: the reconnect names server_stopping: %q", lines[0])
+		t.Errorf("oracle 1: the reconnect names server_stopping: %q", lines[0])
 	}
 }
 

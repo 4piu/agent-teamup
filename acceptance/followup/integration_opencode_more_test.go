@@ -15,10 +15,10 @@ import (
 	"time"
 )
 
-// I-1 uses the actual person-run terminal client attached to the owned root;
-// I-2 separately covers the user-owned serve process without a terminal client.
+// uses the actual person-run terminal client attached to the owned root;
+// separately covers the user-owned serve process without a terminal client.
 // No terminal input or model execution is requested.
-func TestIntegrationOpenCodeOwnI1Terminal(t *testing.T) {
+func TestIntegrationOpenCodeOwnTerminal(t *testing.T) {
 	o := newOwnOC(t)
 	path := filepath.Join(o.f.root, "terminal.log")
 	log, err := os.Create(path)
@@ -53,14 +53,14 @@ sys.exit(child.returncode)
 		b, _ := os.ReadFile(path)
 		return strings.Contains(string(b), "Owned integration I-2/I-4")
 	}, "actual terminal renders the exact owned root title")
-	t.Logf("I-1 terminal root=%s terminal-group=%d server=%d", o.session, cmd.Process.Pid, o.cmd.Process.Pid)
+	t.Logf("terminal root=%s terminal-group=%d server=%d", o.session, cmd.Process.Pid, o.cmd.Process.Pid)
 	assertOwnOCIdleBatch(t, o)
 }
 
-// I-4 reconnect arm. Kill only the exact owned bridge; the real native server,
+// reconnect arm. Kill only the exact owned bridge; the real native server,
 // plugin, root conversation and persisted member pin survive. A new native
-// observation must restore that same member and accept subsequent mail.
-func TestIntegrationOpenCodeOwnI4Reconnect(t *testing.T) {
+// Observation must restore that same member and accept subsequent mail.
+func TestIntegrationOpenCodeOwnReconnect(t *testing.T) {
 	o := newOwnOC(t)
 	f := o.f
 	raw, err := os.ReadFile(filepath.Join(f.root, "bridge-pid"))
@@ -131,5 +131,5 @@ func TestIntegrationOpenCodeOwnI4Reconnect(t *testing.T) {
 	if agents != 1 {
 		t.Fatalf("reconnect member count=%d", agents)
 	}
-	t.Logf("I-4 reconnect: native root%s/server%d unchanged, generations%v, same member%s, one accepted subsequent inbox item and Seen", o.session, o.cmd.Process.Pid, generations, o.member)
+	t.Logf("reconnect: native root%s/server%d unchanged, generations%v, same member%s, one accepted subsequent inbox item and Seen", o.session, o.cmd.Process.Pid, generations, o.member)
 }

@@ -2,8 +2,8 @@ import {expect, test, type Page} from "./csp-test";
 import {existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import {W6RealRoom} from "./w6-real-fixture";
-import {pairW1W2FromTerminal, settings, refreshSettingsFromTabActivation} from "./w1w2-helpers";
+import {W6RealRoom} from "./room-connection-real-fixture";
+import {pairW1W2FromTerminal, settings, refreshSettingsFromTabActivation} from "./settings-and-pairing-helpers";
 
 // Real window activation requires headed Chromium; headless tabs keep focus.
 test.use({headless: false});
@@ -18,7 +18,7 @@ async function returnToSettings(page: Page, away: Page) {
   return refreshSettingsFromTabActivation(page, away);
 }
 
-test("SETRELOAD A-1 F-1..F-4: disk edits enable Reload; applied disables it; refused keeps it enabled", async ({page, context}, info) => {
+test("disk edits enable Reload; applied disables it; refused keeps it enabled", async ({page, context}, info) => {
   room = new W6RealRoom(`setreload-${info.testId.replace(/[^a-zA-Z0-9_-]/g, "_")}`, pluginRoot);
   await room.start(pluginRoot);
   const file = join(room.project, ".teamup", "config", "settings.json");

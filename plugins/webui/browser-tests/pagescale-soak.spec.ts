@@ -5,7 +5,7 @@ import {observeArrivalFrames, awaitArrivalFrames, readArrivalFrames} from "./arr
 import {arrive, cdp, elements, expectConnected, heapAfterGC, mock, p95, paint, readLog, responsiveness, rows, seedBusyRoom, watchResponsiveness, type Seeded} from "./pagescale-helpers";
 import {windowCount} from "./conversation-window";
 
-// Spec PAGESCALE acceptance A-1, A-2, A-7: the soak. Run by
+// Spec PAGESCALE acceptance: the soak. Run by
 // playwright.pagescale-soak.config.ts (2 hours); PAGESCALE_SOAK_MIN scales the
 // duration for a shorter run and every time below scales with it (the
 // checkpoints are the first quarter, "30 minutes" of 120, and the end).
@@ -13,8 +13,8 @@ const MINUTES = Number(process.env.PAGESCALE_SOAK_MIN ?? 120);
 const SAMPLE_MIN = Number(process.env.PAGESCALE_SAMPLE_MIN ?? Math.max(1, MINUTES / 24));
 const WINDOW = 300;
 const out = process.env.PAGESCALE_OUT;
-// PAGESCALE_A7_ONLY=1: the focused A-7 run. The boundaries stay at 10, 20 and 30 minutes (MINUTES 120) and the run ends at the
-// 30-minute window; the A-1 checks belong to the full run.
+// PAGESCALE_A7_ONLY=1: the focused run. The boundaries stay at 10, 20 and 30 minutes (MINUTES 120) and the run ends at the
+// 30-minute window; the checks belong to the full run.
 const focused = process.env.PAGESCALE_A7_ONLY === "1";
 const note = (line: Record<string, unknown>) => { if (out) { mkdirSync(out.replace(/\/[^/]*$/, ""), {recursive: true}); appendFileSync(out, JSON.stringify(line) + "\n"); } };
 const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
@@ -31,7 +31,7 @@ async function personal(page: Page, name: "For you" | "Mentions") {
   await expect(page.locator(".for-you, .mentions-view").first()).not.toHaveAttribute("aria-busy", "true");
 }
 
-test("A-2 one live arrival costs the same main-thread time at window fill 40, at 300 and after 1000 arrivals", async ({page, request}) => {
+test("one live arrival costs the same main-thread time at window fill 40, at 300 and after 1000 arrivals", async ({page, request}) => {
   test.setTimeout(30 * 60_000);
   const room = await seedBusyRoom(request);
   const expectedIDs = [10_000, 10_320, 11_340].flatMap(start => Array.from({length: 20}, (_, i) => `msg_ps_${start + i}`));
@@ -78,7 +78,7 @@ test("A-2 one live arrival costs the same main-thread time at window fill 40, at
   // Spec 23e6ebb: timing is recorded, not gated; every arrival remains required.
 });
 
-test("A-1 and A-7 a busy room left open: the page keeps its size and speed, and For you and Mentions only read what is new", async ({page, request, browser}) => {
+test("a busy room left open: the page keeps its size and speed, and For you and Mentions only read what is new", async ({page, request, browser}) => {
   test.setTimeout((MINUTES + 20) * 60_000);
   const room: Seeded = await seedBusyRoom(request);
   // history the personal views start from: enough for For you and Mentions to load 3 older pages
@@ -93,7 +93,7 @@ test("A-1 and A-7 a busy room left open: the page keeps its size and speed, and 
   await expect(rows(page).first()).toBeVisible();
   const session = await cdp(page);
 
-  // A-7: two more pages, each in its own browser context (its own process), so they don't slow the measured page
+  // two more pages, each in its own browser context (its own process), so they don't slow the measured page
   const viewer = async (name: "For you" | "Mentions") => {
     const context = await browser.newContext({viewport: {width: 1280, height: 900}});
     const view = await context.newPage();
@@ -110,7 +110,7 @@ test("A-1 and A-7 a busy room left open: the page keeps its size and speed, and 
 
   const t0 = Date.now(), end = t0 + MINUTES * (focused ? 15_000 : 60_000), quarter = t0 + MINUTES * 15_000, checkpoint = MINUTES * 15_000;
   let n = 0, arrivalsInQuarter = 0, quarterCut = false, reads30: {fy: number; mn: number} | undefined;
-  // A-7 (PS-7): at 1/12 of the run (10 min of 120) the test injects the room status snapshot of an automatic Away (the page's own 10-minute timer is Uma's unit); at 1/6 (20 min) each personal view's
+  // at 1/12 of the run (10 min of 120) the test injects the room status snapshot of an automatic Away (the page's own 10-minute timer is Uma's unit); at 1/6 (20 min) each personal view's
   // stream is cut once and reconnects. The arrival producer pauses before each, so the reads that follow are the event's.
   const awayAt = t0 + MINUTES * 5_000, reconnectAt = t0 + MINUTES * 10_000;
   let awayDone = false, reconnectDone = false;
@@ -189,7 +189,7 @@ test("A-1 and A-7 a busy room left open: the page keeps its size and speed, and 
     reads30 = {fy: all.filter(r => r.query.includes("involving_member_id")).length, mn: all.filter(r => r.query.includes("mentions_member_id")).length};
   }
 
-  // A-1
+
   if (!focused) {
   const first = samples.find(s => s.min * 60_000 >= checkpoint)!, last = samples.at(-1)!;
   expect.soft(last.elements, `page elements at the end (${last.elements}) within 1.2× of the first quarter (${first.elements}) (PS-1, PS-5)`).toBeLessThanOrEqual(first.elements * 1.2);
@@ -202,7 +202,7 @@ test("A-1 and A-7 a busy room left open: the page keeps its size and speed, and 
 
   }
 
-  // A-7
+
   const log = await readLog(request);
   note({case: "A-7", arrivalsInQuarter, reads30, loadedFY, loadedMN});
   expect.soft(reads30!.fy, `For you: reads in the first quarter (${reads30?.fy}) for ${arrivalsInQuarter} announcements: only new pages (PS-7)`).toBeLessThanOrEqual(arrivalsInQuarter + 3);

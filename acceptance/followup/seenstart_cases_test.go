@@ -1,16 +1,14 @@
-//go:build acceptance && p62a
+//go:build acceptance && managedagents
 
 package followup
 
-// SEENSTART integration cases A-1 to A-5 (contract implementation/2026-11-03-
-// seenstart-seen-at-turn-start-contract-claude.md, frozen at redesign
-// ca823551): a message to a managed worker is Seen only when the worker's app
+// A message to a managed worker becomes Seen only after the app
 // has taken it into a turn.
 //
 // Real session-manager host, real core, real managed connector, and the owner's
 // installed Claude Code 2.1.x as the managed app. Only inference is controlled:
 // the app talks to a loopback Anthropic-compatible provider with a fake key, so
-// no real model call is made (the pattern of I-3). A transparent wrapper stands
+// no real model call is made. A transparent wrapper stands
 // in for claude_binary: it logs every frame between the host and the app with
 // the time it passed, can hold the app's `started` receipt back by a fixed time
 // (the receipt is delayed, never fabricated or dropped), and nothing else.
@@ -18,7 +16,7 @@ package followup
 // Scratch folder, own sessions only (AGENTS §7): everything lives under the
 // fixture's disposable root; the owner's apps and credentials are untouched.
 //
-// Run: go test -tags 'acceptance p62a' -count=1 -timeout 30m -run '^TestSeenstart' -v ./acceptance/followup
+// Run: go test -tags 'acceptance managedagents' -count=1 -timeout 30m -run '^TestSeenstart' -v ./acceptance/followup
 
 import (
 	"encoding/json"
@@ -405,10 +403,10 @@ func (s *ssRoom) postSecond(text string) sentMessage {
 	return m
 }
 
-// A-1: a normal message to an idle worker. The app's `started` receipt reaches
+// a normal message to an idle worker. The app's `started` receipt reaches
 // the host 1.5 s after the app emitted it, so a Seen recorded at landing time
-// is earlier than the receipt and shows.
-func TestSeenstartA1ClaudeIdle(t *testing.T) {
+// Is earlier than the receipt and shows.
+func TestSeenstartClaudeIdle(t *testing.T) {
 	s := newSSRoom(t)
 	s.createClaude("ss-a1")
 	if err := os.WriteFile(s.hold, []byte(ssHoldMS()), 0o600); err != nil {
@@ -430,8 +428,8 @@ func TestSeenstartA1ClaudeIdle(t *testing.T) {
 	}
 }
 
-// A-3: the app process is killed with a message queued behind a running turn.
-func TestSeenstartA3ClaudeKilled(t *testing.T) {
+// The app process is killed with a message queued behind a running turn.
+func TestSeenstartClaudeKilled(t *testing.T) {
 	s := newSSRoom(t)
 	s.createClaude("ss-a3")
 	// The landing is written to the app, but its take-in signal is held from the
@@ -461,8 +459,8 @@ func TestSeenstartA3ClaudeKilled(t *testing.T) {
 	s.f.waitFor(30*time.Second, func() bool { return s.transcript("SS-A3) message") >= 1 }, "after recovery the message appears in the conversation at least once")
 }
 
-// A-4: the person stops the worker with a landing queued and not started.
-func TestSeenstartA4ClaudeStopped(t *testing.T) {
+// The person stops the worker with a landing queued and not started.
+func TestSeenstartClaudeStopped(t *testing.T) {
 	s := newSSRoom(t)
 	s.createClaude("ss-a4")
 	// The landing is written to the app but the host has no start receipt: the
@@ -499,8 +497,8 @@ func TestSeenstartA4ClaudeStopped(t *testing.T) {
 	}
 }
 
-// A-5: the host restarts with a landing in flight.
-func TestSeenstartA5ClaudeHostRestart(t *testing.T) {
+// The host restarts with a landing in flight.
+func TestSeenstartClaudeHostRestart(t *testing.T) {
 	s := newSSRoom(t)
 	s.createClaude("ss-a5")
 	// The landing is written to the app but the host has no start receipt: the
@@ -554,7 +552,7 @@ func (s *ssRoom) appPID() int {
 	return pid
 }
 
-// ssHoldMS is how long A-1 delays the app's started receipt (1500 ms unless
+// ssHoldMS is how long delays the app's started receipt (1500 ms unless
 // SS_HOLD_MS says otherwise, for fixture checks only).
 func ssHoldMS() string {
 	if v := os.Getenv("SS_HOLD_MS"); v != "" {

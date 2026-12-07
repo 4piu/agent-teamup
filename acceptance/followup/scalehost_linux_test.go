@@ -1,4 +1,4 @@
-//go:build acceptance && p6one && linux
+//go:build acceptance && workerhost && linux
 
 package followup
 
@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// A-3: 10 minutes, 60-second refresh, no dialog. Include the startup read.
-func TestSCALEHOSTA3NativeListsLaunchAtMostSixPerHour(t *testing.T) {
+// 10 minutes, 60-second refresh, no dialog. Include the startup read.
+func TestNativeListsLaunchAtMostSixPerHour(t *testing.T) {
 	t.Parallel()
 	h := scaleHost(t, false, false)
 	var d struct {
@@ -41,8 +41,8 @@ func TestSCALEHOSTA3NativeListsLaunchAtMostSixPerHour(t *testing.T) {
 	}
 }
 
-// A-11: 10 minutes at the 60-second interval; 11 includes startup.
-func TestSCALEHOSTA11UnavailableCapabilityBackoff(t *testing.T) {
+// 10 minutes at the 60-second interval; 11 includes startup.
+func TestUnavailableCapabilityBackoff(t *testing.T) {
 	t.Parallel()
 	h := scaleHost(t, false, true)
 	c := h.create("backoff-claude", "sonnet", "medium")

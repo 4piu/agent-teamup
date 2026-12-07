@@ -1,5 +1,5 @@
 import {openPhoneSearch} from "./phone-controls";
-import {p5Receipt} from "./p5-receipt-fixture";
+import {p5Receipt} from "./receipt-fixture";
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "./axe";

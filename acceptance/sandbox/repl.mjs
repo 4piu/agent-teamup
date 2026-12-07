@@ -1,5 +1,5 @@
 // Interactive driver: keeps one browser open inside the sandbox and runs JS steps sent by say.mjs, so the scenario
-// walks (S4 to S11) are done step by step like a user, with every step, screenshot and note kept as evidence.
+// walks are done step by step like a user, with every step, screenshot and note kept as evidence.
 // Usage (inside ns.sh): RUN=<run> node repl.mjs <control-port>
 import http from "node:http";
 import {appendFileSync} from "node:fs";

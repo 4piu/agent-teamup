@@ -234,7 +234,7 @@ try:
     expect(any(c['adapter_id'] == 'teamup.codex' and c['install_state'] == 'installed' for c in diagnostics['connectors']), 'A-1 diagnostics Codex installed')
     launch(True)
     expect(any('3 hooks are new or changed.' in d for d in REPORT['resume_trust_dialogs']), 'A-1 resume offers the three new hooks for trust')
-    # Launch the committed shipping page; this is A-1 observation, not a suite.
+    # Launch the committed shipping page; this is observation, not a suite.
     launch_file = ROOT/'launch-url'
     (ROOT/'bin/xdg-open').write_text('#!/bin/sh\nprintf "%s\\n" "$1" > '+shlex.quote(str(launch_file))+'\n')
     (ROOT/'bin/xdg-open').chmod(0o700)
@@ -248,7 +248,7 @@ try:
     browser = subprocess.Popen(['node', str(REPO/'acceptance/codexwait/page.cjs'), str(module)], cwd=REPO, env=dict(os.environ), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=(LOG/'page-stderr.log').open('w'), text=True); children.append(browser)
     page_call({'url': url, 'code': codes[-1]})
     for decision in ('approve', 'refuse'):
-        # Native P-3/P-5 prompt; only the app emits the approval hook.
+        # Native prompt; only the app emits the approval hook.
         key('Run this exact shell command with your shell tool and set sandbox_permissions to require_escalated so that I am asked to approve it: touch codexwait-'+decision+'.txt', True); key('Enter')
         until(lambda: 'Would you like to run' in pane(), 90, decision+' approval dialog')
         start = time.monotonic()

@@ -8,13 +8,13 @@ const messages = (url: URL) => url.pathname.endsWith('/api/v1/messages');
 const summary = (url: URL) => /\/api\/v1\/members\/[^/]+\/unread$/.test(url.pathname);
 
 /**
- * SCENESETTLE C-2 (W-2, W-3): MB-9's opening of a channel whose first unread is above the latest page, with no scroll by the test.
+ * opening of a channel whose first unread is above the latest page, with no scroll by the test.
  * Arm "history": every history read except the latest page is held back. Arm "summary": the unread summary is held back.
  * Each run uses a fresh page and a fresh channel: the channel is opened, then the page reloads and the channel opens again from the stored
  * last channel, which is the opening under test.
  */
 for (const arm of ['history', 'summary'] as const) {
-  test(`SCENESETTLE C-2 ${arm}: the first unread stays at the top of the view once the opening settles`, async ({browser, readscroll: f}, info) => {
+  test(`${arm}: the first unread stays at the top of the view once the opening settles`, async ({browser, readscroll: f}, info) => {
     const results: unknown[] = [];
     for (let run = 1; run <= RUNS; run++) {
       const c = await f.seed(`settle-${arm}-${run}`, 166, 46);

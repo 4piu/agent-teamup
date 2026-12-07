@@ -2,7 +2,7 @@ import {expect, test} from "./csp-test";
 import {dirname, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {pairFromTerminal} from "./auth-helpers";
-import {W6RealRoom} from "./w6-real-fixture";
+import {W6RealRoom} from "./room-connection-real-fixture";
 
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 let room: W6RealRoom;
@@ -14,10 +14,10 @@ test.beforeEach(async ({}, testInfo) => {
 });
 test.afterEach(async () => { if (room) await room.cleanup(); });
 
-// LIVEFIRST A-4 (L-4): a tab that reconnects with a recent cursor learns another
+// a tab that reconnects with a recent cursor learns another
 // member's status change made while its stream was down, within 1 s of the new
 // stream, and does not reload the room beyond the one reconnect refresh.
-test("LF-A4 a reconnecting tab shows another member's status change within 1 s", async ({page}) => {
+test("a reconnecting tab shows another member's status change within 1 s", async ({page}) => {
   const identity = {adapter_id: "livefirst-scripted", adapter_version: "1", subject_namespace: "livefirst", subject_value: "status-agent",
     display_name: "LiveFirst agent", connector_protocol: 1};
   const joined = await room.coreCall("POST", "/v1/sessions/agent:join", {...identity, idempotency_key: "livefirst-a4"});

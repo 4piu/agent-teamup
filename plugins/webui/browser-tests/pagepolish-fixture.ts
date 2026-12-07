@@ -1,4 +1,4 @@
-// PAGEPOLISH (AT-303) real-room fixture: one scratch room with its Web UI, built from this checkout, for T-5 to T-9.
+// One scratch room and Web UI built from this checkout.
 import {execFileSync, spawn, type ChildProcess} from "node:child_process";
 import {appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {request as unixRequest} from "node:http";

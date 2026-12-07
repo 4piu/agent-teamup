@@ -15,7 +15,7 @@ test.afterEach(async({},info)=>{
   if(room){writeFileSync(join(room.evidence,"case.json"),JSON.stringify({title:info.title,status:info.status,errors:info.errors.map(e=>e.message)},null,2));await room.cleanup();}
 });
 
-test("B-1 real host: shell then edit reaches row, card, conversation and idle",async({page})=>{
+test("real host: shell then edit reaches row, card, conversation and idle",async({page})=>{
   const w=await room.create("WORKERVIEW scripted worker");await room.load(page);
   const view=await room.open(page,w);
   await room.say(w);
@@ -37,7 +37,7 @@ test("B-1 real host: shell then edit reaches row, card, conversation and idle",a
   const last=await room.open(page,w);room.release(w,"finish");await room.waitState(w.member,"running","idle");
   await expect(last.getByText(`${w.name} is idle`,{exact:true})).toBeVisible();
   await expect(last.getByText("WORKERVIEW complete",{exact:true})).toBeVisible();
-  // WU-16: shell then edit is a run of two tools; it is one closed group line once the worker is idle.
+  // shell then edit is a run of two tools; it is one closed group line once the worker is idle.
   const group=last.getByRole("button",{name:"Used 2 tools",exact:true});await expect(group).toHaveAttribute("aria-expanded","false");
   await expect(last.getByRole("button",{name:"Details",exact:true})).toHaveCount(0);await group.click();
   await expect(last.getByRole("button",{name:"Details",exact:true})).toHaveCount(2);
@@ -49,7 +49,7 @@ test("B-1 real host: shell then edit reaches row, card, conversation and idle",a
   await expect(row.getByText("Editing workerview.txt",{exact:true})).toHaveCount(0);
 });
 
-test("B-2 5000 items page on scroll, evict from far end and consume 600 new items without duplicates",async({page})=>{
+test("5000 items page on scroll, evict from far end and consume 600 new items without duplicates",async({page})=>{
   const w=await room.create("WORKERVIEW long worker");await room.say(w);await room.waitState(w.member,"running","busy");
   room.seed(w,1,5000);await room.load(page);const view=await room.open(page,w);
   const visibleItems=()=>view.getByText(/^WORKERVIEW item \d{5}/);
@@ -93,7 +93,7 @@ test("B-2 5000 items page on scroll, evict from far end and consume 600 new item
   room.release(w,"edit");room.release(w,"finish");
 });
 
-test("B-2 late result for an evicted call stays aside and leaves a contiguous window",async({page})=>{
+test("late result for an evicted call stays aside and leaves a contiguous window",async({page})=>{
   const w=await room.create("WORKERVIEW late result worker");await room.say(w);await room.waitState(w.member,"running","busy");
   const toolID="workerview-dropped-call",summary="WORKERVIEW_LATE_DROPPED_CALL";
   room.seed(w,1,499);
@@ -149,7 +149,7 @@ test("B-2 late result for an evicted call stays aside and leaves a contiguous wi
   room.release(w,"edit");room.release(w,"finish");
 });
 
-test("B-3 stopped worker has a readable saved conversation",async({page})=>{
+test("stopped worker has a readable saved conversation",async({page})=>{
   const w=await room.create("WORKERVIEW stopped worker");room.seed(w,1,3);await room.command(w.member,"stop");await room.waitState(w.member,"stopped");
   await room.load(page);const view=await room.open(page,w);
   await expect(view.getByText(`${w.name} isn't running. This is its saved conversation.`,{exact:true})).toBeVisible();
@@ -157,7 +157,7 @@ test("B-3 stopped worker has a readable saved conversation",async({page})=>{
   await expect(view.getByText("Start of the conversation",{exact:true})).toBeVisible();
 });
 
-test("B-3 open panel follows host offline and reconnect without reads while offline",async({page})=>{
+test("open panel follows host offline and reconnect without reads while offline",async({page})=>{
   const w=await room.create("WORKERVIEW offline worker");room.seed(w,1,3);await room.load(page);const view=await room.open(page,w);
   const calls:string[]=[];page.on("request",r=>{if(new URL(r.url()).pathname.endsWith(`/workers/${w.member}/conversation`))calls.push(r.url());});
   room.teamup("plugin","disable","teamup.session-manager","--yes","--json");
@@ -169,7 +169,7 @@ test("B-3 open panel follows host offline and reconnect without reads while offl
   await expect.poll(()=>calls.filter(r=>new URL(r).searchParams.has("after")).length).toBe(1);
 });
 
-test("B-3 Clear while idle replaces the open panel before its next turn",async({page})=>{
+test("Clear while idle replaces the open panel before its next turn",async({page})=>{
   const w=await room.create("WORKERVIEW cleared worker");room.seed(w,1,3);await room.load(page);const view=await room.open(page,w);
   await expect(view.getByText(/^WORKERVIEW item 00003/)).toBeVisible();await room.command(w.member,"clear");await room.waitState(w.member,"running","idle");
   await expect(view.getByText(`${w.name} started a new conversation.`,{exact:true})).toBeVisible({timeout:10000});
@@ -177,7 +177,7 @@ test("B-3 Clear while idle replaces the open panel before its next turn",async({
   await room.say(w);await expect(view.getByText("printf WORKERVIEW_SHELL",{exact:true})).toBeVisible();room.release(w,"edit");room.release(w,"finish");
 });
 
-test("B-3 busy Clear is refused, idle Clear replaces the panel, removal closes it",async({page})=>{
+test("busy Clear is refused, idle Clear replaces the panel, removal closes it",async({page})=>{
   const w=await room.create("WORKERVIEW busy clear worker");await room.say(w);await room.waitState(w.member,"running","busy");
   await room.load(page);const view=await room.open(page,w);await expect(view.getByText("printf WORKERVIEW_SHELL",{exact:true})).toBeVisible();
   const refused=await room.command(w.member,"clear","refused");expect(refused.result_text).toBe("The worker is busy. Clear it when it's idle.");
@@ -191,7 +191,7 @@ test("B-3 busy Clear is refused, idle Clear replaces the panel, removal closes i
   await expect(page.getByRole("heading",{name:"Members",exact:true})).toBeFocused();
 });
 
-test("B-3 unreadable history preserves items, shows exact Alert and Try again recovers",async({page})=>{
+test("unreadable history preserves items, shows exact Alert and Try again recovers",async({page})=>{
   const w=await room.create("WORKERVIEW unreadable worker");room.seed(w,1,3);await room.load(page);const view=await room.open(page,w);
   await expect(view.getByText(/^WORKERVIEW item 00003/)).toBeVisible();
   // A live read fails three times while the same panel and prior items stay.
@@ -211,7 +211,7 @@ test("B-3 unreadable history preserves items, shows exact Alert and Try again re
   } finally {chmodSync(w.history,0o600);room.release(w,"edit");room.release(w,"finish");}
 });
 
-test("B-4 desktop and 390px: only items scroll, header and status stay pinned, Details expands in place",async({page})=>{
+test("desktop and 390px: only items scroll, header and status stay pinned, Details expands in place",async({page})=>{
   const w=await room.create("WORKERVIEW layout worker");room.seed(w,1,100,"**literal prompt**");
   const tool={type:"assistant",uuid:"layout-tool",message:{role:"assistant",content:[{type:"tool_use",id:"layout-tool-id",name:"Bash",input:{command:"printf layout"}}]}};
   const result={type:"user",uuid:"layout-result",message:{role:"user",content:[{type:"tool_result",tool_use_id:"layout-tool-id",content:"layout failed",is_error:true}]}};
@@ -236,7 +236,7 @@ test("B-4 desktop and 390px: only items scroll, header and status stay pinned, D
   await header.click();await room.showMembers(page);await expect(personRow(page,w.name).getByRole("button",{name:`Actions for ${w.name}`,exact:true})).toBeFocused();
 });
 
-test("B-5 operator sees Conversation while running or stopped, and never when its host is offline",async({page})=>{
+test("operator sees Conversation while running or stopped, and never when its host is offline",async({page})=>{
   const w=await room.create("WORKERVIEW menu worker");await room.load(page);
   for(const state of ["running","stopped"]) {
     if(state==="stopped")await room.command(w.member,"stop");

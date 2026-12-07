@@ -14,14 +14,14 @@ import (
 	"time"
 )
 
-// REPLYFROM A-9: migration 0046 (with 0045 before it) on a fresh snapshot of
-// the owner's live room, inside the bubblewrap sandbox like TestRSA6Migration
+// migration 0046 (with 0045 before it) on a fresh snapshot of
+// the owner's live room, inside the bubblewrap sandbox like TestRoomScaleMigration
 // (same SR_A16_* inputs, from a compiled test binary). Every receipt is
 // backfilled as the contract's Interfaces say (owes_reply = 1 for each
 // recipient other than the sender of a message with a reply deadline, 0
 // otherwise), nothing else changes, the room starts at schema 46, and the
-// open deadlines are the same receipts as before.
-func TestRFA9Migration(t *testing.T) {
+// Open deadlines are the same receipts as before.
+func TestReplyFromMigration(t *testing.T) {
 	pre := os.Getenv("SR_A16_PRE")
 	if pre == "" {
 		t.Skip("SR_A16_PRE not set: A-9 is the live-snapshot rehearsal")
@@ -84,34 +84,34 @@ func TestRFA9Migration(t *testing.T) {
 		return c
 	}
 	if after := one(`SELECT count(*) FROM schema_migrations`); after != applied+2 {
-		t.Errorf("A-9: schema_migrations holds %d rows after, %d before; want two more (0045, 0046)", after, applied)
+		t.Errorf("schema_migrations holds %d rows after, %d before; want two more (0045, 0046)", after, applied)
 	}
 	if n := one(`SELECT count(*) FROM schema_migrations WHERE migration_name LIKE '0046%'`); n != 1 {
-		t.Errorf("A-9: %d rows for migration 0046", n)
+		t.Errorf("%d rows for migration 0046", n)
 	}
 	if got := one(`SELECT count(*) FROM message_receipts WHERE owes_reply=1`); got != owing {
-		t.Errorf("A-9: %d receipts owe a reply after, the old rule says %d", got, owing)
+		t.Errorf("%d receipts owe a reply after, the old rule says %d", got, owing)
 	}
 	if got := one(`SELECT count(*) FROM message_receipts r JOIN messages m ON m.message_id=r.message_id WHERE r.owes_reply<>(CASE WHEN m.reply_by_us IS NOT NULL AND m.sender_member_id<>r.member_id THEN 1 ELSE 0 END)`); got != 0 {
-		t.Errorf("A-9: %d receipts whose owes_reply differs from the old rule", got)
+		t.Errorf("%d receipts whose owes_reply differs from the old rule", got)
 	}
 	if got := one(`SELECT count(*) FROM message_receipts WHERE owes_reply=0 AND open_reply_by_us IS NOT NULL`); got != 0 {
-		t.Errorf("A-9: %d open deadlines on receipts that don't owe a reply", got)
+		t.Errorf("%d open deadlines on receipts that don't owe a reply", got)
 	}
 	openAfter := idSet(t, db, `SELECT group_concat(message_id||':'||member_id||':'||open_reply_by_us, ',') FROM (SELECT message_id, member_id, open_reply_by_us FROM message_receipts WHERE open_reply_by_us IS NOT NULL ORDER BY message_id, member_id)`)
 	if openAfter.hash != openBefore.hash || openAfter.n != openBefore.n {
-		t.Errorf("A-9: open deadlines changed across the migration: %d before, %d after", openBefore.n, openAfter.n)
+		t.Errorf("open deadlines changed across the migration: %d before, %d after", openBefore.n, openAfter.n)
 	}
 	if one(`SELECT count(*) FROM messages`) != msgs || one(`SELECT count(*) FROM message_receipts`) != receipts {
-		t.Errorf("A-9: row counts changed across the migration")
+		t.Errorf("row counts changed across the migration")
 	}
 	var integrity string
 	_ = db.QueryRow(`PRAGMA integrity_check`).Scan(&integrity)
 	if integrity != "ok" {
-		t.Errorf("A-9: integrity_check: %s", integrity)
+		t.Errorf("integrity_check: %s", integrity)
 	}
 	if rows, err := db.Query(`PRAGMA foreign_key_check`); err != nil {
-		t.Errorf("A-9: foreign_key_check: %v", err)
+		t.Errorf("foreign_key_check: %v", err)
 	} else {
 		n := 0
 		for rows.Next() {
@@ -119,14 +119,14 @@ func TestRFA9Migration(t *testing.T) {
 		}
 		rows.Close()
 		if n != 0 {
-			t.Errorf("A-9: foreign_key_check reports %d rows", n)
+			t.Errorf("foreign_key_check reports %d rows", n)
 		}
 	}
-	t.Logf("A-9: %d open deadlines unchanged; %d of %d receipts owe a reply", openAfter.n, owing, receipts)
+	t.Logf("%d open deadlines unchanged; %d of %d receipts owe a reply", openAfter.n, owing, receipts)
 	db.Close()
 	f.up()
 	if r := f.do("GET", "/v1/members", f.sender(), nil); r.Status != 200 {
-		t.Errorf("A-9: the migrated room answers GET /v1/members with %d", r.Status)
+		t.Errorf("the migrated room answers GET /v1/members with %d", r.Status)
 	}
 }
 

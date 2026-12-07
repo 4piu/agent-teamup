@@ -1,10 +1,10 @@
 import {expect, test, type Page} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 import {settleSeen} from "./seen-helpers";
-import {p6Fixture} from "./p6-fixture";
+import {p6Fixture} from "./worker-fixture";
 import {personRow} from "./member-card-helpers";
 
-// Spec UIFIX acceptance A-1..A-4 (page.md R-33, R-34, R-40, P-5). Oracles are the
+// Spec UIFIX acceptance. Oracles are the
 // spec's texts and states; the loss is a real stream cut by the mock room
 // (/test/recovery drop ends the open event stream), never page.setOffline alone.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? "4179"}`;
@@ -49,7 +49,7 @@ const watched = (page: Page) => page.evaluate(() => {
   return {label: [...s.label], removed: [...s.removed], retry: s.retry as number};
 });
 
-test("A-1 an invalid frame is a loss: one notice, no Retry, automatic recovery", async ({page}) => {
+test("an invalid frame is a loss: one notice, no Retry, automatic recovery", async ({page}) => {
   await connected(page);
   await watchTexts(page);
   const at = Date.now();
@@ -65,7 +65,7 @@ test("A-1 an invalid frame is a loss: one notice, no Retry, automatic recovery",
   expect(seen.removed, "no removed connection text at any moment").toEqual([]);
 });
 
-test("A-2 a failed re-read after reconnect (500 twice) shows only the loss notice until connected", async ({page}) => {
+test("a failed re-read after reconnect (500 twice) shows only the loss notice until connected", async ({page}) => {
   await connected(page);
   await watchTexts(page);
   // The first reopened stream fails before it opens, so the page makes its
@@ -95,7 +95,7 @@ test("A-2 a failed re-read after reconnect (500 twice) shows only the loss notic
   expect(seen.removed, "no removed connection text until connected").toEqual([]);
 });
 
-test("A-3 the room stopped for 30 s and started: the hidden label only reads Connecting…", async ({page}) => {
+test("the room stopped for 30 s and started: the hidden label only reads Connecting…", async ({page}) => {
   test.setTimeout(90_000);
   await connected(page);
   await watchTexts(page);
@@ -119,7 +119,7 @@ test("A-3 the room stopped for 30 s and started: the hidden label only reads Con
   await expect(page.getByText(/Disconnected/)).toHaveCount(0);
 });
 
-test("A-4 an offline agent run by its own app with mail paused shows Mail paused beside the grey dot", async ({page}) => {
+test("an offline agent run by its own app with mail paused shows Mail paused beside the grey dot", async ({page}) => {
   const fixture = await p6Fixture(page);
   await fixture.member({control_mode: "byoc", worker: null, presence: "offline", mail_paused: true, activity: null});
   await openPaired(page);

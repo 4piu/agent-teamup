@@ -1,4 +1,4 @@
-//go:build acceptance && p62a
+//go:build acceptance && managedagents
 
 package followup
 
@@ -19,7 +19,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-// P4 R-52/C-15, Alice's931f747 replacement for the retired driver probe.
+// Alice's931f747 replacement for the retired driver probe.
 // A transparent WebSocket observer records the real host/native boundary.
 // Only inference is loopback; native metadata and receipts are never fabricated.
 func TestIntegrationManagedCodexPlannerCeiling(t *testing.T) {
@@ -98,7 +98,7 @@ func TestIntegrationManagedCodexPlannerCeiling(t *testing.T) {
 	if v := r.f.do("PUT", "/v1/config/settings", r.owner, map[string]any{"expected_revision": current.Revision, "values": settings}); v.Status != 200 {
 		t.Fatalf("ceiling settings %d %s", v.Status, v.Body)
 	}
-	// All public IDs have fixed widths. This published wire envelope and P4
+	// All public IDs have fixed widths. The wire envelope and mail
 	// presentation account for the bytes surrounding the one whole plain body;
 	// the actual observed native prompt independently checks the size and bytes.
 	batch := "bat_" + strings.Repeat("0", 26)

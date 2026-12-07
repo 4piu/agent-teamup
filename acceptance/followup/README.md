@@ -1,56 +1,31 @@
-# AT-208/209 follow-up acceptance (first source)
+# Real-room follow-up tests
 
-Tester-owned. Cases come from `implementation/2026-10-28-p2p3-followup-independent-case-list-claude.md`
-(notes `5564e47`) and the frozen contract with A1..A9. Product base `745dadf0`.
-Harness copied from `acceptance/p3-storage` (env prefix `FU_`: `FU_BINARY`,
-`FU_EXPECTED_SHA256`, `FU_CONNECTOR_PROTOCOL`, `FU_SCRATCH`); p3-storage is not
-changed and its older oracles (for example C7 "two" refused) stay as written.
+Build the exact core under test and set `FU_BINARY` to its absolute path,
+`FU_EXPECTED_SHA256` to its checksum, and `FU_SCRATCH` to a short, owned scratch
+directory. The harness uses the given core directly with a disposable room.
 
-`catalog_test.go` maps every case id to its test or marks it planned. This is
-source only: it type-checks (`go vet -tags acceptance`), nothing has been built
-or run.
+To test the connector-protocol floor across the room routes:
 
-Current slice: **S1** (FUC-2, FUC-7, FUC-11). S2..S5 cases already coded stay
-as written and are not part of this phase; all other cases are planned in
-`catalog_test.go`, never dropped. FUC-11 uses a tester-owned fixture service
-(`fixture-service/`, bundle id `fu.changes`) that posts batches when the test
-drops a command file. Baseline evidence: `logs/P2P3-followup/S1/manifest.md`.
+```sh
+go test -tags acceptance -count=1 -timeout 2m \
+  -run '^TestMinimumProtocolOnEveryRoute$' -v ./acceptance/followup
+```
 
-Smallest fail-first command (needs a grant): one build, one test, 60 s cap:
+The launcher compatibility case also requires a separately built Web UI
+executable pinned to launcher protocol 2. Build it with the linker symbol in
+`launcher_test.go`, then set `FU_WEBUI_BINARY` and `FU_WEBUI_EXPECTED_SHA256`.
+Run `TestLauncherRefusesOlderRoomWithoutRetry` with the acceptance tag. The
+recording proxy forwards the real launcher requests and room responses.
 
-    FU_BINARY=<core> FU_EXPECTED_SHA256=<sha> FU_SCRATCH=<scratch> \
-      go test -tags acceptance -count=1 -timeout 2m -run '^TestFUC3aMinimumProtocolOnEveryRoute$' -v ./acceptance/followup
+Run addressed-mail cases with a longer timeout. The 10,000-send backlog case
+has its own invocation:
 
-Expected at the base build: fails on protocol 2 being refused.
+```sh
+go test -tags 'acceptance addressedmail' -count=1 -timeout 45m \
+  -run '^TestAddressedMail' -skip '^TestAddressedMailHoliday$' -v ./acceptance/followup
+go test -tags 'acceptance addressedmail' -count=1 -timeout 10m \
+  -run '^TestAddressedMailHoliday$' -v ./acceptance/followup
+```
 
-
-S2 FUC-3g launcher slice uses the same real-room fixture with an externally
-pinned Web UI executable; it starts no browser/frontend. Build that executable
-from the product head with minimum 2, using the single
-`launcherMinimumLinkerSymbol` constant in `launcher_test.go`, then set
-`FU_WEBUI_BINARY` and `FU_WEBUI_EXPECTED_SHA256` alongside the existing exact
-core inputs. Run only `TestFUC3gLauncherRefusesOlderRoomWithoutRetry` (90 s
-passing-path budget; no retry). The transparent recording proxy forwards the
-real core responses; it observes bootstrap/DELETE while the actor makes real
-paired/activated launcher requests. The final oracle checks 409/code/exact
-sentence, exact closed-handle 401 and 60 s without a second bootstrap. The
-first wrong response stops immediately, preserving baseline failure.
-
-## P4a-2 connector slice run
-
-`p4a2_connector_test.go` (tags `acceptance p4a2seam`) and `p4a2_wire_test.go`
-(tag `acceptance`). The slice cases together take 10 to 15 minutes, more than
-`go test`'s default 10 minute timeout, so the package always gets an explicit
-budget, and C-33 (about 3.5 min, 10 000 sends) runs on its own:
-
-    FU_BINARY=<core> FU_EXPECTED_SHA256=<sha> FU_SCRATCH=<scratch> \
-      go test -tags 'acceptance p4a2seam' -count=1 -timeout 45m \
-        -run '^TestP4a2' -skip '^TestP4a2C33Holiday$' -v ./acceptance/followup
-    FU_BINARY=<core> FU_EXPECTED_SHA256=<sha> FU_SCRATCH=<scratch> \
-      go test -tags 'acceptance p4a2seam' -count=1 -timeout 10m \
-        -run '^TestP4a2C33Holiday$' -v ./acceptance/followup
-
-Evidence: C-22 (and P4a C-24f) keep their VACUUM INTO copy and SQL proof in
-`$FU_EVIDENCE_DIR/<test>/`, by default `<scratch>/evidence/<test>/`, also
-after a pass. Remove that folder with the run's other evidence when the run's
-record is closed.
+Cases that retain their copied database and SQL evidence use
+`$FU_EVIDENCE_DIR/<test>`, defaulting to the scratch evidence folder.

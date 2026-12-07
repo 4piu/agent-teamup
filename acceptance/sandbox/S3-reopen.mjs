@@ -1,4 +1,4 @@
-// S3: reopen the app from a trusted browser. Variants: plain; sign-in answer delayed 3 s; first answer 503 then OK;
+// Reopen the app from a trusted browser. Variants: plain; sign-in answer delayed 3 s; first answer 503 then OK;
 // switch away and back with a delayed answer; unreachable for good (then Try again); a revoked browser.
 // Pass: no overlay and no inert app during any successful episode; "Can't reach the room." with Try again and no link
 // when unreachable; the revoked browser gets its message and "Open project address".

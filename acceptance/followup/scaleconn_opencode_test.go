@@ -13,9 +13,9 @@ import (
 	"time"
 )
 
-// SCALECONN OpenCode cases (A-5, A-6): one real OpenCode process with Teamup's
+// SCALECONN OpenCode cases: one real OpenCode process with Teamup's
 // project plugin, inference served by a loopback provider (no real model call),
-// as the I-3 case does.
+// as the case does.
 
 func scaleOpenCodeProvider(t *testing.T) []string {
 	t.Helper()
@@ -130,10 +130,10 @@ func (o *ownOC) bridges() int {
 	return count
 }
 
-// A-5 (R-3): one OpenCode process; 100 sessions each get a prompt; 3 of them
+// one OpenCode process; 100 sessions each get a prompt; 3 of them
 // joined. A minute after the last prompt exactly 3 bridge processes run, and
-// each unjoined session got its onboarding text on its first prompt only.
-func TestScaleconnA5BridgesOnlyWhereNeeded(t *testing.T) {
+// Each unjoined session got its onboarding text on its first prompt only.
+func TestScaleconnBridgesOnlyWhereNeeded(t *testing.T) {
 	o := newScaleOpenCode(t)
 	sessions := []string{o.session}
 	for i := 1; i < 100; i++ {
@@ -190,10 +190,10 @@ func TestScaleconnA5BridgesOnlyWhereNeeded(t *testing.T) {
 	}
 }
 
-// A-6 (R-4): the joined sessions idle for low_delay_ms (60 s). No bridge runs
+// the joined sessions idle for low_delay_ms (60 s). No bridge runs
 // after the idle bound; mail waits; a prompt in the session starts the bridge
-// and the mail lands once.
-func TestScaleconnA6IdleBridgesStop(t *testing.T) {
+// And the mail lands once.
+func TestScaleconnIdleBridgesStop(t *testing.T) {
 	o := newScaleOpenCode(t)
 	f := o.f
 	second := o.newSession("scaleconn second joined")

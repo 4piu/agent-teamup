@@ -265,7 +265,7 @@ test("fold continuation is before attachments and receipts and preserves the rea
   const toggle=message.getByRole("button",{name:"Show more",exact:true});
   const order=await toggle.evaluate(element=>({bodyBefore:Boolean(element.previousElementSibling?.classList.contains("message-body")),attachmentAfter:Boolean(element.compareDocumentPosition(element.parentElement!.querySelector(".attachment-item")!)&Node.DOCUMENT_POSITION_FOLLOWING)}));
   expect(order).toEqual({bodyBefore:true,attachmentAfter:true});
-  // The page may follow the sent row to the bottom for a few frames after the person's scrollIntoView (MB-10): read both boxes in one frame, once the scroller has settled.
+  // The page may follow the sent row to the bottom for a few frames after the person's scrollIntoView: read both boxes in one frame, once the scroller has settled.
   await expect.poll(() => page.locator("#message-scroller").evaluate(async el => { const t = el.scrollTop; await new Promise(r => setTimeout(r, 300)); return el.scrollTop === t; }), {message: "the scroller settles"}).toBe(true);
   const placed = await message.evaluate(el => {
     const content = el.querySelector(".message-content")!.getBoundingClientRect(), button = [...el.querySelectorAll("button")].find(item => item.textContent === "Show more")!.getBoundingClientRect();

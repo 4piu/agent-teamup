@@ -6,7 +6,7 @@ import {mkdirSync, readdirSync, readFileSync, writeFileSync} from "node:fs";
 import {openPaired} from "./auth-helpers";
 import {runDetectors, detectorNames, type Finding} from "./detectors";
 
-// The catalog (UI-7 §7.3): every surface x state on the `real` seed, at desktop 1440 and phone 390, in dark and light. For
+// The catalog : every surface x state on the `real` seed, at desktop 1440 and phone 390, in dark and light. For
 // each it runs the detectors, saves a screenshot, and compares the dark one with its committed baseline. At the end it writes
 // contact sheets and one detector report, so a review looks at the sheets and the report, not hundreds of files.
 // Run it with `npm run test:browser:catalog` (its own port, 4188; TEAMUP_MOCK_PORT changes only the port).
@@ -40,10 +40,10 @@ for (const surface of surfaces) for (const theme of themes) {
     });
     await settleOpening(page);
     await surface.open(page);
-    // W-1: a scene that opens a channel itself takes its picture only after that opening has settled too.
+    // a scene that opens a channel itself takes its picture only after that opening has settled too.
     await settleOpening(page, true);
     if (surface.id === "member-card-worker") {
-      // L-15: this scene shows the same two usage windows through worker.limits.
+      // this scene shows the same two usage windows through worker.limits.
       const profile = page.locator(".member-card, .member-sheet");
       await expect(profile.getByRole("meter", {name: "5-hour limit", exact: true})).toHaveAttribute("aria-valuenow", "42");
       await expect(profile.getByRole("meter", {name: "Weekly limit", exact: true})).toHaveAttribute("aria-valuenow", "71");
@@ -78,7 +78,7 @@ for (const surface of surfaces) for (const theme of themes) {
       body: JSON.stringify(await (await page.request.get(`${mock}/test/mailbox-calls`)).json()), contentType: "application/json"
     });
     if (surface.id === "emoji-picker" && page.viewportSize()!.width === 1440 && page.viewportSize()!.height === 900) {
-      // W5-T9/W5-9: collision handling must keep the picker in its message column.
+      // Collision handling must keep the picker in its message column.
       const picker = page.getByRole("dialog", {name: "Reactions", exact: true});
       const pane = (await page.locator("#message-scroller").boundingBox())!;
       const box = (await picker.boundingBox())!;
@@ -105,7 +105,7 @@ for (const surface of surfaces) for (const theme of themes) {
       try {
         await expect(page).toHaveScreenshot(`${surface.id}.png`);
       } finally {
-        // C-1: retain the settled assertion state even for a new reference on
+        // retain the settled assertion state even for a new reference on
         // the runner's read-only checkout. The screenshot oracle stays above.
         mkdirSync(`${out}/references/${info.project.name}`, {recursive: true});
         await page.screenshot({path: `${out}/references/${info.project.name}/${surface.id}.png`, animations: "disabled", caret: "hide"});
@@ -120,7 +120,7 @@ const sheetSize = 6;
 const heading = (text: string) => text.replace(/-/g, " ");
 const dataURI = (path: string) => `data:image/png;base64,${readFileSync(path).toString("base64")}`;
 
-// Reporting is a project teardown task, not a product acceptance case.
+// Reporting is a project teardown task, not a product acceptance
 test.afterAll(async ({browser}, info) => {
   test.setTimeout(180_000);
   const page = await browser.newPage();

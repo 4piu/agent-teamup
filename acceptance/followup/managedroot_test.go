@@ -1,4 +1,4 @@
-//go:build acceptance && p6one
+//go:build acceptance && workerhost
 
 package followup
 
@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// MANAGEDROOT e625365, M-1..M-3. These execute the selected core's main,
+// These execute the selected core's main,
 // not cli.Run or a connector function; all state and peers belong to a scratch room.
 var managedrootApps = []struct{ app, adapter, namespace string }{
 	{"claude", "claude-stream-json", "claude-code-session-v1"},
@@ -59,7 +59,7 @@ func managedrootStop(t *testing.T, cmd *exec.Cmd, input io.Closer, done <-chan e
 	}
 }
 
-func TestMANAGEDROOTA1SelectedEntrypointFromUnboundSibling(t *testing.T) {
+func TestSelectedEntrypointFromUnboundSibling(t *testing.T) {
 	for _, app := range managedrootApps {
 		t.Run(app.app, func(t *testing.T) {
 			f := newFixture(t)
@@ -144,10 +144,10 @@ func TestMANAGEDROOTA1SelectedEntrypointFromUnboundSibling(t *testing.T) {
 				case err := <-done:
 					exited = true
 					raw, _ := os.ReadFile(log.Name())
-					t.Fatalf("A-1 selected entrypoint exited before joined: %v; stderr=%s", err, raw)
+					t.Fatalf("selected entrypoint exited before joined: %v; stderr=%s", err, raw)
 				case <-timer.C:
 					raw, _ := os.ReadFile(log.Name())
-					t.Fatalf("A-1 no joined within 15s: hello=%v stderr=%s", hello, raw)
+					t.Fatalf("no joined within 15s: hello=%v stderr=%s", hello, raw)
 				}
 			}
 			if !hello {
@@ -166,12 +166,12 @@ func TestMANAGEDROOTA1SelectedEntrypointFromUnboundSibling(t *testing.T) {
 			if strings.Contains(string(raw), "no binding found") {
 				t.Fatalf("discovery error after join: %s", raw)
 			}
-			t.Logf("A-1 %s selected_core=%s worker_cwd=%s hello/joined/online", app.app, f.executable(), folder)
+			t.Logf("%s selected_core=%s worker_cwd=%s hello/joined/online", app.app, f.executable(), folder)
 		})
 	}
 }
 
-func TestMANAGEDROOTA2ProjectRefusals(t *testing.T) {
+func TestProjectRefusals(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	owner := f.operator()
@@ -210,7 +210,7 @@ func TestMANAGEDROOTA2ProjectRefusals(t *testing.T) {
 					t.Fatal(ctx.Err())
 				}
 				if code != 4 || !strings.Contains(stderr.String(), row.want) {
-					t.Errorf("A-2 want exit4 + %q; got exit%d stderr=%s", row.want, code, stderr.String())
+					t.Errorf("want exit4 + %q; got exit%d stderr=%s", row.want, code, stderr.String())
 				}
 				select {
 				case frame := <-link.frames:
@@ -227,7 +227,7 @@ func TestMANAGEDROOTA2ProjectRefusals(t *testing.T) {
 	}
 }
 
-func TestMANAGEDROOTA3PersonRunDiscoveryUnchanged(t *testing.T) {
+func TestPersonRunDiscoveryUnchanged(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	owner := f.operator()
@@ -274,7 +274,7 @@ func TestMANAGEDROOTA3PersonRunDiscoveryUnchanged(t *testing.T) {
 	}
 }
 
-// A-4 crosses the real server, host actor and adapter; only native transports
+// crosses the real server, host actor and adapter; only native transports
 // are model-free peers. Capture the command offered to the native app, not a
 // reconstructed expected command or a source-text search.
 func testMANAGEDROOTA4HostLaunchCarriesProject(t *testing.T) {
@@ -459,7 +459,7 @@ func testMANAGEDROOTA4HostLaunchCarriesProject(t *testing.T) {
 			}
 			got, _ := argValue(command, "--project")
 			if got != f.project {
-				t.Errorf("A-4 actual %s managed command must carry --project %s; got %q", app.app, f.project, command)
+				t.Errorf("actual %s managed command must carry --project %s; got %q", app.app, f.project, command)
 			}
 			if command[0] != f.executable() {
 				t.Errorf("managed command changed selected core: %q", command)
@@ -468,7 +468,7 @@ func testMANAGEDROOTA4HostLaunchCarriesProject(t *testing.T) {
 				t.Errorf("wrong managed command: %q", command)
 			}
 			encoded, _ := json.Marshal(map[string]any{"app": app.app, "worker": c.MemberID, "command": command, "folder": folder})
-			t.Logf("A-4 launch %s", encoded)
+			t.Logf("launch %s", encoded)
 		})
 	}
 }

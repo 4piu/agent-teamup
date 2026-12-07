@@ -1,6 +1,6 @@
 import {expect, test, type Locator, type Page, type Request} from "@playwright/test";
 
-/** READSCROLL R-1/R-2: pass the row's top, or reach the latest bottom. */
+/** pass the row's top, or reach the latest bottom. */
 export async function readMessageEnd(page: Page, row: Locator, pausedClock = false) {
   await page.bringToFront();
   await row.scrollIntoViewIfNeeded();

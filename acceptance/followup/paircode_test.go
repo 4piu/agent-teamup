@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-// AT-300 PAIRCODE A-4 (rules P-1 and the pairing-code view). The real launcher
+// The real launcher
 // talks to a real room; no page code runs. Only the 10-minute window is
 // lowered: the test builds the launcher from a scratch copy of plugins/webui in
 // which the one constant `pairingWindow` is 8 s, so product source is untouched.
@@ -28,7 +28,7 @@ import (
 // and a second browser pairs with it after the first window has ended (9.5 s).
 const paircodeTestWindow = 8 * time.Second
 
-func TestPAIRCODEA4NewCodeLivesFullWindowAfterLatePairing(t *testing.T) {
+func TestNewCodeLivesFullWindowAfterLatePairing(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	socket, projectID := f.socket(), f.projectID()
@@ -204,7 +204,7 @@ func TestPAIRCODEA4NewCodeLivesFullWindowAfterLatePairing(t *testing.T) {
 	}
 	fresh := *shown.Code
 	if want := shown.WindowMS - 1500; shown.RemainingMS < want {
-		t.Errorf("P-1: the code issued after pairing must count down its full lifetime: remaining_ms=%d, want >= %d of window_ms=%d", shown.RemainingMS, want, shown.WindowMS)
+		t.Errorf("the code issued after pairing must count down its full lifetime: remaining_ms=%d, want >= %d of window_ms=%d", shown.RemainingMS, want, shown.WindowMS)
 	}
 
 	// Browser 2 pairs with the new code after the first window has ended.
@@ -213,6 +213,6 @@ func TestPAIRCODEA4NewCodeLivesFullWindowAfterLatePairing(t *testing.T) {
 	secondPaired, _ := pair(second, fresh, "PAIRCODE A-4 browser 2")
 	t.Logf("browser 2 paired at %s with the new code: %d %s", time.Since(started).Round(time.Millisecond), secondPaired.Status, secondPaired.Body)
 	if secondPaired.Status != 200 {
-		t.Errorf("P-1: the new code must still work after the first window ended: got %d %s", secondPaired.Status, fmt.Sprint(string(secondPaired.Body)))
+		t.Errorf("the new code must still work after the first window ended: got %d %s", secondPaired.Status, fmt.Sprint(string(secondPaired.Body)))
 	}
 }

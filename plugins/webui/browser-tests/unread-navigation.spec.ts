@@ -3,12 +3,12 @@ import {topAligned} from "./readscroll-fixture";
 import {personScroll} from "./readscroll-test-setup";
 const unreadURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/unread");
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
-// P5 R-22/R-28/R-34/R-35: migrate presentation callers to Seen; intent/assertions retained.
+// migrate presentation callers to Seen; intent/assertions retained.
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type Page, type APIRequestContext} from "./csp-test";
 import {actionControl, messageAction} from "./message-actions";
-import {p5Receipt} from "./p5-receipt-fixture";
+import {p5Receipt} from "./receipt-fixture";
 import {expectWindowCount, firstVisibleArticle, reachMessage} from "./conversation-window";
 import {batchReadsMessage} from "./message-batch-route";
 
@@ -71,13 +71,13 @@ async function badge(page: Page, name = "global") {
   return page.getByRole("button", {name: new RegExp(`^Jump to first unread in # ${name}:`)});
 }
 test.beforeEach(async ({page, request}, info) => {
-  // These two journeys assert the owner's acknowledgment itself; AT-452 made
+  // These two journeys assert the owner's acknowledgment itself; usage-format made
   // fresh profiles hide that receipt, so opt into the visible state explicitly.
   await page.addInitScript(() => localStorage.setItem('teamup.webui.v1:["prj_browser_test","/test-launch/","hide-own-receipts"]', "false"));
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
   await seed(request, [3, 60], "chn_global", {tallFinalMessage: info.title === "unread summary arriving after the latest page offers its captured older boundary"});
-  // R-6: the summary is unknown when the first page opens. Preserve the bar's
+  // the summary is unknown when the first page opens. Preserve the bar's
   // existing navigation/retry oracles under that explicitly supported state.
   let releaseLatest!: () => void;
   let latest = new Promise<void>(done => {releaseLatest = done;});
@@ -87,14 +87,14 @@ test.beforeEach(async ({page, request}, info) => {
     const url = new URL(response.url());
     if (messagesURL(url) && response.request().method() === "GET" && url.searchParams.get("limit") === "100" && !url.searchParams.has("after_sequence")) releaseLatest();
   });
-  // AT-298 ruling: only a person's scroll before the late capture offers the bar (otherwise the channel opens at the first unread).
+  // ruling: only a person's scroll before the late capture offers the bar (otherwise the channel opens at the first unread).
   await page.route(unreadURL, async route => {try { await latest; if (!scrolled) { scrolled = true; await personScroll(page); } } catch { /* the case ended */ } await route.continue().catch(() => undefined);});
   await openPaired(page);
   await expectWindowCount(page, 100);
   await expect(banner(page)).toBeVisible();
 });
 
-test("the unread bar sits in the flow under the channel header and covers neither it nor the first message (P10)", async ({page}) => {
+test("the unread bar sits in the flow under the channel header and covers neither it nor the first message", async ({page}) => {
   const heading = (await page.locator(".conversation-heading").boundingBox())!;
   const bar = (await banner(page).boundingBox())!;
   const scroller = (await page.locator("#message-scroller").boundingBox())!;
@@ -134,7 +134,7 @@ test("unread summary arriving after the latest page offers its captured older bo
   await (await badge(page)).click();
   await expect(article(page, "unread_60")).toBeFocused();
   await expect(article(page, "unread_60")).toBeInViewport();
-  // AT-497: use a trusted scroll and prove the rendered article crossed the
+  // use a trusted scroll and prove the rendered article crossed the
   // scroller edge; a one-shot relative assignment can settle short of it.
   await readMessageEndWithWheel(page, "unread_60");
   await settleSeen(page);
@@ -179,7 +179,7 @@ test("programmatic unread reveal records position before a post-focus ack and de
   await banner(page).click(); await expect(article(page)).toBeFocused();
   await expect(article(page)).toBeInViewport();
   await readMessageEnd(page, row(page));
-  // The page also re-checks on a viewport resize (read-on-scroll.ts, not named by R-1): it triggers the ack while the native scroll is deferred.
+  // The page also re-checks on a viewport resize: it triggers the ack while the native scroll is deferred.
   await page.evaluate(() => window.dispatchEvent(new Event("resize")));
   await expect.poll(() => ackReady).toBe(true);
   await expect.poll(() => page.evaluate(() => (window as unknown as {__nativeScrolls: number}).__nativeScrolls)).toBeGreaterThan(0);
@@ -257,7 +257,7 @@ test("a rapid ordinary channel switch retires an old unread jump and preserves t
   await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveValue("Draft survives navigation");
 });
 
-// Alice dev-notes 32d9175: AT-134 reads only the named arrival; held history applies once.
+// reads only the named arrival; held history applies once.
 test("an arrival during held paging cannot erase the captured boundary even when Seen clears its badge", async ({page, request}) => {
   let release!: () => void; const held = new Promise<void>(done => { release = done; });
   const cursors: number[] = [];
@@ -303,7 +303,7 @@ test("an arrival during held paging cannot erase the captured boundary even when
     await (await badge(page)).click();
     await expect(article(page, "unread_60")).toBeFocused();
     await expect(article(page, "unread_60")).toBeInViewport();
-    // AT-496: use a trusted scroll and prove the row crossed. The virtual
+    // use a trusted scroll and prove the row crossed. The virtual
     // measurements can settle after a one-shot scrollTop assignment.
     await readMessageEndWithWheel(page, "unread_60");
     await settleSeen(page);
@@ -334,7 +334,7 @@ test("an initial channel transport failure retries explicitly without reporting 
   await expect(page.locator("#messages-heading")).toHaveText("# ops");
 });
 
-test("JUMPTO A-4b: a failed cross-channel unread open stays here and Retry repeats the whole open", async ({page, request}) => {
+test("a failed cross-channel unread open stays here and Retry repeats the whole open", async ({page, request}) => {
   const target = "a4b_ops_140";
   const history = [
     ...Array.from({length: 200}, (_, i) => message(i + 1, [3, 60].includes(i + 1))),
@@ -447,7 +447,7 @@ test("initial delayed inbox still captures the older target before any presentat
   await page.reload();
   await expectWindowCount(page, 100);
   expect(acknowledgments).toBe(0);
-  await personScroll(page); // AT-298: only a person's scroll before the late capture offers the bar
+  await personScroll(page); // receipt-states: only a person's scroll before the late capture offers the bar
   release();
   await expect(banner(page)).toBeVisible();
   await banner(page).click();

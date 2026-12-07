@@ -63,7 +63,7 @@ class MCP:
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         children.append(self.process)
         self.serial = 0
-        self.call('initialize', dict(protocolVersion='2024-11-05', capabilities={}, clientInfo=dict(name='AT345 fake agy', version='1')))
+        self.call('initialize', dict(protocolVersion='2024-11-05', capabilities={}, clientInfo=dict(name='antigravity fake agy', version='1')))
         self.write(dict(method='notifications/initialized'))
         listed = self.call('tools/list', {})
         names = [tool['name'] for tool in listed['tools']]
@@ -108,11 +108,11 @@ def prompt(req, connections):
     active[sid] = cancel
     record('prompt_started', session=sid)
     try:
-        update(sid, dict(sessionUpdate='agent_message_chunk', content=dict(type='text', text='AT345 working')))
-        if 'AT345_CANCELLABLE' in text:
+        update(sid, dict(sessionUpdate='agent_message_chunk', content=dict(type='text', text='antigravity working')))
+        if 'ANTIGRAVITY_CANCELLABLE' in text:
             update(sid, dict(sessionUpdate='tool_call', toolCallId='cancel-target', title='Sleep', kind='execute', status='in_progress'))
             assert cancel.wait(15), 'Stop task did not reach the fake native task'
-        marker = re.search(r'AT345_REPLY channel=(chn_[a-z0-9]+) recipient=(mem_[a-z0-9]+) marker=([A-Za-z0-9_-]+)', text)
+        marker = re.search(r'ANTIGRAVITY_REPLY channel=(chn_[a-z0-9]+) recipient=(mem_[a-z0-9]+) marker=([A-Za-z0-9_-]+)', text)
         if marker:
             assert connection_ready[sid].wait(15), 'MCP setup did not complete'
             mcp = connections[sid]
@@ -155,7 +155,7 @@ def acp():
         if method == 'initialize':
             value = dict(protocolVersion=1, agentCapabilities=dict(loadSession=True, sessionCapabilities=dict(list={})), agentInfo=dict(name='Antigravity', version='1.5.19'), authMethods=[])
         elif method == 'session/list':
-            value = dict(sessions=[dict(sessionId=sid, cwd=row['cwd'], title='AT345 fake session', updatedAt=row['updatedAt']) for sid, row in sessions().items()])
+            value = dict(sessions=[dict(sessionId=sid, cwd=row['cwd'], title='antigravity fake session', updatedAt=row['updatedAt']) for sid, row in sessions().items()])
         elif method == 'session/new':
             sid = str(uuid.uuid4())
             sessions(lambda values: values.update({sid: dict(cwd=p['cwd'], model='gemini-3.8-flash-low', updatedAt='2026-11-29T00:00:00Z')}))

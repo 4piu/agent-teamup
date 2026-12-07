@@ -5,8 +5,7 @@ import {arrive, expectConnected, mock, paint, readLog, rows, scroller, seedBusyR
 import {topAligned} from "./readscroll-fixture";
 import {reachMessage, windowCount} from "./conversation-window";
 
-// Spec PAGESCALE acceptance A-3..A-6 (page.md MB-11 window, PS-1..PS-6, PS-9).
-// The soak cases A-1, A-2 and A-7 are in pagescale-soak.spec.ts. Desktop only:
+// The soak cases are in pagescale-soak.spec.ts. Desktop only:
 // the rules are about the message list, not the width.
 const WINDOW = 300;
 const jump = (page: Page, text: string | RegExp) => page.getByRole("button", {name: text});
@@ -60,10 +59,10 @@ async function open(page: Page, request: APIRequestContext, total: number, read 
   return room;
 }
 
-test("A-3 320 messages, scrolled up to the 10th, then 30 live arrivals: the reader stays put, newer pages load on demand within the window", async ({page, request}) => {
+test("320 messages, scrolled up to the 10th, then 30 live arrivals: the reader stays put, newer pages load on demand within the window", async ({page, request}) => {
   test.setTimeout(120_000);
   const room = await open(page, request, 320);
-  // This message is already in A-3's loaded window; reach its virtual row
+  // This message is already in the loaded window. Reach its virtual row
   // without asking the room for history beyond that window.
   const anchor = await reachMessage(page, "msg_bulk_10");
   await anchor.scrollIntoViewIfNeeded();
@@ -90,7 +89,7 @@ test("A-3 320 messages, scrolled up to the 10th, then 30 live arrivals: the read
   expect(await windowCount(page)).toBeLessThanOrEqual(WINDOW);
 });
 
-test("A-4 Jump to latest from A-3's position, and the person's own send 600 messages back, show the latest at the bottom", async ({page, request}) => {
+test("Jump to latest from a deep history position, and the person's own send 600 messages back, show the latest at the bottom", async ({page, request}) => {
   test.setTimeout(180_000);
   const room = await open(page, request, 1000, true);
   await request.post(`${mock}/test/persist-sends`, {data: {on: true}});
@@ -117,7 +116,7 @@ test("A-4 Jump to latest from A-3's position, and the person's own send 600 mess
   expect(await windowCount(page)).toBeLessThanOrEqual(WINDOW);
 });
 
-test("A-5 an unread entry whose first unread is 500 messages back loads, top-aligns and focuses the target within 300 shown", async ({page, request}) => {
+test("an unread entry whose first unread is 500 messages back loads, top-aligns and focuses the target within 300 shown", async ({page, request}) => {
   test.setTimeout(120_000);
   const room = await seedBusyRoom(request);
   await bulk(request, room, 600, {unseen_for_human: [100, 101, 102], recipients: ["human_self"], clear: true});
@@ -148,7 +147,7 @@ const channelBadges = (page: Page) => page.evaluate(() => {
 });
 const freshInbox = async (request: APIRequestContext): Promise<{perChannel: Record<string, number>; firstUnread: Record<string, string>; total: number}> => (await request.get(`${mock}/test/inbox-truth`)).json();
 
-test("A-6 2000 unread over 4 channels, then arrivals, Seen here, Seen elsewhere and a deletion: badges and first-unread targets equal a fresh inbox read, which ran only once", async ({page, request}) => {
+test("2000 unread over 4 channels, then arrivals, Seen here, Seen elsewhere and a deletion: badges and first-unread targets equal a fresh inbox read, which ran only once", async ({page, request}) => {
   test.setTimeout(240_000);
   const room = await seedBusyRoom(request);
   const snap = await (await request.get(`${mock}/test/snapshot`)).json();
@@ -199,7 +198,7 @@ test("A-6 2000 unread over 4 channels, then arrivals, Seen here, Seen elsewhere 
     await expect.poll(() => page.evaluate(() => document.activeElement?.closest("li[data-message-id]")?.getAttribute("data-message-id")),
       {message: `the first unread of # ${name} is ${id} (PS-6)`, timeout: 20_000}).toBe(id);
   }
-  // R-1: opening at a first unread does not read it; the page writes Seen when the person scrolls past a message.
+  // opening at a first unread does not read it; the page writes Seen when the person scrolls past a message.
   await readToLatest(page);
   await expect.poll(async () => (await (await request.get(`${mock}/test/mailbox-calls`)).json()).filter((c: {path: string}) => c.path.endsWith("inbox:seen")).length,
     {message: "setup: this page wrote Seen for messages it showed"}).toBeGreaterThan(0);

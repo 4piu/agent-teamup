@@ -1,4 +1,4 @@
-// AT-512: the stable README screenshot room. The capture fixes the browser
+// the stable README screenshot room. The capture fixes the browser
 // clock to this value, so the message times and usage windows stay natural.
 export const readmeNow = "2026-12-05T15:00:00Z";
 

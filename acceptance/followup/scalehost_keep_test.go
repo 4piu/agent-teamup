@@ -1,4 +1,4 @@
-//go:build acceptance && p62a && p6one
+//go:build acceptance && managedagents && workerhost
 
 package followup
 
@@ -13,10 +13,10 @@ import (
 	"time"
 )
 
-// A-8's native half; the four exact confirmation strings are independently
+// native half; the four exact confirmation strings are independently
 // exercised in browser-tests/scalehost.spec.ts. Existing native stores are
-// used only through owned conversations in scratch project directories.
-func TestSCALEHOSTA8ClearKeepsOtherAppsConversations(t *testing.T) {
+// Used only through owned conversations in scratch project directories.
+func TestClearKeepsOtherAppsConversations(t *testing.T) {
 	t.Run("Claude Code", func(t *testing.T) {
 		binary, e := exec.LookPath("claude")
 		if e != nil {

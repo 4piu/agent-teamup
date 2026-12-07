@@ -1,4 +1,4 @@
-//go:build acceptance && p6one
+//go:build acceptance && workerhost
 
 package followup
 
@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-// HOSTWORDS (AT-284/AT-255) A-6, H-4 arm: the real host with the fake app, in a
+// arm: the real host with the fake app, in a
 // scratch room. A Create into a missing folder ends with the folder sentence,
-// once (H-4: the machine that runs the agent, not the plugin's name).
+// once.
 
 func hwHistory(t *testing.T, h *p6RealHost, member string) string {
 	t.Helper()
@@ -19,7 +19,7 @@ func hwHistory(t *testing.T, h *p6RealHost, member string) string {
 	return out
 }
 
-func TestHostwordsA6CreateIntoMissingFolder(t *testing.T) {
+func TestHostwordsCreateIntoMissingFolder(t *testing.T) {
 	h := newP6RealHost(t)
 	missing := filepath.Join(h.f.root, "no-such-folder")
 	out, errOut, code := h.f.run("agent", "create", "--template", "claude-worker", "--folder", missing,
@@ -44,6 +44,6 @@ func TestHostwordsA6CreateIntoMissingFolder(t *testing.T) {
 	}, "the create's result in history")
 	t.Logf("history:\n%s", history)
 	if got := strings.Count(history, want); got != 1 {
-		t.Errorf("H-4: history holds %q %d times, want once\n%s", want, got, history)
+		t.Errorf("history holds %q %d times, want once\n%s", want, got, history)
 	}
 }

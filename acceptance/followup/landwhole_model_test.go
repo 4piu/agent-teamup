@@ -1,4 +1,4 @@
-//go:build acceptance && p4a2seam
+//go:build acceptance && addressedmail
 
 package followup
 
@@ -40,7 +40,7 @@ func modelSeen(c *connectorRoom, id string) bool {
 	return false
 }
 
-// LANDWHOLE A-2 (L-1 to L-4, L-6): a seeded random run of bursts of messages
+// a seeded random run of bursts of messages
 // up to max_message_bytes with land_message_count changing between bursts,
 // against a 131 071-byte route (the Codex capacity). After every landing:
 //   - the request is within the capacity;
@@ -49,8 +49,8 @@ func modelSeen(c *connectorRoom, id string) bool {
 //   - the next older unseen message in the window would not have fitted;
 //   - the count line equals the waiting messages not shown (a landing covers all mail up to its summary);
 //   - every shown message is Seen once the landing is accepted, and no counted
-//     message is.
-func TestLandwholeA2ModelBasedLandings(t *testing.T) {
+//     Message is.
+func TestLandwholeModelBasedLandings(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	c := newConnectorRoom(t, f)

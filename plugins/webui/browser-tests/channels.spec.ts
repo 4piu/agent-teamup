@@ -48,7 +48,7 @@ test("Channel details shows a non-administrator the channel and returns focus on
 });
 
 for (const width of [1440, 390]) for (const colorScheme of ["light", "dark"] as const) for (const role of ["operator", "viewer"] as const) {
-  test(`AT-390 SR-13 ${role} channel sections at ${width} ${colorScheme}`, async ({page, request}) => {
+  test(`${role} channel sections at ${width} ${colorScheme}`, async ({page, request}) => {
     await page.setViewportSize({width, height: width === 390 ? 844 : 900});
     await page.emulateMedia({colorScheme});
     if (role === "viewer") {
@@ -133,13 +133,13 @@ test("New channel opens from the channel list and the channel appears there", as
   await page.getByRole("button", {name: "New channel"}).click();
   const dialog = page.getByRole("dialog", {name: "New channel"});
   await expect(dialog.getByRole("button", {name: "Close", exact: true})).toBeFocused();
-  // Current page P-8/CH-3: header Close, followed by footer Cancel and Create.
+  // header Close, followed by footer Cancel and Create.
   await expect(dialog.getByRole("button")).toHaveCount(3);
   await expect(dialog.getByRole("button").nth(1)).toHaveText("Cancel");
   await expect(dialog.getByRole("button").nth(2)).toHaveText("Create");
   await dialog.getByRole("textbox", {name: "Name"}).fill("design");
   await dialog.getByRole("button", {name: "Create"}).click();
-  // PAGEFIX1 F-1 / KA-3: creating opens the channel and focuses its heading.
+  // creating opens the channel and focuses its heading.
   await expect(dialog).toHaveCount(0);
   await expect(page.locator("#messages-heading")).toHaveText("# design");
   await expect(page.locator("#messages-heading")).toBeFocused();
@@ -171,10 +171,10 @@ test("New channel has a Cancel that closes it, and a refusal is explained in the
   await dialog.getByRole("button", {name: "Create", exact: true}).click();
   await expect.poll(() => posts).toBe(1);
   await expect(alert).toHaveCount(1);
-  // Contract A5: exactly this wording; the server's own message goes to the console only.
+  // Exactly this wording; the server's own message goes to the console only.
   await expect(alert).toHaveText("Couldn't save the channel. Try again.");
   await expect(dialog.getByRole("button", {name: "Create", exact: true})).toBeEnabled();
-  // After a refusal the cursor is back in Name, under the Alert (UI round 2, C-8).
+  // After a refusal the cursor is back in Name, under the Alert.
   await expect(dialog.getByRole("textbox", {name: "Name"})).toBeFocused();
   await expect(dialog.getByRole("textbox", {name: "Name"})).toHaveValue("refused-name");
 });
@@ -184,7 +184,7 @@ test("a blank channel name asks for one, and a refused rename or Save keeps focu
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
   await page.getByRole("button", {name: "New channel"}).click();
   const create = page.getByRole("dialog", {name: "New channel"});
-  // A missing and a blank name take the same path: one alert, no request, focus still inside the dialog (contract A5).
+  // A missing and a blank name take the same path: one alert, no request, focus still inside the dialog.
   let creates = 0;
   await page.route(url => url.pathname.endsWith("/api/v1/channels"), (route) => { if (route.request().method() === "POST") creates++; return route.continue(); });
   for (const entered of ["", "   "]) {
@@ -214,7 +214,7 @@ test("a blank channel name asks for one, and a refused rename or Save keeps focu
   await details.getByRole("button", {name: "Save", exact: true}).click();
   await expect.poll(() => patches).toBe(2);
   await expect(details.getByRole("status")).toHaveText("Saved");
-  // P-10: disabling Save lent focus to this dialog; removing Save keeps it on the region itself.
+  // disabling Save lent focus to this dialog; removing Save keeps it on the region itself.
   await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).not.toBe("BODY");
   await expect(details).toBeFocused();
 });

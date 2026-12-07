@@ -8,7 +8,7 @@ import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import type {Member, Message, MessageAdmissionResponse, MessagePage, RoomSnapshot} from "../frontend/src/types";
 
-// One end-to-end check of Q&A against the real core (AT-25, contract E5): an
+// One end-to-end check of Q&A against the real core : an
 // agent asks the human a batch through the core API (the CLI cannot send
 // one), the human answers in the browser, and the real core produces the one
 // generated reply. Decision: a disposable core and Web UI, no model or
@@ -129,7 +129,7 @@ test.afterAll(async () => {
 
 test("a human answers an agent's question batch and the real core sends exactly one reply", async ({page}) => {
   await pairFromTerminal(page, launchURL, () => browserOutput);
-  // P7 R-33: a healthy connection has no success banner.
+  // a healthy connection has no success banner.
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   // Use the real transport's authenticated path and current tab/load identity.
   let snapshotURL: string | undefined;

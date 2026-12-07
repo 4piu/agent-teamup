@@ -1,4 +1,4 @@
-// QCLOSE A-2, page half: a paired browser watches the Questions badge while the
+// page half: a paired browser watches the Questions badge while the
 // test dismisses an agent. usage: node qclose-badge.mjs <request.json>; env QCLOSE_CODE
 // is the pairing code, QCLOSE_PLAYWRIGHT the @playwright/test index.mjs.
 import fs from 'node:fs';

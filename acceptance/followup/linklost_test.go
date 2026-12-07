@@ -1,4 +1,4 @@
-//go:build acceptance && p6one
+//go:build acceptance && workerhost
 
 package followup
 
@@ -15,14 +15,12 @@ import (
 	"time"
 )
 
-// LINKLOST (AT-275, implementation/2026-11-04-linklost-managed-link-loss-
-// restarts-app-contract-claude.md §Acceptance A-1 to A-5): a managed worker whose
-// connector is gone while its app keeps running is restarted. The real
+// Losing the connector while its app still runs restarts the managed worker. The real
 // session-manager host and the real Claude managed connector, with `claude`
 // replaced by fake-claude (no model). "Kill the connector" is SIGKILL to the
 // managed connector's exact PID; the app process stays alive.
 //
-// Run: go test -tags 'acceptance p6one' -count=1 -timeout 30m -v -run '^TestLinklost' ./acceptance/followup
+// Run: go test -tags 'acceptance workerhost' -count=1 -timeout 30m -v -run '^TestLinklost' ./acceptance/followup
 
 type llWorker struct {
 	State           string  `json:"state"`
@@ -162,8 +160,8 @@ func (h *p6RealHost) llSameConversation(before []p6Launch) {
 	}
 }
 
-// A-1 (L-3, L-6): an idle worker's connector is killed, then a message is sent.
-func TestLinklostA1IdleWorkerRestarts(t *testing.T) {
+// An idle worker's connector is killed, then a message is sent.
+func TestLinklostIdleWorkerRestarts(t *testing.T) {
 	h := newP6RealHost(t)
 	c := h.llStart("ll-a1")
 	before := h.launches()
@@ -171,18 +169,18 @@ func TestLinklostA1IdleWorkerRestarts(t *testing.T) {
 	m := h.f.post(h.f.sender(), h.f.channelID(h.owner), c.MemberID, "ll-a1 after the connector was killed", nil)
 	h.llRecovered(c.MemberID, 20*time.Second)
 	if took := time.Since(killed); took > 20*time.Second {
-		t.Errorf("A-1: recovered %s after the kill, want within 20 s", took)
+		t.Errorf("recovered %s after the kill, want within 20 s", took)
 	}
 	h.llSameConversation(before)
 	if n := h.llLogCount(c.MemberID); n != 1 {
-		t.Errorf("A-1: the host log has the link-lost line %d times, want once", n)
+		t.Errorf("the host log has the link-lost line %d times, want once", n)
 	}
 	h.f.waitFor(40*time.Second, func() bool { return landSeen(h.f, m.ID, c.MemberID) }, "A-1: the message sent after the kill is landed and Seen")
 }
 
-// A-2 (L-3, L-6): a landing the app accepted but hasn't taken into a turn is
-// dropped with the link, and the same batch lands once after recovery.
-func TestLinklostA2QueuedLandingRelands(t *testing.T) {
+// a landing the app accepted but hasn't taken into a turn is
+// Dropped with the link, and the same batch lands once after recovery.
+func TestLinklostQueuedLandingRelands(t *testing.T) {
 	h := newP6RealHost(t)
 	c := h.llStart("ll-a2")
 	before := h.launches()
@@ -201,12 +199,12 @@ func TestLinklostA2QueuedLandingRelands(t *testing.T) {
 	h.f.waitFor(40*time.Second, func() bool { return landSeen(h.f, m.ID, c.MemberID) }, "A-2: the held batch lands after recovery and is Seen")
 	time.Sleep(8 * time.Second)
 	if frames := h.landedFrames(); len(frames) != 2 {
-		t.Errorf("A-2: the app received %d landings, want the dropped one and exactly one after recovery", len(frames))
+		t.Errorf("the app received %d landings, want the dropped one and exactly one after recovery", len(frames))
 	}
 }
 
-// A-3 (L-4): a busy turn isn't cut off; the loss is acted on at the next Idle.
-func TestLinklostA3BusyTurnFinishesFirst(t *testing.T) {
+// A busy turn isn't cut off; the loss is acted on at the next Idle.
+func TestLinklostBusyTurnFinishesFirst(t *testing.T) {
 	h := newP6RealHost(t)
 	c := h.llStart("ll-a3")
 	before := h.launches()
@@ -222,19 +220,19 @@ func TestLinklostA3BusyTurnFinishesFirst(t *testing.T) {
 	seen, at := h.llRecovered(c.MemberID, 30*time.Second)
 	done, _ := filepath.Glob(filepath.Join(h.records, "turn-done-*.json"))
 	if len(done) != 1 {
-		t.Errorf("A-3: the turn finished %d times, want once (it must not be cut off)", len(done))
+		t.Errorf("the turn finished %d times, want once (it must not be cut off)", len(done))
 	}
 	if rec, ok := at["recovering"]; ok && rec.Before(turnStart.Add(4*time.Second)) {
-		t.Errorf("A-3: recovering began %s into a 5 s turn: the busy turn was cut off (states %v)", rec.Sub(turnStart).Round(time.Millisecond), seen)
+		t.Errorf("recovering began %s into a 5 s turn: the busy turn was cut off (states %v)", rec.Sub(turnStart).Round(time.Millisecond), seen)
 	}
 	h.llSameConversation(before)
 	m := h.f.post(h.f.sender(), h.f.channelID(h.owner), c.MemberID, "ll-a3 after recovery", nil)
 	h.f.waitFor(40*time.Second, func() bool { return landSeen(h.f, m.ID, c.MemberID) }, "A-3: a message lands after recovery")
 }
 
-// A-4 (L-1, L-3): the app itself is killed; the connector goes with it. One
-// recovery cycle only.
-func TestLinklostA4AppKilledOneCycle(t *testing.T) {
+// the app itself is killed; the connector goes with it. One
+// Recovery cycle only.
+func TestLinklostAppKilledOneCycle(t *testing.T) {
 	h := newP6RealHost(t)
 	c := h.llStart("ll-a4")
 	before := h.launches()
@@ -245,11 +243,11 @@ func TestLinklostA4AppKilledOneCycle(t *testing.T) {
 	time.Sleep(8 * time.Second)
 	after := h.launches()
 	if len(after) != 2 {
-		t.Errorf("A-4: %d launches after the app was killed, want exactly one more (one Start)", len(after))
+		t.Errorf("%d launches after the app was killed, want exactly one more (one Start)", len(after))
 	}
 	h.llSameConversation(before)
 	if w := h.llWorker(c.MemberID); !w.idle() {
-		t.Errorf("A-4: the worker is %+v after one cycle, want running and idle", w)
+		t.Errorf("the worker is %+v after one cycle, want running and idle", w)
 	}
 }
 
@@ -275,7 +273,7 @@ func (h *p6RealHost) llLaunchTimes() []time.Time {
 }
 
 // llCrashLoop starts a loss, lets the app's connector (or the app) end 1 s
-// after every join for 15 s, then lets it stay up, and checks L-5: the warning
+// after every join for 15 s, then lets it stay up, and checks: the warning
 // shows whenever the worker is recovering after 5 s from the first loss, the
 // backoff grows and never returns to its first delay, and the cycle ends only
 // after the worker stayed joined for recovery_warning_ms.
@@ -309,22 +307,22 @@ func llCrashLoop(t *testing.T, ttlFile string, start func(h *p6RealHost, c p6Cre
 		time.Sleep(100 * time.Millisecond)
 	}
 	if firstRecovering.IsZero() {
-		t.Fatalf("A-5: the worker never reached recovering")
+		t.Fatalf("the worker never reached recovering")
 	}
 	if firstWarning.IsZero() {
-		t.Errorf("A-5: no warning within the 15 s run; want it once recovery_warning_ms (5 s) has passed")
+		t.Errorf("no warning within the 15 s run; want it once recovery_warning_ms (5 s) has passed")
 	} else if firstWarning.Sub(lost) < 4*time.Second {
-		t.Errorf("A-5: the first warning came %v after the loss, before recovery_warning_ms (5 s)", firstWarning.Sub(lost))
+		t.Errorf("the first warning came %v after the loss, before recovery_warning_ms (5 s)", firstWarning.Sub(lost))
 	}
 	if recoveringLate == 0 {
-		t.Errorf("A-5: the worker was never recovering more than 6 s after the loss (each short join restarted the cycle?)")
+		t.Errorf("the worker was never recovering more than 6 s after the loss (each short join restarted the cycle?)")
 	}
 	if warnedLate != recoveringLate {
-		t.Errorf("A-5: after 6 s the warning showed in %d of %d recovering samples; want every one", warnedLate, recoveringLate)
+		t.Errorf("after 6 s the warning showed in %d of %d recovering samples; want every one", warnedLate, recoveringLate)
 	}
 	times := h.llLaunchTimes()
 	if len(times) < 3 {
-		t.Fatalf("A-5: %d launches in 15 s; the host keeps retrying, want at least 3", len(times))
+		t.Fatalf("%d launches in 15 s; the host keeps retrying, want at least 3", len(times))
 	}
 	var gaps []time.Duration
 	for i := 1; i < len(times); i++ {
@@ -332,11 +330,11 @@ func llCrashLoop(t *testing.T, ttlFile string, start func(h *p6RealHost, c p6Cre
 	}
 	for i := 1; i < len(gaps); i++ {
 		if gaps[i] < gaps[i-1]-600*time.Millisecond {
-			t.Errorf("A-5: the retry gaps %v shrink at gap %d: the backoff must grow and never return to 1 s", gaps, i+1)
+			t.Errorf("the retry gaps %v shrink at gap %d: the backoff must grow and never return to 1 s", gaps, i+1)
 		}
 	}
 	if len(gaps) >= 3 && gaps[len(gaps)-1] < 3*time.Second {
-		t.Errorf("A-5: the retry gaps %v are still short after several losses; the backoff must keep growing", gaps)
+		t.Errorf("the retry gaps %v are still short after several losses; the backoff must keep growing", gaps)
 	}
 	if err := os.Remove(ttl); err != nil {
 		t.Fatal(err)
@@ -347,18 +345,18 @@ func llCrashLoop(t *testing.T, ttlFile string, start func(h *p6RealHost, c p6Cre
 	}, "A-5: once the connector stays up the cycle ends: the warning is gone and the worker is running and idle")
 	time.Sleep(8 * time.Second)
 	if w := h.llWorker(c.MemberID); !w.idle() || w.Reason != nil || w.RecoveringSince != nil {
-		t.Errorf("A-5: after the loop ended the worker is %+v, want running, idle, no warning and no recovering_since", w)
+		t.Errorf("after the loop ended the worker is %+v, want running, idle, no warning and no recovering_since", w)
 	}
 }
 
-// A-5 (L-5, §18): the connector is killed, then ends itself 1 s after every join for 15 s.
-func TestLinklostA5ConnectorLossLoop(t *testing.T) {
+// The connector is killed, then ends itself 1 s after every join for 15 s.
+func TestLinklostConnectorLossLoop(t *testing.T) {
 	llCrashLoop(t, "connector-ttl-ms", func(h *p6RealHost, c p6Created) { h.llKillConnector(c.MemberID) })
 }
 
-// A-5b (L-5, the Exited loop the ruling names): the app is killed, then ends
-// itself 1 s after every join for 15 s.
-func TestLinklostA5bAppExitLoop(t *testing.T) {
+// the app is killed, then ends
+// Itself 1 s after every join for 15 s.
+func TestLinklostAppExitLoop(t *testing.T) {
 	llCrashLoop(t, "app-ttl-ms", func(h *p6RealHost, c p6Created) {
 		if err := syscall.Kill(h.launches()[0].PID, syscall.SIGKILL); err != nil {
 			t.Fatalf("kill the app: %v", err)

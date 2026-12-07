@@ -1,9 +1,8 @@
-//go:build acceptance && p62a
+//go:build acceptance && managedagents
 
 package followup
 
-// COPILOTLIMIT (AT-293, implementation/2026-11-06-copilotlimit-copilot-usage-limit-
-// contract-claude.md §Acceptance A-1 to A-3; A-4 is the developer's unit).
+// Verify Copilot’s usage-limit handling on its native route:
 // The real core and session-manager host with the real Copilot CLI (the owner's
 // installed copilot, through the recording wrapper) on F-LIMIT3's offline
 // custom-provider route: COPILOT_OFFLINE=true and COPILOT_PROVIDER_BASE_URL at a
@@ -14,7 +13,7 @@ package followup
 // wrapper's real.sh, not by the host. The host's retry interval is 60 s, the
 // setting's minimum.
 //
-// Run: go test -tags 'acceptance p62a' -count=1 -timeout 30m -v -run '^TestCopilotlimit' ./acceptance/followup
+// Run: go test -tags 'acceptance managedagents' -count=1 -timeout 30m -v -run '^TestCopilotlimit' ./acceptance/followup
 
 import (
 	"encoding/json"
@@ -125,7 +124,7 @@ func (p *clProvider) serve(w http.ResponseWriter, r *http.Request) {
 
 // ---- the room ----------------------------------------------------------------
 
-// clRetryRoom is the P6-2b room (the recording wrapper as the host's copilot_binary,
+// clRetryRoom is the managed Copilot room (the recording wrapper as the host's copilot_binary,
 // the owner's HOME so the room reads the Copilot home the host itself reads) with
 // limit_retry_interval_ms = 60000 in the host's section, and the offline route set
 // in the wrapper's real.sh. The section is read when the host starts, so it is
@@ -167,11 +166,11 @@ func (r *p62bRoom) clTraceLines(member, kind string) []string {
 	return r.traceLines(clTrace, regexp.MustCompile(` `+regexp.QuoteMeta(member)+` `+regexp.QuoteMeta(kind)+` `))
 }
 
-// A-1 (G-1, G-2, G-3, G-5; journey): the fake refuses a turn with HTTP 429; the
+// the fake refuses a turn with HTTP 429; the
 // worker shows limited within 1 s of the turn's end, resumes_at = the turn's end +
 // 60 s; three messages arrive during the wait and nothing lands; at resumes_at the
-// note, then the three messages in one batch, each taken once; running · idle at the end.
-func TestCopilotlimitA1RefusedTurnWaitsAndResumes(t *testing.T) {
+// Note, then the three messages in one batch, each taken once; running · idle at the end.
+func TestCopilotlimitRefusedTurnWaitsAndResumes(t *testing.T) {
 	r, provider := clRetryRoom(t)
 	m, id := r.createCP("cl-a1")
 	stop := r.a2Watch(m)
@@ -286,10 +285,10 @@ func TestCopilotlimitA1RefusedTurnWaitsAndResumes(t *testing.T) {
 	}
 }
 
-// A-2 (G-2, G-4; failure): the fake answers HTTP 400. The worker stays running (idle
+// the fake answers HTTP 400. The worker stays running (idle
 // after the turn), never limited; the next message lands at once; the host trace
-// carries "Copilot reported an error: query · HTTP 400".
-func TestCopilotlimitA2OtherErrorIsNotALimit(t *testing.T) {
+// Carries "Copilot reported an error: query · HTTP 400".
+func TestCopilotlimitOtherErrorIsNotALimit(t *testing.T) {
 	r, provider := clRetryRoom(t)
 	m, id := r.createCP("cl-a2")
 	stop := r.a2Watch(m)
@@ -332,9 +331,9 @@ func TestCopilotlimitA2OtherErrorIsNotALimit(t *testing.T) {
 	}
 }
 
-// A-3 (L-7 for Copilot; seam): two Copilot workers on one host, one limited; the other
-// ends a turn the fake answers normally, and the limited one's note lands within 1 s.
-func TestCopilotlimitA3OtherWorkersIdleResumes(t *testing.T) {
+// two Copilot workers on one host, one limited; the other
+// Ends a turn the fake answers normally, and the limited one's note lands within 1 s.
+func TestCopilotlimitOtherWorkersIdleResumes(t *testing.T) {
 	r, provider := clRetryRoom(t)
 	limited, limitedID := r.createCP("cl-a3-limited")
 	other, otherID := r.createCP("cl-a3-other")

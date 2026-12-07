@@ -1,4 +1,4 @@
-// S1: one tab left open, through the sticky relay, with 5 reloads and 3 hides (30 s, 2 min, 4 min > the 3 min lease).
+// One tab left open, through the sticky relay, with 5 reloads and 3 hides (30 s, 2 min, 4 min > the 3 min lease).
 // Pass: the notice never appears; the probe shows core holding the tab's one stream (plus, for at most the lease
 // after a reload, the retained stream of the page it replaced); one alive per ~30 s; service commands <= 60/min.
 // Usage (inside ns.sh): RUN=<run> node S1-soak.mjs <relay-port> [scale=1]

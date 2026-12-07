@@ -1,8 +1,8 @@
-//go:build acceptance && p62a
+//go:build acceptance && managedagents
 
 package followup
 
-// SEENSTART A-1 for the apps other than Claude Code (no held signal; the app's
+// SEENSTART for the apps other than Claude Code (no held signal; the app's
 // cheapest real model, AGENTS §7 standing scratch-model permission). The oracle
 // is the app's own native record of taking the message in (its timestamp); the
 // room must show Seen no earlier than that.
@@ -40,9 +40,9 @@ func (r *p62Room) seenAtFor(id, member string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// A-1 Codex: the rollout's user line for the message carries the time Codex
-// took it into a turn.
-func TestSeenstartA1Codex(t *testing.T) {
+// Codex: the rollout's user line for the message carries the time Codex
+// Took it into a turn.
+func TestSeenstartCodex(t *testing.T) {
 	var r *p62Room
 	var thread string
 	// registered first, so it runs after the room's own cleanup
@@ -90,9 +90,9 @@ func TestSeenstartA1Codex(t *testing.T) {
 	}
 }
 
-// A-1 OpenCode: the session's own user message carries the time OpenCode took
+// OpenCode: the session's own user message carries the time OpenCode took
 // the message in.
-func TestSeenstartA1OpenCode(t *testing.T) {
+func TestSeenstartOpenCode(t *testing.T) {
 	r := newP63Room(t)
 	_, withoutLevels := r.defaultEffortModels()
 	m, ses := r.createOCModel("ss-a1-opencode", withoutLevels)
@@ -139,10 +139,10 @@ func ocMessageTime(msg map[string]any) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// A-1 Copilot: the tee records the Agent Client Protocol stream. Copilot takes a
+// Copilot: the tee records the Agent Client Protocol stream. Copilot takes a
 // prompt into a turn with its first session/update after the host's
-// session/prompt; the room must show Seen no earlier.
-func TestSeenstartA1Copilot(t *testing.T) {
+// Session/prompt; the room must show Seen no earlier.
+func TestSeenstartCopilot(t *testing.T) {
 	var r *p62bRoom
 	var id string
 	t.Cleanup(func() {

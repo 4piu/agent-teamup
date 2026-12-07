@@ -1,6 +1,6 @@
 //go:build acceptance && linux
 
-// Package tuifast holds the TUIFAST (AT-148) acceptance cases A-1 and A-2: the
+// Package tuifast holds the TUIFAST acceptance cases: the
 // real `teamup` entry point, run with no arguments in a scratch project on a
 // real pseudo-terminal. Env: TUIFAST_BINARY (the launcher under test).
 package tuifast
@@ -24,7 +24,7 @@ import (
 )
 
 // TestMain keeps the host's harness endpoints (a coding harness's session
-// identity and input socket, tmux) out of every subprocess the cases start.
+// Identity and input socket, tmux) out of every subprocess the cases start.
 func TestMain(m *testing.M) {
 	testenv.ScrubHostHarness()
 	os.Exit(m.Run())
@@ -191,10 +191,10 @@ func colors(output string) map[string]int {
 	return found
 }
 
-// A-1 (U-1, U-2): a terminal that never answers colour queries. The first
+// a terminal that never answers colour queries. The first
 // screen is drawn within 1 s of the start, and a key's effect (q quits) is
-// seen within 1 s. At the base the first frame takes the library's 5 s wait.
-func TestTUIFASTA1SilentTerminal(t *testing.T) {
+// Seen within 1 s. At the base the first frame takes the library's 5 s wait.
+func TestSilentTerminal(t *testing.T) {
 	bin := binary(t)
 	project, home := scratchProject(t, bin)
 	s := start(t, bin, project, home, "xterm-256color", "", "")
@@ -204,7 +204,7 @@ func TestTUIFASTA1SilentTerminal(t *testing.T) {
 	}
 	t.Logf("first screen after %v", at)
 	if at > time.Second {
-		t.Errorf("U-1/U-2: first screen after %v, want within 1 s of the start with a terminal that never answers", at)
+		t.Errorf("first screen after %v, want within 1 s of the start with a terminal that never answers", at)
 	}
 	keyed := time.Now()
 	if _, err := s.master.WriteString("q"); err != nil {
@@ -214,14 +214,14 @@ func TestTUIFASTA1SilentTerminal(t *testing.T) {
 		t.Fatalf("the key q had no effect within 5 s\n%q", plain(s.snapshot()))
 	}
 	if took := time.Since(keyed); took > time.Second {
-		t.Errorf("U-2: the key's effect took %v, want within 1 s", took)
+		t.Errorf("the key's effect took %v, want within 1 s", took)
 	}
 }
 
-// A-2 (U-1): a terminal that answers OSC 11 with a light background within
+// a terminal that answers OSC 11 with a light background within
 // 10 ms gets the light variant of the adaptive colours; one that stays silent
-// gets the dark variant (the base draws the same two sets).
-func TestTUIFASTA2LightBackgroundAnswered(t *testing.T) {
+// Gets the dark variant (the base draws the same two sets).
+func TestLightBackgroundAnswered(t *testing.T) {
 	bin := binary(t)
 	project, home := scratchProject(t, bin)
 	light := start(t, bin, project, home, "xterm-256color", "", "rgb:ffff/ffff/ffff")
@@ -250,10 +250,10 @@ func TestTUIFASTA2LightBackgroundAnswered(t *testing.T) {
 	}
 }
 
-// A-5 (U-3): a command other than the bare terminal UI settles the background
+// a command other than the bare terminal UI settles the background
 // as dark without asking. `teamup help` on a terminal that never answers ends
-// within 1 s, and nothing it writes holds a background or cursor-position query.
-func TestTUIFASTA5HelpAsksNothing(t *testing.T) {
+// Within 1 s, and nothing it writes holds a background or cursor-position query.
+func TestHelpAsksNothing(t *testing.T) {
 	bin := binary(t)
 	project, home := scratchProject(t, bin)
 	s := start(t, bin, project, home, "xterm-256color", "", "", "help")
@@ -265,11 +265,11 @@ func TestTUIFASTA5HelpAsksNothing(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	out := s.snapshot()
 	if took > time.Second {
-		t.Errorf("U-3: teamup help ended after %v, want within 1 s with a terminal that never answers", took)
+		t.Errorf("teamup help ended after %v, want within 1 s with a terminal that never answers", took)
 	}
 	for _, query := range []string{"\x1b]11;?", "\x1b[6n"} {
 		if strings.Contains(out, query) {
-			t.Errorf("U-3: teamup help wrote the terminal query %q\n%q", query, out)
+			t.Errorf("teamup help wrote the terminal query %q\n%q", query, out)
 		}
 	}
 	if !strings.Contains(plain(out), "teamup") {

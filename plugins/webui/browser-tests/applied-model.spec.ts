@@ -16,7 +16,7 @@ async function changeModel(page: Page) {
 test.beforeEach(async ({request}) => {await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`);});
 test.afterAll(async ({request}) => {await request.post(`${mock}/test/reset`);});
 
-test("P6 R-46a: capability loading keeps the model control disabled", async ({page}) => {
+test("capability loading keeps the model control disabled", async ({page}) => {
   let release!:()=>void; const held = new Promise<void>(resolve => {release = resolve;});
   await page.route(url => url.pathname.endsWith("/api/v1/hosts"), async route => {await held; await route.continue();});
   await load(page);
@@ -33,7 +33,7 @@ test("P6 R-46a: capability loading keeps the model control disabled", async ({pa
   await expect(dialog.getByRole("combobox", {name:"Model", exact:true})).toBeVisible();
 });
 
-test("P6 R-34/R-46: known model choices reopen without a model-list command and survive a failed host refresh", async ({page, request}) => {
+test("known model choices reopen without a model-list command and survive a failed host refresh", async ({page, request}) => {
   await seedDemoWorker(page, "mem_worker1", "idle");
   let reads = 0, fail = false;
   await page.route(url => url.pathname.endsWith("/api/v1/hosts"), async route => {reads++; if (fail) await route.fulfill({status:500,json:{error:{code:"internal",message:"catalog refresh failed"}}}); else await route.continue();});
@@ -45,7 +45,7 @@ test("P6 R-34/R-46: known model choices reopen without a model-list command and 
   fail = true;
   dialog = await changeModel(page);
   await expect(dialog.getByRole("combobox", {name:"Model", exact:true})).toBeVisible();
-  // R-35 removes model-list commands. R-34 permits the menu/dialog host read.
+  // removes model-list commands. permits the menu/dialog host read.
   expect((await (await request.get(`${mock}/test/worker-posts`)).json()).posts).toEqual([]);
   await expect(dialog.getByText("catalog refresh failed", {exact:true})).toHaveCount(0);
   const beforeHint = reads;
@@ -56,7 +56,7 @@ test("P6 R-34/R-46: known model choices reopen without a model-list command and 
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
-  test(`P6 R-27/R-46: confirmed model is honest and visible in ${colorScheme}`, async ({page, request}, testInfo) => {
+  test(`confirmed model is honest and visible in ${colorScheme}`, async ({page, request}, testInfo) => {
   await seedDemoWorker(page, "mem_worker1", "idle");
     await page.emulateMedia({colorScheme});
     await load(page);

@@ -210,7 +210,7 @@ func newOwnCodexNativeAt(t *testing.T, delay, relativeProject string) *ownCodexN
 	f.env = append(f.env, "CODEX_HOME=/home/foo/.codex")
 	// Transparent process/fault proxy: every request still executes the real
 	// installed queue, with unmodified arguments and output. It can hold the
-	// actual result after native acceptance to expose the C-8 boundary.
+	// actual result after native acceptance to expose the boundary.
 	proxy := `#!/usr/bin/python3
 import os,pathlib,sys,subprocess,json,time
 root=pathlib.Path(__file__).parent
@@ -321,7 +321,7 @@ func (c *ownCodexNative) killMCP() {
 	c.mcp = nil
 }
 
-func TestIntegrationCodexOwnNativeC3(t *testing.T) {
+func TestIntegrationCodexOwnNativeUrgentFlushesWaitingMail(t *testing.T) {
 	c := newOwnCodexNative(t, "60000")
 	f := c.f
 	a := f.post(f.sender(), f.channelID(c.operator), c.member, "codex-c3-waiting", nil)
@@ -354,10 +354,10 @@ func TestIntegrationCodexOwnNativeC3(t *testing.T) {
 	if len(c.queue()) != 1 {
 		t.Fatal("extra urgent queue input")
 	}
-	t.Logf("C-3 native queue flush%s, normal+urgent whole ordered mail, Seen/noack", time.Since(start)-time.Second)
+	t.Logf("native queue flush%s, normal+urgent whole ordered mail, Seen/noack", time.Since(start)-time.Second)
 }
 
-func TestIntegrationCodexOwnNativeC7(t *testing.T) {
+func TestIntegrationCodexOwnNativeRecoversAfterConnectorLoss(t *testing.T) {
 	c := newOwnCodexNative(t, "4000")
 	f := c.f
 	a := f.post(f.sender(), f.channelID(c.operator), c.member, "codex-c7-first", nil)
@@ -376,10 +376,10 @@ func TestIntegrationCodexOwnNativeC7(t *testing.T) {
 	if len(c.queue()) != 1 {
 		t.Fatal("extra native queue item after C-7")
 	}
-	t.Log("C-7 actual owned MCP killed before handover; same native conversation/member reattached; each waiting mail once")
+	t.Log("actual owned MCP killed before handover; same native conversation/member reattached; each waiting mail once")
 }
 
-func TestIntegrationCodexOwnNativeC8(t *testing.T) {
+func TestIntegrationCodexOwnNativeRefusedHandoverDoesNotMarkSeen(t *testing.T) {
 	c := newOwnCodexNative(t, "0")
 	f := c.f
 	if err := os.WriteFile(filepath.Join(f.root, "hold-queue-result"), nil, 0600); err != nil {
@@ -415,7 +415,7 @@ func TestIntegrationCodexOwnNativeC8(t *testing.T) {
 	if len(c.queue()) != 2 {
 		t.Fatal("more than one extra uncertain handover")
 	}
-	t.Log("C-8 actual native acceptance held before product receipt, owned MCP killed; one more native handover/new batch, then no extra; Seen/noack")
+	t.Log("actual native acceptance held before product receipt, owned MCP killed; one more native handover/new batch, then no extra; Seen/noack")
 }
 
 func TestIntegrationCodexOwnNativeBusy(t *testing.T) {
@@ -540,7 +540,7 @@ func TestIntegrationCodexOwnNativeIdleLimitDiagnostic(t *testing.T) {
 	want := "Codex reads new Teamup messages at once while this conversation is open in Codex. While it isn't open, they wait until you next send it a message there."
 	for _, sink := range []struct{ name, text string }{{"status", text}, {"stderr", string(mustReadOwnFile(t, filepath.Join(f.root, "mcp-stderr.log")))}, {"member log", string(mustReadOwnFile(t, filepath.Join(f.project, ".teamup", "logs", "connectors", c.member+".log")))}} {
 		if strings.Count(sink.text, want) != 1 {
-			t.Fatalf("R-56 exact once-only idle limit missing/duplicated in%s: %s", sink.name, sink.text)
+			t.Fatalf("exact once-only idle limit missing/duplicated in%s: %s", sink.name, sink.text)
 		}
 	}
 }
@@ -563,10 +563,10 @@ func TestIntegrationCodexOwnNativeLongProjectPath(t *testing.T) {
 	a := f.post(f.sender(), f.channelID(c.operator), c.member, "codex-long-project-path", nil)
 	f.waitFor(5*time.Second, func() bool { q := c.queueText(); return len(q) == 1 && strings.Count(q[0], a.ID) == 1 }, "real native queue works under long project path")
 	f.waitFor(3*time.Second, func() bool { return c.seen(a.ID) }, "long project native receipt Seen/noack")
-	t.Logf("R-58 actual native queue/connector works with project path%d bytes; current own route has no driver socket", len(f.project))
+	t.Logf("actual native queue/connector works with project path%d bytes; current own route has no driver socket", len(f.project))
 }
 
-func TestIntegrationCodexOwnNativeC1(t *testing.T) {
+func TestIntegrationCodexOwnNativeBatchesNormalMail(t *testing.T) {
 	c := newOwnCodexNative(t, "5000")
 	f := c.f
 	start := time.Now()
@@ -608,5 +608,5 @@ func TestIntegrationCodexOwnNativeC1(t *testing.T) {
 		}
 		return false
 	}, "native includes queued mail in next user turn model input")
-	t.Logf("C-1 real native queue ordered batch%s, Seen/noack, idle no model turn, exact mail included by native at next user turn; loopback only", elapsed)
+	t.Logf("real native queue ordered batch%s, Seen/noack, idle no model turn, exact mail included by native at next user turn; loopback only", elapsed)
 }

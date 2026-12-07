@@ -50,7 +50,7 @@ var releasePluginSpecs = []pluginReleaseSpec{
 	{name: "session-manager", binary: "teamup-session-manager", pluginID: "teamup.session-manager", kind: "service", schemas: true},
 }
 
-func TestR8PluginReleaseBuilderRejectsNonFileLicense(t *testing.T) {
+func TestPluginReleaseBuilderRejectsNonFileLicense(t *testing.T) {
 	repository := gitOutput(t, "rev-parse", "--show-toplevel")
 	root := t.TempDir()
 	source := filepath.Join(root, "source")
@@ -85,7 +85,7 @@ func TestR8PluginReleaseBuilderRejectsNonFileLicense(t *testing.T) {
 	}
 }
 
-func TestR8PluginReleasesAreReproducibleAndLocallyInstallable(t *testing.T) {
+func TestPluginReleasesAreReproducibleAndLocallyInstallable(t *testing.T) {
 	if testing.Short() || os.Getenv("TEAMUP_RUN_PLUGIN_RELEASE_CONFORMANCE") != "1" {
 		t.Skip("set TEAMUP_RUN_PLUGIN_RELEASE_CONFORMANCE=1 to build every optional plugin artifact")
 	}

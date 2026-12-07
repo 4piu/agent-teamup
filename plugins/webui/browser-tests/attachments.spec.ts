@@ -1,6 +1,6 @@
 import {newestAttachments} from "./attachment-sort";
 import {openSettings as openRoomSettings} from "./phone-controls";
-import {p5Receipt} from "./p5-receipt-fixture";
+import {p5Receipt} from "./receipt-fixture";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type Locator, type Page, type APIRequestContext} from "./csp-test";
@@ -134,7 +134,7 @@ test("a file over the old proxy JSON cap uploads with request progress", async (
   } finally { release(); }
 });
 
-test("an attachment-only draft stays with its own channel in this tab (AT-412)", async ({page}) => {
+test("an attachment-only draft stays with its own channel in this tab", async ({page}) => {
   await load(page);
   await picker(page).setInputFiles(file());
   await expect(page.locator(".attachment-chips")).toContainText("a.log");
@@ -182,7 +182,7 @@ test("room file management pages, sorts, shows tracked totals, and jumps across 
   const list = panel.getByRole("region", {name: "Room attachments"});
   await expect(list.locator(".attachment-item")).toHaveCount(50);
   await expect(list.getByRole("heading", {name: "Attachments", exact: true})).toHaveCount(0);
-  // ST-7: the search/sort header stays flush with the scrolling body's edge.
+  // the search/sort header stays flush with the scrolling body's edge.
   const body = panel.locator(".settings-body"), head = list.locator(".attachment-list-head");
   await body.evaluate(element => { element.scrollTop = 200; });
   await expect.poll(async () => Math.abs((await head.boundingBox())!.y - (await body.boundingBox())!.y)).toBeLessThanOrEqual(1);
@@ -210,7 +210,7 @@ test("room file management pages, sorts, shows tracked totals, and jumps across 
   await expect(list.locator(".attachment-item")).toHaveCount(50);
   const messageRow = list.locator('[data-attachment-id="att_list_054"]');
   const showMessage = await attachmentRowAction(messageRow, "log-54.log", "Go to message");
-  // ST-7's sticky header covers a row aligned at the scrollport's top.
+  // sticky header covers a row aligned at the scrollport's top.
   await showMessage.evaluate(element => element.scrollIntoView({block: "center"}));
   await showMessage.click();
   await expect(panel).toHaveCount(0);

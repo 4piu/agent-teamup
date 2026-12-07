@@ -8,7 +8,7 @@ import (
 )
 
 // Shared activity polling remains after removal of the obsolete busy-urgent
-// steering case (Alice, msg_pnhxxwq7m3w7r7wjqwwbhn7cng; P6-2a K-2).
+// steering
 func waitOnlineAgentStatus(t *testing.T, harness *conformanceHarness, project, wantedStatus string) string {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)

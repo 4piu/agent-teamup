@@ -130,7 +130,7 @@ async function launch(shard, count, steps, extra, blobs, stopping) {
   const home = join(shard.output, 'home');
   const folders = {HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_CACHE_HOME: join(home, 'cache'), XDG_DATA_HOME: join(home, 'data'), XDG_STATE_HOME: join(home, 'state'), XDG_RUNTIME_DIR: join(home, 'runtime'), TMPDIR: join(home, 'tmp')};
   for (const path of Object.values(folders)) mkdirSync(path, {recursive: true, mode: 0o700});
-  // FONTFACE FF-2: the launcher installed the faces into the container's data home; each shard's own data home sees them.
+  // the launcher installed the faces into the container's data home; each shard's own data home sees them.
   const fonts = join(process.env.XDG_DATA_HOME ?? '', 'fonts');
   if (process.env.XDG_DATA_HOME && existsSync(fonts) && !existsSync(join(folders.XDG_DATA_HOME, 'fonts'))) symlinkSync(fonts, join(folders.XDG_DATA_HOME, 'fonts'));
   installSystemFontAlias(folders.XDG_CONFIG_HOME);
@@ -143,7 +143,7 @@ async function launch(shard, count, steps, extra, blobs, stopping) {
   shard.report = {status: 'passed', duration: 0, cases: []};
   shard.configResults = [];
   if (!shard.phase) {
-    // The other shards wait for the proof, so a wrong font stops the run before any case.
+    // The other shards wait for the proof, so a wrong font stops the run before any
     if (shard.index === 1) {try {await runFontProof(shard, baseEnv);} finally {proofResolved(shard.fontProof?.ok === true);}}
     else if (!await proofDone) shard.stopped = 'font proof failed on shard 1';
   }
@@ -247,18 +247,18 @@ async function main() {
   const raw = process.env.TEAMUP_BROWSER_SHARDS ?? '2';
   if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 16) {console.error(settingError); return 2;}
   const count = Number(raw), [suite = 'browser', ...extra] = process.argv.slice(2);
-  const at367Existing = 'image overlay owns page touch|image controls from|composer previews images|paste creates a removable screenshot|attachment controls fit|dialog-image-viewer at|room-image-attachment at|settings-attachments at|dialog-channel-details at';
-  const steps = suite === 'at367'
-    ? [{name: 'at367-touch', config: 'browser-tests/playwright.at367.config.ts'},
-      {name: 'at367-existing', config: 'playwright.config.ts', filters: ['--grep', at367Existing]}]
-    : suite === 'at367-touch'
-      ? [{name: 'at367-touch', config: 'browser-tests/playwright.at367.config.ts'}]
-      : suite === 'at428-webkit'
-        ? [{name: suite, config: 'playwright.at428.config.ts'}]
-        : suite === 'at445-webkit'
-          ? [{name: suite, config: 'playwright.at445.config.ts'}]
+  const viewerTouchExisting = 'image overlay owns page touch|image controls from|composer previews images|paste creates a removable screenshot|attachment controls fit|dialog-image-viewer at|room-image-attachment at|settings-attachments at|dialog-channel-details at';
+  const steps = suite === 'viewer-touch'
+    ? [{name: 'viewer-touch-touch', config: 'browser-tests/playwright.viewer-touch.config.ts'},
+      {name: 'viewer-touch-existing', config: 'playwright.config.ts', filters: ['--grep', viewerTouchExisting]}]
+    : suite === 'viewer-touch-touch'
+      ? [{name: 'viewer-touch-touch', config: 'browser-tests/playwright.viewer-touch.config.ts'}]
+      : suite === 'history-focus-webkit'
+        ? [{name: suite, config: 'playwright.virtual-history-focus.config.ts'}]
+        : suite === 'phone-zoom-density-webkit'
+          ? [{name: suite, config: 'playwright.phone-zoom-density.config.ts'}]
         : [{name: suite, config: suite === 'catalog' ? 'playwright.catalog.config.ts' : suite === 'readme' ? 'browser-tests/playwright.readme.config.ts' : 'playwright.config.ts'}];
-  if (!['browser', 'catalog', 'readme', 'at367', 'at367-touch', 'at428-webkit', 'at445-webkit'].includes(suite)) throw new Error(`Unknown browser suite: ${suite}`);
+  if (!['browser', 'catalog', 'readme', 'viewer-touch', 'viewer-touch-touch', 'history-focus-webkit', 'phone-zoom-density-webkit'].includes(suite)) throw new Error(`Unknown browser suite: ${suite}`);
   // Distribution, output and reporter switches belong to the runner. Other
   // Playwright filters/options pass through to the selected-test shards.
   if (extra.some(arg => /^--(?:shard|output|reporter|config)(?:=|$)/.test(arg))) throw new Error('Shard, config, output and reporter options are owned by the browser runner.');
@@ -276,7 +276,7 @@ async function main() {
   let resources, merged = false, failure, output, memoryBefore, memory, setupFailure;
   let sampler;
   try {
-    resources = await waitForResources(() => interrupted, suite.startsWith('at367') ? 8 : 12);
+    resources = await waitForResources(() => interrupted, suite.startsWith('viewer-touch') ? 8 : 12);
     const root = join(plugin, 'test-results');
     output = join(root, 'merged');
     const blobs = join(root, 'shard-blobs');

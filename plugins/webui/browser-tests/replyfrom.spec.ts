@@ -2,10 +2,10 @@ import {expect, test} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {receiptList} from "./message-actions";
 
-// REPLYFROM A-8 / R-7. Wire-shaped A-1 state after its deadline; desktop and
-// phone. A-1's real-server case proves that only B enters reminded state.
+// Wire-shaped state after its deadline; desktop and
+// phone. The real-server case proves that only B enters reminded state.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
-test("REPLYFROM A-8 only the owing recipient has an Overdue row", async ({page, request}) => {
+test("only the owing recipient has an Overdue row", async ({page, request}) => {
   expect((await request.post(`${mock}/test/reset`)).ok()).toBe(true);
   expect((await request.post(`${mock}/test/seed-demo`)).ok()).toBe(true);
   try {

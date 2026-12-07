@@ -1,4 +1,4 @@
-//go:build acceptance && p6one
+//go:build acceptance && workerhost
 
 package followup
 
@@ -15,19 +15,16 @@ import (
 	"time"
 )
 
-// CLAUDESTOP (AT-289, implementation/2026-11-05-claudestop-stop-current-task-
-// for-claude-contract-claude.md §Acceptance A-1 to A-6; A-7 is the developer's
-// unit test): Stop current task for a managed Claude worker. A-1 to A-5 run the
-// real core and the real session-manager host with `claude` replaced by
+// The Stop current task cases run the real core and session-manager host, with
 // fake-claude, which answers the interrupt request with the F-STOP frames
 // (control success with still_queued, the stopped turn's result
 // error_during_execution and a cancelled command_lifecycle, queued frames start
 // next). Markers in a mail steer the fake turn: (LONG) stays open until
 // interrupted, (BUSY<n>) for n seconds, (TOOLS) ends a stopped turn
 // aborted_tools. records/interrupt-mode sets the answer: success, error:<text>
-// or silent. A-6 runs the owner's signed-in Claude Code (haiku).
+// or silent. runs the owner's signed-in Claude Code (haiku).
 //
-// Run: go test -tags 'acceptance p6one' -count=1 -timeout 30m -v -run '^TestClaudestop' ./acceptance/followup
+// Run: go test -tags 'acceptance workerhost' -count=1 -timeout 30m -v -run '^TestClaudestop' ./acceptance/followup
 
 const (
 	csDidntStop    = "Claude Code didn't stop the task: "
@@ -179,7 +176,7 @@ func (r *csRoom) waitSeenBy(messageID, member string, within time.Duration) {
 	}, "the worker's read state for message "+messageID+" becomes Seen")
 }
 
-// stopAndCheck is A-1 and A-2: the worker is busy in a stoppable turn; a stop on
+// stopAndCheck is: the worker is busy in a stoppable turn; a stop on
 // an idle worker is refused and on a busy one is admitted and ends done; the
 // worker goes idle without recovering; the next mail lands, is taken and Seen.
 func (r *csRoom) stopAndCheck(t *testing.T, name, marker string) {
@@ -218,14 +215,14 @@ func (r *csRoom) stopAndCheck(t *testing.T, name, marker string) {
 	}
 }
 
-// A-1 (C-1, C-2, C-3; seam page-room-host-app): a busy worker is stopped while
-// answering. Stop current task is refused while idle and ends done while busy.
-func TestClaudestopA1StopWhileAnswering(t *testing.T) {
+// a busy worker is stopped while
+// Answering. Stop current task is refused while idle and ends done while busy.
+func TestClaudestopStopWhileAnswering(t *testing.T) {
 	newCsRoom(t).stopAndCheck(t, "cs-a1", "(LONG)")
 }
 
-// A-2 (C-3; regression): the same, the stop ending aborted_tools.
-func TestClaudestopA2StopDuringATool(t *testing.T) {
+// The same, with the stopped operation ending aborted_tools.
+func TestClaudestopStopDuringATool(t *testing.T) {
 	r := newCsRoom(t)
 	r.stopAndCheck(t, "cs-a2", "(LONG)(TOOLS)")
 	if got := r.frames("turn-cancelled-*.json"); len(got) != 1 {
@@ -235,10 +232,10 @@ func TestClaudestopA2StopDuringATool(t *testing.T) {
 	}
 }
 
-// A-3 (C-2; failure): the app answers the interrupt with an error, and, in a
+// the app answers the interrupt with an error, and, in a
 // separate run, does not answer. The command fails with each text exactly, the
-// worker stays running and busy until the app's own result, and nothing restarts.
-func TestClaudestopA3AppAnswersErrorOrNothing(t *testing.T) {
+// Worker stays running and busy until the app's own result, and nothing restarts.
+func TestClaudestopAppAnswersErrorOrNothing(t *testing.T) {
 	for _, c := range []struct {
 		name, mode, text string
 		within           time.Duration
@@ -277,14 +274,14 @@ func TestClaudestopA3AppAnswersErrorOrNothing(t *testing.T) {
 	}
 }
 
-// A-4 (C-4; failure): a second landing is queued in the app when Stop is sent.
+// a second landing is queued in the app when Stop is sent.
 // In the fake the landing waits behind a turn the app runs on its own (as Claude
 // Code does after a background task ends; the host lands nothing while its
 // worker is busy, so this is how a landing comes to be queued behind a turn).
 // The interrupt names the landing in still_queued, the worker stays running and
 // busy after the stopped turn's result until the landing's own turn ends, the
-// landing is taken once and runs, and nothing is landed twice.
-func TestClaudestopA4QueuedLandingCarriesOn(t *testing.T) {
+// Landing is taken once and runs, and nothing is landed twice.
+func TestClaudestopQueuedLandingCarriesOn(t *testing.T) {
 	r := newCsRoom(t)
 	m := r.worker("cs-a4")
 	landing := r.mail(m, "cs-a4 (QUEUED)(BUSY8) the landing behind the app's own turn")
@@ -316,9 +313,9 @@ func TestClaudestopA4QueuedLandingCarriesOn(t *testing.T) {
 	}
 }
 
-// A-5 (C-1; regression): the capability report offers stop_task for the Claude
-// adapter, and protocol/p6-3.yaml says the same.
-func TestClaudestopA5CapabilityReport(t *testing.T) {
+// the capability report offers stop_task for the Claude
+// Adapter, and protocol/p6-3.yaml says the same.
+func TestClaudestopCapabilityReport(t *testing.T) {
 	r := newCsRoom(t)
 	var hosts struct {
 		Hosts []struct {
@@ -368,7 +365,7 @@ func csBool(b *bool) string {
 // 2.1.302): control success with still_queued, then the stopped turn's result
 // error_during_execution with the landed frame's UUID and a cancelled
 // command_lifecycle, then the queued frame's own turn; an error answer or no
-// answer stops nothing.
+// Answer stops nothing.
 func TestClaudestopFixtureSelfCheck(t *testing.T) {
 	f := newFixture(t)
 	dir := filepath.Join(f.root, "fakeclaude")
@@ -482,11 +479,11 @@ func TestClaudestopFixtureSelfCheck(t *testing.T) {
 	}
 }
 
-// A-6 (C-2, C-3; real app, harness integration change): the owner's signed-in
+// the owner's signed-in
 // Claude Code on the cheapest model (haiku), a scratch room. A worker writing a
 // long answer is stopped; the command ends done, the worker is idle without
-// recovering, and the next message is answered (Seen, and the turn ends).
-func TestClaudestopA6RealClaude(t *testing.T) {
+// Recovering, and the next message is answered (Seen, and the turn ends).
+func TestClaudestopRealClaude(t *testing.T) {
 	claude, err := exec.LookPath("claude")
 	if err != nil {
 		t.Fatalf("fixture precondition: the owner's installed claude: %v", err)

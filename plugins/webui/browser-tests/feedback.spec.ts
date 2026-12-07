@@ -6,7 +6,7 @@ import {openPaired} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type Page} from "./csp-test";
 import {receiptList, receiptsTrigger} from "./message-actions";
-import {dismissedReceiptMember, p5Receipt, unseenDemoMessage} from "./p5-receipt-fixture";
+import {dismissedReceiptMember, p5Receipt, unseenDemoMessage} from "./receipt-fixture";
 import {attachmentRowAction} from "./attachment-row-actions";
 import {reachMessage} from "./conversation-window";
 
@@ -84,7 +84,7 @@ test("IME Enter never sends with either preference", async ({page, request}) => 
 
 test("hide-own receipts preserves other readers, Removed warnings and presentation Seen", async ({page, request}) => {
   const at = "2026-10-13T22:00:00Z";
-  // P5 R-22/R-28/R-35: presenting an unseen receipt writes Seen.
+  // presenting an unseen receipt writes Seen.
   await unseenDemoMessage(request);
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_own_receipts", accepted_sequence: 82, sender_member_id: "mem_codex",
     channel_id: "chn_global", recipient_member_ids: ["human_self", "mem_claude"], content: {format: "text/plain", text: "Receipt filtering"},
@@ -129,7 +129,7 @@ test("the image overlay owns page touch, fills the screen, zooms and pans, reset
   const rectangle = (await viewer.boundingBox())!;
   expect(rectangle.width).toBe(page.viewportSize()!.width);
   expect(rectangle.height).toBe(page.viewportSize()!.height);
-  // ST-10: the overlay behind the full-screen viewer blurs the busy room.
+  // the overlay behind the full-screen viewer blurs the busy room.
   await expect(page.locator('[data-slot="dialog-overlay"]').last()).toHaveCSS("backdrop-filter", "blur(8px)");
   await viewer.getByRole("button", {name: "Zoom in", exact: true}).click();
   await expect(viewer.getByLabel("Image zoom", {exact: true})).toHaveText("125%");
@@ -221,7 +221,7 @@ test("task walkthrough captures default, empty, long file rows and an oversize e
 
 test("review fixes keep search, phone banner, settings and profile compact", async ({page, request}, info) => {
   if (info.project.name === "phone") {
-    // IBF M-011 / P7 R-8 (5cc6c88): the title-overflow arm needs a configured name.
+    // The title-overflow arm needs a configured name.
     const response = await request.post(`${mock}/test/project-config`, {data: {
       display_name: "Teamup"
     }});
@@ -264,7 +264,7 @@ test("review fixes keep search, phone banner, settings and profile compact", asy
   const panel = await settings(page); await expect(panel.getByRole("tab", {name: "General", exact: true})).toHaveAttribute("aria-selected", "true");
   await setChoiceByHit(panel.getByRole("checkbox", {name: "Show receipts", exact: true}), false);
   await expect(panel.getByRole("checkbox", {name: "Hide my receipts", exact: true})).toBeDisabled();
-  // R-8 / AT220-01: General has no room-name row; the Room tab owns it.
+  // / feedback-01: General has no room-name row; the Room tab owns it.
   await expect(panel.getByRole("group", {name: "Room name", exact: true})).toHaveCount(0);
   await expect(panel.locator(".project-name-value")).toHaveCount(0);
   await expect(panel.getByText("Change it with: teamup config set display_name <name>", {exact: true})).toHaveCount(0);

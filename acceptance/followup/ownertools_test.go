@@ -1,10 +1,8 @@
-//go:build acceptance && p62a
+//go:build acceptance && managedagents
 
 package followup
 
-// OWNERTOOLS A-1 to A-3 (spec implementation/2026-11-04-ownertools-managed-
-// workers-use-person-tools-contract-claude.md; B-1 to B-3). The real
-// session-manager host in a scratch room starts a worker; the launch line the
+// The real session-manager host starts a worker in a scratch room. Its launch line
 // host produced (recorded by the fake Claude, or by the observing Codex
 // wrapper) is then replayed on the owner's own signed-in app in a scratch folder
 // to read which MCP servers load. No model turn for Claude; Codex creates one
@@ -261,9 +259,9 @@ func otWithServer(t *testing.T, args []string, name, command string) []string {
 	return out
 }
 
-// A-1 (B-1, B-2): the managed Claude line carries no --strict-mcp-config, names
-// its one connector exactly teamup, and the person's own servers load beside it.
-func TestOwnertoolsA1ClaudeLoadsPersonTools(t *testing.T) {
+// the managed Claude line carries no --strict-mcp-config, names
+// Its one connector exactly teamup, and the person's own servers load beside it.
+func TestOwnertoolsClaudeLoadsPersonTools(t *testing.T) {
 	r := newP62Room(t)
 	folder := r.f.project // the person's project folder: where a managed worker runs
 	member := r.createClaudeIn("ot-a1", folder)
@@ -304,11 +302,11 @@ func TestOwnertoolsA1ClaudeLoadsPersonTools(t *testing.T) {
 	t.Logf("managed worker servers: %v; person's own (claude mcp list): %v", names, want)
 }
 
-// A-2, Claude arm (B-2): in a folder holding the project's person-side
+// Claude arm: in a folder holding the project's person-side
 // .mcp.json (approved), only the managed teamup command runs. The control names
 // the managed server otherwise: then the person-side one runs, which shows the
-// folder is live.
-func TestOwnertoolsA2ClaudeShadowsProjectConnector(t *testing.T) {
+// Folder is live.
+func TestOwnertoolsClaudeShadowsProjectConnector(t *testing.T) {
 	r := newP62Room(t)
 	dir := filepath.Join(r.f.root, "a2")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -338,10 +336,10 @@ func TestOwnertoolsA2ClaudeShadowsProjectConnector(t *testing.T) {
 	}
 }
 
-// A-2, Codex arm (B-2): the managed Codex launch's config override replaces the
+// Codex arm: the managed Codex launch's config override replaces the
 // project's person-side [mcp_servers.teamup] block in a trusted folder; only the
-// managed command runs. The control omits the override: the project block runs.
-func TestOwnertoolsA2CodexShadowsProjectConnector(t *testing.T) {
+// Managed command runs. The control omits the override: the project block runs.
+func TestOwnertoolsCodexShadowsProjectConnector(t *testing.T) {
 	var r *p62Room
 	p62RoomHook = func(f *fixture, room *p62Room, section, templates map[string]any) {
 		for _, name := range []string{"gate-on", "observe-only"} { // relay and record every frame, withhold none
@@ -436,9 +434,9 @@ func TestOwnertoolsA2CodexShadowsProjectConnector(t *testing.T) {
 	}
 }
 
-// A-3 (B-3): a managed Copilot worker is created without --disable-builtin-mcps,
-// joins, and one message lands.
-func TestOwnertoolsA3CopilotCreateAndMessage(t *testing.T) {
+// a managed Copilot worker is created without --disable-builtin-mcps,
+// Joins, and one message lands.
+func TestOwnertoolsCopilotCreateAndMessage(t *testing.T) {
 	r := newP62bRoom(t)
 	m, id := r.createCP("ot-a3")
 	var started []string

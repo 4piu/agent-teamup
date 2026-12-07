@@ -1,4 +1,4 @@
-//go:build acceptance && p6one
+//go:build acceptance && workerhost
 
 package followup
 
@@ -12,15 +12,15 @@ import (
 	"time"
 )
 
-// CONFIGWRITE A-3 (W-1; seam chat <-> config provider): on a real room whose
+// on a real room whose
 // settings.json holds a retired key, deleting a channel that has an
 // instruction and messages answers 200, the purge finishes with no
 // "purge failed" line, the channel's instruction file is gone, and the
 // retired-key warning is still on the server log.
-// A-4 (W-1; journey): the same room accepts a change of normal_delay_ms through
+// the same room accepts a change of normal_delay_ms through
 // the settings route the page uses, the value applies, and the retired-key
-// problem is still listed in GET /v1/config.
-func TestConfigwriteA3A4RetiredKeyDoesNotBlockWrites(t *testing.T) {
+// Problem is still listed in GET /v1/config.
+func TestConfigwriteRetiredKeyDoesNotBlockWrites(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.sender()
@@ -52,7 +52,7 @@ func TestConfigwriteA3A4RetiredKeyDoesNotBlockWrites(t *testing.T) {
 		t.Fatalf("fixture precondition: the room did not warn about the retired key at start\n%s", serverLog())
 	}
 
-	// A-3
+
 	var doc struct {
 		Revision int64 `json:"revision"`
 	}
@@ -80,7 +80,7 @@ func TestConfigwriteA3A4RetiredKeyDoesNotBlockWrites(t *testing.T) {
 		t.Errorf("the retired-key warning is no longer on the server log")
 	}
 
-	// A-4
+
 	var cfg struct {
 		Revision string `json:"revision"`
 		Problems []any  `json:"problems"`

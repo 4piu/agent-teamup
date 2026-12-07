@@ -3,7 +3,7 @@ import AxeBuilder from "./axe";
 import {copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync} from "node:fs";
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import {W6RealRoom} from "./w6-real-fixture";
+import {W6RealRoom} from "./room-connection-real-fixture";
 import {boundsFindings} from "./bounds";
 
 const plugin = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -17,10 +17,10 @@ class AntigravityRoom extends W6RealRoom {
     const source = resolve(plugin, "../..", "plugins/session-manager");
     cpSync(join(source, "schemas"), join(bundle, "schemas"), {recursive:true});
     for (const name of ["manifest.json", "THIRD_PARTY_NOTICES.txt"]) copyFileSync(join(source, name), join(bundle, name));
-    copyFileSync(process.env.AT345_HOST_BIN!, join(bundle, "teamup-session-manager"));
+    copyFileSync(process.env.ANTIGRAVITY_HOST_BIN!, join(bundle, "teamup-session-manager"));
     this.fake = join(this.root, "bin", "agy");
     copyFileSync(resolve(plugin, "../../acceptance/antigravity/fake-agy.py"), this.fake);
-    if (process.env.AT345_NATIVE_MODELS) copyFileSync(process.env.AT345_NATIVE_MODELS, join(dirname(this.fake), "native-models.tsv"));
+    if (process.env.ANTIGRAVITY_NATIVE_MODELS) copyFileSync(process.env.ANTIGRAVITY_NATIVE_MODELS, join(dirname(this.fake), "native-models.tsv"));
     const config = join(this.project, ".teamup/config");
     mkdirSync(join(config, "plugins"), {recursive:true});
     writeFileSync(join(config, "plugins/teamup.session-manager.json"), JSON.stringify({
@@ -50,7 +50,7 @@ class AntigravityRoom extends W6RealRoom {
       const codes = [...this.browserOutput.matchAll(/\b([0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4})\b/g)];
       expect(codes.length).toBeGreaterThan(0); await code.fill(codes.at(-1)![1]);
       await page.getByRole("button", {name:"Pair browser", exact:true}).click();
-      await page.getByRole("textbox", {name:"Browser name", exact:true}).fill("AT345 disposable browser");
+      await page.getByRole("textbox", {name:"Browser name", exact:true}).fill("antigravity disposable browser");
       await page.getByRole("button", {name:"Save and continue", exact:true}).click();
     }
     await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
@@ -67,8 +67,8 @@ test.afterEach(async ({}, info) => {
   await room.cleanup();
 });
 
-test("AT345 A-1 real room and host: fake agy sends through actual managed connector", async () => {
-  const created = await room.coreCall<any>("POST", "/v1/workers", {kind:"create", idempotency_key:"ag-create", args:{host:room.hostID, template:"antigravity", folder:room.project, model:"gemini-3.8-flash-low", effort:null, autocompact:"auto", display_name:"Antigravity fake worker", description:"AT345 A-1"}}, room.operator);
+test("real room and host: fake agy sends through actual managed connector", async () => {
+  const created = await room.coreCall<any>("POST", "/v1/workers", {kind:"create", idempotency_key:"ag-create", args:{host:room.hostID, template:"antigravity", folder:room.project, model:"gemini-3.8-flash-low", effort:null, autocompact:"auto", display_name:"Antigravity fake worker", description:"antigravity A-1"}}, room.operator);
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   const member = created.body.member_id;
   const worker = async () => (await room.coreCall<any>("GET", `/v1/members/${member}`, undefined, room.operator)).body.worker;
@@ -76,8 +76,8 @@ test("AT345 A-1 real room and host: fake agy sends through actual managed connec
   const snapshot = await room.coreCall<any>("GET", "/v1/snapshot", undefined, room.operator);
   const channel = snapshot.body.channels.find((c:any) => c.name === "global" || c.kind === "global").id;
   const person = snapshot.body.members.find((m:any) => m.kind === "human").id;
-  const marker = "AT345_FAKE_TOOL_REPLY";
-  const sent = await room.coreCall<any>("POST", "/v1/messages", {channel_id:channel, recipient_member_ids:[member], content:{format:"text/plain", text:`AT345_REPLY channel=${channel} recipient=${person} marker=${marker}`}}, room.operator, {"Idempotency-Key":"ag-one-mail"});
+  const marker = "ANTIGRAVITY_FAKE_TOOL_REPLY";
+  const sent = await room.coreCall<any>("POST", "/v1/messages", {channel_id:channel, recipient_member_ids:[member], content:{format:"text/plain", text:`ANTIGRAVITY_REPLY channel=${channel} recipient=${person} marker=${marker}`}}, room.operator, {"Idempotency-Key":"ag-one-mail"});
   expect(sent.status).toBe(201);
   await expect.poll(async () => {
     const messages = await room.coreCall<any>("GET", `/v1/messages?sender_member_id=${member}&limit=100`, undefined, room.operator);
@@ -95,7 +95,7 @@ test("AT345 A-1 real room and host: fake agy sends through actual managed connec
 });
 
 for (const width of [1440, 900, 390]) for (const theme of ["light", "dark"]) {
-  test(`AT345 A-9 real connected host: Add agent at ${width} ${theme}`, async ({page}, info) => {
+  test(`real connected host: Add agent at ${width} ${theme}`, async ({page}, info) => {
     await page.setViewportSize({width, height:900}); await room.load(page);
     await page.evaluate(value => {document.documentElement.dataset.theme = value;}, theme);
     if (!await page.locator("#roster-panel").isVisible()) await page.getByRole("button", {name:"Members", exact:true}).click();
@@ -106,17 +106,17 @@ for (const width of [1440, 900, 390]) for (const theme of ["light", "dark"]) {
       await expect(dialog.getByText("App: Antigravity", {exact:true})).toBeVisible();
       if (mode === "Create agent") {
         const model = dialog.getByRole("combobox", {name:"Model", exact:true});
-        await expect(model.locator("option[value]:not([value=''])")).toHaveText(process.env.AT345_NATIVE_MODELS ? readFileSync(process.env.AT345_NATIVE_MODELS, "utf8").trim().split("\n").map(line => line.split("\t")[0]) : ["gemini-3.8-flash-low", "gemini-3.8-flash-medium"]);
+        await expect(model.locator("option[value]:not([value=''])")).toHaveText(process.env.ANTIGRAVITY_NATIVE_MODELS ? readFileSync(process.env.ANTIGRAVITY_NATIVE_MODELS, "utf8").trim().split("\n").map(line => line.split("\t")[0]) : ["gemini-3.8-flash-low", "gemini-3.8-flash-medium"]);
         const effort = dialog.getByRole("combobox", {name:"Effort", exact:true});
         await expect(effort).toBeDisabled();
         await expect(effort.locator("option")).toHaveText(["Not offered by this model"]);
       }
-      expect(await boundsFindings(page, `AT345 ${mode} ${width} ${theme}`)).toEqual([]);
+      expect(await boundsFindings(page, `antigravity ${mode} ${width} ${theme}`)).toEqual([]);
       const audit = await new AxeBuilder({page}).include('[role="dialog"]').analyze();
       expect(audit.violations).toEqual([]);
       await info.attach(`${mode}-${width}-${theme}`, {body:await page.screenshot({fullPage:true}), contentType:"image/png"});
       if (mode === "Create agent") {
-        await dialog.getByRole("textbox", {name:"Name", exact:true}).fill("AT345 browser fixture");
+        await dialog.getByRole("textbox", {name:"Name", exact:true}).fill("antigravity browser fixture");
         const request = page.waitForRequest(r => r.method() === "POST" && new URL(r.url()).pathname.endsWith("/api/v1/workers"));
         const response = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/api/v1/workers"));
         await dialog.getByRole("button", {name:"Create", exact:true}).click();

@@ -1,4 +1,4 @@
-//go:build acceptance && p6one
+//go:build acceptance && workerhost
 
 package followup
 
@@ -20,22 +20,22 @@ import (
 	"time"
 )
 
-// Four model tasks only: A-2 reply, A-3 cancellable task, A-4 reply and A-5 reply.
+// Four model tasks only: reply, cancellable task, reply and reply.
 // The native wrapper records protocol method names but never prompt/tool bodies.
-func TestAT345NativeLifecycle(t *testing.T) { runAT345NativeLifecycle(t, false) }
+func TestNativeLifecycle(t *testing.T) { runAntigravityNativeLifecycle(t, false) }
 
-func TestAT345NativeStopReceipt(t *testing.T) { runAT345NativeLifecycle(t, true) }
+func TestNativeStopReceipt(t *testing.T) { runAntigravityNativeLifecycle(t, true) }
 
-func runAT345NativeLifecycle(t *testing.T, onlyStop bool) {
+func runAntigravityNativeLifecycle(t *testing.T, onlyStop bool) {
 	grant := "four-tasks"
 	if onlyStop {
 		grant = "one-a3-task"
 	}
-	if os.Getenv("AT345_NATIVE_AUTHORIZED") != grant {
+	if os.Getenv("ANTIGRAVITY_NATIVE_AUTHORIZED") != grant {
 		t.Fatal("native model budget must be explicitly enabled")
 	}
 	f := newFixture(t)
-	evidence := os.Getenv("AT345_EVIDENCE")
+	evidence := os.Getenv("ANTIGRAVITY_EVIDENCE")
 	if evidence == "" {
 		t.Fatal("external evidence required")
 	}
@@ -45,7 +45,7 @@ func runAT345NativeLifecycle(t *testing.T, onlyStop bool) {
 		}
 	}
 	// Restore the owner's signed-in app environment, while keeping all room state
-	// under f.project. This is the established P63 real-app fixture method.
+	// under f.project. This keeps the real app inside the scratch project.
 	var env []string
 	for _, v := range f.env {
 		if !strings.HasPrefix(v, "HOME=") && !strings.HasPrefix(v, "XDG_") {
@@ -126,7 +126,7 @@ func runAT345NativeLifecycle(t *testing.T, onlyStop bool) {
 	if r := f.do(http.MethodPut, "/v1/config/settings", owner, map[string]any{"expected_revision": cfg.Revision, "values": map[string]any{"normal_delay_ms": 0}}); r.Status != 200 {
 		t.Fatalf("delay: %d %s", r.Status, r.Body)
 	}
-	r := f.do(http.MethodPost, "/v1/workers", owner, map[string]any{"kind": "create", "idempotency_key": "at345-native-create", "args": map[string]any{"host": h.hostID, "template": "antigravity", "folder": f.project, "model": "gemini-3.8-flash-low", "effort": nil, "autocompact": "auto", "display_name": "AT345 native acceptance", "description": "owned scratch worker"}})
+	r := f.do(http.MethodPost, "/v1/workers", owner, map[string]any{"kind": "create", "idempotency_key": "antigravity-native-create", "args": map[string]any{"host": h.hostID, "template": "antigravity", "folder": f.project, "model": "gemini-3.8-flash-low", "effort": nil, "autocompact": "auto", "display_name": "antigravity native acceptance", "description": "owned scratch worker"}})
 	if r.Status != 201 {
 		t.Fatalf("create: %d %s", r.Status, r.Body)
 	}
@@ -175,7 +175,7 @@ func runAT345NativeLifecycle(t *testing.T, onlyStop bool) {
 		f.waitFor(45*time.Second, func() bool { a, b := state(); return a == "running" && b == "idle" }, "native worker running idle")
 	}
 	command := func(kind string, args map[string]any) p6Command {
-		r := f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", owner, map[string]any{"kind": kind, "args": args, "idempotency_key": fmt.Sprintf("at345-%s-%d", kind, time.Now().UnixNano())})
+		r := f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", owner, map[string]any{"kind": kind, "args": args, "idempotency_key": fmt.Sprintf("antigravity-%s-%d", kind, time.Now().UnixNano())})
 		if r.Status != 201 && r.Status != 202 {
 			t.Fatalf("%s admission: %d %s", kind, r.Status, r.Body)
 		}
@@ -232,7 +232,7 @@ func runAT345NativeLifecycle(t *testing.T, onlyStop bool) {
 	}
 	if !onlyStop {
 		t.Run("A2-reply-context-quota", func(t *testing.T) {
-			turn("AT345_NATIVE_A2")
+			turn("ANTIGRAVITY_NATIVE_A2")
 			f.waitFor(30*time.Second, func() bool {
 				w := worker()
 				b, _ := json.Marshal(w)
@@ -256,7 +256,7 @@ func runAT345NativeLifecycle(t *testing.T, onlyStop bool) {
 	}
 	t.Run("A3-stop-current-task", func(t *testing.T) {
 		before, _ := os.ReadFile(filepath.Join(dir, "native-events.jsonl"))
-		mail := f.post(f.sender(), channel, c.MemberID, "AT345_CANCELLABLE: Use your terminal tool to run sleep 90. Do not send any message. Wait for it before ending the turn.", nil)
+		mail := f.post(f.sender(), channel, c.MemberID, "ANTIGRAVITY_CANCELLABLE: Use your terminal tool to run sleep 90. Do not send any message. Wait for it before ending the turn.", nil)
 		f.waitFor(30*time.Second, func() bool {
 			b, _ := os.ReadFile(filepath.Join(dir, "native-events.jsonl"))
 			fresh := string(b[len(before):])
@@ -291,7 +291,7 @@ func runAT345NativeLifecycle(t *testing.T, onlyStop bool) {
 		if model != "gemini-3.8-flash-medium" {
 			t.Fatal(model)
 		}
-		turn("AT345_NATIVE_A4")
+		turn("ANTIGRAVITY_NATIVE_A4")
 		command("change_model", map[string]any{"model": "gemini-3.8-flash-low", "effort": nil})
 		idle()
 	})
@@ -299,7 +299,7 @@ func runAT345NativeLifecycle(t *testing.T, onlyStop bool) {
 		return
 	}
 	t.Run("A5-host-restart", func(t *testing.T) {
-		procs := at345Processes(f.root, "teamup-session-manager")
+		procs := antigravityProcesses(f.root, "teamup-session-manager")
 		if len(procs) != 1 {
 			t.Fatalf("owned manager processes: %v", procs)
 		}
@@ -312,24 +312,24 @@ func runAT345NativeLifecycle(t *testing.T, onlyStop bool) {
 			t.Fatal(e)
 		}
 		f.waitFor(150*time.Second, func() bool {
-			p := at345Processes(f.root, "teamup-session-manager")
+			p := antigravityProcesses(f.root, "teamup-session-manager")
 			a, b := state()
 			return len(p) == 1 && !strings.HasPrefix(p[0], pid+" ") && a == "running" && b == "idle"
 		}, "scratch host restarted")
 		if got := readSession(); got != id {
 			t.Fatalf("session changed %s -> %s", id, got)
 		}
-		turn("AT345_NATIVE_A5")
+		turn("ANTIGRAVITY_NATIVE_A5")
 	})
 	if t.Failed() {
 		return
 	}
-	// A-6 has a separate zero-prompt session/new setup, executed independently.
+	// has a separate zero-prompt session/new setup, executed independently.
 	t.Run("A7-signed-out-start", func(t *testing.T) {
 		command("stop", map[string]any{})
 		_ = os.WriteFile(filepath.Join(dir, "signed-out"), []byte("owned credential-free environment"), 0600)
 		defer os.Remove(filepath.Join(dir, "signed-out"))
-		r := f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", owner, map[string]any{"kind": "start", "args": map[string]any{}, "idempotency_key": "at345-empty-start"})
+		r := f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", owner, map[string]any{"kind": "start", "args": map[string]any{}, "idempotency_key": "antigravity-empty-start"})
 		var start p6Command
 		r.decode(t, &start)
 		_ = h.waitCommand(c.MemberID, start.CommandID, 90*time.Second)
@@ -363,13 +363,13 @@ func runAT345NativeLifecycle(t *testing.T, onlyStop bool) {
 		if strings.Contains(string(b), id) {
 			t.Fatal("deleted conversation remains listed")
 		}
-		if ps := at345Processes(f.project, "connector antigravity mcp"); len(ps) > 0 {
+		if ps := antigravityProcesses(f.project, "connector antigravity mcp"); len(ps) > 0 {
 			t.Fatalf("managed connector remains: %v", ps)
 		}
 	})
 }
 
-func at345Processes(parts ...string) []string {
+func antigravityProcesses(parts ...string) []string {
 	entries, _ := os.ReadDir("/proc")
 	var out []string
 	for _, e := range entries {
@@ -392,14 +392,14 @@ func at345Processes(parts ...string) []string {
 	return out
 }
 
-// A-6 creates one prompted native conversation, then adopts it (Alice 2026-11-29).
-func TestAT345NativeAddExisting(t *testing.T) { runAT345AddExisting(t, false) }
+// Creates one prompted native conversation, then adopts it (Alice 2026-11-29).
+func TestNativeAddExisting(t *testing.T) { runAntigravityAddExisting(t, false) }
 
 // Method preflight runs the entire adoption path with no native app or inference.
-func TestAT345AddExistingMethodPreflight(t *testing.T) { runAT345AddExisting(t, true) }
+func TestAddExistingMethodPreflight(t *testing.T) { runAntigravityAddExisting(t, true) }
 
-func runAT345AddExisting(t *testing.T, modelFree bool) {
-	if !modelFree && os.Getenv("AT345_NATIVE_AUTHORIZED") != "one-a6-task" {
+func runAntigravityAddExisting(t *testing.T, modelFree bool) {
+	if !modelFree && os.Getenv("ANTIGRAVITY_NATIVE_AUTHORIZED") != "one-a6-task" {
 		t.Fatal("explicit one-task A6 native grant required")
 	}
 	f := newFixture(t)
@@ -491,7 +491,7 @@ func runAT345AddExisting(t *testing.T, modelFree bool) {
 		t.Fatalf("native ACP ended before %s: %v", method, scan.Err())
 		return nil
 	}
-	call(1, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}, "clientInfo": map[string]any{"name": "AT345 A6 tester", "version": "1"}})
+	call(1, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}, "clientInfo": map[string]any{"name": "antigravity A6 tester", "version": "1"}})
 	result := call(2, "session/new", map[string]any{"cwd": f.project, "mcpServers": []any{}})
 	id, _ := result["sessionId"].(string)
 	if id == "" {
@@ -515,7 +515,7 @@ func runAT345AddExisting(t *testing.T, modelFree bool) {
 	if !modelFree {
 		call(4, "session/prompt", map[string]any{"sessionId": id, "prompt": []map[string]string{{"type": "text", "text": "Reply with exactly the one word READY. Do not use any tools."}}})
 		proof, _ := json.Marshal(map[string]any{"session": id, "model": model, "deliberate_tasks": 1, "answer": answer.String(), "folder": f.project})
-		_ = os.WriteFile(filepath.Join(os.Getenv("AT345_EVIDENCE"), "a6-native-setup.json"), proof, 0600)
+		_ = os.WriteFile(filepath.Join(os.Getenv("ANTIGRAVITY_EVIDENCE"), "a6-native-setup.json"), proof, 0600)
 		if strings.TrimSpace(answer.String()) != "READY" {
 			t.Fatalf("native one-word setup answer %q", answer.String())
 		}
@@ -524,7 +524,7 @@ func runAT345AddExisting(t *testing.T, modelFree bool) {
 	_ = p.Wait()
 	p.Process = nil
 	// Agy's selected model is process-local. The native load response, not
-	// the setup process's selection, is the adoption oracle (AG-11).
+	// the setup process's selection, is the adoption oracle.
 	p = exec.CommandContext(ctx, binary, "acp")
 	p.Dir, p.Env = f.project, f.env
 	in, e = p.StdinPipe()
@@ -548,7 +548,7 @@ func runAT345AddExisting(t *testing.T, modelFree bool) {
 		t.Fatal("native load current model missing")
 	}
 	loadProof, _ := json.Marshal(map[string]any{"session": id, "folder": f.project, "models": loadedModels})
-	_ = os.WriteFile(filepath.Join(os.Getenv("AT345_EVIDENCE"), "a6-native-load.json"), loadProof, 0600)
+	_ = os.WriteFile(filepath.Join(os.Getenv("ANTIGRAVITY_EVIDENCE"), "a6-native-load.json"), loadProof, 0600)
 	_ = in.Close()
 	_ = p.Wait()
 	p.Process = nil
@@ -571,13 +571,13 @@ func runAT345AddExisting(t *testing.T, modelFree bool) {
 		for _, x := range d.Hosts {
 			if strings.Contains(string(x.Report), id) {
 				h.hostID = x.ID
-				_ = os.WriteFile(filepath.Join(os.Getenv("AT345_EVIDENCE"), "a6-host-report.json"), x.Report, 0600)
+				_ = os.WriteFile(filepath.Join(os.Getenv("ANTIGRAVITY_EVIDENCE"), "a6-host-report.json"), x.Report, 0600)
 				return true
 			}
 		}
 		return false
 	}, "own prompted native session offered in Add existing candidates")
-	r := f.do(http.MethodPost, "/v1/workers", owner, map[string]any{"kind": "add_existing", "idempotency_key": "at345-a6-adopt", "args": map[string]any{"host": h.hostID, "template": "antigravity", "adapter": "antigravity-acp", "conversation": id, "display_name": "AT345 own adopted conversation", "description": "A6", "autocompact": "auto"}})
+	r := f.do(http.MethodPost, "/v1/workers", owner, map[string]any{"kind": "add_existing", "idempotency_key": "antigravity-a6-adopt", "args": map[string]any{"host": h.hostID, "template": "antigravity", "adapter": "antigravity-acp", "conversation": id, "display_name": "antigravity own adopted conversation", "description": "A6", "autocompact": "auto"}})
 	if r.Status != 201 {
 		t.Fatalf("adopt: %d %s", r.Status, r.Body)
 	}
@@ -590,7 +590,7 @@ func runAT345AddExisting(t *testing.T, modelFree bool) {
 	h.waitState(created.MemberID, "running", 30*time.Second)
 	w := h.worker(created.MemberID)
 	workerProof, _ := json.Marshal(w)
-	_ = os.WriteFile(filepath.Join(os.Getenv("AT345_EVIDENCE"), "a6-adopted-worker.json"), workerProof, 0600)
+	_ = os.WriteFile(filepath.Join(os.Getenv("ANTIGRAVITY_EVIDENCE"), "a6-adopted-worker.json"), workerProof, 0600)
 	if w.Model == nil || *w.Model != model {
 		t.Fatalf("adopted model %v expected %s", func() any {
 			if w.Model == nil {

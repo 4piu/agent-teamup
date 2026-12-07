@@ -1,10 +1,10 @@
 import {openSettings as openRoomSettings} from "./phone-controls";
 import {expect, test, type Page} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
-import {mock, p6Fixture, p6Worker} from "./p6-fixture";
+import {mock, p6Fixture, p6Worker} from "./worker-fixture";
 import {openMemberCard, personRow} from "./member-card-helpers";
 
-// AT-325 TIDYTEXT B-1..B-3, frozen 2026-11-18. Wire fixtures, no product formatters.
+// frozen 2026-11-18. Wire fixtures, no product formatters.
 const seen = "2026-11-18T12:34:00.000Z";
 async function load(page: Page) {await openPaired(page); await expectPageConnected(page);}
 async function members(page: Page) {
@@ -32,7 +32,7 @@ for (const [name, explanation] of [
   ["For you", "Messages you sent, received, or that directly reply to yours, across all channels."],
   ["Mentions", "Messages where someone mentioned you directly."],
   ["Questions", "Question batches waiting for you and the ones you answered."]
-]) test(`TIDYTEXT B-1 TT-2 ${name}: one title, description removed`, async ({page}) => {
+]) test(`${name}: one title, description removed`, async ({page}) => {
   await load(page);
   if (page.viewportSize()!.width < 640) await page.getByRole("button", {name: "Channels", exact: true}).click();
   await page.getByRole("button", {name, exact: true}).click();
@@ -49,7 +49,7 @@ for (const [name, explanation] of [
   }
 });
 
-for (const presence of ["online", "offline"] as const) test(`TIDYTEXT B-2 TT-3 busy person ${presence}: presence independent of status`, async ({page}) => {
+for (const presence of ["online", "offline"] as const) test(`busy person ${presence}: presence independent of status`, async ({page}) => {
   await patchMember(page, "human_peer", {display_name: "Tidy busy person", presence, last_online_at: seen,
     human_status: {state: "busy", automatic: false, updated_at: seen}});
   await members(page);
@@ -66,7 +66,7 @@ for (const presence of ["online", "offline"] as const) test(`TIDYTEXT B-2 TT-3 b
   await expect.soft(cardPresence.locator(`time[datetime="${seen}"]`)).toHaveCount(presence === "offline" ? 1 : 0);
 });
 
-for (const lastSeen of [seen, null]) test(`TIDYTEXT B-2 TT-4 offline managed worker ${lastSeen ? "with last seen" : "without timestamp"}: one session note`, async ({page}) => {
+for (const lastSeen of [seen, null]) test(`offline managed worker ${lastSeen ? "with last seen" : "without timestamp"}: one session note`, async ({page}) => {
   await patchMember(page, "mem_worker1", {display_name: "Tidy offline worker", presence: "offline", last_online_at: lastSeen,
     control_mode: "managed", runtime: null, activity: null, worker: {...p6Worker("stopped"), model: "last-session-model", effort: "high"}});
   await members(page);
@@ -79,7 +79,7 @@ for (const lastSeen of [seen, null]) test(`TIDYTEXT B-2 TT-4 offline managed wor
   await expect.soft(card.locator(".member-card-note time")).toHaveCount(0);
 });
 
-test("TIDYTEXT B-2 TT-4 online agent with historical values: earlier-session note retained", async ({page}) => {
+test("online agent with historical values: earlier-session note retained", async ({page}) => {
   await patchMember(page, "mem_codex", {display_name: "Tidy historical agent", presence: "online", control_mode: "byoc", worker: null,
     runtime: {model: {id: "earlier-session-model", effort: null, observed_at: seen, source: "test", historical: true}, harness: null, credits: null, session_cost: null, cwd: null, branch: null, subagents: null, compaction: null, title: null, limits: [], context: null, plan: null}});
   await members(page);
@@ -89,8 +89,8 @@ test("TIDYTEXT B-2 TT-4 online agent with historical values: earlier-session not
   await expect(card.locator(".member-presence")).toHaveText("Online");
 });
 
-test("TIDYTEXT B-3 TT-5 Settings General has no room-name row when the name is absent", async ({page}) => {
-  // Use the mock server config, including running display_name; P6 stubs only worker settings.
+test("Settings General has no room-name row when the name is absent", async ({page}) => {
+  // Use the mock server config, including running display_name; The stub covers only worker settings.
   await page.unrouteAll({behavior: "wait"});
   await page.request.post(`${mock}/test/project-config`, {data: {display_name: null}});
   await load(page);
@@ -99,7 +99,7 @@ test("TIDYTEXT B-3 TT-5 Settings General has no room-name row when the name is a
   await expect.soft(dialog.locator(".project-name-value")).toHaveCount(0);
 });
 
-test("TIDYTEXT B-3 TT-6 channel details: description appears once in its row", async ({page}) => {
+test("channel details: description appears once in its row", async ({page}) => {
   const room = await (await page.request.get(`${mock}/test/snapshot`)).json();
   room.caller = {role: "agent", member_id: "mem_codex"};
   await page.request.post(`${mock}/test/snapshot`, {data: room});
@@ -111,7 +111,7 @@ test("TIDYTEXT B-3 TT-6 channel details: description appears once in its row", a
   await expect(sheet.locator("dt").filter({hasText: /^Description$/}).locator("xpath=following-sibling::dd[1]")).toHaveText("Room-wide coordination");
 });
 
-test("TIDYTEXT B-3 TT-7 Plugins tab: starts with release status, Diagnostics retains Plugins", async ({page}) => {
+test("Plugins tab: starts with release status, Diagnostics retains Plugins", async ({page}) => {
   await load(page);
   const dialog = await settings(page);
   await dialog.getByRole("tab", {name: "Plugins", exact: true}).click();

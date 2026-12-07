@@ -1,4 +1,4 @@
-//go:build acceptance && p62a
+//go:build acceptance && managedagents
 
 package followup
 
@@ -13,11 +13,11 @@ import (
 	"time"
 )
 
-// COPILOTTAKE (AT-252) acceptance cases. A-4 runs the owner's signed-in Copilot
+// COPILOTTAKE acceptance cases. runs the owner's signed-in Copilot
 // through the recording wrapper (scratch folder, one account-listed model, the
 // conversations the run creates removed at cleanup, AGENTS section 7).
 //
-// Run: go test -tags 'acceptance p62a' -count=1 -run '^TestCopilottake' -v ./acceptance/followup
+// Run: go test -tags 'acceptance managedagents' -count=1 -run '^TestCopilottake' -v ./acceptance/followup
 
 // ctStream is the ACP stream the wrapper recorded, host-side view.
 type ctUpdate struct {
@@ -62,14 +62,14 @@ func (r *p62bRoom) traceHas(member string, re *regexp.Regexp) bool {
 	return false
 }
 
-// A-4 (B-1, B-3): land a message, then Stop current task before Copilot has
+// land a message, then Stop current task before Copilot has
 // answered. The turn ends with stopReason "cancelled". The message is Seen after
 // the stop, the landing is settled in the delivery trace (land_started, or
 // land_dropped), and the worker returns to running idle. Because the stop races
 // Copilot's first output, up to four messages are tried until one turn ends
 // cancelled with no session/update before the result; the case is inconclusive
 // (a set-up failure, not a product result) if none does.
-func TestCopilottakeA4StopBeforeOutput(t *testing.T) {
+func TestCopilottakeStopBeforeOutput(t *testing.T) {
 	r := newP62bRoom(t)
 	if keep := os.Getenv("COPILOTTAKE_KEEP"); keep != "" {
 		t.Cleanup(func() {
@@ -106,11 +106,11 @@ func TestCopilottakeA4StopBeforeOutput(t *testing.T) {
 	t.Fatalf("COPILOTTAKE_SETUP_FAILURE: in four tries Copilot always produced output before the stop, so the quiet cancelled turn was never reached")
 }
 
-// ---- A-1 to A-3: a model-free ACP fake in place of Copilot ------------------
+// ---- a model-free ACP fake in place of Copilot ------------------
 
 var ctBatchRE = regexp.MustCompile(`batch (bat_[0-9a-z]+)`)
 
-// newCopilotFakeRoom is the P6-2b room whose recording wrapper runs
+// newCopilotFakeRoom is the managed Copilot room whose recording wrapper runs
 // acceptance/followup/fake-copilot-acp instead of the owner's Copilot, and a
 // managed Copilot worker created against it.
 func newCopilotFakeRoom(t *testing.T, name string) (*p62bRoom, string, string) {
@@ -180,11 +180,11 @@ func (r *p62bRoom) seenAt(messageID, member string) time.Time {
 	return time.Time{}
 }
 
-// A-1 (B-1, B-3): the landing's session/prompt returns cancelled, refusal or
+// the landing's session/prompt returns cancelled, refusal or
 // max_tokens with no session/update. land_started for that landing is traced
 // within 1 s of the result, the message is Seen, and the worker stays running
-// idle.
-func TestCopilottakeA1QuietStopReasons(t *testing.T) {
+// Idle.
+func TestCopilottakeQuietStopReasons(t *testing.T) {
 	r, m, id := newCopilotFakeRoom(t, "ct-a1")
 	for _, c := range []struct{ marker, stop string }{{"(CT-CANCELLED)", "cancelled"}, {"(CT-REFUSAL)", "refusal"}, {"(CT-MAXTOKENS)", "max_tokens"}} {
 		msg := r.post(m, c.marker+" Do nothing.")
@@ -210,9 +210,9 @@ func TestCopilottakeA1QuietStopReasons(t *testing.T) {
 	}
 }
 
-// A-2 (B-1): an update first, then end_turn: exactly one land_started on each
-// side for the landing.
-func TestCopilottakeA2UpdateThenEndOnce(t *testing.T) {
+// an update first, then end_turn: exactly one land_started on each
+// Side for the landing.
+func TestCopilottakeUpdateThenEndOnce(t *testing.T) {
 	r, m, id := newCopilotFakeRoom(t, "ct-a2")
 	msg := r.post(m, "(CT-UPDATE-END) Do nothing.")
 	got := r.waitPrompt(id, "(CT-UPDATE-END)", true, 120*time.Second)
@@ -231,12 +231,12 @@ func TestCopilottakeA2UpdateThenEndOnce(t *testing.T) {
 	}
 }
 
-// A-3 (B-2): the prompt returns an error, and, in a separate run, the process
+// the prompt returns an error, and, in a separate run, the process
 // exits mid-request. Either way the landing is dropped (land_dropped in the
 // trace), the batch lands again when the worker is idle, and the message is
-// never Seen before that second landing.
-func TestCopilottakeA3ErrorDropsAndRelands(t *testing.T)       { copilottakeA3(t, "(CT-ERROR-ONCE)") }
-func TestCopilottakeA3ProcessExitDropsAndRelands(t *testing.T) { copilottakeA3(t, "(CT-EXIT-ONCE)") }
+// Never Seen before that second landing.
+func TestCopilottakeErrorDropsAndRelands(t *testing.T)       { copilottakeA3(t, "(CT-ERROR-ONCE)") }
+func TestCopilottakeProcessExitDropsAndRelands(t *testing.T) { copilottakeA3(t, "(CT-EXIT-ONCE)") }
 
 func copilottakeA3(t *testing.T, marker string) {
 	r, m, id := newCopilotFakeRoom(t, "ct-a3")

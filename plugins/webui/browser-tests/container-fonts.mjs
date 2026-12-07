@@ -3,7 +3,7 @@ import {copyFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-// FONTFACE FF-1/FF-2 and AT-481 AR-9: the Inter faces and Arabic fallback installed into the
+// The Inter faces and Arabic fallback are installed into the
 // container's $XDG_DATA_HOME/fonts, each checked against its recorded SHA-256 before and after the copy.
 export const faces = ['Inter-Regular.ttf', 'Inter-Medium.ttf', 'Inter-SemiBold.ttf', 'Inter-Bold.ttf'];
 export const defaultSource = join(dirname(fileURLToPath(import.meta.url)), 'fonts/inter');

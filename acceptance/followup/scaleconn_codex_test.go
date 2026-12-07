@@ -21,7 +21,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// SCALECONN Codex cases (A-1, A-2, A-3, A-10). The connector is the real
+// SCALECONN Codex cases. The connector is the real
 // `connector codex mcp` serving root conversations whose rollouts the test
 // writes (a controlled peer; no Codex CLI is run), as protocolClientJoin does.
 
@@ -154,13 +154,13 @@ func (f *fixture) agentMembers() []string {
 	return ids
 }
 
-// A-1 (R-1): ~/.codex/sessions with 5,000 rollouts in 180 date folders; one
+// ~/.codex/sessions with 5,000 rollouts in 180 date folders; one
 // connector serves 30 joined threads. After each thread's first search no
 // directory outside its own three date folders is listed (a listing updates a
 // directory's access time on this tmpfs; the test sets every access time to the
 // past and reads them again), and activity still shows within 2 s. The 10 min of
-// the contract are 90 s here.
-func TestScaleconnA1CodexRolloutSearch(t *testing.T) {
+// The contract are 90 s here.
+func TestScaleconnCodexRolloutSearch(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	h := newCodexHome(t)
@@ -274,9 +274,9 @@ func searchBursts(t *testing.T, probe string, stop <-chan struct{}) func() []tim
 	return func() []time.Time { mu.Lock(); defer mu.Unlock(); return append([]time.Time(nil), bursts...) }
 }
 
-// A-2 (R-1): a thread whose rollout is not found. Searches of the whole tree
-// are at least 30 s apart, and busy shows within 31 s of the rollout appearing.
-func TestScaleconnA2MissingRolloutSearchSpacing(t *testing.T) {
+// a thread whose rollout is not found. Searches of the whole tree
+// Are at least 30 s apart, and busy shows within 31 s of the rollout appearing.
+func TestScaleconnMissingRolloutSearchSpacing(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	h := newCodexHome(t)
@@ -323,9 +323,9 @@ func TestScaleconnA2MissingRolloutSearchSpacing(t *testing.T) {
 	_ = appeared
 }
 
-// A-3 (R-1): the followed rollout is deleted and a newer one for the thread is
-// written; the connector follows the new file.
-func TestScaleconnA3NewerRolloutFollowed(t *testing.T) {
+// the followed rollout is deleted and a newer one for the thread is
+// Written; the connector follows the new file.
+func TestScaleconnNewerRolloutFollowed(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	h := newCodexHome(t)
@@ -360,10 +360,10 @@ func rssKB(t *testing.T, pid int) int64 {
 	return 0
 }
 
-// A-10 (R-5): one Codex app-server's connector serves 1,000 distinct threads
+// one Codex app-server's connector serves 1,000 distinct threads
 // in turn, then returns to the first. No call is refused; its memory after
 // 1,000 threads is within 10% of that after 300.
-func TestScaleconnA10ThousandThreads(t *testing.T) {
+func TestScaleconnThousandThreads(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	h := newCodexHome(t)

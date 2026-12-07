@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-func TestAT483LimitResumeInterface(t *testing.T) {
+func TestLimitResumeInterface(t *testing.T) {
 	harness := newConformanceHarness(t)
 	project := harness.project(t, "limit-resume")
 	harness.run(t, project, "start")

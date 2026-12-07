@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func TestR8PluginThirdPartyNoticesAreCurrent(t *testing.T) {
+func TestPluginThirdPartyNoticesAreCurrent(t *testing.T) {
 	_, source, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("resolve test source")

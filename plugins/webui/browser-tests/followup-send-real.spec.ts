@@ -81,7 +81,7 @@ test.afterAll(async () => {
   }
 });
 
-test("FUC-2f page: repeated real composer sends show no retry wording and no rate refusal", async ({page}) => {
+test("page: repeated real composer sends show no retry wording and no rate refusal", async ({page}) => {
   await pairFromTerminal(page, entry, () => output);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const attempts: unknown[] = [], started = Date.now();

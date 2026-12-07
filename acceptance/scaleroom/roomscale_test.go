@@ -2,12 +2,7 @@
 
 package scaleroom
 
-// ROOMSCALE acceptance (spec implementation/2026-11-04-roomscale-room-reads-
-// at-scale-contract-claude.md, interfaces/roomscale.yaml): A-1 to A-5 and A-8
-// on the contract's scale fixture; A-6 (migration on a live snapshot copy) is
-// the integration rehearsal and A-7 the existing history, inbox, search and
-// connector cases plus conformance.
-//
+// These real-room reads use a scaled fixture. A separate rehearsal migrates a room copy.
 // The fixture: one channel of 100 000 messages and nine of 10 000; the person
 // is a recipient of 60 % of the messages not sent by them and has 50 000
 // unread across all ten channels (1 in 50 urgent); 20 000 messages mention
@@ -24,7 +19,7 @@ package scaleroom
 // and order are identical across builds.
 //
 // Run: SR_BINARY=... SR_EXPECTED_SHA256=... [RS_RECORD=1] RS_GOLDEN=<dir>
-//   go test -tags acceptance -count=1 -timeout 120m -v -run 'TestRS' ./acceptance/scaleroom
+//   go test -tags acceptance -count=1 -timeout 120m -v -run '^Test(UnreadSummary|Mentions|ForYou|ChannelSearch|Admission|QuestionsNewestFirst|RoomScaleMigration)$' ./acceptance/scaleroom
 
 import (
 	"crypto/sha256"
@@ -587,11 +582,10 @@ func rsBound(t *testing.T, what string, got, limit time.Duration) {
 	}
 }
 
-// ---- A-1 -------------------------------------------------------------------
 
-// A-1 (B-2, B-6): the unread summary equals paging the whole inbox and answers
-// within 100 ms.
-func TestRSA1UnreadSummary(t *testing.T) {
+// the unread summary equals paging the whole inbox and answers
+// Within 100 ms.
+func TestUnreadSummary(t *testing.T) {
 	f, info := rsRoom(t)
 	f.up()
 	op := f.sender()
@@ -631,12 +625,12 @@ func TestRSA1UnreadSummary(t *testing.T) {
 		t.Fatalf("fixture precondition: the inbox pages hold %d messages, want %d", total, rsUnread)
 	}
 	if unseenTotal != total || unseenUrgent != urgent {
-		t.Errorf("B-6: the inbox's unseen_total/unseen_urgent are %d/%d; paging it gives %d/%d", unseenTotal, unseenUrgent, total, urgent)
+		t.Errorf("the inbox's unseen_total/unseen_urgent are %d/%d; paging it gives %d/%d", unseenTotal, unseenUrgent, total, urgent)
 	}
 	summaryPath := "/v1/members/" + info.Person + "/unread"
 	r := f.do(http.MethodGet, summaryPath, op, nil)
 	if r.Status != http.StatusOK {
-		t.Fatalf("A-1: GET %s = %d %.200s", summaryPath, r.Status, r.Body)
+		t.Fatalf("GET %s = %d %.200s", summaryPath, r.Status, r.Body)
 	}
 	var s struct {
 		Through  int64 `json:"through_sequence"`
@@ -651,33 +645,32 @@ func TestRSA1UnreadSummary(t *testing.T) {
 	}
 	r.decode(t, &s)
 	if s.Total != total || s.Urgent != urgent {
-		t.Errorf("A-1: summary total/urgent %d/%d, paged inbox %d/%d", s.Total, s.Urgent, total, urgent)
+		t.Errorf("summary total/urgent %d/%d, paged inbox %d/%d", s.Total, s.Urgent, total, urgent)
 	}
 	if len(s.Channels) != len(want) {
-		t.Errorf("A-1: summary lists %d channels, the paged inbox has unread in %d", len(s.Channels), len(want))
+		t.Errorf("summary lists %d channels, the paged inbox has unread in %d", len(s.Channels), len(want))
 	}
 	ids := make([]string, 0, len(s.Channels))
 	for _, c := range s.Channels {
 		ids = append(ids, c.ChannelID)
 		w := want[c.ChannelID]
 		if w == nil {
-			t.Errorf("A-1: summary lists channel %s, which has nothing unread", c.ChannelID)
+			t.Errorf("summary lists channel %s, which has nothing unread", c.ChannelID)
 			continue
 		}
 		if c.Unread != w.n || c.FirstID != w.first.ID || c.FirstSeq != w.first.AcceptedSequence {
-			t.Errorf("A-1: channel %s: summary unread %d first %s (%d), paged inbox %d first %s (%d)", c.ChannelID, c.Unread, c.FirstID, c.FirstSeq, w.n, w.first.ID, w.first.AcceptedSequence)
+			t.Errorf("channel %s: summary unread %d first %s (%d), paged inbox %d first %s (%d)", c.ChannelID, c.Unread, c.FirstID, c.FirstSeq, w.n, w.first.ID, w.first.AcceptedSequence)
 		}
 	}
 	if !sort.StringsAreSorted(ids) {
-		t.Errorf("A-1: channels are not in channel ID order: %v", ids)
+		t.Errorf("channels are not in channel ID order: %v", ids)
 	}
 	if s.Through < 1 {
-		t.Errorf("A-1: through_sequence %d", s.Through)
+		t.Errorf("through_sequence %d", s.Through)
 	}
 	rsBound(t, "A-1: unread summary", rsBest(t, f, op, summaryPath), 100*time.Millisecond)
 }
 
-// ---- A-2, A-3, A-4 ---------------------------------------------------------
 
 func rsPaged(t *testing.T, name, base string, deepPage int, bound time.Duration) {
 	f, info := rsRoom(t)
@@ -700,19 +693,19 @@ func rsPaged(t *testing.T, name, base string, deepPage int, bound time.Duration)
 	}
 }
 
-// A-2 (B-3): Mentions, the first page, a page 10 000 mentions back, the last.
-func TestRSA2Mentions(t *testing.T) {
+// Mentions, the first page, a page 10 000 mentions back, the last.
+func TestMentions(t *testing.T) {
 	rsPaged(t, "a2-mentions", "/v1/messages?limit=50&mentions_member_id={person}", 10000/50, 30*time.Millisecond)
 }
 
-// A-3 (B-4): For you, the first page and a deep page.
-func TestRSA3ForYou(t *testing.T) {
+// For you, the first page and a deep page.
+func TestForYou(t *testing.T) {
 	rsPaged(t, "a3-foryou", "/v1/messages?limit=50&involving_member_id={person}", 100, 30*time.Millisecond)
 }
 
-// A-4 (B-5): one-channel search, a rare term here (3 matches, 50 000 elsewhere)
-// and a common one.
-func TestRSA4ChannelSearch(t *testing.T) {
+// one-channel search, a rare term here (3 matches, 50 000 elsewhere)
+// And a common one.
+func TestChannelSearch(t *testing.T) {
 	f, info := rsRoom(t)
 	f.up()
 	op := f.operator()
@@ -724,7 +717,7 @@ func TestRSA4ChannelSearch(t *testing.T) {
 		flat = append(flat, p...)
 	}
 	if len(flat) != 3 {
-		t.Errorf("A-4: alphaterm in the big channel matches %d messages, want 3", len(flat))
+		t.Errorf("alphaterm in the big channel matches %d messages, want 3", len(flat))
 	}
 	rsCompare(t, "a4-rare", flat)
 	rsBound(t, "A-4: rare term in the big channel", rsBest(t, f, op, rare), 100*time.Millisecond)
@@ -738,12 +731,11 @@ func TestRSA4ChannelSearch(t *testing.T) {
 	rsBound(t, "A-4: common term in the big channel", rsBest(t, f, op, common), 100*time.Millisecond)
 }
 
-// ---- A-5 -------------------------------------------------------------------
 
-// A-5 (B-1, B-2): a message, a reply and a mention are admitted after the
+// a message, a reply and a mention are admitted after the
 // migration; their columns are set, and the summary moves with them and with
 // Seen.
-func TestRSA5Admission(t *testing.T) {
+func TestAdmission(t *testing.T) {
 	f, info := rsRoom(t)
 	f.up()
 	person := f.sender()
@@ -808,24 +800,24 @@ func TestRSA5Admission(t *testing.T) {
 	db := f.openDB("ro")
 	var rch sql.NullString
 	if err := db.QueryRow(`SELECT channel_id FROM message_receipts WHERE message_id=? AND member_id=?`, sent.ID, info.Person).Scan(&rch); err != nil || rch.String != info.Channels[2] {
-		t.Errorf("B-1: the reply's receipt channel_id = %q (%v), want %s", rch.String, err, info.Channels[2])
+		t.Errorf("the reply's receipt channel_id = %q (%v), want %s", rch.String, err, info.Channels[2])
 	}
 	var rs sql.NullString
 	if err := db.QueryRow(`SELECT reply_to_sender_member_id FROM messages WHERE message_id=?`, sent.ID).Scan(&rs); err != nil || rs.String != info.Person {
-		t.Errorf("B-1: the reply's reply_to_sender_member_id = %q (%v), want %s", rs.String, err, info.Person)
+		t.Errorf("the reply's reply_to_sender_member_id = %q (%v), want %s", rs.String, err, info.Person)
 	}
 	var plain sql.NullString
 	if err := db.QueryRow(`SELECT reply_to_sender_member_id FROM messages WHERE message_id=?`, own.ID).Scan(&plain); err != nil || plain.Valid {
-		t.Errorf("B-1: a message that isn't a reply has reply_to_sender_member_id %q (%v), want NULL", plain.String, err)
+		t.Errorf("a message that isn't a reply has reply_to_sender_member_id %q (%v), want NULL", plain.String, err)
 	}
 	var mseq sql.NullInt64
 	if err := db.QueryRow(`SELECT accepted_sequence FROM message_mentions WHERE message_id=? AND target_id=?`, sent2.ID, info.Person).Scan(&mseq); err != nil || mseq.Int64 != sent2.AcceptedSequence {
-		t.Errorf("B-1: the mention's accepted_sequence = %d (%v), want %d", mseq.Int64, err, sent2.AcceptedSequence)
+		t.Errorf("the mention's accepted_sequence = %d (%v), want %d", mseq.Int64, err, sent2.AcceptedSequence)
 	}
 	db.Close()
 	after, afterCh := summary()
 	if after != before+2 || afterCh[info.Channels[2]] != beforeCh[info.Channels[2]]+1 || afterCh[info.Channels[3]] != beforeCh[info.Channels[3]]+1 {
-		t.Errorf("B-2: after two messages to the person the summary reads total %d (was %d), channels %v (were %v)", after, before, afterCh, beforeCh)
+		t.Errorf("after two messages to the person the summary reads total %d (was %d), channels %v (were %v)", after, before, afterCh, beforeCh)
 	}
 	seen := f.do(http.MethodPost, "/v1/members/"+info.Person+"/inbox:seen", person, map[string]any{"ids": []string{sent.ID}})
 	if seen.Status != http.StatusOK {
@@ -833,15 +825,14 @@ func TestRSA5Admission(t *testing.T) {
 	}
 	done, doneCh := summary()
 	if done != before+1 || doneCh[info.Channels[2]] != beforeCh[info.Channels[2]] || doneCh[info.Channels[3]] != beforeCh[info.Channels[3]]+1 {
-		t.Errorf("B-2: after Seen on the reply the summary reads total %d (want %d), channels %v", done, before+1, doneCh)
+		t.Errorf("after Seen on the reply the summary reads total %d (want %d), channels %v", done, before+1, doneCh)
 	}
 }
 
-// ---- A-8 -------------------------------------------------------------------
 
-// A-8 (B-7): the answered batches newest first, three pages, no gap; both
-// cursors is a 400.
-func TestRSA8QuestionsNewestFirst(t *testing.T) {
+// the answered batches newest first, three pages, no gap; both
+// Cursors is a 400.
+func TestQuestionsNewestFirst(t *testing.T) {
 	f, info := rsRoom(t)
 	f.up()
 	op := f.sender()
@@ -882,12 +873,12 @@ func TestRSA8QuestionsNewestFirst(t *testing.T) {
 	for n := 0; n < 3; n++ {
 		r := f.do(http.MethodGet, path, op, nil)
 		if r.Status != http.StatusOK {
-			t.Fatalf("A-8: GET %s = %d %.200s", path, r.Status, r.Body)
+			t.Fatalf("GET %s = %d %.200s", path, r.Status, r.Body)
 		}
 		page.Batches, page.Items, page.Next, page.Total = nil, nil, nil, nil
 		r.decode(t, &page)
 		if page.Total != nil {
-			t.Errorf("A-8: answered page %d has total %d; for answered it is null and no count runs", n+1, *page.Total)
+			t.Errorf("answered page %d has total %d; for answered it is null and no count runs", n+1, *page.Total)
 		}
 		items := page.Batches
 		if items == nil {
@@ -904,7 +895,7 @@ func TestRSA8QuestionsNewestFirst(t *testing.T) {
 			firstPath = path
 		}
 		if page.Next == nil {
-			t.Fatalf("A-8: page %d has no next_before_sequence: %.300s", n+1, r.Body)
+			t.Fatalf("page %d has no next_before_sequence: %.300s", n+1, r.Body)
 		}
 		path = fmt.Sprintf("/v1/members/%s/question-batches?state=answered&before_sequence=%d&limit=50", info.Person, *page.Next)
 	}
@@ -920,7 +911,7 @@ func TestRSA8QuestionsNewestFirst(t *testing.T) {
 		if first >= 0 && first < len(got) && first < 150 {
 			detail = fmt.Sprintf(": index %d is %s, the DB says %s (created_sequence order)", first, got[first], wantIDs[first])
 		}
-		t.Errorf("A-8: three pages are not the 150 newest answered batches in order (%d listed)%s", len(got), detail)
+		t.Errorf("three pages are not the 150 newest answered batches in order (%d listed)%s", len(got), detail)
 	}
 	rsBound(t, "A-8: newest page", rsBest(t, f, op, firstPath), 30*time.Millisecond)
 	rsBound(t, "A-8: third page", rsBest(t, f, op, path), 30*time.Millisecond)
@@ -932,22 +923,21 @@ func TestRSA8QuestionsNewestFirst(t *testing.T) {
 	}
 	open.decode(t, &openPage)
 	if open.Status != http.StatusOK || openPage.Total == nil || *openPage.Total != 3 || len(openPage.Batches)+len(openPage.Items) != 3 {
-		t.Errorf("A-8: the open page: %d %.300s, want total 3 and 3 batches", open.Status, open.Body)
+		t.Errorf("the open page: %d %.300s, want total 3 and 3 batches", open.Status, open.Body)
 	}
 	both := f.do(http.MethodGet, fmt.Sprintf("/v1/members/%s/question-batches?state=answered&before_sequence=%d&after_sequence=1", info.Person, maxSeq+1), op, nil)
 	if both.Status != http.StatusBadRequest || both.errorCode() != "invalid_request" || both.errorMessage() != "Use after_sequence or before_sequence, not both." {
-		t.Errorf("A-8: both cursors: %d %s %q, want 400 invalid_request \"Use after_sequence or before_sequence, not both.\"", both.Status, both.errorCode(), both.errorMessage())
+		t.Errorf("both cursors: %d %s %q, want 400 invalid_request \"Use after_sequence or before_sequence, not both.\"", both.Status, both.errorCode(), both.errorMessage())
 	}
 }
 
-// ---- A-6 -------------------------------------------------------------------
 
-// A-6 (B-1): migration 0045 on a fresh snapshot of the owner's live room, run
-// inside the bubblewrap sandbox like SCALEROOM A-16 (same SR_A16_* inputs, from
+// migration 0045 on a fresh snapshot of the owner's live room, run
+// inside the bubblewrap sandbox like SCALEROOM (same SR_A16_* inputs, from
 // a compiled test binary): every row is backfilled as the schema section says,
 // the room starts at schema 45, and for the owner the unread summary equals
-// paging the whole inbox.
-func TestRSA6Migration(t *testing.T) {
+// Paging the whole inbox.
+func TestRoomScaleMigration(t *testing.T) {
 	pre := os.Getenv("SR_A16_PRE")
 	if pre == "" {
 		t.Skip("SR_A16_PRE not set: A-6 is the live-snapshot rehearsal")
@@ -1002,7 +992,7 @@ func TestRSA6Migration(t *testing.T) {
 	var after int
 	_ = db.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&after)
 	if after != applied+1 {
-		t.Errorf("A-6: schema_migrations holds %d rows after, %d before; want one more (0045)", after, applied)
+		t.Errorf("schema_migrations holds %d rows after, %d before; want one more (0045)", after, applied)
 	}
 	checks := []struct {
 		what string
@@ -1018,22 +1008,22 @@ func TestRSA6Migration(t *testing.T) {
 	}
 	for _, c := range checks {
 		if c.got != 0 {
-			t.Errorf("A-6: %d %s", c.got, c.what)
+			t.Errorf("%d %s", c.got, c.what)
 		}
 	}
 	if n := count(`SELECT count(*) FROM sqlite_master WHERE name IN ('message_receipts_unseen_channel','message_mentions_by_target_sequence','messages_by_reply_sender')`); n != 3 {
-		t.Errorf("A-6: %d of the three new indexes exist", n)
+		t.Errorf("%d of the three new indexes exist", n)
 	}
 	if n := count(`SELECT count(*) FROM sqlite_master WHERE name='message_mentions_by_target'`); n != 0 {
-		t.Errorf("A-6: the old message_mentions_by_target index remains")
+		t.Errorf("the old message_mentions_by_target index remains")
 	}
 	var integrity string
 	_ = db.QueryRow(`PRAGMA integrity_check`).Scan(&integrity)
 	if integrity != "ok" {
-		t.Errorf("A-6: integrity_check: %s", integrity)
+		t.Errorf("integrity_check: %s", integrity)
 	}
 	if count(`SELECT count(*) FROM messages`) != msgs || count(`SELECT count(*) FROM message_receipts`) != receipts || count(`SELECT count(*) FROM message_mentions`) != mentions {
-		t.Errorf("A-6: row counts changed across the migration")
+		t.Errorf("row counts changed across the migration")
 	}
 	db.Close()
 	f.up()
@@ -1045,7 +1035,7 @@ func TestRSA6Migration(t *testing.T) {
 		}
 	}
 	if owner == "" {
-		t.Fatal("A-6: no human member in the migrated room")
+		t.Fatal("no human member in the migrated room")
 	}
 	want := map[string]int64{}
 	var total int64
@@ -1053,7 +1043,7 @@ func TestRSA6Migration(t *testing.T) {
 	for {
 		p, r := rsGet(t, f, person, path)
 		if r.Status != http.StatusOK {
-			t.Fatalf("A-6: GET %s = %d %.200s", path, r.Status, r.Body)
+			t.Fatalf("GET %s = %d %.200s", path, r.Status, r.Body)
 		}
 		for _, m := range p.Messages {
 			want[m.ChannelID]++
@@ -1066,7 +1056,7 @@ func TestRSA6Migration(t *testing.T) {
 	}
 	r := f.do(http.MethodGet, "/v1/members/"+owner+"/unread", person, nil)
 	if r.Status != http.StatusOK {
-		t.Fatalf("A-6: GET unread = %d %.200s", r.Status, r.Body)
+		t.Fatalf("GET unread = %d %.200s", r.Status, r.Body)
 	}
 	var s struct {
 		Total    int64 `json:"total"`
@@ -1076,13 +1066,13 @@ func TestRSA6Migration(t *testing.T) {
 		} `json:"channels"`
 	}
 	r.decode(t, &s)
-	t.Logf("A-6: the owner's inbox holds %d unseen in %d channels; the summary says %d in %d", total, len(want), s.Total, len(s.Channels))
+	t.Logf("the owner's inbox holds %d unseen in %d channels; the summary says %d in %d", total, len(want), s.Total, len(s.Channels))
 	if s.Total != total || len(s.Channels) != len(want) {
-		t.Errorf("A-6: summary total %d / %d channels, paged inbox %d / %d", s.Total, len(s.Channels), total, len(want))
+		t.Errorf("summary total %d / %d channels, paged inbox %d / %d", s.Total, len(s.Channels), total, len(want))
 	}
 	for _, c := range s.Channels {
 		if want[c.ChannelID] != c.Unread {
-			t.Errorf("A-6: channel %s: summary %d, paged inbox %d", c.ChannelID, c.Unread, want[c.ChannelID])
+			t.Errorf("channel %s: summary %d, paged inbox %d", c.ChannelID, c.Unread, want[c.ChannelID])
 		}
 	}
 }

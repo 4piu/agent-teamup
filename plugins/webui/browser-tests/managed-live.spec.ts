@@ -246,7 +246,7 @@ test.afterAll(async () => {
   recordPhase("cleanup-complete");
 });
 
-test.fixme("P6-2 integration: WebUI starts and stops a busy task on the exact managed Codex conversation, then releases it paused", async ({page}) => {
+test.fixme("integration: WebUI starts and stops a busy task on the exact managed Codex conversation, then releases it paused", async ({page}) => {
   test.setTimeout(300_000);
   await pairFromTerminal(page, launchURL, () => browserOutput);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");

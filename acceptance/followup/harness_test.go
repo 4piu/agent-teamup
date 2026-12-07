@@ -1,9 +1,7 @@
 //go:build acceptance
 
-// Package p3storage owns the real-server acceptance cases for AT-209/P3
-// (storage layout and connections). It invokes the exact core build directly,
-// like AT-208: P1's entry installation is not a precondition. Names, paths and
-// texts come only from contract section A8 (dev-notes f0153fa).
+// Package followup exercises follow-up behavior against the exact core build.
+// The harness starts core directly, outside the entry installer.
 package followup
 
 import (
@@ -117,7 +115,7 @@ func newFixtureAt(t *testing.T, relativeProject string) *fixture {
 func (f *fixture) teamup() string { return filepath.Join(f.project, ".teamup") }
 
 // selectedCore finds the installed core wherever the layout under test puts
-// it, so a layout move is reported by A1 and not by every case's setup.
+// it, so a layout move is reported by the folder layout case and not by every case's setup.
 func (f *fixture) selectedCore() string {
 	for _, rel := range []string{"programs/core/teamup-core", "bin/teamup-core"} {
 		path := filepath.Join(f.teamup(), filepath.FromSlash(rel))
@@ -128,7 +126,7 @@ func (f *fixture) selectedCore() string {
 	return ""
 }
 
-// installSelectedCore uses the core installer directly, not the P1 entry
+// installSelectedCore uses the core installer directly, not the shipping entry
 // manager, and verifies the selected bytes against the authorized artifact.
 func (f *fixture) installSelectedCore() {
 	f.t.Helper()
@@ -380,7 +378,7 @@ func (f *fixture) sendCLI(channel, to, text string) (string, int) {
 // --- scripted agent connection ----------------------------------------------
 
 // protocolField adds connector_protocol, the JSON integer 1 in this release
-// (contract A9). FU_CONNECTOR_PROTOCOL=none sends no field, which the baseline
+//. FU_CONNECTOR_PROTOCOL=none sends no field, which the baseline
 // build needs because it rejects unknown fields.
 func protocolField(body map[string]any) map[string]any {
 	if os.Getenv("FU_CONNECTOR_PROTOCOL") != "none" {

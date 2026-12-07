@@ -1,11 +1,9 @@
-//go:build acceptance && p62a
+//go:build acceptance && managedagents
 
 package followup
 
-// CONTEXTUSE (AT-301, implementation/2026-11-06-contextuse-managed-workers-
-// report-context-contract-claude.md §Acceptance A-3; A-1, A-2 and A-4 are the
-// developer's units). The real core and session-manager host in a scratch room,
-// one test per app on that app's model-free route where one exists:
+// A real core and session-manager host exercise each app’s context reporting
+// through its model-free route where one exists:
 //   - Claude Code: fake-claude, which answers a message carrying (CTXUSE) with
 //     F-CONTEXT's usage shapes (a root assistant frame's usage, the result's
 //     modelUsage contextWindow).
@@ -25,7 +23,7 @@ package followup
 // screenshot per app) is taken when CTX_SHOTS names a folder, with CTX_PLAYWRIGHT
 // naming @playwright/test/index.mjs.
 //
-// Run: go test -tags 'acceptance p62a' -count=1 -timeout 60m -run '^TestContextuse' -v ./acceptance/followup
+// Run: go test -tags 'acceptance managedagents' -count=1 -timeout 60m -run '^TestContextuse' -v ./acceptance/followup
 
 import (
 	"database/sql"
@@ -133,13 +131,13 @@ func (r *p62Room) checkRow(t *testing.T, member, name string, want ctxValue, wha
 		return
 	}
 	if row[4] != "idle" {
-		t.Errorf("C-6 %s: ACTIVITY = %q, want %q", what, row[4], "idle")
+		t.Errorf("%s: ACTIVITY = %q, want %q", what, row[4], "idle")
 	}
 	if row[5] != wantModel {
-		t.Errorf("C-6 %s: MODEL = %q, want %q", what, row[5], wantModel)
+		t.Errorf("%s: MODEL = %q, want %q", what, row[5], wantModel)
 	}
 	if row[6] != want.percent() {
-		t.Errorf("C-6 %s: CONTEXT = %q, want %q", what, row[6], want.percent())
+		t.Errorf("%s: CONTEXT = %q, want %q", what, row[6], want.percent())
 	}
 }
 
@@ -176,9 +174,9 @@ func ptr(n int64) *int64 { return &n }
 
 // ---- Claude Code ------------------------------------------------------------
 
-// A-3, Claude Code (C-1, C-5, C-6): used 2 + 9034 + 10836 = 19872 of 1000000 after
-// the turn; no value after a restart until the next turn.
-func TestContextuseA3ClaudeCode(t *testing.T) {
+// Claude Code: used 2 + 9034 + 10836 = 19872 of 1000000 after
+// The turn; no value after a restart until the next turn.
+func TestContextuseClaudeCode(t *testing.T) {
 	r := newP62Room(t)
 	m := r.createFake("ctx-claude", "claude-worker", "sonnet", "medium")
 	if v, ok := r.contextOf(m); ok {
@@ -200,7 +198,7 @@ func TestContextuseA3ClaudeCode(t *testing.T) {
 	r.restartHost(t, m)
 	time.Sleep(5 * time.Second)
 	if v, ok := r.contextOf(m); ok {
-		t.Errorf("C-5 after a restart, before any turn: worker.context = %s, want null", v)
+		t.Errorf("after a restart, before any turn: worker.context = %s, want null", v)
 	}
 }
 
@@ -229,10 +227,10 @@ func gateUsage(dir string) (v ctxValue, ok bool) {
 	return v, ok
 }
 
-// A-3, Codex (C-2, C-5, C-6): the value is the app's own last.totalTokens of
+// Codex: the value is the app's own last.totalTokens of
 // modelContextWindow after the onboarding turn, and is there again after a restart
-// before any turn (Codex re-sends the frame on thread/resume).
-func TestContextuseA3Codex(t *testing.T) {
+// Before any turn (Codex re-sends the frame on thread/resume).
+func TestContextuseCodex(t *testing.T) {
 	p62RoomHook = func(f *fixture, room *p62Room, section, templates map[string]any) {
 		for _, name := range []string{"gate-on", "no-withhold"} {
 			touch(t, room.wrapper, name)
@@ -287,11 +285,11 @@ func ocSessionTokens(t *testing.T, r *hostfixOC) int64 {
 	return message.Tokens.Input
 }
 
-// A-3, OpenCode (C-3, C-5, C-6): the create makes no model call, so the worker
+// OpenCode: the create makes no model call, so the worker
 // takes one message. After that turn the value is the provider's 1234 input
 // tokens (the app's own assistant message says the same) of the model's 200000
-// limit.context, and it is there again after a restart, before any turn.
-func TestContextuseA3OpenCode(t *testing.T) {
+// Limit.context, and it is there again after a restart, before any turn.
+func TestContextuseOpenCode(t *testing.T) {
 	hostfixOCInput = "1234"
 	defer func() { hostfixOCInput = "1" }()
 	r := hostfixOpenCodeRoom(t)
@@ -338,9 +336,9 @@ func (r *p62bRoom) teeUsage() (v ctxValue, ok bool) {
 	return v, ok
 }
 
-// A-3, Copilot (C-4, C-5, C-6): the worker's value is the newest usage_update
+// Copilot: the worker's value is the newest usage_update
 // {used, size} Copilot sent; after a restart none until the next turn.
-func TestContextuseA3Copilot(t *testing.T) {
+func TestContextuseCopilot(t *testing.T) {
 	r, _ := clRetryRoom(t)
 	m, id := r.createCP("ctx-copilot")
 	r.post(m, "(CTXUSE-CP) one turn")
@@ -358,7 +356,7 @@ func TestContextuseA3Copilot(t *testing.T) {
 	r.restartHost(t, m)
 	time.Sleep(5 * time.Second)
 	if v, ok := r.contextOf(m); ok {
-		t.Errorf("C-5 after a restart, before any turn: worker.context = %s, want null", v)
+		t.Errorf("after a restart, before any turn: worker.context = %s, want null", v)
 	}
 }
 

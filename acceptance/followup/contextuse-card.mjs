@@ -1,4 +1,4 @@
-// CONTEXTUSE A-3, page half. Pairs a headless browser to the scratch Web UI,
+// page half. Pairs a headless browser to the scratch Web UI,
 // opens the worker's card and records its Context fact and a screenshot.
 // usage: node contextuse-card.mjs <request.json>; env CTX_CODE is the pairing code.
 import fs from 'node:fs';

@@ -1,0 +1,240 @@
+diff --git a/internal/storage/storage.go b/internal/storage/storage.go
+index 9b8534acd..1afade1a5 100644
+--- a/internal/storage/storage.go
++++ b/internal/storage/storage.go
+@@ -77,7 +77,7 @@ func OpenWithOptions(projectID, path string, opts Options) (*Store, error) {
+ 		return nil, err
+ 	}
+ 
+-	db, err := sql.Open(cachedDriverName, sqliteDSN(absPath))
++	db, err := sql.Open(driverName(), sqliteDSN(absPath))
+ 	if err != nil {
+ 		return nil, fmt.Errorf("open sqlite: %w", err)
+ 	}
+package storage
+
+// scratch build only: logs every SQL statement with its duration, row count and (once per distinct
+// statement) its EXPLAIN QUERY PLAN. Enabled by TEAMUP_SQLTRACE=<file>. Never committed.
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"sync"
+	"time"
+)
+
+var (
+	traceMu   sync.Mutex
+	traceFile *os.File
+	traceSeen = map[string]bool{}
+)
+
+func init() {
+	if p := os.Getenv("TEAMUP_SQLTRACE"); p != "" {
+		f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err == nil {
+			traceFile = f
+			inner := &sql.DB{}
+			_ = inner
+			db, _ := sql.Open("sqlite", ":memory:")
+			drv := db.Driver()
+			_ = db.Close()
+			sql.Register("sqlite-trace", &tdriver{inner: drv})
+		}
+	}
+}
+
+func driverName() string {
+	if traceFile != nil {
+		return "sqlite-trace"
+	}
+	return cachedDriverName
+}
+
+func norm(q string) string {
+	q = strings.Join(strings.Fields(q), " ")
+	if len(q) > 600 {
+		q = q[:600]
+	}
+	return q
+}
+
+func logLine(format string, a ...any) {
+	traceMu.Lock()
+	defer traceMu.Unlock()
+	fmt.Fprintf(traceFile, format+"\n", a...)
+}
+
+type tdriver struct{ inner driver.Driver }
+
+func (d *tdriver) Open(name string) (driver.Conn, error) {
+	c, err := d.inner.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return &tconn{Conn: c}, nil
+}
+
+type tconn struct{ driver.Conn }
+
+func (c *tconn) Prepare(q string) (driver.Stmt, error) {
+	s, err := c.Conn.Prepare(q)
+	if err != nil {
+		return nil, err
+	}
+	return &tstmt{Stmt: s, q: q, conn: c}, nil
+}
+func (c *tconn) PrepareContext(ctx context.Context, q string) (driver.Stmt, error) {
+	var s driver.Stmt
+	var err error
+	if p, ok := c.Conn.(driver.ConnPrepareContext); ok {
+		s, err = p.PrepareContext(ctx, q)
+	} else {
+		s, err = c.Conn.Prepare(q)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &tstmt{Stmt: s, q: q, conn: c}, nil
+}
+func (c *tconn) BeginTx(ctx context.Context, o driver.TxOptions) (driver.Tx, error) {
+	if b, ok := c.Conn.(driver.ConnBeginTx); ok {
+		return b.BeginTx(ctx, o)
+	}
+	return c.Conn.Begin()
+}
+func (c *tconn) ResetSession(ctx context.Context) error {
+	if r, ok := c.Conn.(driver.SessionResetter); ok {
+		return r.ResetSession(ctx)
+	}
+	return nil
+}
+func (c *tconn) IsValid() bool {
+	if v, ok := c.Conn.(driver.Validator); ok {
+		return v.IsValid()
+	}
+	return true
+}
+func (c *tconn) Ping(ctx context.Context) error {
+	if p, ok := c.Conn.(driver.Pinger); ok {
+		return p.Ping(ctx)
+	}
+	return nil
+}
+func (c *tconn) CheckNamedValue(nv *driver.NamedValue) error {
+	if ch, ok := c.Conn.(driver.NamedValueChecker); ok {
+		return ch.CheckNamedValue(nv)
+	}
+	return driver.ErrSkip
+}
+
+type tstmt struct {
+	driver.Stmt
+	q    string
+	conn *tconn
+}
+
+func (s *tstmt) CheckNamedValue(nv *driver.NamedValue) error {
+	if ch, ok := s.Stmt.(driver.NamedValueChecker); ok {
+		return ch.CheckNamedValue(nv)
+	}
+	return s.conn.CheckNamedValue(nv)
+}
+
+func (s *tstmt) explain(ctx context.Context, args []driver.NamedValue) {
+	key := norm(s.q)
+	traceMu.Lock()
+	seen := traceSeen[key]
+	traceSeen[key] = true
+	traceMu.Unlock()
+	if seen {
+		return
+	}
+	if p, ok := s.conn.Conn.(driver.QueryerContext); ok {
+		rows, err := p.QueryContext(ctx, "EXPLAIN QUERY PLAN "+s.q, args)
+		if err != nil {
+			logLine(`{"plan_error":%q,"q":%q}`, err.Error(), key)
+			return
+		}
+		defer rows.Close()
+		var plan []string
+		dest := make([]driver.Value, len(rows.Columns()))
+		for rows.Next(dest) == nil {
+			plan = append(plan, fmt.Sprint(dest[len(dest)-1]))
+		}
+		logLine(`{"plan":%q,"q":%q}`, strings.Join(plan, " | "), key)
+	}
+}
+
+func (s *tstmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
+	s.explain(ctx, args)
+	t0 := time.Now()
+	var r driver.Result
+	var err error
+	if e, ok := s.Stmt.(driver.StmtExecContext); ok {
+		r, err = e.ExecContext(ctx, args)
+	} else {
+		vals := make([]driver.Value, len(args))
+		for i, a := range args {
+			vals[i] = a.Value
+		}
+		r, err = s.Stmt.Exec(vals) //nolint
+	}
+	n := int64(-1)
+	if r != nil {
+		n, _ = r.RowsAffected()
+	}
+	logLine(`{"op":"exec","us":%d,"rows":%d,"q":%q}`, time.Since(t0).Microseconds(), n, norm(s.q))
+	return r, err
+}
+
+func (s *tstmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
+	s.explain(ctx, args)
+	t0 := time.Now()
+	var r driver.Rows
+	var err error
+	if e, ok := s.Stmt.(driver.StmtQueryContext); ok {
+		r, err = e.QueryContext(ctx, args)
+	} else {
+		vals := make([]driver.Value, len(args))
+		for i, a := range args {
+			vals[i] = a.Value
+		}
+		r, err = s.Stmt.Query(vals) //nolint
+	}
+	if err != nil {
+		return r, err
+	}
+	return &trows{Rows: r, q: norm(s.q), t0: t0}, nil
+}
+
+type trows struct {
+	driver.Rows
+	q    string
+	t0   time.Time
+	n    int64
+	done bool
+}
+
+func (r *trows) Next(dest []driver.Value) error {
+	err := r.Rows.Next(dest)
+	if err == nil {
+		r.n++
+	}
+	return err
+}
+func (r *trows) Close() error {
+	err := r.Rows.Close()
+	if !r.done {
+		r.done = true
+		logLine(`{"op":"query","us":%d,"rows":%d,"q":%q}`, time.Since(r.t0).Microseconds(), r.n, r.q)
+	}
+	return err
+}
+
+var _ = io.EOF

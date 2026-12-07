@@ -196,8 +196,8 @@ func noRetryAdvice(t *testing.T, r changeResult) {
 	}
 }
 
-// FUC-11a: the rate refusal names its settings (A7 item 2).
-func TestFUC11aRateRefusalNamesItsSettings(t *testing.T) {
+// The rate refusal names its settings.
+func TestRateRefusalNamesItsSettings(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.operator()
@@ -222,8 +222,8 @@ func TestFUC11aRateRefusalNamesItsSettings(t *testing.T) {
 	}
 }
 
-// FUC-11b/11c: a batch above the burst can never pass and says so at once.
-func TestFUC11bcOversizedBatchIsRefusedAtOnce(t *testing.T) {
+// A batch above the burst can never pass and says so at once.
+func TestOversizedBatchIsRefusedAtOnce(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.operator()
@@ -241,7 +241,7 @@ func TestFUC11bcOversizedBatchIsRefusedAtOnce(t *testing.T) {
 	if r := cs.send(4, 0); r.Status != http.StatusOK {
 		t.Fatalf("a batch equal to the burst (4) must be admitted on a full bucket: %d %s", r.Status, r.Body)
 	}
-	// FUC-11d: raising the burst by the visible setting lets the former 413 batch pass.
+	// raising the burst by the visible setting lets the former 413 batch pass.
 	f.setSettings(op, map[string]any{"service_change_burst": 10})
 	time.Sleep(200 * time.Millisecond)
 	if r := cs.send(5, 100); r.Status != http.StatusOK {
@@ -257,8 +257,8 @@ func TestFUC11bcOversizedBatchIsRefusedAtOnce(t *testing.T) {
 	}
 }
 
-// FUC-11b at the default burst (A13 D6): no fixed 100-change cap remains.
-func TestFUC11DefaultBurstHasNoHiddenCap(t *testing.T) {
+// At the default burst: no fixed 100-change cap remains.
+func TestDefaultBurstHasNoHiddenCap(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.operator()

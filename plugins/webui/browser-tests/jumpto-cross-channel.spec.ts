@@ -2,11 +2,11 @@ import {openPhoneSearch} from "./phone-controls";
 import {openSettings as openRoomSettings} from "./phone-controls";
 import {expect, test, type Page, type Locator} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
-import {p5Receipt} from "./p5-receipt-fixture";
+import {p5Receipt} from "./receipt-fixture";
 import {attachmentRowAction} from "./attachment-row-actions";
 import {conversationList, expectWindowCount, windowCount} from "./conversation-window";
 
-// JUMPTO B-3 / A-4c, dev-notes 110f386. One shared mock per isolated shard.
+// One shared mock per isolated shard.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const targetID = "a4c_ops_140", needle = "a4cneedle";
 const row = (page: Page, id: string) => page.locator(`#message-scroller li[data-message-id="${id}"]`);
@@ -22,7 +22,7 @@ async function openChannels(page: Page) {
   if (await button.isVisible() && await button.getAttribute("aria-expanded") !== "true") await button.click();
 }
 for (const origin of ["Search", "attachments", "Teamup mail", "reply quote", "Open the reply"] as const) {
-  test(`JUMPTO A-4c ${origin}: cross-channel failure stays at its control and Retry opens the target`, async ({page, request}) => {
+  test(`${origin}: cross-channel failure stays at its control and Retry opens the target`, async ({page, request}) => {
     await request.post(`${mock}/test/reset`);
     await request.post(`${mock}/test/seed-demo`);
     const history = [
@@ -137,7 +137,7 @@ for (const origin of ["Search", "attachments", "Teamup mail", "reply quote", "Op
     if (overlay) await expect(overlay).toHaveCount(0);
     await expect(row(page, targetID).locator("article")).toBeFocused();
     await expect(row(page, targetID).locator("article")).toBeInViewport();
-    // JUMPTO acceptance definition, dev-notes b554491.
+    // JUMPTO acceptance definition
     const geometry = await page.evaluate(id => {
       const target = document.querySelector(`[data-message-id="${id}"]`)!.getBoundingClientRect();
       const view = document.querySelector("#message-scroller")!.getBoundingClientRect();

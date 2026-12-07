@@ -8,7 +8,7 @@ import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import type {Member, Message, MessageAdmissionResponse, MessagePage, RoomSnapshot} from "../frontend/src/types";
 
-// ROOMSCALE A-8, the page half: the Questions page lists answered batches although the answered list carries total null. Built on the Q&A real-core check (AT-25, contract E5): an
+// the page half: the Questions page lists answered batches although the answered list carries total null. Built on the Q&A real-core check: an
 // agent asks the human a batch through the core API (the CLI cannot send
 // one), the human answers in the browser, and the real core produces the one
 // generated reply. Decision: a disposable core and Web UI, no model or

@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-func TestR6ServerOwnedServiceLifecycle(t *testing.T) {
+func TestServerOwnedServiceLifecycle(t *testing.T) {
 	harness := newConformanceHarness(t)
 	pluginDirectory := filepath.Join(harness.root, "owned-fixture")
 	if err := os.Mkdir(pluginDirectory, 0o700); err != nil {
@@ -83,7 +83,7 @@ func TestR6ServerOwnedServiceLifecycle(t *testing.T) {
 	harness.run(t, project, "plugin", "remove", "fixture.service", "--json")
 }
 
-func TestR6InstalledBundleIsIndependentOfSource(t *testing.T) {
+func TestInstalledBundleIsIndependentOfSource(t *testing.T) {
 	harness := newConformanceHarness(t)
 	pluginDirectory := filepath.Join(harness.root, "fixture-bundle")
 	if err := os.Mkdir(pluginDirectory, 0o700); err != nil {
@@ -137,7 +137,7 @@ func TestR6InstalledBundleIsIndependentOfSource(t *testing.T) {
 	}
 }
 
-func TestR6ServerCrashDoesNotReplayServiceEffect(t *testing.T) {
+func TestServerCrashDoesNotReplayServiceEffect(t *testing.T) {
 	harness := newConformanceHarness(t)
 	pluginDirectory := filepath.Join(harness.root, "crash-fixture")
 	if err := os.Mkdir(pluginDirectory, 0o700); err != nil {
@@ -224,7 +224,7 @@ func TestR6ServerCrashDoesNotReplayServiceEffect(t *testing.T) {
 	harness.run(t, project, "plugin", "remove", "fixture.service", "--json")
 }
 
-func TestR6OrderlyShutdownDoesNotReplayServiceEffect(t *testing.T) {
+func TestOrderlyShutdownDoesNotReplayServiceEffect(t *testing.T) {
 	harness := newConformanceHarness(t)
 	pluginDirectory := filepath.Join(harness.root, "shutdown-fixture")
 	if err := os.Mkdir(pluginDirectory, 0o700); err != nil {
@@ -295,7 +295,7 @@ func TestR6OrderlyShutdownDoesNotReplayServiceEffect(t *testing.T) {
 	harness.run(t, project, "plugin", "remove", "fixture.service", "--json")
 }
 
-func TestR6EnableDisableEventSnapshotAndLiveFence(t *testing.T) {
+func TestEnableDisableEventSnapshotAndLiveFence(t *testing.T) {
 	harness := newConformanceHarness(t)
 	pluginDirectory := filepath.Join(harness.root, "commit-fixture")
 	if err := os.Mkdir(pluginDirectory, 0o700); err != nil {
@@ -393,7 +393,7 @@ func TestR6EnableDisableEventSnapshotAndLiveFence(t *testing.T) {
 	}
 }
 
-func TestR6ExternalCredentialBoundary(t *testing.T) {
+func TestExternalCredentialBoundary(t *testing.T) {
 	harness := newConformanceHarness(t)
 	const ambientSecret = "c3-ambient-secret-must-not-cross-host-boundary"
 	harness.env = append(harness.env, "TEAMUP_C3_AMBIENT_SECRET="+ambientSecret)
@@ -674,7 +674,7 @@ func mutateExternalManifest(t *testing.T, path string, mutate func(map[string]an
 	}
 }
 
-func TestR6BundleInstallCheckpoint(t *testing.T) {
+func TestBundleInstallCheckpoint(t *testing.T) {
 	harness := newConformanceHarness(t)
 	pluginDirectory := filepath.Join(harness.root, "fixture-bundle")
 	if err := os.Mkdir(pluginDirectory, 0o700); err != nil {
@@ -713,7 +713,7 @@ func TestR6BundleInstallCheckpoint(t *testing.T) {
 	}
 }
 
-func TestR6ProjectPluginEnablementCheckpoint(t *testing.T) {
+func TestProjectPluginEnablementCheckpoint(t *testing.T) {
 	harness := newConformanceHarness(t)
 	pluginDirectory := filepath.Join(harness.root, "fixture-plugin")
 	if err := os.Mkdir(pluginDirectory, 0o700); err != nil {
@@ -790,7 +790,7 @@ func TestR6ProjectPluginEnablementCheckpoint(t *testing.T) {
 		t.Fatalf("fixture did not receive its explicit config path: data=%q err=%v", data, err)
 	}
 	runtimeStatus := decodeObject(t, harness.run(t, project, "status", "--json"))
-	// S1: presence no longer exists as server demand. A running service holds
+	// Presence no longer exists as server demand. A running service holds
 	// the server only through explicit work holds, and it has none here.
 	if _, ok := runtimeStatus["presence_demand"]; ok || runtimeStatus["manual_hold"] != false {
 		t.Fatalf("service process changed server demand: %#v", runtimeStatus)

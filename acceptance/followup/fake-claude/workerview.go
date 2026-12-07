@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// WORKERVIEW B-1: the same native-shaped frames go to stdout and a real
+// the same native-shaped frames go to stdout and a real
 // Claude-format history file. The host must read that file; no relay is faked.
 // Only the explicit marker opts in. File barriers let the browser observe each
 // stage before the next starts; each barrier has a bounded lifetime.

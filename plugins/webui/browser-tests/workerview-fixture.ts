@@ -1,7 +1,7 @@
 import {expect, type Page, type Locator} from "@playwright/test";
 import {copyFileSync, cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync} from "node:fs";
 import {join, resolve} from "node:path";
-import {W6RealRoom} from "./w6-real-fixture";
+import {W6RealRoom} from "./room-connection-real-fixture";
 import {personRow} from "./member-card-helpers";
 
 export type WVWorker = {member: string; name: string; conversation: string; history: string};

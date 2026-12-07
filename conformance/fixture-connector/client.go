@@ -25,7 +25,7 @@ type runtimeDiscovery struct {
 	LiveDataAvailable bool   `json:"live_data_available"`
 	OnDemand          bool   `json:"on_demand"`
 	ManualHold        bool   `json:"manual_hold"`
-	// S1: the idle fields are always present, as explicit nulls when
+	// The idle fields are always present, as explicit nulls when
 	// unavailable.
 	Phase          *string          `json:"phase"`
 	LastUseAt      *string          `json:"last_use_at"`

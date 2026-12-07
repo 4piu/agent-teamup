@@ -1,6 +1,6 @@
 import {newestAttachments, openAttachmentSort} from "./attachment-sort";
 import {openSettings as openRoomSettings} from "./phone-controls";
-// PAGEPOLISH (AT-303) T-5 to T-9: a real room and Web UI, desktop and phone. Cases: pagepolish-cases.md.
+// A real room and Web UI on desktop and phone.
 import {expect, test, type Locator, type Page} from "./csp-test";
 import {messageAction, touchDevice, openChannelDetails} from "./message-actions";
 import {AGENT, PolishRoom, seedRoom, sendWithFiles} from "./pagepolish-fixture";
@@ -44,7 +44,7 @@ async function showChannels(page: Page) {
   if ((page.viewportSize()?.width ?? 1280) < 600 && await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
 }
 
-// ---------------------------------------------------------------- T-5: the emoji picker
+// ---------------------------------------------------------------- the emoji picker
 
 const searchField = (page: Page) => page.getByPlaceholder("Search emoji", {exact: true});
 const pickerOf = (page: Page) => page.locator('[role="dialog"], [role="group"], .emoji-picker').filter({has: searchField(page)}).last();
@@ -58,7 +58,7 @@ async function openPicker(page: Page, id: string) {
 }
 const box = async (locator: Locator) => (await locator.boundingBox())!;
 
-test("T-5a the picker has the layout sheet's regions and no blank top, unexplained row or Common block", async ({page}, info) => {
+test("the picker has the layout sheet's regions and no blank top, unexplained row or Common block", async ({page}, info) => {
   await open(page);
   const picker = await openPicker(page, reactionMessage);
   const phone = (page.viewportSize()?.width ?? 1280) < 600;
@@ -103,7 +103,7 @@ test("T-5a the picker has the layout sheet's regions and no blank top, unexplain
   await info.attach("picker.png", {body: await picker.screenshot(), contentType: "image/png"});
 });
 
-test("T-5b eight emoji per row and every listed emoji is drawn as one picture", async ({page}, info) => {
+test("eight emoji per row and every listed emoji is drawn as one picture", async ({page}, info) => {
   await open(page);
   const picker = await openPicker(page, reactionMessage);
   for (const section of SECTIONS) {
@@ -153,7 +153,7 @@ test("T-5b eight emoji per row and every listed emoji is drawn as one picture", 
   }
 });
 
-test("T-5c the category underline follows scrolling, a category jumps, and searching clears it", async ({page}) => {
+test("the category underline follows scrolling, a category jumps, and searching clears it", async ({page}) => {
   await open(page);
   const picker = await openPicker(page, reactionMessage);
   const current = picker.locator('[data-region="categories"] [aria-current="true"]');
@@ -172,7 +172,7 @@ test("T-5c the category underline follows scrolling, a category jumps, and searc
   await expect(picker.getByRole("heading", {name: "Animals & nature", exact: true})).toBeVisible();
 });
 
-test("T-5d the footer previews the emoji under the pointer; search is a substring, Enter chooses the first match, Esc closes", async ({page}) => {
+test("the footer previews the emoji under the pointer; search is a substring, Enter chooses the first match, Esc closes", async ({page}) => {
   await open(page);
   let picker = await openPicker(page, reactionMessage);
   const touch = await touchDevice(page);
@@ -198,7 +198,7 @@ test("T-5d the footer previews the emoji under the pointer; search is a substrin
   await expect(searchField(page)).toHaveCount(0);
 });
 
-test("T-5e Recent starts with six, moves a pick to the front, and Clear all hides it", async ({page}) => {
+test("Recent starts with six, moves a pick to the front, and Clear all hides it", async ({page}) => {
   await open(page);
   let picker = await openPicker(page, reactionMessage);
   const recent = () => picker.getByRole("heading", {name: "Recent"}).locator("xpath=following::button").evaluateAll((cells: Element[]) => cells.slice(0, 8).map(cell => (cell.textContent ?? "").trim()));
@@ -212,12 +212,12 @@ test("T-5e Recent starts with six, moves a pick to the front, and Clear all hide
   await expect(picker.getByRole("button", {name: "Recent", exact: true})).toHaveCount(0);
 });
 
-// ---------------------------------------------------------------- T-6: who reacted
+// ---------------------------------------------------------------- who reacted
 
 const chipFor = (page: Page, id: string, emoji: string) => row(page, id).getByRole("button", {name: new RegExp(`^${emoji}, `)});
 const tooltip = (page: Page) => page.locator(".tooltip-layer");
 
-test("T-6a hover and keyboard focus say who reacted, in the chip's own order, with the right words", async ({page}) => {
+test("hover and keyboard focus say who reacted, in the chip's own order, with the right words", async ({page}) => {
   await open(page);
   const touch = await touchDevice(page);
   test.skip(touch, "pointer and keyboard arms run on desktop; touch is T-6b");
@@ -238,7 +238,7 @@ test("T-6a hover and keyboard focus say who reacted, in the chip's own order, wi
   await expect(tooltip(page)).toHaveText("Ada, Bob and Cyd reacted with 🎉");
 });
 
-test("T-6b a short tap toggles your reaction; a long press shows who and does not", async ({page}) => {
+test("a short tap toggles your reaction; a long press shows who and does not", async ({page}) => {
   await open(page);
   test.skip(!(await touchDevice(page)), "the long press is a phone arm");
   const chip = chipFor(page, reactionMessage, "🎉");
@@ -262,7 +262,7 @@ test("T-6b a short tap toggles your reaction; a long press shows who and does no
   await expect(chip).toHaveAttribute("aria-pressed", "false");
 });
 
-test("T-6c your own reaction names You first; +N more loads the remaining emoji into the row", async ({page}) => {
+test("your own reaction names You first; +N more loads the remaining emoji into the row", async ({page}) => {
   await open(page);
   const touch = await touchDevice(page);
   const chip = chipFor(page, reactionMessage, "🎉");
@@ -287,7 +287,7 @@ test("T-6c your own reaction names You first; +N more loads the remaining emoji 
   await expect(chipFor(page, manyMessage, "🙉")).toBeVisible();
 });
 
-// ---------------------------------------------------------------- T-7: attachment pages
+// ---------------------------------------------------------------- attachment pages
 
 const dash = "–";
 async function attachmentList(page: Page, kind: "Room" | "Channel") {
@@ -305,14 +305,14 @@ const names = (list: Locator) => list.locator(".attachment-item").evaluateAll(it
 const searchFiles = (list: Locator) => list.getByLabel("Search files", {exact: true}).or(list.getByPlaceholder("Search files", {exact: true})).first();
 
 for (const kind of ["Room", "Channel"] as const) {
-  test(`T-7 ${kind.toLowerCase()} attachments page 50 at a time, Previous returns the same rows, search narrows the totals`, async ({page}, info) => {
+  test(`${kind.toLowerCase()} attachments page 50 at a time, Previous returns the same rows, search narrows the totals`, async ({page}, info) => {
         await open(page);
     const requests: string[] = [];
     page.on("request", request => { if (/\/attachments\?/.test(request.url())) requests.push(new URL(request.url()).search); });
     const list = await attachmentList(page, kind);
     const expectRange = async (text: string) => {
       const range = list.locator(".attachment-range");
-      // AL-4 keeps the range correct; the phone layout hides its paint only.
+      // keeps the range correct; the phone layout hides its paint only.
       await expect(range).toHaveText(text);
       if (page.viewportSize()!.width <= 640) await expect(range).toBeHidden();
       else await expect(range).toBeVisible();
@@ -360,7 +360,7 @@ for (const kind of ["Room", "Channel"] as const) {
   });
 }
 
-test("T-7 a new attachment updates the open page's totals in place", async ({page, browser}, info) => {
+test("a new attachment updates the open page's totals in place", async ({page, browser}, info) => {
   test.skip(info.project.name !== "desktop", "one live-change arm is enough; the page code does not depend on the viewport");
   await open(page);
   const list = await attachmentList(page, "Room");
@@ -382,7 +382,7 @@ test("T-7 a new attachment updates the open page's totals in place", async ({pag
   } finally { await other.close(); }
 });
 
-// ---------------------------------------------------------------- T-8: Settings > General
+// ---------------------------------------------------------------- Settings > General
 
 async function generalPanel(page: Page) {
   await openRoomSettings(page);
@@ -408,14 +408,14 @@ const changeBehindThePage = (value: string) => room.operator(async handle => {
 });
 const restartSelect = (panel: Locator) => panel.getByRole("combobox", {name: "After a restart", exact: true});
 
-test("T-8 General has no plugin or template block; After a restart is a select that saves at once", async ({page}, info) => {
+test("General has no plugin or template block; After a restart is a select that saves at once", async ({page}, info) => {
   test.skip(info.project.name !== "desktop", "a setting is not a viewport matter");
   await open(page);
   let panel = await generalPanel(page);
   await expect(panel.getByText("Worker templates")).toHaveCount(0);
   expect(await panel.getByRole("heading").allTextContents(), "no plugin section headings").not.toContainEqual(expect.stringMatching(/plugin|teamup\./i));
   expect(await panel.innerText(), "no raw plugin identifier").not.toMatch(/teamup\.[a-z-]+/i);
-  // The restart policy moved from General to the Room tab (TD-9, TD-10).
+  // The restart policy moved from General to the Room tab.
   await expect(restartSelect(panel), "General no longer holds the restart select").toHaveCount(0);
   await panel.getByRole("tab", {name: "Room", exact: true}).click();
   const select = restartSelect(panel);
@@ -442,9 +442,9 @@ test("T-8 General has no plugin or template block; After a restart is a select t
   expect(await restartPolicy()).toBe("last_state");
 });
 
-// ---------------------------------------------------------------- T-9: small page fixes
+// ---------------------------------------------------------------- small page fixes
 
-test("T-9a neighbouring highlighted messages show a 4 px gap", async ({page}, info) => {
+test("neighbouring highlighted messages show a 4 px gap", async ({page}, info) => {
   test.skip(info.project.name !== "desktop", "highlights are a pointer matter");
   await open(page);
   const first = row(page, reactionMessage).locator("article"); const second = row(page, manyMessage).locator("article");
@@ -456,7 +456,7 @@ test("T-9a neighbouring highlighted messages show a 4 px gap", async ({page}, in
   expect(Math.round((state[1].top - state[0].bottom) * 10) / 10, "4 px between the two boxes").toBe(4);
 });
 
-test("T-9b the composer remembers the last priority; Urgent applies once", async ({page, browser}, info) => {
+test("the composer remembers the last priority; Urgent applies once", async ({page, browser}, info) => {
   test.skip(info.project.name !== "desktop", "one viewport is enough for a stored choice");
   await open(page);
   const priority = page.getByRole("combobox", {name: "Priority", exact: true});
@@ -478,7 +478,7 @@ test("T-9b the composer remembers the last priority; Urgent applies once", async
   finally { await fresh.close(); }
 });
 
-test("T-9c channel details no longer offer Position in sidebar; the add-reaction button shows a smiley", async ({page}, info) => {
+test("channel details no longer offer Position in sidebar; the add-reaction button shows a smiley", async ({page}, info) => {
   test.skip(info.project.name !== "desktop", "desktop details panel and hover action");
   await open(page);
   await showChannels(page);

@@ -1,5 +1,5 @@
 import {settleSeen} from "./seen-helpers";
-import {p5Receipt} from "./p5-receipt-fixture";
+import {p5Receipt} from "./receipt-fixture";
 const unreadURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/unread");
 import {openPaired} from "./auth-helpers";
 import {expect, test, type Page, type APIRequestContext} from "./csp-test";

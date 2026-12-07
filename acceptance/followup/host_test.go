@@ -16,10 +16,9 @@ import (
 const sessionManagerID = "teamup.session-manager"
 
 // installSessionManager installs and enables the real session-manager plugin
-// with no profiles (so no workers) and no native application (contract A9
-// item 3). The settings location and shape are blocker H1 in the handoff.
+// with no worker profiles or native application.
 // smSourceRepo, when set, is the checkout the session manager bundle is built from
-// instead of the repository under test (USAGEWARN A-2 builds the room at the base,
+// instead of the repository under test (USAGEWARN builds the room at the base,
 // then installs the candidate over it).
 var smSourceRepo string
 
@@ -86,9 +85,9 @@ func (f *fixture) installSessionManager() string {
 	return filepath.Join(f.teamup(), "data", "host")
 }
 
-// A3: the session manager's records live under data/host/, and nothing
-// but <id>.json sits under config/plugins/ (contract A8 A3).
-func TestFUC7aHostRecordsLiveInData(t *testing.T) {
+// The session manager's records live under data/host/, and nothing
+// But <id>.json sits under config/plugins/.
+func TestHostRecordsLiveInData(t *testing.T) {
 	f := newFixture(t)
 	dir := f.installSessionManager()
 	f.up()
@@ -126,12 +125,11 @@ func sqliteFiles(dir string) []string {
 	return out
 }
 
-// A7 (session-manager half): the room is stopped, the manager's store is given
+// The room is stopped, the manager's store is given
 // another schema version, and the start refuses it with a message naming the
-// mismatch and leaves the file's SHA-256 unchanged (contract A9 item 3). Where
-// the refusal shows (exit code of the start, plugin status, or the manager's
-// log) is blocker H2, so all three are read.
-func TestFUC7dHostStoreWrongSchemaRefused(t *testing.T) {
+// mismatch and leaves the file's SHA-256 unchanged. The test reads the start
+// result, plugin status and manager log for the refusal.
+func TestHostStoreWrongSchemaRefused(t *testing.T) {
 	f := newFixture(t)
 	dir := f.installSessionManager()
 	f.up()

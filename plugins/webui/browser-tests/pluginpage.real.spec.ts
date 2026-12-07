@@ -9,14 +9,19 @@ import AxeBuilder from "./axe";
 import {boundsFindings} from "./bounds";
 
 let room: PluginPageRoom;
+const updateTwoTabsTitle = "update services and terminal-owned Web UI with two tabs";
+const lostInstallAnswerTitle = "lost install answer: manual Retry reuses the request and selects once";
+
 test.beforeEach(async ({}, info) => {
-  test.skip(info.project.name === "phone" && /^A-[25]/.test(info.title), "desktop real-server journey");
+  const updatesTwoTabs = info.title === updateTwoTabsTitle;
+  const retriesLostInstallAnswer = info.title === lostInstallAnswerTitle;
+  test.skip(info.project.name === "phone" && (updatesTwoTabs || retriesLostInstallAnswer), "desktop real-server journey");
   room = new PluginPageRoom(`pp-${info.project.name}-${info.testId.replace(/[^\w-]/g, "_")}`, productRoot);
-  const sourcePlugins = info.title.startsWith("A-2") ? ["webui", "session-manager"] : [];
+  const sourcePlugins = updatesTwoTabs ? ["webui", "session-manager"] : [];
   await room.setup(sourcePlugins);
 });
 
-test("A-2 update services and terminal-owned Web UI with two tabs", async ({page, context}) => {
+test(updateTwoTabsTitle, async ({page, context}) => {
   const actors = await room.startTwoWorkers();
   const before = room.nativeConversations();
   expect(before.map(row => row.member).sort()).toEqual([...actors.memberIDs].sort());
@@ -51,7 +56,7 @@ test("A-2 update services and terminal-owned Web UI with two tabs", async ({page
   await expect(clientDialog).toContainText("The update is installed now. This page keeps the current version until you stop teamup open in its terminal, start it again and reload this page.");
   await clientDialog.getByRole("button", {name: "Update", exact: true}).click();
   const terminalNote = "Update installed. Restart the page server, then reload.";
-  // AT-426 moved explanatory plugin notes behind the row's info button; keep
+  // moved explanatory plugin notes behind the row's info button; keep
   // the exact notice oracle and reach it through the shipped interaction.
   await webui.getByRole("button", {name: "About Web UI", exact: true}).click();
   const aboutWebUI = page.getByRole("dialog", {name: "About Web UI", exact: true});
@@ -78,7 +83,7 @@ test("A-2 update services and terminal-owned Web UI with two tabs", async ({page
   writeFileSync(join(room.evidence, "update-lifecycle.json"), JSON.stringify({before, afterManager, initialClient, newClient, afterRestart: afterRestart.body}, null, 2));
 });
 
-test("AT-507 A-4 update dots clear after install on desktop and phone", async ({page}, info) => {
+test("update dots clear after install on desktop and phone", async ({page}, info) => {
   room.release!.mode = "available";
   await pairFromTerminal(page, room.launchURL, () => room.browserOutput);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
@@ -92,9 +97,9 @@ test("AT-507 A-4 update dots clear after install on desktop and phone", async ({
     const item = page.getByRole("menuitem", {name: "Settings, update available", exact: true});
     await expect(item).toBeVisible();
     await expectDotAfterLabel(item, item.locator(".update-dot-tab"));
-    expect(await boundsFindings(page, "AT-507 phone More update dot", ".topbar, .more-menu")).toEqual([]);
+    expect(await boundsFindings(page, "plugin-status phone More update dot", ".topbar, .more-menu")).toEqual([]);
     expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include(".topbar, .more-menu").analyze()).violations).toEqual([]);
-    await info.attach("at507-phone-more-with-dot.png", {body: await page.screenshot(), contentType: "image/png"});
+    await info.attach("plugin-status-phone-more-with-dot.png", {body: await page.screenshot(), contentType: "image/png"});
     await item.click();
   } else await entry.click();
 
@@ -103,9 +108,9 @@ test("AT-507 A-4 update dots clear after install on desktop and phone", async ({
   await expect(plugins).toBeVisible();
   await expectDotAfterLabel(plugins, plugins.locator(".update-dot-tab"));
   await plugins.click();
-  expect(await boundsFindings(page, `AT-507 ${info.project.name} Settings update dot`, ".topbar, .settings-panel")).toEqual([]);
+  expect(await boundsFindings(page, `plugin-status ${info.project.name} Settings update dot`, ".topbar, .settings-panel")).toEqual([]);
   expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include(".topbar, .settings-panel").analyze()).violations).toEqual([]);
-  await info.attach(`at507-${info.project.name}-settings-with-dot.png`, {body: await page.screenshot(), contentType: "image/png"});
+  await info.attach(`plugin-status-${info.project.name}-settings-with-dot.png`, {body: await page.screenshot(), contentType: "image/png"});
 
   const manager = pluginRow(panel, page, "Agent manager");
   await manager.getByRole("button", {name: "Update to 0.2.0", exact: true}).click();
@@ -131,7 +136,7 @@ test("AT-507 A-4 update dots clear after install on desktop and phone", async ({
     await expect(item).toBeVisible();
     await expect(item.locator(".update-dot")).toHaveCount(0);
   }
-  await info.attach(`at507-${info.project.name}-dot-cleared.png`, {body: await page.screenshot(), contentType: "image/png"});
+  await info.attach(`plugin-status-${info.project.name}-dot-cleared.png`, {body: await page.screenshot(), contentType: "image/png"});
 });
 
 type PluginWire = {plugin_id: string; observed_version?: string; enabled: boolean; runtime_state?: string; running_version?: string;
@@ -178,7 +183,7 @@ test.afterEach(async () => {
   await room.cleanup();
 });
 for (const mode of ["none", "down", "rate-limited", "available"] as ReleaseMode[]) {
-  test(`A-1 ${mode}: release status and usable installed actions`, async ({page}) => {
+  test(`${mode}: release status and usable installed actions`, async ({page}) => {
     room.release!.mode = mode;
     const panel = await openPlugins(page, room);
     const webui = panel.locator(".plugin-row").filter({has: page.getByText("Web UI", {exact: true})});
@@ -208,7 +213,7 @@ for (const mode of ["none", "down", "rate-limited", "available"] as ReleaseMode[
     }
   });
 }
-test("A-3 every project offers releases: no protection field, no command-line note, install not refused (NOPROTECT N-4, N-5)", async ({page}) => {
+test("every project offers releases: no protection field, no command-line note, install not refused", async ({page}) => {
   room.release!.mode = "available";
   const panel = await openPlugins(page, room);
   await expect(panel.getByText("Updates for this project come from the command line.", {exact: true})).toHaveCount(0);
@@ -226,7 +231,7 @@ test("A-3 every project offers releases: no protection field, no command-line no
   } finally {await room.coreCall("DELETE", "/v1/session", undefined, op);}
 });
 
-test("A-5 lost install answer: manual Retry reuses the request and selects once", async ({page}) => {
+test(lostInstallAnswerTitle, async ({page}) => {
   test.skip(test.info().project.name === "phone", "A-5 is a desktop real-server fault journey");
   room.release!.mode = "available";
   const requests: unknown[] = [];

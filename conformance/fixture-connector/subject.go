@@ -392,7 +392,7 @@ func (subject *fixtureSubject) readJSON(path string) (any, error) {
 	return response, nil
 }
 
-// markSeen plays the client marking whole messages Seen (inbox:seen, P5).
+// markSeen plays the client marking whole messages Seen (inbox:seen).
 func (subject *fixtureSubject) markSeen(ids []string, loseResponse bool) (any, error) {
 	body, _ := json.Marshal(map[string]any{"ids": ids})
 	path := "/v1/members/" + url.PathEscape(subject.memberID) + "/inbox:seen"

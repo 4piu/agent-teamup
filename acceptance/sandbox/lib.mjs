@@ -1,4 +1,4 @@
-// Shared helpers for the UI batch acceptance scenarios (plan dev-notes ui-batch-acceptance 0240149).
+// Shared helpers for the UI batch acceptance scenarios .
 // Every scenario runs inside ns.sh. Evidence lands in $EVIDENCE/<run-name>/.
 import {createRequire} from "node:module";
 import {mkdirSync, readFileSync, writeFileSync, appendFileSync, existsSync} from "node:fs";

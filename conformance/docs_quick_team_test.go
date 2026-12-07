@@ -53,7 +53,7 @@ type docsStatus struct {
 	OnDemand bool   `json:"on_demand"`
 }
 
-func TestR8QuickTeamAndRecoveryDocsInCleanRootlessHome(t *testing.T) {
+func TestQuickTeamAndRecoveryDocsInCleanRootlessHome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping clean-user documentation workflow")
 	}

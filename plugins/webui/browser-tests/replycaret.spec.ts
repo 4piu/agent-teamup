@@ -2,8 +2,8 @@ import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test, type Page} from "./csp-test";
 import {messageAction} from "./message-actions";
 
-// REPLYCARET (AT-329): RC-1 Cancel reply restores addressing only where it was
-// set (A-1 to A-3); RC-2 the caret's line stays inside the text box (A-4).
+// REPLYCARET: Cancel reply restores addressing only where it was
+// set; the caret's line stays inside the text box.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const target = "msg_077";
 const input = (page: Page) => page.getByRole("textbox", {name: "Message", exact: true});
@@ -39,11 +39,11 @@ test.beforeEach(async ({page, request}) => {
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-test("A-1 (RC-1, AT-412): a reply stays with its own channel; another channel starts with its default recipients and no reply", async ({page, request}) => {
+test("a reply stays with its own channel; another channel starts with its default recipients and no reply", async ({page, request}) => {
   await pressReply(page);
   await channel(page, "webui");
   await expect(page.locator(".composer-reply")).toHaveCount(0);
-  // AT-358 RO-1: #webui has only Reviewer besides the caller.
+  // #webui has only Reviewer besides the caller.
   await expect(chips(page).locator("li > span")).toHaveText(["Reviewer"]);
   await expect(chips(page)).not.toContainText("Codex");
   await expect(page.locator(".draft-retarget")).toHaveCount(0);
@@ -60,7 +60,7 @@ test("A-1 (RC-1, AT-412): a reply stays with its own channel; another channel st
   await expect(page.locator(".composer-reply")).toBeVisible();
 });
 
-test("A-2 (RC-1, AT-412): typed text and the reply return with their channel; Cancel reply there keeps the text", async ({page}) => {
+test("typed text and the reply return with their channel; Cancel reply there keeps the text", async ({page}) => {
   const beforeReply = await chips(page).innerText();
   await pressReply(page);
   await input(page).fill("Text typed before switching");
@@ -79,7 +79,7 @@ test("A-2 (RC-1, AT-412): typed text and the reply return with their channel; Ca
   await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeEnabled();
 });
 
-test("A-3 (RC-1): Reply and Cancel reply in the same channel restore the recipients from before Reply", async ({page}) => {
+test("Reply and Cancel reply in the same channel restore the recipients from before Reply", async ({page}) => {
   const before = await chips(page).innerText();
   await pressReply(page);
   await expect(chips(page)).not.toHaveText(before);
@@ -116,7 +116,7 @@ async function expectCaretInside(page: Page, step: string) {
   expect(line.bottom + line.padBottom, `${step}: caret line and its bottom padding ${JSON.stringify(line)}`).toBeLessThanOrEqual(line.client + 1);
 }
 
-test("A-4 (RC-2): the caret's line stays inside the text box after typing, Enter, arrows and a paste", async ({page}) => {
+test("the caret's line stays inside the text box after typing, Enter, arrows and a paste", async ({page}) => {
   const area = input(page);
   await area.click();
   for (let i = 1; i <= 25; i++) await page.keyboard.type(`Line ${i}\n`);

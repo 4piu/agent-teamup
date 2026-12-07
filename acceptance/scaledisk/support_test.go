@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-// Scale knobs. The defaults are the contract's A-1 / A-9 numbers; a smaller
+// Scale knobs. A smaller
 // value is only for the fail-on-base run and is named in its log.
 func envInt(name string, def int) int {
 	if v := os.Getenv(name); v != "" {
@@ -231,7 +231,7 @@ func contiguousTo(seqs []int, last int) error {
 	return nil
 }
 
-// checkRotation asserts the shape R-1/R-2 give: at most keep+1 files, each at
+// checkRotation checks at most keep+1 files, each at
 // most max bytes (plus slack for one over-long line), mode 0600.
 func checkRotation(t *testing.T, current string, keep int, max int64, slack int64) {
 	t.Helper()
@@ -262,7 +262,7 @@ type logPlugin struct {
 }
 
 // installLogPlugin builds and installs the tester's stderr-writing service
-// through the normal plugin install, as the P2 fixture service is.
+// through the normal plugin install, as the room-configuration fixture service is.
 func (f *fixture) installLogPlugin(pluginID string) *logPlugin {
 	f.t.Helper()
 	lp := &logPlugin{f: f, id: pluginID, state: filepath.Join(f.root, "plugin-"+pluginID, "state")}

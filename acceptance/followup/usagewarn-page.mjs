@@ -1,4 +1,4 @@
-// USAGEWARN (AT-170) page half. A long-lived headless browser paired to the
+// USAGEWARN  page half. A long-lived headless browser paired to the
 // scratch Web UI, driven by the Go case over stdin/stdout, one JSON object per line.
 //   stdin : {"op": "open" | "snapshot" | "dismiss" | "clock" | "phone" | "desktop" | "drawer", ...}
 //   stdout: one JSON object per request; {"error": "..."} when the step failed.

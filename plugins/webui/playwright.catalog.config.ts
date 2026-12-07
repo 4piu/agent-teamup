@@ -1,6 +1,6 @@
 import {defineConfig, devices} from "@playwright/test";
 
-// The catalog (UI-7): every surface x state on the `real` seed, at desktop 1440 and phone 390, dark and light. It has its own
+// The catalog: every surface x state on the `real` seed, at desktop 1440 and phone 390, dark and light. It has its own
 // port and mock server, never the shared 4179; a reviewer may change the port only (TEAMUP_MOCK_PORT).
 const port = Number(process.env.TEAMUP_MOCK_PORT ?? 4188);
 const origin = `http://127.0.0.1:${port}`;

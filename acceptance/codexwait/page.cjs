@@ -1,4 +1,4 @@
-// A-1's single desktop page observer, driven by native.py. No mock server.
+// Single desktop page observer, driven by native.py. No mock server.
 const {chromium} = require(process.argv[2]);
 const readline = require('node:readline');
 (async () => {

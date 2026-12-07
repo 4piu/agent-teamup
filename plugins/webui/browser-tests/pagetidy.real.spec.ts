@@ -1,5 +1,5 @@
 import {openSettings as openRoomSettings} from "./phone-controls";
-// PAGETIDY (AT-319) B-1 to B-5: a real room and Web UI, desktop and phone. Oracles: the spec's TD-1 to TD-13 and layouts TD-L1, TD-L2.
+// A real room and Web UI on desktop and phone.
 // Row geometry is read from the row element (`.channel-row`); the badge's right edge must sit at that row's right padding.
 import {expect, type Locator, type Page, type Request} from "@playwright/test";
 import {automatic, channel, navigation, paint, test, type ReadscrollRoom} from "./readscroll-fixture";
@@ -37,7 +37,7 @@ async function seedThree(f: ReadscrollRoom) {
   return {quiet, a, b};
 }
 
-test("PAGETIDY B-1 channel rows: the badge flush right, one ⋯ in its place, no pencil, the header's Edit stays", async ({page, readscroll: f}, info) => {
+test("channel rows: the badge flush right, one ⋯ in its place, no pencil, the header's Edit stays", async ({page, readscroll: f}, info) => {
   const {quiet, a, b} = await seedThree(f);
   await f.open(page); await automatic(page, false); await channel(page, quiet.name); await settled(page);
   await info.attach("row-geometry.json", {contentType: "application/json", body: JSON.stringify(await page.locator(".channel-row").evaluateAll(rows => rows.map(row => ({html: row.outerHTML.slice(0, 600), box: row.getBoundingClientRect().toJSON(), padding: getComputedStyle(row).paddingRight, kids: [...row.querySelectorAll("*")].map(k => ({c: String(k.className).slice(0, 40), r: k.getBoundingClientRect().right, w: k.getBoundingClientRect().width}))}))), null, 1)});
@@ -54,12 +54,12 @@ test("PAGETIDY B-1 channel rows: the badge flush right, one ⋯ in its place, no
   for (const entry of rest) expect(Math.abs(entry.badgeRight - entry.contentRight), `${entry.name}: badge right edge at the row's right padding`).toBeLessThanOrEqual(1);
   expect(await pencilOf(quietRow).count(), "the open channel has no pencil either").toBe(0);
   expect(await shown(badgeOf(quietRow)), "the open, all-read channel has no badge").toBe(false);
-  // The header's button stays (TD-5), once.
+  // The header's button stays, once.
   await expect(page.getByRole("button", {name: /^(Edit channel|Channel details)$/})).toHaveCount(1);
 
   const gap = async (row: Locator) => (await badgeOf(row).boundingBox())!.x - await rightOf(actionsOf(row));
   if (touch) {
-    // TD-2: on touch the ⋯ shows on the open channel's row only, beside its badge (4 px gap, ⋯ to the left).
+    // on touch the ⋯ shows on the open channel's row only, beside its badge (4 px gap, ⋯ to the left).
     await channel(page, a.name); await settled(page);
     const open = rowOf(page, a.name);
     expect(await shown(badgeOf(open)), "touch: the open row keeps its badge").toBe(true);
@@ -105,7 +105,7 @@ test("PAGETIDY B-1 channel rows: the badge flush right, one ⋯ in its place, no
   await expect(page.locator("#messages-heading")).toHaveText(`# ${a.name}`);
 });
 
-test("PAGETIDY B-2 right-click and long press open the row menu where the pointer is", async ({page, readscroll: f}) => {
+test("right-click and long press open the row menu where the pointer is", async ({page, readscroll: f}) => {
   const {quiet, a} = await seedThree(f);
   await f.open(page); await automatic(page, false); await channel(page, quiet.name); await settled(page);
   const touch = await touchDevice(page);
@@ -167,7 +167,7 @@ test("PAGETIDY B-2 right-click and long press open the row menu where the pointe
   await expect(heading, "a short tap opens the channel").toHaveText(`# ${a.name}`);
 });
 
-test("PAGETIDY B-3 no Next unread channel button; N opens the next unread channel in sidebar order", async ({page, readscroll: f}) => {
+test("no Next unread channel button; N opens the next unread channel in sidebar order", async ({page, readscroll: f}) => {
   const {quiet, a, b} = await seedThree(f);
   await f.open(page); await automatic(page, false); await channel(page, quiet.name); await settled(page);
   const order = await page.locator(".channel-row").evaluateAll(nodes => nodes.map(node => node.querySelector(".channel-button")?.textContent?.trim()));
@@ -187,7 +187,7 @@ async function openSettings(page: Page) {
   return panel;
 }
 
-test("PAGETIDY B-4 Settings tabs and General for the operator; Room owns Room name", async ({page, readscroll: f}) => {
+test("Settings tabs and General for the operator; Room owns Room name", async ({page, readscroll: f}) => {
   await f.open(page);
   const panel = await openSettings(page);
   const tabs = await tabNames(panel);
@@ -202,7 +202,7 @@ test("PAGETIDY B-4 Settings tabs and General for the operator; Room owns Room na
   await expect(panel.getByRole("textbox", {name: "Room name", exact: true})).toBeVisible();
 });
 
-// ---------------------------------------------------------------- B-5: the Room tab on a real room
+// ---------------------------------------------------------------- the Room tab on a real room
 
 const GROUPS: Array<[string, Array<[string, string]>]> = [
   ["", [["display_name", "Room name"], ["on_demand", "Auto start and stop"], ["idle_timeout_ms", "Stop the room after"], ["allow_dismissed_rejoin", "Allow rejoin"]]],
@@ -218,7 +218,7 @@ const GROUPS: Array<[string, Array<[string, string]>]> = [
     ["service_change_rate_per_s", "Plugin change rate"], ["service_change_burst", "Plugin change burst"], ["format_version", "File format"]]]
 ];
 
-test("PAGETIDY B-5/AT-500 the Room tab: groups, labels, units, bounds, low-priority choice, Save and Default on a real room", async ({page, readscroll: f}) => {
+test("settings-catalog the Room tab: groups, labels, units, bounds, low-priority choice, Save and Default on a real room", async ({page, readscroll: f}) => {
   await f.open(page);
   const panel = await openSettings(page);
   await expect(panel.getByRole("tab", {name: "Room", exact: true}), "the operator has a Room tab").toBeVisible();
@@ -227,7 +227,7 @@ test("PAGETIDY B-5/AT-500 the Room tab: groups, labels, units, bounds, low-prior
 
   await panel.getByRole("button", {name: /^Advanced/}).click();
 
-  // TD-10, TD-13: every heading and entry in the table's order; each with its label; ST-9 removes raw key hint text.
+  // Headings and entries follow the catalog order, with labels and no raw keys.
   for (const [heading, entries] of GROUPS) {
     if (heading) {
       const title = panel.getByText(heading, {exact: true}).first();
@@ -264,7 +264,7 @@ test("PAGETIDY B-5/AT-500 the Room tab: groups, labels, units, bounds, low-prior
     for (const [key, value] of Object.entries(values)) puts.push({key, value});
   });
 
-  // Opening units (TD-11) and Save hidden until a change (TD-12). AT-500 B-10
+  // Opening units and Save hidden until a change. The settings catalog
   // gives every entry its catalog help and Default line in the info bubble.
   await expect(numberOf("idle_timeout_ms")).toHaveValue("10");
   await expect(unitOf("idle_timeout_ms")).toHaveValue(/minutes/);

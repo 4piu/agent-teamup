@@ -6,7 +6,7 @@ const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const worker = "opencode-worker a1b2c3";
 type Observation = {texts: string[]; left: number; closeStarted: number; firstGone: number; reopened: boolean; lostDuringRest: boolean};
 declare global {
-  interface Window {at351: {state: Observation; observer: MutationObserver; sample: () => void}}
+  interface Window {mergedPopover: {state: Observation; observer: MutationObserver; sample: () => void}}
 }
 async function control(request: APIRequestContext, action: "start" | "stop" | "grow") {
   const response = await request.post(`${mock}/test/member-hover`, {data: {action}});
@@ -29,7 +29,7 @@ test.afterEach(async ({request}) => {
 
 for (const width of [1440, 900]) {
   for (const corner of ["top-left", "top-right", "bottom-left", "bottom-right"]) {
-    test(`AT-351 B-1 ${width} ${corner}: outer padding holds the card open`, async ({page}, info) => {
+    test(`${width} ${corner}: outer padding holds the card open`, async ({page}, info) => {
       await page.setViewportSize({width, height: 900});
       await load(page);
       const card = await openMemberCard(page, personRow(page, worker));
@@ -44,7 +44,7 @@ for (const width of [1440, 900]) {
         return {card: Boolean(element?.closest(".member-card")), content: Boolean(element?.closest(".member-card-content"))};
       }, point);
       // Rounded paint can leave a geometric border-box corner unhittable;
-      // HC-1 still defines that position as inside. Preserve that diagnostic.
+      // still defines that position as inside. Preserve that diagnostic.
       expect(hit.content, "point is outside the inner content box").toBe(false);
       await info.attach("corner-hit", {body: JSON.stringify({box, point, hit}), contentType: "application/json"});
       await page.mouse.move(point.x, point.y);
@@ -55,7 +55,7 @@ for (const width of [1440, 900]) {
   }
 }
 
-test("AT-351 B-2: 500 ms managed activity updates cannot hold or reopen a departed card", async ({page, request}, info) => {
+test("500 ms managed activity updates cannot hold or reopen a departed card", async ({page, request}, info) => {
   await page.setViewportSize({width: 1440, height: 900});
   await control(request, "start");
   await load(page);
@@ -77,11 +77,11 @@ test("AT-351 B-2: 500 ms managed activity updates cannot hold or reopen a depart
     const observer = new MutationObserver(sample);
     observer.observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true});
     sample();
-    Object.assign(window, {at351: {state, observer, sample}});
+    Object.assign(window, {mergedPopover: {state, observer, sample}});
   });
   await page.waitForTimeout(2000);
   await expect(card).toBeVisible();
-  const texts = await page.evaluate(() => window.at351.state.texts);
+  const texts = await page.evaluate(() => window.mergedPopover.state.texts);
   expect(texts.length, "activity changed on the rendered card during the 2 s rest").toBeGreaterThanOrEqual(4);
   const empty = {x: 700, y: 850};
   expect(await page.evaluate(({x, y}) => Boolean(document.elementFromPoint(x, y)?.closest(".member-card, .member-avatar-button")), empty)).toBe(false);
@@ -90,8 +90,8 @@ test("AT-351 B-2: 500 ms managed activity updates cannot hold or reopen a depart
     // Start the deadline at the actual pointer event, excluding tool/IPC time.
     const left = (event: PointerEvent) => {
       if (event.clientX !== x || event.clientY !== y) return;
-      window.at351.state.left = performance.now();
-      window.at351.sample();
+      window.mergedPopover.state.left = performance.now();
+      window.mergedPopover.sample();
       document.removeEventListener("pointermove", left, true);
     };
     document.addEventListener("pointermove", left, true);
@@ -101,7 +101,7 @@ test("AT-351 B-2: 500 ms managed activity updates cannot hold or reopen a depart
   // followed by the full 3 s absence interval.
   await page.waitForTimeout(3520);
   const observation = await page.evaluate(() => {
-    const {state, observer, sample} = window.at351;
+    const {state, observer, sample} = window.mergedPopover;
     sample(); observer.disconnect(); return state;
   });
   const fixture = await control(request, "stop");
@@ -116,7 +116,7 @@ test("AT-351 B-2: 500 ms managed activity updates cannot hold or reopen a depart
   await expect(memberCard(page)).toHaveCount(0);
 });
 
-test("AT-351 B-3: a bottom-edge card grows away from its avatar and scrolls inside", async ({page, request}, info) => {
+test("a bottom-edge card grows away from its avatar and scrolls inside", async ({page, request}, info) => {
   await page.setViewportSize({width: 1440, height: 900});
   // Start with a short report that fits above the avatar. The full demo report
   // is already taller than that space and legitimately opens to the left,

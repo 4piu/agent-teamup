@@ -1,7 +1,7 @@
 import {expect, test} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 
-// Amendment A3: the roster's default width is 380 px, capped to 30vw at narrow desktop widths; a stored width is kept, and the conversation keeps its minimum.
+// The roster's default width is 380 px, capped to 30vw at narrow desktop widths; a stored width is kept, and the conversation keeps its minimum.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const scoped = (name: string) => `teamup.webui.v1:${JSON.stringify(["prj_browser_test", "/test-launch/", name])}`;
 
@@ -11,7 +11,7 @@ test.beforeEach(async ({request}, info) => {
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-test("C-A3.1: at 1440 px every name of 18 characters or fewer shows in full beside its badge", async ({page, request}) => {
+test(".1: at 1440 px every name of 18 characters or fewer shows in full beside its badge", async ({page, request}) => {
   await request.post(`${mock}/test/seed-real`);
   await page.setViewportSize({width: 1440, height: 900});
   await openPaired(page);
@@ -42,7 +42,7 @@ test("C-A3.1: at 1440 px every name of 18 characters or fewer shows in full besi
   await expect(row.getByRole("button", {name: `Actions for ${full}`})).toHaveCount(1);
 });
 
-test("C-A3.2: a stored 304 px width is still applied after reload", async ({page, request}) => {
+test(".2: a stored 304 px width is still applied after reload", async ({page, request}) => {
   await request.post(`${mock}/test/seed-demo`);
   await page.setViewportSize({width: 1440, height: 900});
   await page.addInitScript(([key]) => { if (!localStorage.getItem(key)) localStorage.setItem(key, "304"); }, [scoped("width.roster")]);
@@ -54,7 +54,7 @@ test("C-A3.2: a stored 304 px width is still applied after reload", async ({page
   await expect.poll(measure).toBe(304);
 });
 
-test("C-A3.3: the conversation column keeps its 20 rem minimum at 1024 px with both panels at their defaults", async ({page, request}) => {
+test(".3: the conversation column keeps its 20 rem minimum at 1024 px with both panels at their defaults", async ({page, request}) => {
   await request.post(`${mock}/test/seed-demo`);
   await page.setViewportSize({width: 1024, height: 800});
   await openPaired(page);
@@ -64,7 +64,7 @@ test("C-A3.3: the conversation column keeps its 20 rem minimum at 1024 px with b
     conversation: document.querySelector("main#main-content")!.getBoundingClientRect().width,
     rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
     overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth}));
-  // AT-337 keeps the 380 px default above 75rem and caps it to 30vw below that breakpoint.
+  // keeps the 380 px default above 75rem and caps it to 30vw below that breakpoint.
   expect(Math.round(widths.roster)).toBe(Math.round(Math.min(380, 1024 * .30)));
   expect(widths.conversation).toBeGreaterThanOrEqual(20 * widths.rem - 1);
   expect(widths.overflow).toBeLessThanOrEqual(0);

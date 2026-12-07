@@ -1,4 +1,4 @@
-//go:build acceptance && p6one
+//go:build acceptance && workerhost
 
 package followup
 
@@ -14,9 +14,9 @@ import (
 	"time"
 )
 
-// A-8 crosses Theo's unchanged fake Claude, the real host and room, CLI and
-// committed page assets. No worker report or browser response is fabricated.
-func TestAutoresumeA8PageAndCLILimits(t *testing.T) {
+// crosses Theo's unchanged fake Claude, the real host and room, CLI and
+// Committed page assets. No worker report or browser response is fabricated.
+func TestAutoresumePageAndCLILimits(t *testing.T) {
 	r := newCsRoom(t)
 	f := r.f
 	framed := r.worker("A8Frames")

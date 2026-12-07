@@ -70,7 +70,7 @@ test.beforeEach(async ({page, request}, testInfo) => {
   }, isolateConversationResize);
   await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/reset`);
   await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/seed-demo`);
-  // PAGEPATHS P-2: settle actual reads after Seen, without requiring the retired inbox read.
+  // settle actual reads after Seen, without requiring the retired inbox read.
   const pending = new Set<import("@playwright/test").Request>();
   let seenStarted = 0, seenFinished = 0, summaryFinishedForSeen = 0;
   const summaryReads = new Map<import("@playwright/test").Request, number>();

@@ -395,8 +395,8 @@ type manifestDoc struct {
 	Files         []manifestFile `json:"files"`
 }
 
-// checkManifest verifies manifest.json at the top of a backup folder against
-// contract A10 M1 and returns the number of entries and the paths marked
+// checkManifest verifies manifest.json at the top of a backup folder and
+// returns the number of entries and the paths marked
 // missing. Every ok entry must exist with the stated SHA-256 and size; every
 // missing entry must be absent.
 func checkManifest(t *testing.T, dir, projectID string) (entries int, missing []string) {
@@ -438,7 +438,7 @@ func checkManifest(t *testing.T, dir, projectID string) (entries int, missing []
 }
 
 // restoreInto copies a backup folder over a fresh project's .teamup, the
-// manual restore of contract D2. The manifest is the backup's own and is not
+// manual restore. The manifest describes the backup and is not
 // copied into the project.
 func restoreInto(t *testing.T, backupDir, teamup string) {
 	t.Helper()

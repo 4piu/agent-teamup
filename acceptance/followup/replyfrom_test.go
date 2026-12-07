@@ -1,9 +1,9 @@
-//go:build acceptance && p6one
+//go:build acceptance && workerhost
 
 package followup
 
-// REPLYFROM AT-272: slice A-1..A-7, plus the existing threaded-reply control
-// (A-10/R-3). A-8 is the browser case; A-9 is separately scheduled migration
+// REPLYFROM reply-origin: slice, plus the existing threaded-reply control
+// is the browser case; is separately scheduled migration
 // integration. Real server, real connector tools, scripted MCP clients; no model.
 import (
 	"encoding/json"
@@ -165,7 +165,7 @@ func (r *rfRoom) reminders(name, id string) int {
 	}
 	return count
 }
-func TestReplyFromA1OnlyNamedRecipientOwes(t *testing.T) {
+func TestReplyFromOnlyNamedRecipientOwes(t *testing.T) {
 	r := newRF(t)
 	m := r.request([]string{r.ag["B"].id, r.ag["C"].id, r.ag["D"].id}, map[string]any{"reply_by": time.Now().Add(2 * time.Second).UTC().Format(time.RFC3339Nano), "reply_from_member_ids": []string{r.ag["B"].id}})
 	r.wantOwes(m, "B")
@@ -187,7 +187,7 @@ func TestReplyFromA1OnlyNamedRecipientOwes(t *testing.T) {
 		}
 	}
 }
-func TestReplyFromA3CitedAnswerToSender(t *testing.T) {
+func TestReplyFromCitedAnswerToSender(t *testing.T) {
 	r := newRF(t)
 	m := r.request([]string{r.ag["B"].id}, map[string]any{"reply_within_ms": 2000})
 	r.answer("B", []string{r.humanID}, m.ID, false)
@@ -205,7 +205,7 @@ func TestReplyFromA3CitedAnswerToSender(t *testing.T) {
 	}
 	r.wantOwes(r.read(m.ID), "B")
 }
-func TestReplyFromA4CitationToOtherPersonDoesNotReply(t *testing.T) {
+func TestReplyFromCitationToOtherPersonDoesNotReply(t *testing.T) {
 	r := newRF(t)
 	m := r.request([]string{r.ag["B"].id}, map[string]any{"reply_within_ms": 2000})
 	r.answer("B", []string{r.ag["C"].id}, m.ID, false)
@@ -218,7 +218,7 @@ func TestReplyFromA4CitationToOtherPersonDoesNotReply(t *testing.T) {
 		t.Errorf("unanswered request reminders=%d want 1", n)
 	}
 }
-func TestReplyFromA5CopiedRecipientCitationDoesNotReply(t *testing.T) {
+func TestReplyFromCopiedRecipientCitationDoesNotReply(t *testing.T) {
 	r := newRF(t)
 	m := r.request([]string{r.ag["B"].id, r.ag["C"].id, r.ag["D"].id}, map[string]any{"reply_within_ms": 2000, "reply_from_member_ids": []string{r.ag["B"].id}})
 	before := r.receipt(m, "C")
@@ -235,7 +235,7 @@ func TestReplyFromA5CopiedRecipientCitationDoesNotReply(t *testing.T) {
 		t.Errorf("C reminders=%d", n)
 	}
 }
-func TestReplyFromA2A6AdmissionRefusals(t *testing.T) {
+func TestReplyFromAdmissionRefusals(t *testing.T) {
 	r := newRF(t)
 	b, c := r.ag["B"].id, r.ag["C"].id
 	question := map[string]any{"answerer_member_id": b, "questions": []map[string]any{{"id": "q", "prompt": "Ready?"}}}
@@ -272,7 +272,7 @@ func TestReplyFromA2A6AdmissionRefusals(t *testing.T) {
 		})
 	}
 }
-func TestReplyFromA6QuestionAnswererAndNoDeadline(t *testing.T) {
+func TestReplyFromQuestionAnswererAndNoDeadline(t *testing.T) {
 	r := newRF(t)
 	b, c := r.ag["B"].id, r.ag["C"].id
 	m := r.request([]string{b, c}, map[string]any{"reply_within_ms": 2000, "question_batch": map[string]any{"answerer_member_id": b, "questions": []map[string]any{{"id": "q", "prompt": "Ready?"}}}})
@@ -280,7 +280,7 @@ func TestReplyFromA6QuestionAnswererAndNoDeadline(t *testing.T) {
 	plain := r.request([]string{b, c}, nil)
 	r.wantOwes(plain)
 }
-func TestReplyFromA7ConnectorHeadingsAndSend(t *testing.T) {
+func TestReplyFromConnectorHeadingsAndSend(t *testing.T) {
 	r := newRF(t)
 	h := r.peers["B"]
 	text, bad := h.try("send", map[string]any{"session_id": h.id, "channel_id": r.ch, "recipient_member_ids": []string{r.ag["C"].id, r.ag["D"].id}, "reply_from_member_ids": []string{r.ag["C"].id}, "reply_within_ms": 60000, "text": "Connector request", "idempotency_key": "rf-connector-request"})
@@ -315,7 +315,7 @@ func TestReplyFromA7ConnectorHeadingsAndSend(t *testing.T) {
 		}
 	}
 }
-func TestReplyFromA10ThreadedReplyStillCounts(t *testing.T) {
+func TestReplyFromThreadedReplyStillCounts(t *testing.T) {
 	r := newRF(t)
 	m := r.request([]string{r.ag["B"].id}, map[string]any{"reply_within_ms": 2000})
 	r.answer("B", []string{r.humanID}, m.ID, true)
@@ -325,11 +325,11 @@ func TestReplyFromA10ThreadedReplyStillCounts(t *testing.T) {
 	}
 }
 
-// A-7's landing boundary uses the real admitted wire document and the shared
+// landing boundary uses the real admitted wire document and the shared
 // native landing planner. The MCP case above separately crosses the actual
 // selected connector executable for send, inbox and message. No app/model is
-// needed to inspect the text that is handed to the native route.
-func TestReplyFromA7LandingHeading(t *testing.T) {
+// Needed to inspect the text that is handed to the native route.
+func TestReplyFromLandingHeading(t *testing.T) {
 	r := newRF(t)
 	m := r.request([]string{r.ag["B"].id, r.ag["C"].id, r.ag["D"].id}, map[string]any{"reply_by": time.Now().Add(2 * time.Second).UTC().Format(time.RFC3339Nano), "reply_from_member_ids": []string{r.ag["B"].id}})
 	res := r.f.do("GET", "/v1/messages/"+m.ID, r.human, nil)

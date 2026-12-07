@@ -1,4 +1,4 @@
-//go:build acceptance && p6one
+//go:build acceptance && workerhost
 
 package followup
 
@@ -50,10 +50,10 @@ func (h *p6RealHost) waitFrames(n int, within time.Duration) []string {
 	return got
 }
 
-// LANDWHOLE A-3 (L-1 to L-3): a managed worker on the stand-in app (no model).
+// a managed worker on the stand-in app (no model).
 // One 15 000-byte message lands whole and is Seen at the landing; twelve of
 // 15 000 bytes sent together land as the newest ten, whole, with two counted.
-func TestLandwholeA3ManagedWorkerGetsWholeMessages(t *testing.T) {
+func TestLandwholeManagedWorkerGetsWholeMessages(t *testing.T) {
 	h := newP6RealHost(t)
 	c := h.create("lw-worker", "sonnet", "medium")
 	if cmd := h.waitCommand(c.MemberID, c.Command.CommandID, 40*time.Second); cmd.State != "done" {
@@ -110,7 +110,7 @@ func TestLandwholeA3ManagedWorkerGetsWholeMessages(t *testing.T) {
 		h.f.waitFor(10*time.Second, func() bool { return landSeen(h.f, id, c.MemberID) }, "LANDWHOLE_PRODUCT_FAILURE: every shown message Seen at the landing")
 	}
 
-	// A-1, managed capacity 524 288: a 200 000-byte message lands whole.
+	// managed capacity 524 288: a 200 000-byte message lands whole.
 	big := body("lw-big-", 200000)
 	bigMsg := h.f.post(person, channel, c.MemberID, big, nil)
 	frames = h.waitFrames(baseline+3, 40*time.Second)

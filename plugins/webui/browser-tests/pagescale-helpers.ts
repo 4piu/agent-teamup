@@ -1,6 +1,6 @@
 import {expect, type APIRequestContext, type CDPSession, type Page} from "@playwright/test";
 
-// Spec PAGESCALE (AT-232) helpers: a busy mock room, and the measures the
+// Spec PAGESCALE  helpers: a busy mock room, and the measures the
 // acceptance cases read (page elements, heap after a forced collection,
 // click to next paint, long tasks, main-thread time of one arrival).
 export const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? "4179"}`;

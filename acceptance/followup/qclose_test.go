@@ -2,15 +2,13 @@
 
 package followup
 
-// QCLOSE (AT-302, implementation/2026-11-07-qclose-dismissal-closes-questions-
-// contract-claude.md §Acceptance A-2; A-1 is the developer's unit and A-3 the
-// install rehearsal). A real server: two agents each ask Hooman a question batch.
+// On a real server, two agents each ask the operator a question batch.
 // `teamup dismiss` removes one of them. Hooman's open question-batch list
 // holds one batch instead of two, the dismissed agent's batch reads withdrawn,
 // and the page's Questions badge drops from "2 questions" to "1 question" in a
 // paired browser that was watching. No model.
 //
-// Run: go test -tags acceptance -count=1 -timeout 15m -run '^TestQcloseA2' -v ./acceptance/followup
+// Run: go test -tags acceptance -count=1 -timeout 15m -run '^TestQcloseDismissClosesTheAgentsQuestions$' -v ./acceptance/followup
 
 import (
 	"encoding/json"
@@ -80,7 +78,7 @@ func qcHas(ids []string, id string) bool {
 	return false
 }
 
-func TestQcloseA2DismissClosesTheAgentsQuestions(t *testing.T) {
+func TestQcloseDismissClosesTheAgentsQuestions(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	human := f.sender()
@@ -166,16 +164,16 @@ func TestQcloseA2DismissClosesTheAgentsQuestions(t *testing.T) {
 		time.Sleep(300 * time.Millisecond)
 	}
 	if open := r.listed("open"); qcHas(open, gone) || !qcHas(open, kept) || len(open) != 1 {
-		t.Errorf("Q-1: Hooman's open question batches = %v, want only %s (the batch %s left with its agent)", open, kept, gone)
+		t.Errorf("Hooman's open question batches = %v, want only %s (the batch %s left with its agent)", open, kept, gone)
 	}
 	if withdrawn := r.listed("withdrawn"); !qcHas(withdrawn, gone) {
-		t.Errorf("Q-1: the dismissed agent's batch %s is not listed as withdrawn: %v", gone, withdrawn)
+		t.Errorf("the dismissed agent's batch %s is not listed as withdrawn: %v", gone, withdrawn)
 	}
 	// The page's badge.
 	after := readSignal("after")
 	label, _ := after["label"].(string)
 	if want := "1 question waiting for your answer"; label != want {
-		t.Errorf("Q-1: the Questions badge reads %q after the dismissal, want %q (screenshot %s)", label, want, shot)
+		t.Errorf("the Questions badge reads %q after the dismissal, want %q (screenshot %s)", label, want, shot)
 	}
 	t.Logf("badge after: %q; screenshot %s", label, shot)
 }

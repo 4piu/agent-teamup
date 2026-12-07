@@ -5,7 +5,7 @@ import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type Page} from "./csp-test";
 import {receiptList, receiptsTrigger} from "./message-actions";
-import {dismissedReceiptMember, p5Receipt, unseenDemoMessage} from "./p5-receipt-fixture";
+import {dismissedReceiptMember, p5Receipt, unseenDemoMessage} from "./receipt-fixture";
 import {reachMessage, useDemoHistory} from "./conversation-window";
 import {batchReadsMessage} from "./message-batch-route";
 
@@ -36,7 +36,7 @@ test.beforeEach(async ({page, request}) => {
     sender_member_id: "human_self", channel_id: "chn_global", recipient_member_ids: ["mem_codex", "mem_claude", "human_peer"],
     content: {format: "text/plain", text: "Display preference fixture"}, priority: "normal", reply_to_message_id: null, created_at: at,
     read_state: [p5Receipt("mem_codex", at), p5Receipt("mem_claude", at), p5Receipt("human_peer")]}});
-  // P5 R-14: membership, fetched independently of the active-only snapshot.
+  // membership, fetched independently of the active-only snapshot.
   await dismissedReceiptMember(page, request, "human_peer");
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
@@ -46,7 +46,7 @@ test("receipts default on, hide locally across reload, and leave failure warning
   await expect(receiptsTrigger(row(page))).toHaveCount(1);
   await expect(receiptsTrigger(row(page))).toHaveAttribute("aria-label", "Seen by 2; show who");
   const list = await receiptList(page, row(page));
-  // P5 R-22/R-35: first presentation is Seen; Read/acknowledged is removed.
+  // first presentation is Seen; Read/acknowledged is removed.
   await expect(list.locator("li").filter({hasText: "Codex"})).toContainText("Seen");
   await expect(list.locator("li").filter({hasText: "Claude"})).toContainText("Seen");
   await page.keyboard.press("Escape");
@@ -68,7 +68,7 @@ test("receipts default on, hide locally across reload, and leave failure warning
 
 test("hidden receipts still refetch live read state and show the current readers when re-enabled", async ({page, request}) => {
   // Start Claude unseen so the later update adds a first Seen fact rather
-  // than trying to change an immutable first-presentation time (R-35).
+  // than trying to change an immutable first-presentation time.
   await request.post(`${mock}/test/update-read-state`, {data: {id, read_state: [
     p5Receipt("mem_codex", at), p5Receipt("mem_claude"), p5Receipt("human_peer")]}});
   await load(page);
@@ -81,7 +81,7 @@ test("hidden receipts still refetch live read state and show the current readers
   await refreshed;
   await expect(receiptsTrigger(row(page))).toHaveCount(0);
   await setDisplay(page, true);
-  // R-22/R-35: both remain Seen; the hidden view must fetch the current time.
+  // both remain Seen; the hidden view must fetch the current time.
   await expect(receiptsTrigger(row(page))).toHaveAttribute("aria-label", "Seen by 2; show who");
   const list = await receiptList(page, row(page));
   await expect(list.locator("li").filter({hasText: "Claude"})).toContainText("Seen");

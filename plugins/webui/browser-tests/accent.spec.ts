@@ -1,14 +1,14 @@
 import {setChoiceByHit} from "./choice-hit";
 import {openSettings as openRoomSettings} from "./phone-controls";
-import {p5Receipt} from "./p5-receipt-fixture";
+import {p5Receipt} from "./receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type Page} from "./csp-test";
 
-// AT-62 C1 (with AT-57's presets): the Appearance setting, six accent presets in both themes, and the semantic colours
+// the Appearance setting, six accent presets in both themes, and the semantic colours
 // that must not move with them.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
-// The scoped preference key (AT-45): project ID, public prefix and name.
+// The scoped preference key : project ID, public prefix and name.
 const scoped = (projectID: string, publicPrefix: string) => `teamup.webui.v1:${JSON.stringify([projectID, publicPrefix, "accent"])}`;
 const thisProject = scoped("prj_browser_test", "/test-launch/");
 const presets = [["Teal", "teal"], ["Blue", "blue"], ["Violet", "violet"], ["Rose", "rose"], ["Amber", "amber"], ["Slate", "slate"]] as const;
@@ -157,7 +157,7 @@ for (const [label, id] of presets) for (const colorScheme of ["light", "dark"] a
     await page.screenshot({path: info.outputPath(`appearance-${id}-${colorScheme}-${info.project.name}.png`)});
     // The Appearance choices (General) are checked for contrast under each accent as well.
     expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include(".settings-panel").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations.filter((violation) => violation.id === "color-contrast")).toEqual([]);
-    // R-8 / AT220-01, TD-9: General has no name row; Room name and Room instructions live on the Room tab, where an unsaved draft exposes the same primary Save.
+    // General has no name row; Room name and Room instructions live on the Room tab, where an unsaved draft exposes the same primary Save.
     await panel.getByRole("tab", {name: "Room", exact: true}).click();
     await panel.getByRole("textbox", {name: "Room instructions", exact: true}).fill("Accent check");
     await expect(panel.getByRole("group", {name: "Room instructions", exact: true}).getByRole("button", {name: "Save", exact: true})).toBeVisible();

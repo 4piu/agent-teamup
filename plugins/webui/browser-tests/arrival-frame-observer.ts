@@ -2,7 +2,7 @@ import type {Page} from "@playwright/test";
 
 export type ArrivalFrame = {id: string; received: number; visible?: number};
 
-// A-2 method, Alice's 2026-11-04 ruling: measure inside the page, without
+// method, Alice's 2026-11-04 ruling: measure inside the page, without
 // Playwright's absent-locator/whole-document ARIA diagnostics in the span.
 export async function observeArrivalFrames(page: Page, ids: string[]) {
   await page.addInitScript((expected: string[]) => {

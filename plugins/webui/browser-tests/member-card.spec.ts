@@ -3,7 +3,7 @@ import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "./csp-test";
 import {closeMemberCard, memberCard, openMemberCard, personRow} from "./member-card-helpers";
 
-// AT-46: the presence dot, the activity line, the profile card and the limit bars.
+// the presence dot, the activity line, the profile card and the limit bars.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const claude = "Claude 98d7fe32";
 
@@ -135,7 +135,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(fills).toHaveCount(3);
     const samples = await fills.evaluateAll((elements) => elements.map((element) => ({hue: getComputedStyle(element).getPropertyValue("--limit-hue") || element.getAttribute("style"), color: getComputedStyle(element).backgroundColor,
       width: (element as HTMLElement).style.width})));
-    // WU-3: the order of windows that share a kind and length is not specified, so read them by their value.
+    // the order of windows that share a kind and length is not specified, so read them by their value.
     samples.sort((a, b) => parseFloat(a.width) - parseFloat(b.width));
     expect(samples.map((sample) => sample.width)).toEqual(["8%", "55%", "96%"]);
     const panel = await card.evaluate((element) => getComputedStyle(element).backgroundColor);

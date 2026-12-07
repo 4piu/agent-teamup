@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// I-2/I-4 (system/connector §4.2/§5, p4d-own-cases.md): real installed
+// real installed
 // plugin, real user-owned native server, real bridge/core and native inbox.
 // The bridge transport proxy only records frames and withholds results;
 // it never substitutes a native API or modifies the installed plugin.
@@ -368,7 +368,7 @@ func (o *ownOC) assertItemDelivery(batch, prompt, delivery string) {
 	}
 }
 
-func TestIntegrationOpenCodeOwnI2NativeInbox(t *testing.T) {
+func TestIntegrationOpenCodeOwnNativeInbox(t *testing.T) {
 	o := newOwnOC(t)
 	assertOwnOCIdleBatch(t, o)
 }
@@ -414,10 +414,10 @@ func assertOwnOCIdleBatch(t *testing.T, o *ownOC) {
 	if len(o.observations("mail.land")) != 1 {
 		t.Fatal("extra native handover")
 	}
-	t.Logf("I-2: real own server/plugin/bridge, ordered idle batch delay%s; exact native ID/text/session, one queue item; Seen only after acceptance; no model execution requested", elapsed)
+	t.Logf("real own server/plugin/bridge, ordered idle batch delay%s; exact native ID/text/session, one queue item; Seen only after acceptance; no model execution requested", elapsed)
 }
 
-func TestIntegrationOpenCodeOwnI4LostResult(t *testing.T) {
+func TestIntegrationOpenCodeOwnLostResult(t *testing.T) {
 	o := newOwnOC(t)
 	f := o.f
 	if err := os.WriteFile(filepath.Join(f.root, "drop-next"), nil, 0600); err != nil {
@@ -447,5 +447,5 @@ func TestIntegrationOpenCodeOwnI4LostResult(t *testing.T) {
 	if len(o.observations("mail.land_result")) != 2 {
 		t.Fatal("native promise did not resolve on both attempts")
 	}
-	t.Logf("I-4: real native idempotency after%s same-batch retry; one inbox item, two matching accepted returns, Seen only after forwarded result", elapsed)
+	t.Logf("real native idempotency after%s same-batch retry; one inbox item, two matching accepted returns, Seen only after forwarded result", elapsed)
 }

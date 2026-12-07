@@ -1,4 +1,4 @@
-//go:build acceptance && p4a2seam
+//go:build acceptance && addressedmail
 
 package followup
 
@@ -16,8 +16,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 )
 
-// SCALECONN slice cases (dev-notes implementation/2026-11-04-scaleconn-connector-
-// bounds-contract-claude.md). The hand-over rules run against the product entry
+// The handover cases call the production entry point
 // (*localroom.Room).StartDelivery with a tester-owned port and a real room.
 // Times are the contract's, scaled down: the shape (2 hand-overs at the normal
 // spacing, then one per low_delay_ms) is the oracle, not the minutes.
@@ -114,11 +113,11 @@ func (f *fixture) seenByMember(id, member string) bool {
 	return false
 }
 
-// A-9 (R-6, R-8): a port that always answers uncertain. Scaled: fetch_interval_ms
+// a port that always answers uncertain. Scaled: fetch_interval_ms
 // 1 000, low_delay_ms 6 000. First route: 2 Submits at the normal spacing, then
 // one per low_delay_ms, never closer; the diagnostic once. After the route
-// changes, the next 2 Submits are at the normal spacing again.
-func TestScaleconnA9ReplayBound(t *testing.T) {
+// Changes, the next 2 Submits are at the normal spacing again.
+func TestScaleconnReplayBound(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	port := newScalePort()
@@ -166,10 +165,10 @@ func TestScaleconnA9ReplayBound(t *testing.T) {
 	_ = strings.TrimSpace
 }
 
-// A-11 (R-6): the route (a managed link, say) is re-established during an
+// the route (a managed link, say) is re-established during an
 // uncertain hand-over. The batch goes to Lookup on the new route at the next
-// normal check (Alice's ruling: within fetch_interval_ms + 2 s), and lands once.
-func TestScaleconnA11RouteChangeLooksUp(t *testing.T) {
+// Normal check (Alice's ruling: within fetch_interval_ms + 2 s), and lands once.
+func TestScaleconnRouteChangeLooksUp(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	port := newScalePort()

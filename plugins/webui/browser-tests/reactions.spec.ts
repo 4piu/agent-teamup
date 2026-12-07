@@ -33,10 +33,10 @@ const chip = (page: Page) => row(page).getByRole("button", {name: /^👍, /});
 test.beforeEach(async ({request}) => seed(request));
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-// SENDFOCUS A-3 / F-2: leave the existing capture("error") oracle unchanged.
+// leave the existing capture("error") oracle unchanged.
 for (const theme of ["light", "dark"] as const) for (const state of ["plain", "hovered", "focused"] as const) {
   if (theme === "light" && state === "plain") continue; // existing capture("error")
-  test(`SENDFOCUS A-3 reaction failure contrast in ${theme}, ${state} row`, async ({page}, info) => {
+  test(`reaction failure contrast in ${theme}, ${state} row`, async ({page}, info) => {
     test.skip(info.project.name !== "desktop", "The existing capture oracle uses desktop for axe; phone send arms run separately.");
     await load(page);
     await settleSeen(page);
@@ -207,7 +207,7 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   // A local failure may predate archival; its exact-request Retry locks too.
   let refusedRemovals = 0;
   await page.route(url => url.pathname.endsWith("/api/v1/messages/msg_reactions/reactions"), route => {
-    // ca46296 M-074: removing your reaction is DELETE; reads do not consume the fault.
+    // removing your reaction is DELETE; reads do not consume the fault.
     if(route.request().method()!=="DELETE")return route.continue();
     refusedRemovals++;return route.fulfill({status:503,contentType:"application/json",headers:{"X-Teamup-Proxy-Admission":"not-sent"},body:JSON.stringify({error:{code:"upstream_unavailable",message:"offline"}})});
   });
@@ -222,7 +222,7 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   await request.post(`${mock}/test/snapshot`, {data: snapshot});
   await request.post(`${mock}/test/p6-event`, {data:{event_type:"channel.updated",resource_type:"channel",resource_id:snapshot.channels[0].id}});
   await expect(chip(page)).toBeDisabled();
-  // E-7 makes only adding and removing read-only: who reacted (R-1) stays on an archived message.
+  // makes only adding and removing read-only: who reacted stays on an archived message.
   if (testInfo.project.name === "phone") {
     const at = (await chip(page).boundingBox())!, cdp = await page.context().newCDPSession(page);
     await cdp.send("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [{x: at.x + at.width / 2, y: at.y + at.height / 2}]});

@@ -9,7 +9,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/plugins"
 )
 
-func TestR7ASessionManagerManifestUsesPublicPluginContract(t *testing.T) {
+func TestSessionManagerManifestUsesPublicPluginContract(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "plugins", "session-manager", "manifest.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -39,11 +39,8 @@ func TestR7ASessionManagerManifestUsesPublicPluginContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// P6-2a (P6 R-3, R-41; contract 2026-10-30-p6-2a-codex-contract-claude.md
-	// §3 Registration): the session manager is a worker host reached through
-	// the /v1/hosts routes. The 26 operations of the old host stack are
-	// deleted, so the manifest declares none; it declares exactly the Antigravity,
-	// Claude Code, Codex, Copilot and OpenCode adapters, in sorted order, and owns templates.json.
+	// The session manager declares adapters and templates as a worker host.
+	// It registers through /v1/hosts and declares no plugin operations.
 	if manifest.PluginID != "teamup.session-manager" || len(manifest.Operations) != 0 {
 		t.Fatalf("session-manager plugin=%q operations=%d, want teamup.session-manager with none", manifest.PluginID, len(manifest.Operations))
 	}

@@ -1,4 +1,4 @@
-//go:build acceptance && p6one
+//go:build acceptance && workerhost
 
 package followup
 
@@ -199,9 +199,9 @@ func scaleRChar(t *testing.T, pid int) int64 {
 	return 0
 }
 
-// A-1: full 10-minute observation at a 60-second refresh interval.
+// full 10-minute observation at a 60-second refresh interval.
 // Proc I/O belongs to the actual host process, never this observer/test process.
-func TestSCALEHOSTA1HourRCharAndThirtyWorkers(t *testing.T) {
+func TestHourRCharAndThirtyWorkers(t *testing.T) {
 	t.Parallel()
 	h := scaleHost(t, true, false)
 	for i := 0; i < 30; i++ {
@@ -238,10 +238,10 @@ func TestSCALEHOSTA1HourRCharAndThirtyWorkers(t *testing.T) {
 		}
 		growth := scaleRChar(t, pid) - before
 		if growth >= 64<<20 {
-			t.Fatalf("A-1 rchar grew %d bytes at %s, must stay below 64 MiB over 10 minutes", growth, time.Since(started))
+			t.Fatalf("rchar grew %d bytes at %s, must stay below 64 MiB over 10 minutes", growth, time.Since(started))
 		}
 		if strings.Contains(readLogs(filepath.Join(h.f.teamup(), "logs", "plugins")), "Couldn't read Claude Code's conversations") {
-			t.Fatal("A-1 host logged Claude conversation read failure")
+			t.Fatal("host logged Claude conversation read failure")
 		}
 	}
 	t.Logf("ten minutes completed; rchar_growth=%d", scaleRChar(t, pid)-before)

@@ -1,14 +1,14 @@
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {type APIRequestContext, type Page} from "./csp-test";
 import {expectWindowCount} from "./conversation-window";
-import {p5Receipt} from "./p5-receipt-fixture";
+import {p5Receipt} from "./receipt-fixture";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 
 export function message(sequence: number, patch: Record<string, unknown> = {}) {
   return {
-    id: `at409_message_${sequence}`, accepted_sequence: sequence, sender_member_id: "human_peer", channel_id: "chn_global",
-    recipient_member_ids: ["human_self"], content: {format: "text/plain", text: `AT-409 history message ${sequence}`},
+    id: `VIRTUAL_HISTORY_message_${sequence}`, accepted_sequence: sequence, sender_member_id: "human_peer", channel_id: "chn_global",
+    recipient_member_ids: ["human_self"], content: {format: "text/plain", text: `virtual-history history message ${sequence}`},
     priority: "normal", reply_to_message_id: null, created_at: new Date(Date.UTC(2026, 10, 30, 12, 0, sequence)).toISOString(),
     read_state: [p5Receipt("human_self", "2026-11-30T12:00:00Z")], attachments: [], ...patch
   };

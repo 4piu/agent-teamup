@@ -1,7 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "./csp-test";
 
-// AT-122: a trusted browser goes straight to the app. The overlay shows only for a failed connection (after one silent retry)
+// a trusted browser goes straight to the app. The overlay shows only for a failed connection (after one silent retry)
 // and for a browser that must pair again, never while an activation is running.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 /**
@@ -66,7 +66,7 @@ test("self-test: the watcher catches an overlay or an inert attribute that appea
   expect(result.added).toBe(true);
 });
 
-test("C-1: a slow first activation shows no overlay and leaves the app interactive", async ({page}) => {
+test("a slow first activation shows no overlay and leaves the app interactive", async ({page}) => {
   await page.route("**/browser-session:activate", async (route) => { await new Promise((resolve) => setTimeout(resolve, 3000)); await route.continue(); });
   await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected", {timeout: 15_000});
@@ -74,7 +74,7 @@ test("C-1: a slow first activation shows no overlay and leaves the app interacti
   expect(await flashed(page)).toEqual({overlay: false, inert: false});
 });
 
-test("C-6: returning to a visible tab re-activates without the overlay or an inert app", async ({page}) => {
+test("returning to a visible tab re-activates without the overlay or an inert app", async ({page}) => {
   await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   let activations = 0;
@@ -87,7 +87,7 @@ test("C-6: returning to a visible tab re-activates without the overlay or an ine
   expect(await flashed(page)).toEqual({overlay: false, inert: false});
 });
 
-test("C-7: one failed activation followed by a successful retry never shows the overlay", async ({page}) => {
+test("one failed activation followed by a successful retry never shows the overlay", async ({page}) => {
   let attempts = 0;
   await page.route("**/browser-session:activate", async (route) => {
     attempts++;
@@ -120,7 +120,7 @@ test("a failed retry shows Can't reach the room. with Try again and no project-a
   expect(attempts).toBe(3);
 });
 
-test("C-13: after the server restarts and forgets the activation, the open tab re-activates silently and keeps working", async ({page, request}) => {
+test("after the server restarts and forgets the activation, the open tab re-activates silently and keeps working", async ({page, request}) => {
   await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   let activations = 0;
@@ -137,7 +137,7 @@ test("C-13: after the server restarts and forgets the activation, the open tab r
   expect(await flashed(page)).toEqual({overlay: false, inert: false});
 });
 
-test("C-8: a denied browser still shows its message and the project-address link, after one attempt", async ({page}) => {
+test("a denied browser still shows its message and the project-address link, after one attempt", async ({page}) => {
   let attempts = 0;
   await page.route("**/browser-session:activate", (route) => { attempts++; return route.fulfill({status: 401, contentType: "application/json", body: JSON.stringify({error: {code: "expired", message: "This browser was unused too long and must be paired again."}})}); });
   await openPaired(page);

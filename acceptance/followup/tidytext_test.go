@@ -2,11 +2,9 @@
 
 package followup
 
-// TIDYTEXT (AT-325, implementation/2026-11-18-tidytext-each-fact-once-contract-
-// claude.md, case A-1; U-1 is the developer's). Rule TT-1: a new agent joins
-// with no automatic description.
+// A new agent joins with no automatic description.
 //
-// A-1 on a real scratch room: a real `teamup connector claude mcp` (the model-free
+// on a real scratch room: a real `teamup connector claude mcp` (the model-free
 // controlled host of connector_test.go) joins as a new Claude BYOC agent.
 // Oracle, both halves:
 //   1. GET /v1/members: the new agent's `description` is "" (or absent).
@@ -15,7 +13,7 @@ package followup
 // Setup failures are prefixed TIDYTEXT_SETUP_FAILURE and are not product failures.
 //
 // Run: FU_BINARY=<core> FU_EXPECTED_SHA256=<sha> TT_PLAYWRIGHT=<.../@playwright/test/index.mjs> \
-//   go test -tags acceptance -count=1 -timeout 10m -run '^TestTidytextA1' -v ./acceptance/followup
+//   go test -tags acceptance -count=1 -timeout 10m -run '^TestTidytextNewClaudeAgentHasNoDescription$' -v ./acceptance/followup
 
 import (
 	"encoding/json"
@@ -36,7 +34,7 @@ type ttMember struct {
 	Description *string `json:"description"`
 }
 
-func TestTidytextA1NewClaudeAgentHasNoDescription(t *testing.T) {
+func TestTidytextNewClaudeAgentHasNoDescription(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.sender()
@@ -63,13 +61,13 @@ func TestTidytextA1NewClaudeAgentHasNoDescription(t *testing.T) {
 	}
 	t.Logf("member %q description = %q", agent.Name, got)
 	if got != "" {
-		t.Errorf("TT-1: the new agent's description is %q, want \"\"", got)
+		t.Errorf("the new agent's description is %q, want \"\"", got)
 	}
 
 	lines, shot := ttCardDescriptionLines(t, f, agent.Name)
 	t.Logf("the card of %s shows description lines %q (screenshot %s)", agent.Name, lines, shot)
 	if len(lines) != 0 {
-		t.Errorf("TT-1: the card shows a description line %q, want none", lines)
+		t.Errorf("the card shows a description line %q, want none", lines)
 	}
 }
 

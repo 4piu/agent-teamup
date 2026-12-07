@@ -1,8 +1,6 @@
 //go:build acceptance
 
-// Package opencode holds Claude-Tester's acceptance cases for managed OpenCode
-// workers (contract 2026-10-22-opencode-managed-worker-contract-claude.md,
-// case list v2). Run with:
+// Package opencode tests managed OpenCode workers in scratch rooms. Run with:
 //
 //	go test -tags acceptance -count=1 -v -timeout 30m ./acceptance/opencode/
 //
@@ -175,8 +173,8 @@ func newRoom(t *testing.T, build productBuild) *room {
 		"XDG_CACHE_HOME="+filepath.Join(home, ".cache"), "XDG_RUNTIME_DIR="+filepath.Join(root, "run"))
 	r.signInOpenCode()
 	r.must(build.teamup, "init", ".")
-	// The candidate keeps on_demand in config/settings.json (P2 D1). The base
-	// build (OPENCODE_BASE_COMMIT) predates P2: it wrote .teamup/config.json
+	// The candidate keeps on_demand in config/settings.json. The base
+	// build (OPENCODE_BASE_COMMIT) wrote .teamup/config.json
 	// at init and requires on_demand there, so a base room keeps its own file.
 	configPath := filepath.Join(r.path, ".teamup", "config", "settings.json")
 	config := `{"format_version":2,"on_demand":true}`

@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-func TestR7ASessionManagerEnableWithoutPrewrittenConfig(t *testing.T) {
+func TestSessionManagerEnableWithoutPrewrittenConfig(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping session-manager process conformance in short mode")
 	}

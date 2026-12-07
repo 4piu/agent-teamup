@@ -23,9 +23,9 @@ import (
 // bytes of text plus the connector's timestamp prefix.
 const lineSlack = 1024 + 40
 
-// A-1: a week at 30 agents at the defaults (R-1, R-2, R-4). The room's own
-// server.log has no bulk writer a tester can drive; its rotation is A-3b.
-func TestA1WeekAt30Agents(t *testing.T) {
+// a week at 30 agents at the defaults. The room's own
+// Server.log has no bulk writer a tester can drive.
+func TestWeekOfLogsWithThirtyAgents(t *testing.T) {
 	members, mb := envInt("SD_MEMBERS", 30), envInt("SD_MB", 60)
 	t.Logf("SCALE members=%d connector_mib=%d plugin_mib=%d (contract: 30 / 60)", members, mb, mb)
 	f := newFixture(t)
@@ -75,9 +75,9 @@ func TestA1WeekAt30Agents(t *testing.T) {
 	}
 }
 
-// A-2: two connector processes for one member write to one log through 20
-// rotations (R-3): every line still in the kept files is present once, whole.
-func TestA2TwoProcessesOneMember(t *testing.T) {
+// two connector processes for one member write to one log through 20
+// Rotations: every line still in the kept files is present once, whole.
+func TestTwoProcessesOneMember(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	f.setConfig("log_max_bytes", "65536")
@@ -112,9 +112,9 @@ func TestA2TwoProcessesOneMember(t *testing.T) {
 	}
 }
 
-// A-3: a plugin panics while its stderr log is rotating, and the room child is
-// killed with SIGQUIT after a rotation (R-3): each trace lands in a file.
-func TestA3PanicTraceSurvivesRotation(t *testing.T) {
+// a plugin panics while its stderr log is rotating, and the room child is
+// Killed with SIGQUIT after a rotation: each trace lands in a file.
+func TestPanicTraceSurvivesRotation(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	f.setConfig("log_max_bytes", "65536")
@@ -141,9 +141,9 @@ func TestA3PanicTraceSurvivesRotation(t *testing.T) {
 	}
 }
 
-// A-3b: the room's own log rotates across starts and keeps the goroutine dump
-// of a SIGQUIT in the current or the just-rotated file (R-3, R-7, R-1).
-func TestA3bRoomLogDumpAfterRotation(t *testing.T) {
+// the room's own log rotates across starts and keeps the goroutine dump
+// Of a SIGQUIT in the current or the just-rotated file.
+func TestRoomLogDumpAfterRotation(t *testing.T) {
 	notRoot(t)
 	f := newFixture(t)
 	f.up()
@@ -181,8 +181,8 @@ func TestA3bRoomLogDumpAfterRotation(t *testing.T) {
 	}
 }
 
-// A-4: while running, log_max_bytes goes to 1 MiB and log_keep to 1 (R-2, R-5).
-func TestA4LoweredLimitsApplyAtNextWrite(t *testing.T) {
+// While running, log_max_bytes goes to 1 MiB and log_keep to 1.
+func TestLoweredLimitsApplyAtNextWrite(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	f.setConfig("log_max_bytes", fmt.Sprint(2*mib))
@@ -235,9 +235,9 @@ func TestA4LoweredLimitsApplyAtNextWrite(t *testing.T) {
 	}
 }
 
-// A-5: the room is stopped, log_max_bytes is lowered below an existing plugin
-// log, and the room is started (R-5): the plugin starts; the old file is .1.
-func TestA5OversizedLogNeverRefusesStart(t *testing.T) {
+// the room is stopped, log_max_bytes is lowered below an existing plugin
+// Log, and the room is started: the plugin starts; the old file is .1.
+func TestOversizedLogNeverRefusesStart(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	lp := f.installLogPlugin("sd.logplugin")
@@ -271,8 +271,8 @@ func TestA5OversizedLogNeverRefusesStart(t *testing.T) {
 	}
 }
 
-// A-6: a plugin writes 3 x log_max_bytes with no newline, then a normal line (R-4).
-func TestA6NoNewlineStreamIsCutIntoLines(t *testing.T) {
+// A plugin writes 3 x log_max_bytes with no newline, then a normal line.
+func TestNoNewlineStreamIsCutIntoLines(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	f.setConfig("log_max_bytes", "65536")
@@ -306,9 +306,9 @@ func TestA6NoNewlineStreamIsCutIntoLines(t *testing.T) {
 	}
 }
 
-// A-7: the room starts on an unsupported database with server.log close to its
-// limit (R-7): the start reports the database line and the log ends with it.
-func TestA7DatabaseRefusalEndsServerLog(t *testing.T) {
+// the room starts on an unsupported database with server.log close to its
+// Limit: the start reports the database line and the log ends with it.
+func TestDatabaseRefusalEndsServerLog(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	f.down()
@@ -364,9 +364,9 @@ func TestA7DatabaseRefusalEndsServerLog(t *testing.T) {
 	}
 }
 
-// A-8: logs/ becomes unwritable for one connector while it runs, then is
-// restored (R-6): one `Couldn't write` line; the connector keeps going.
-func TestA8UnwritableLogNeverStopsConnector(t *testing.T) {
+// logs/ becomes unwritable for one connector while it runs, then is
+// Restored: one `Couldn't write` line; the connector keeps going.
+func TestUnwritableLogNeverStopsConnector(t *testing.T) {
 	notRoot(t)
 	f := newFixture(t)
 	f.up()
@@ -407,8 +407,8 @@ func btoi(b bool) int {
 	return 0
 }
 
-// A-20: `teamup delete --dry-run` after logs have rotated everywhere (destroy scope).
-func TestA20DestroyRecognisesRotatedLogs(t *testing.T) {
+// `teamup delete --dry-run` after logs have rotated everywhere (destroy scope).
+func TestDestroyRecognisesRotatedLogs(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	f.setConfig("log_max_bytes", "65536")
@@ -429,9 +429,9 @@ func TestA20DestroyRecognisesRotatedLogs(t *testing.T) {
 	}
 }
 
-// A-21: 50 connector processes log before they attach (R-8): one shared
-// unattached.log with its rotations, no per-process file.
-func TestA21UnattachedProcessesShareOneLog(t *testing.T) {
+// 50 connector processes log before they attach: one shared
+// Unattached.log with its rotations, no per-process file.
+func TestUnattachedProcessesShareOneLog(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	// Before its first attach a connector knows no settings and uses the
@@ -461,10 +461,10 @@ func TestA21UnattachedProcessesShareOneLog(t *testing.T) {
 	}
 }
 
-// A-22: a member's log and rotations go when it is dismissed (R-9); every
+// a member's log and rotations go when it is dismissed; every
 // other log is untouched. The worker half (Remove on a managed worker) needs a
-// managed-worker fixture and is listed in the catalog as not covered here.
-func TestA22DismissRemovesMemberLogs(t *testing.T) {
+// Managed-worker fixture and is listed in the catalog as not covered here.
+func TestDismissRemovesMemberLogs(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.sender()

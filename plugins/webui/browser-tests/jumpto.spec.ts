@@ -43,7 +43,7 @@ async function scrollNewerToFoot(page: Page) {
 // room-API fixture. Both desktop and phone projects exercise each journey.
 test.afterEach(async({request})=>{await request.post(`${mock}/test/reset`);});
 for(const [label,n]of [['oldest',1],['20 pages',4500],['2 pages',6250]]as const){
- test(`JUMPTO A-1 ${label}: attachment jump is three reads, parallel pages, focused within 2s`,async({page,request})=>{
+ test(`${label}: attachment jump is three reads, parallel pages, focused within 2s`,async({page,request})=>{
   test.setTimeout(60000);await seed(request,true);await start(page);await attachments(page);
   // Hold the two bounded page requests until both have started. A serial
   // implementation cannot finish the first within the reveal deadline.
@@ -65,7 +65,7 @@ for(const [label,n]of [['oldest',1],['20 pages',4500],['2 pages',6250]]as const)
   expect(await windowCount(page)).toBeLessThanOrEqual(160);
  });
 }
-test('JUMPTO A-2 newer pages, latest and live arrival preserve order without gaps or duplicates',async({page,request})=>{
+test('newer pages, latest and live arrival preserve order without gaps or duplicates',async({page,request})=>{
  test.setTimeout(60000);await seed(request,true);const next=6601;await observeArrivalFrames(page,[`msg_live_path_${next}`]);await start(page);
  // This journey exercises three manual loads. Leave the next read for the
  // button so the user can scroll all the way through each returned page.
@@ -101,7 +101,7 @@ test('JUMPTO A-2 newer pages, latest and live arrival preserve order without gap
  await page.getByRole('button',{name:/^Jump to latest/}).click();await expect(page.locator('[data-message-id="msg_path_0_6500"]')).toBeVisible();
  await control(request,{arrivals:1});await awaitArrivalFrames(page,[`msg_live_path_${next}`]);
 });
-test('JUMPTO A-3 first unread 2000 messages back is top-aligned and focused without changing its badge until Seen',async({page,request})=>{
+test('first unread 2000 messages back is top-aligned and focused without changing its badge until Seen',async({page,request})=>{
  test.setTimeout(60000);await seed(request,true);
  // Mark a target and two neighbours unread, all far from the initially shown latest.
  for(const n of[4500,4501,4502])await request.post(`${mock}/test/update-read-state`,{data:{id:`msg_path_0_${n}`,read_state:[{member_id:'human_self',seen_at:null,reply_state:null,replied_at:null}]}});
@@ -113,7 +113,7 @@ test('JUMPTO A-3 first unread 2000 messages back is top-aligned and focused with
  await topAligned(page,'msg_path_0_4500');
  }finally{releaseSeen();}
 });
-test('JUMPTO A-4 target 404 and page 500 leave the original window intact with visible refusal',async({page,request})=>{
+test('target 404 and page 500 leave the original window intact with visible refusal',async({page,request})=>{
  test.setTimeout(60000);await seed(request,true);await start(page);const before=await shownIDs(page);await attachments(page);
  await page.route('**/api/v1/messages/msg_path_0_1?**',r=>r.fulfill({status:404,contentType:'application/json',body:JSON.stringify({error:{code:'not_found',message:'No such message.'}})}));
  await (await attachmentAction(page,1)).click();await expect(page.getByRole('alert').filter({hasText:"This message isn't available."})).toBeVisible();expect(await shownIDs(page)).toEqual(before);
@@ -121,7 +121,7 @@ test('JUMPTO A-4 target 404 and page 500 leave the original window intact with v
  await page.route('**/api/v1/messages?**',r=>new URL(r.request().url()).searchParams.has('at_or_before_sequence')?r.fulfill({status:500,contentType:'application/json',body:JSON.stringify({error:{code:'internal',message:'Injected history failure.'}})}):r.continue());
  await (await attachmentAction(page,1)).click();const failedRow=page.locator('[data-attachment-id="att_path_1"]');await expect(failedRow.getByRole('alert')).toHaveText("Couldn't open the message.");await expect(failedRow.getByRole('button',{name:'Retry',exact:true})).toBeVisible();expect(await shownIDs(page)).toEqual(before);
 });
-test('JUMPTO A-5 a target already shown reveals with zero room reads',async({page,request})=>{
+test('a target already shown reveals with zero room reads',async({page,request})=>{
  await seed(request,true);await start(page);await attachments(page);const mark=await marker(request);await revealWithin(page,await attachmentAction(page,6500),'msg_path_0_6500');await paint(page);
  expect(since(await trace(request),mark).filter(r=>r.method==='GET'&&r.path.startsWith('/api/')&&r.path!=='/api/v1/events')).toEqual([]);
 });

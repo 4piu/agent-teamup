@@ -16,7 +16,7 @@ import (
 
 var removedLine = regexp.MustCompile(`(?m)^Removed (\d+) older backup\(s\) from (.+)\.$`)
 
-// backupSeries is A-9 / A-10: rounds of backups into the default folder with
+// backupSeries is: rounds of backups into the default folder with
 // new and removed attachments between them.
 func backupSeries(t *testing.T, stopped bool) {
 	att, size := envInt("SD_ATT", 2000), envInt("SD_ATT_KB", 1024)*1024
@@ -100,14 +100,14 @@ func statInode(path string) (uint64, uint64) {
 	return uint64(st.Dev), st.Ino
 }
 
-// A-9: ten backups of a growing attachment set, room running (R-11, R-15, R-16, R-18).
-func TestA9TenBackupsRoomRunning(t *testing.T) { backupSeries(t, false) }
+// Ten backups of a growing attachment set, room running.
+func TestTenBackupsRoomRunning(t *testing.T) { backupSeries(t, false) }
 
-// A-10: the same ten backups with the room stopped, through the CLI's own path.
-func TestA10TenBackupsRoomStopped(t *testing.T) { backupSeries(t, true) }
+// The same ten backups with the room stopped, through the CLI's own path.
+func TestTenBackupsRoomStopped(t *testing.T) { backupSeries(t, true) }
 
-// A-11: six default backups, then three with --to (R-12, R-15).
-func TestA11ExplicitBackupsAreNeverPruned(t *testing.T) {
+// Six default backups, then three with --to.
+func TestExplicitBackupsAreNeverPruned(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	f.seedAttachments(20, 256*1024, "a11")
@@ -149,8 +149,8 @@ func TestA11ExplicitBackupsAreNeverPruned(t *testing.T) {
 	}
 }
 
-// A-12: --to onto another filesystem cannot link (R-17).
-func TestA12CrossFilesystemCopiesAndSaysSo(t *testing.T) {
+// --to onto another filesystem cannot link.
+func TestCrossFilesystemCopiesAndSaysSo(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	n := 12
@@ -176,8 +176,8 @@ func TestA12CrossFilesystemCopiesAndSaysSo(t *testing.T) {
 	verifyBackup(t, path)
 }
 
-// A-13: the default folder holds things Teamup didn't make (R-10, R-14).
-func TestA13ForeignEntriesUntouched(t *testing.T) {
+// The default folder holds things Teamup didn't make.
+func TestForeignEntriesUntouched(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	f.setConfig("backup_keep", "2")
@@ -222,8 +222,8 @@ func TestA13ForeignEntriesUntouched(t *testing.T) {
 	}
 }
 
-// A-14: an older backup that cannot be removed never fails the new one (R-13).
-func TestA14UnremovableOlderBackup(t *testing.T) {
+// An older backup that cannot be removed never fails the new one.
+func TestUnremovableOlderBackup(t *testing.T) {
 	notRoot(t)
 	f := newFixture(t)
 	f.up()
@@ -270,8 +270,8 @@ func TestA14UnremovableOlderBackup(t *testing.T) {
 	}
 }
 
-// A-15: the POST /v1/backup answer matches BackupResult in scaledisk.yaml.
-func TestA15BackupAnswerShape(t *testing.T) {
+// The POST /v1/backup answer matches BackupResult in scaledisk.yaml.
+func TestBackupAnswerShape(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	f.seedAttachments(3, 16*1024, "a15")
@@ -322,9 +322,9 @@ func TestA15BackupAnswerShape(t *testing.T) {
 	check("explicit target", map[string]any{"target": filepath.Join(f.root, "explicit-15")}, true)
 }
 
-// A-23: a --to backup whose default folder cannot be read still succeeds and
-// copies every attachment (R-15), with the room running and stopped.
-func TestA23UnreadableDefaultFolder(t *testing.T) {
+// a --to backup whose default folder cannot be read still succeeds and
+// Copies every attachment, with the room running and stopped.
+func TestUnreadableDefaultFolder(t *testing.T) {
 	notRoot(t)
 	for _, running := range []bool{true, false} {
 		name := map[bool]string{true: "room running", false: "room stopped"}[running]
@@ -406,10 +406,10 @@ func TestA23UnreadableDefaultFolder(t *testing.T) {
 	}
 }
 
-// A-23, second arm: a newer stamp-named folder whose manifest.json cannot be
-// read is not a backup Teamup made (R-10): skipped, never counted, never
-// removed, never the previous backup.
-func TestA23bUnreadableManifestFolderIsSkipped(t *testing.T) {
+// second arm: a newer stamp-named folder whose manifest.json cannot be
+// read is not a backup Teamup made: skipped, never counted, never
+// Removed, never the previous backup.
+func TestUnreadableManifestFolderIsSkipped(t *testing.T) {
 	notRoot(t)
 	f := newFixture(t)
 	f.up()

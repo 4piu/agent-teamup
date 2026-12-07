@@ -230,7 +230,7 @@ func (harness *conformanceHarness) api(t *testing.T, project string) *externalAP
 	return &externalAPI{t: t, client: harness.runtimeHTTP(t, project)}
 }
 
-// joinAndBootstrap is a BYOC agent attach after P3: explicit join
+// joinAndBootstrap is a BYOC agent attach with explicit join
 // (enrollment only), then the reattach-only bootstrap.
 func (api *externalAPI) joinAndBootstrap(body map[string]any) (int, map[string]any) {
 	api.t.Helper()

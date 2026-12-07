@@ -1,7 +1,7 @@
 import {expect, type Page} from "@playwright/test";
-import {mock} from "./p6-fixture";
+import {mock} from "./worker-fixture";
 
-// Alice 99a348b / Dave msg_ghr9vpw8h9y05mmq0m38v663tr:
+// Alice 99a348b / Dave :
 // only the caller's local seed changes; every command/result oracle is retained.
 export async function seedDemoWorker(page: Page, memberID: string, choice: "idle"|"paused") {
   const snapshot = await (await page.request.get(`${mock}/test/snapshot`)).json();

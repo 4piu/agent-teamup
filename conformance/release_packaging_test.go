@@ -39,7 +39,7 @@ type releaseAssets struct {
 	checksums map[string]string
 }
 
-func TestR8BaseReleaseIsReproducible(t *testing.T) {
+func TestBaseReleaseIsReproducible(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping deterministic release builds")
 	}
@@ -165,7 +165,7 @@ func TestR8BaseReleaseIsReproducible(t *testing.T) {
 	}
 }
 
-func TestR8LocalProjectInstallSelectsExecutable(t *testing.T) {
+func TestLocalProjectInstallSelectsExecutable(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping local project installer conformance")
 	}
@@ -520,7 +520,7 @@ func releaseBuilderEnvironment(source []string, strict bool) []string {
 	return result
 }
 
-func TestR8ReleaseBuilderEnvironmentToolchainPolicy(t *testing.T) {
+func TestReleaseBuilderEnvironmentToolchainPolicy(t *testing.T) {
 	base := []string{
 		"PATH=/usr/bin",
 		"TEAMUP_RELEASE_ALLOW_TOOLCHAIN_MISMATCH=stale",

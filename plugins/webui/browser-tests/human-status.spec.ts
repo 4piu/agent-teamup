@@ -51,7 +51,7 @@ test("manual status works when a browser filter blocks the activity URL", async 
   expect(calls[index - 1]).toEqual({path: "/api/v1/session:use"});
   expect(calls.filter((call: {path: string}) => call.path === "/api/v1/session:use")).toHaveLength(1);
 });
-test("AT-344 AW-1/AW-2 the away row reads \"Away after idle\" with short options and no trailing text (1440 desktop, 390 phone)", async ({page}, info) => {
+test("the away row reads \"Away after idle\" with short options and no trailing text (1440 desktop, 390 phone)", async ({page}, info) => {
   const width = info.project.name === "phone" ? 390 : 1440;
   if (width === 1440) await page.setViewportSize({width, height: 900});
   const panel = await settings(page);
@@ -66,7 +66,7 @@ test("AT-344 AW-1/AW-2 the away row reads \"Away after idle\" with short options
   await expect(row).not.toContainText("Set me away after");
   expect(await row.evaluate(el => el.lastElementChild?.tagName)).not.toBe("SPAN"); // no trailing text after the control
   await expect(row).toHaveAttribute("title", "Without keyboard, pointer or focus activity");
-  await expectLayoutBounds(page, info, `AT-344 away row ${width}`);
+  await expectLayoutBounds(page, info, `human-status away row ${width}`);
   expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
 });
 test("auto-away reports activity passively, restores on input, and honors Off", async ({page, request}) => {

@@ -1,8 +1,8 @@
 import {openSettings as openRoomSettings} from "./phone-controls";
 import {seedDemoWorker} from "./worker-preconditions";
 import {cardEdit} from "./member-card-helpers";
-// RINGFIT FR-2 (AT-326): rings draw only after a key press, so R-46's outline check presses a caret key first.
-// Alice 3fffafb, R-46 (msg_20mgwacebxjmbq12th04r6mktc): Name/Description alert rows
+// Focus rings draw after a key press, so press a caret key before checking the outline.
+// Name/Description alert rows
 // stay mounted when empty. Error oracles target nonempty alerts and retain strict uniqueness.
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "./axe";
@@ -49,7 +49,7 @@ test.beforeEach(async ({request}) => {
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-test("P6 R-35: Settings keeps plugin words plain and removes worker diagnostics",async({page,request})=>{
+test("Settings keeps plugin words plain and removes worker diagnostics",async({page,request})=>{
 await loadDemo(page);
  await expect(page.getByRole("button",{name:"Room admin"})).toHaveCount(0);await expect(page.getByRole("button",{name:"Runtime / Workers"})).toHaveCount(0);
  if(page.viewportSize()!.width<600)await page.keyboard.press("Escape");
@@ -62,7 +62,7 @@ await loadDemo(page);
 
 
 
-test("P6 R-46: plain app names and long model options fit both modes",async({page,request})=>{
+test("plain app names and long model options fit both modes",async({page,request})=>{
 const essay="the native default model is not observable; select a model from the catalog";
  const {hosts}=await(await request.get(`${mock}/test/room/api/v1/hosts`)).json();hosts[0].report.adapters[0].models=[{model:"gpt-5.6-a-model-name-long-enough-to-matter-at-phone-width",efforts:[]}];await request.post(`${mock}/test/hosts`,{data:{hosts}});
  const dialog=await add(page);await select(dialog,"Template").selectOption("claude");await expect(dialog.getByText("App: Claude Code",{exact:true})).toHaveText("App: Claude Code");
@@ -71,17 +71,17 @@ const essay="the native default model is not observable; select a model from the
 });
 
 
-test("P6 R-46: Create admits details atomically and closing loses nothing",async({page,request})=>{
+test("Create admits details atomically and closing loses nothing",async({page,request})=>{
 const dialog=await add(page);await waitForDialogEntrance(dialog);const empty=(await dialog.boundingBox())!.width;await select(dialog,"Template").selectOption("claude");expect(Math.abs((await dialog.boundingBox())!.width-empty)).toBeLessThanOrEqual(1);
  await field(dialog,"Name").fill("UI checker");await field(dialog,"Description").fill("Reviews landed UI commits");await create(dialog);await dialog.getByRole("button",{name:"Cancel",exact:true}).click();await expect(dialog).toHaveCount(0);
  expect((await commands(request))[0].args).toEqual({autocompact:"auto",host:"svc_00000000000000000000000001",template:"claude",model:"claude-opus-5-5",effort:"high",folder:"/home/foo/Documents/Project/agent-teamup",display_name:"UI checker",description:"Reviews landed UI commits"});expect(await(await request.get(`${mock}/test/last-member-mutation`)).json()).toBeNull();
 });
 
-test("P6 R-46: blank Name disables Create and an empty Description is sent explicitly",async({page,request})=>{
+test("blank Name disables Create and an empty Description is sent explicitly",async({page,request})=>{
 const dialog=await add(page);await select(dialog,"Template").selectOption("claude");await field(dialog,"Name").fill("   ");await expect(dialog.getByRole("button",{name:"Create",exact:true})).toBeDisabled();expect(await commands(request)).toEqual([]);await field(dialog,"Name").fill("Required name");await create(dialog);expect((await commands(request))[0].args).toMatchObject({display_name:"Required name",description:""});
 });
 
-// D-R8 at dev-notes c6cd7f8; Alice msg_20mgwacebxjmbq12th04r6mktc.
+// D-R8 at; Alice .
 
 
 
@@ -89,7 +89,7 @@ const dialog=await add(page);await select(dialog,"Template").selectOption("claud
 ;
 
 
-test("P6 R-46: switching templates cannot retain the previous app candidate",async({page,request})=>{
+test("switching templates cannot retain the previous app candidate",async({page,request})=>{
 const dialog=await add(page, "add_existing");await select(dialog,"Template").selectOption("codex");await select(dialog,"Conversation").selectOption("codex-existing-1");await select(dialog,"Template").selectOption("copilot");await expect(select(dialog,"Conversation")).toHaveValue("");await expect(select(dialog,"Conversation").locator('option[value="codex-existing-1"]')).toHaveCount(0);await expect(select(dialog,"Conversation").locator('option[value="1ab90560-6fa2-4d64-a7d8-ef307056ad7a"]')).toHaveCount(1);expect(await commands(request)).toEqual([]);
 });
 
@@ -98,7 +98,7 @@ const dialog=await add(page, "add_existing");await select(dialog,"Template").sel
 ;
 
 
-test("P6 R-46a: Conversation remains accessible while loading, empty and failed",async({page,request})=>{
+test("Conversation remains accessible while loading, empty and failed",async({page,request})=>{
 let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});let fail=false;
  const {hosts}=await(await request.get(`${mock}/test/room/api/v1/hosts`)).json();hosts[0].report.adapters[0].candidates=[];await request.post(`${mock}/test/hosts`,{data:{hosts}});
  await page.route(url=>url.pathname.endsWith("/api/v1/hosts"),async route=>{await held;if(fail)return route.abort("failed");await route.continue();});
@@ -108,25 +108,25 @@ let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});
 ;
 
 for (const size of [{width: 390, height: 844}, {width: 320, height: 568}]) {
-  test(`P6 R-46a: failed choices stay on one line at ${size.width}px`,async({page,request})=>{
+  test(`failed choices stay on one line at ${size.width}px`,async({page,request})=>{
 test.skip(test.info().project.name!=="phone","phone widths");await page.setViewportSize(size);await page.route(url=>url.pathname.endsWith("/api/v1/hosts"),route=>route.abort("failed"));const dialog=await add(page);const status=dialog.getByRole("status");await expect(status).toHaveText("Couldn't load the agent choices. Trying again…");const height=(await status.boundingBox())!.height,line=await status.evaluate(e=>parseFloat(getComputedStyle(e).lineHeight));expect(height).toBeLessThanOrEqual(line+2);
 });
 }
 
 ;
 
-test("P6 R-46: Add offers only templates for adapters reported by the host",async({page,request})=>{
+test("Add offers only templates for adapters reported by the host",async({page,request})=>{
 const {hosts}=await(await request.get(`${mock}/test/room/api/v1/hosts`)).json();hosts[0].report.adapters=hosts[0].report.adapters.filter((a:{adapter:string})=>a.adapter==="claude-stream-json");await request.post(`${mock}/test/hosts`,{data:{hosts}});const dialog=await add(page, "add_existing");await expect(select(dialog,"Template").locator("option")).toHaveText(["claude"]);await expect(dialog.getByText("App: Claude Code",{exact:true})).toBeVisible();
 });
 
-test("P6 R-46: Add lists Copilot report candidates and admits the exact conversation",async({page,request})=>{
+test("Add lists Copilot report candidates and admits the exact conversation",async({page,request})=>{
 const dialog=await add(page, "add_existing");await select(dialog,"Template").selectOption("copilot");await expect(select(dialog,"Conversation").locator('option[value="1ab90560-6fa2-4d64-a7d8-ef307056ad7a"]')).toContainText("Call the status tool from the teamup MCP");await select(dialog,"Conversation").selectOption("1ab90560-6fa2-4d64-a7d8-ef307056ad7a");await field(dialog,"Name").fill("Copilot candidate");await dialog.getByRole("button",{name:"Add",exact:true}).click();await expect.poll(async()=>(await commands(request)).length).toBe(1);expect((await commands(request))[0].args).toMatchObject({template:"copilot",adapter:"copilot-acp",conversation:"1ab90560-6fa2-4d64-a7d8-ef307056ad7a"});
 });
 
-test("P6 R-46a: a refused choices read retries after 5 seconds with its form intact",async({page,request})=>{
-// R-46a dialog reads only; startup config consumers complete before injection.
-// Dave msg_fe9rzqtqdfjzdax6p02bhamaj8; original four-read failure retained.
-// Alice confirms this precondition in msg_pbpqe5nqstht0apy9pj4cpyebw.
+test("a refused choices read retries after 5 seconds with its form intact",async({page,request})=>{
+// dialog reads only; startup config consumers complete before injection.
+// Dave ; original four-read failure retained.
+// Alice confirms this precondition in .
 await loadDemo(page);
 await page.getByRole("button",{name:"Add agent",exact:true}).click();
 await expect(page.getByRole("menu")).toBeVisible();
@@ -159,9 +159,9 @@ test("an open action menu floats above everything, fully on screen", async ({pag
 });
 
 test("a managed worker's actions stay steady while the runtime refreshes", async ({page, request}) => {
-  // P7 D-R21: this action requires an idle, capable worker.
+  // This action requires an idle, capable worker.
   await seedDemoWorker(page, "mem_worker2", "idle");
-  // Owner, 2026-10-14: Pause and Change model flickered every 2 s. WU-10: Change model is the card's ✎ now; the menu's Run group is the steady oracle.
+  // The Run menu must stay steady across polling. Change model lives on the agent card.
   let hostReads = 0;
   await page.route(url=>url.pathname.endsWith("/api/v1/hosts"), async (route) => {
     if (route.request().method() !== "GET") return route.continue();
@@ -212,12 +212,12 @@ test("saving an agent's details shows no warning on the way to closing", async (
 ;
 
 
-test("P6 R-30/R-36: host loss keeps mail controls available",async({page,request})=>{
+test("host loss keeps mail controls available",async({page,request})=>{
   await seedDemoWorker(page, "mem_worker2", "paused");
 await loadDemo(page);await openMenu(page,"claude-live 6b4ffc41");await expect(page.getByRole("menuitem",{name:"Resume room delivery",exact:true})).toHaveAttribute("aria-disabled","false");await request.post(`${mock}/test/hosts`,{data:{hosts:[]}});await expect(page.getByRole("menuitem",{name:"Start",exact:true})).toHaveCount(0);await expect(page.getByRole("menuitem",{name:"Resume room delivery",exact:true})).toHaveAttribute("aria-disabled","false");await expect(page.getByRole("menuitem",{name:"Remove from room",exact:true})).toBeVisible();
 });
 
-test("P6 R-30: a BYOC agent gets its mail menu without binding inspection", async ({page}) => {
+test("a BYOC agent gets its mail menu without binding inspection", async ({page}) => {
   await loadDemo(page);
   const menu = await openMenu(page, "Codex 01a0b89d");
   // Verified unbound once the manager's worker list is complete.
@@ -226,7 +226,7 @@ test("P6 R-30: a BYOC agent gets its mail menu without binding inspection", asyn
 });
 
 test("a byoc agent's delivery menu works when no host is reported", async ({page, request}) => {
-  // 6924946 / P6 R-30: room delivery is independent of a reported host.
+  // room delivery is independent of a reported host.
   const hosts = await request.post(`${mock}/test/hosts`, {data: {hosts: []}});
   expect(hosts.ok()).toBe(true);
   await loadDemo(page);
@@ -236,12 +236,12 @@ test("a byoc agent's delivery menu works when no host is reported", async ({page
 
 
 
-test("P6 R-27/R-46: Change model uses reported choices and closes on exact done",async({page,request})=>{
+test("Change model uses reported choices and closes on exact done",async({page,request})=>{
   await seedDemoWorker(page, "mem_worker1", "idle");
 await loadDemo(page);await cardEdit(page,"opencode-worker a1b2c3","Change model");const dialog=page.getByRole("dialog",{name:"Change opencode-worker a1b2c3's model"});await page.waitForTimeout(500);await expect(dialog).toBeVisible();const model=select(dialog,"Model");await expect(model.locator('option[value="opencode/big-pickle"]')).toHaveText("opencode/big-pickle");await model.selectOption("opencode/big-pickle");await expect(model).toHaveValue("opencode/big-pickle");await expect(select(dialog,"Effort")).toHaveCount(0);await dialog.getByRole("button",{name:"Change model",exact:true}).click();await expect(dialog).toContainText("Changing model…");const [command]=await commands(request);expect(command).toMatchObject({member_id:"mem_worker1",kind:"change_model",args:{model:"opencode/big-pickle",effort:null}});await request.post(`${mock}/test/finish-command`,{data:{command_id:command.command_id,state:"done"}});await expect(dialog).toHaveCount(0);
 });
 
-test("P6 R-30: Pause confirmation submits after its menu closes",async({page,request})=>{
+test("Pause confirmation submits after its menu closes",async({page,request})=>{
   await seedDemoWorker(page, "mem_worker2", "paused");
 await loadDemo(page);await openMenu(page,"claude-live 6b4ffc41");await page.getByRole("menuitem",{name:"Resume room delivery",exact:true}).click();await page.getByRole("dialog",{name:"Resume room delivery for claude-live 6b4ffc41?"}).getByRole("button",{name:"Resume room delivery",exact:true}).click();await expect.poll(async()=>(await commands(request)).some(c=>c.kind==="resume")).toBe(true);await openMenu(page,"claude-live 6b4ffc41");const pause=page.getByRole("menuitem",{name:"Pause room delivery",exact:true});await expect(pause).toHaveAttribute("aria-disabled","false");await pause.click();const confirm=page.getByRole("dialog",{name:"Pause room delivery for claude-live 6b4ffc41?"});await page.waitForTimeout(300);await expect(page.getByRole("menu")).toHaveCount(0);await confirm.getByRole("button",{name:"Pause room delivery",exact:true}).click();await expect.poll(async()=>(await commands(request)).some(c=>c.kind==="pause")).toBe(true);expect((await commands(request)).find(c=>c.kind==="pause")).toMatchObject({member_id:"mem_worker2",args:{}});
 });
@@ -295,10 +295,10 @@ for (const colorScheme of ["light", "dark"] as const) {
 // Owner, 2026-10-14: "I tried to add opencode but model list is empty. The
 // start button should be disabled if the config is incomplete, or red
 // highlight the problems in the config."
-test("P6 R-46: an adapter with no models cannot Create but can Add existing",async({page,request})=>{
+test("an adapter with no models cannot Create but can Add existing",async({page,request})=>{
 const {hosts}=await(await request.get(`${mock}/test/room/api/v1/hosts`)).json();Object.assign(hosts[0].report.adapters.find((a:{adapter:string})=>a.adapter==="opencode-service"),{models:[],candidates:[{conversation:"no-model-adopt",title:"Conversation with no model choice",folder:"/project"}]});await request.post(`${mock}/test/hosts`,{data:{hosts}});const dialog=await add(page);await select(dialog,"Template").selectOption("opencode");await field(dialog,"Name").fill("No models");await expect(dialog.getByRole("button",{name:"Create",exact:true})).toBeDisabled();await expect(select(dialog,"Model").locator('option:not([value=""])')).toHaveCount(0);await dialog.getByRole("button",{name:"Cancel",exact:true}).click();const existing=await add(page,"add_existing");await select(existing,"Template").selectOption("opencode");await expect(select(existing,"Conversation")).toBeEnabled();expect(await commands(request)).toEqual([]);
 });
 
-test("P6 R-46: Create waits for a complete valid form and preserves error styling",async({page,request})=>{
+test("Create waits for a complete valid form and preserves error styling",async({page,request})=>{
 const dialog=await add(page);const start=dialog.getByRole("button",{name:"Create",exact:true});await expect(start).toBeDisabled();await select(dialog,"Template").selectOption("claude");const name=field(dialog,"Name");await name.fill("n".repeat(65));await expect(name).toHaveAttribute("aria-invalid","true");await expect(name).toHaveAttribute("title","Names must be 1–64 characters with no control characters.");await expect(name).toBeFocused();await page.keyboard.press("End");await expect.poll(()=>name.evaluate(e=>{const style=getComputedStyle(e);const px=(css:string)=>{const c=document.createElement("canvas");c.width=c.height=1;const x=c.getContext("2d",{willReadFrequently:true})!;x.fillStyle=css;x.fillRect(0,0,1,1);return Array.from(x.getImageData(0,0,1,1).data).join(",");};return px(style.outlineColor)===px(style.borderTopColor);}),{message:"the invalid field's border and focus outline are one colour (read as sRGB, after the colour transition)"}).toBe(true);await expect(start).toBeDisabled();await expect(dialog.locator(".disabled-reason",{has:page.getByRole("button",{name:"Create",exact:true})})).toHaveAttribute("title","Names must be 1–64 characters with no control characters.");const box=await dialog.boundingBox();await name.fill("Reviewer");await expect(name).not.toHaveAttribute("aria-invalid","true");await expect(start).toBeEnabled();expect(Math.abs((await dialog.boundingBox())!.height-box!.height)).toBeLessThanOrEqual(1);await dialog.getByRole("button",{name:"Cancel",exact:true}).click();const existing=await add(page, "add_existing");await select(existing,"Template").selectOption("codex");await expect(existing.getByRole("button",{name:"Add",exact:true})).toBeDisabled();
 });

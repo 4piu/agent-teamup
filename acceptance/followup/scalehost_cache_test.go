@@ -1,4 +1,4 @@
-//go:build acceptance && p6one
+//go:build acceptance && workerhost
 
 package followup
 
@@ -13,9 +13,9 @@ import (
 	"time"
 )
 
-// A-2: the same physical 2GiB / 2000-file population and 30 running workers.
+// the same physical 2GiB / 2000-file population and 30 running workers.
 // Syscall evidence belongs to the host, not to a simulated cache or scanner.
-func TestSCALEHOSTA2OnlyFiveChangedTranscriptHeadsReadDuringHour(t *testing.T) {
+func TestOnlyFiveChangedTranscriptHeadsReadDuringHour(t *testing.T) {
 	template, err := filepath.Abs("scalehost-files-observer.py.in")
 	if err != nil {
 		t.Fatal(err)
@@ -98,11 +98,11 @@ func TestSCALEHOSTA2OnlyFiveChangedTranscriptHeadsReadDuringHour(t *testing.T) {
 				continue
 			}
 			if !changed[r.Path] {
-				t.Fatalf("A-2 unchanged transcript read beyond metadata: %s bytes=%d elapsed=%s", r.Path, r.Bytes, time.Since(start))
+				t.Fatalf("unchanged transcript read beyond metadata: %s bytes=%d elapsed=%s", r.Path, r.Bytes, time.Since(start))
 			}
 			observed[r.Path] += r.Bytes
 			if observed[r.Path] > 1<<20 {
-				t.Fatalf("A-2 changed transcript exceeds 1MiB head bound: %s bytes=%d", r.Path, observed[r.Path])
+				t.Fatalf("changed transcript exceeds 1MiB head bound: %s bytes=%d", r.Path, observed[r.Path])
 			}
 		}
 		// Read report order independently from the source's mtimes.

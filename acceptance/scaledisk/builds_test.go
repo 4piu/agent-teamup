@@ -161,8 +161,8 @@ func (f *fixture) checkOneBuildEach(label string) {
 	}
 }
 
-// A-19: superseded builds are gone after a start and after a stopped install (R-24, R-25).
-func TestA19SupersededBuildsRemoved(t *testing.T) {
+// Superseded builds are gone after a start and after a stopped install.
+func TestSupersededBuildsRemoved(t *testing.T) {
 	f := newFixture(t)
 	src := f.cloneSource()
 	f.installPlugins(src) // the first selected build, room stopped

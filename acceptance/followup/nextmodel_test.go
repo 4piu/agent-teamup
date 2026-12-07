@@ -1,4 +1,4 @@
-//go:build acceptance && p6one
+//go:build acceptance && workerhost
 
 package followup
 
@@ -13,10 +13,7 @@ import (
 	"time"
 )
 
-// NEXTMODEL (AT-202, implementation/2026-11-06-nextmodel-busy-model-change-next-
-// turn-contract-claude.md §Acceptance A-2 to A-6; A-1 is Tess's page journey, A-7
-// and A-8 the developers' unit tests). The real core and the real session-manager
-// host with `claude` replaced by fake-claude, which holds a turn on request and
+// The real core and session-manager host use fake Claude to hold a turn on request and
 // reports the model each turn runs on. Markers in a mail steer the fake turn:
 // (HOLD) stays open until records/release-<member> appears (or an interrupt),
 // (NATIVEAFTER) makes the app start a turn of its own the moment the turn ends,
@@ -28,7 +25,7 @@ import (
 // The pairs: the worker starts on sonnet/medium; B is haiku (no effort); C is
 // sonnet/high.
 //
-// Run: go test -tags 'acceptance p6one' -count=1 -timeout 30m -v -run '^TestNextmodel' ./acceptance/followup
+// Run: go test -tags 'acceptance workerhost' -count=1 -timeout 30m -v -run '^TestNextmodel' ./acceptance/followup
 
 const (
 	nmReplaced    = "Replaced by a later model change."
@@ -118,7 +115,7 @@ func (r *nmRoom) hold(marker string) {
 }
 
 // change sends change_model and returns the command without waiting. A refusal
-// (the base's answer for a busy worker) fails the case.
+// (the base's answer for a busy worker) fails the
 func (r *nmRoom) change(model string, effort any) p6Command {
 	r.f.t.Helper()
 	res := r.f.do(http.MethodPost, "/v1/workers/"+r.member+"/commands", r.owner, map[string]any{"kind": "change_model", "args": map[string]any{"model": model, "effort": effort}, "idempotency_key": "nm-cm-" + randomHex32()[:10]})
@@ -198,9 +195,9 @@ func (r *nmRoom) nextTurnModel(t *testing.T) string {
 
 func (r *nmRoom) frameCount() int { return len(r.arFrames(r.member)) }
 
-// A-2 (M-4, M-2; failure): stop_task while a change waits ends done without waiting
-// for the change; the stopped turn's end applies the change.
-func TestNextmodelA2StopTaskWhileChangeWaits(t *testing.T) {
+// stop_task while a change waits ends done without waiting
+// For the change; the stopped turn's end applies the change.
+func TestNextmodelStopTaskWhileChangeWaits(t *testing.T) {
 	r := newNmRoom(t)
 	r.hold("(HOLD)")
 	frames := r.frameCount()
@@ -234,9 +231,9 @@ func TestNextmodelA2StopTaskWhileChangeWaits(t *testing.T) {
 	}
 }
 
-// A-3 (M-5; failure): a second change replaces the first; a change back to the
-// current pair leaves nothing waiting.
-func TestNextmodelA3LatestChangeWins(t *testing.T) {
+// a second change replaces the first; a change back to the
+// Current pair leaves nothing waiting.
+func TestNextmodelLatestChangeWins(t *testing.T) {
 	r := newNmRoom(t)
 	r.hold("(HOLD)")
 	first := r.change("haiku", nil)
@@ -256,7 +253,7 @@ func TestNextmodelA3LatestChangeWins(t *testing.T) {
 	}
 }
 
-func TestNextmodelA3ChangeBackToCurrentPair(t *testing.T) {
+func TestNextmodelChangeBackToCurrentPair(t *testing.T) {
 	r := newNmRoom(t)
 	r.hold("(HOLD)")
 	first := r.change("haiku", nil)
@@ -281,8 +278,8 @@ func TestNextmodelA3ChangeBackToCurrentPair(t *testing.T) {
 	}
 }
 
-// A-4 (M-6; failure): stop, and the app exiting, while a change waits.
-func TestNextmodelA4StopWhileChangeWaits(t *testing.T) {
+// Stop, and the app exiting, while a change waits.
+func TestNextmodelStopWhileChangeWaits(t *testing.T) {
 	r := newNmRoom(t)
 	r.hold("(HOLD)")
 	c := r.change("haiku", nil)
@@ -309,7 +306,7 @@ func TestNextmodelA4StopWhileChangeWaits(t *testing.T) {
 	}
 }
 
-func TestNextmodelA4AppExitsWhileChangeWaits(t *testing.T) {
+func TestNextmodelAppExitsWhileChangeWaits(t *testing.T) {
 	r := newNmRoom(t)
 	r.hold("(HOLD)")
 	c := r.change("haiku", nil)
@@ -331,8 +328,8 @@ func TestNextmodelA4AppExitsWhileChangeWaits(t *testing.T) {
 	}
 }
 
-// A-5 (M-2; failure): the app answers the switch with success but keeps its model.
-func TestNextmodelA5AppRefusesTheSwitch(t *testing.T) {
+// The app answers the switch with success but keeps its model.
+func TestNextmodelAppRefusesTheSwitch(t *testing.T) {
 	r := newNmRoom(t)
 	if err := os.WriteFile(filepath.Join(r.records, "set-model-mode"), []byte("ignore"), 0o600); err != nil {
 		t.Fatal(err)
@@ -351,9 +348,9 @@ func TestNextmodelA5AppRefusesTheSwitch(t *testing.T) {
 	}
 }
 
-// A-6 (M-3; failure): the app starts a turn of its own as the held turn ends; the
-// change applies at the end of that turn.
-func TestNextmodelA6AppStartedTurn(t *testing.T) {
+// the app starts a turn of its own as the held turn ends; the
+// Change applies at the end of that turn.
+func TestNextmodelAppStartedTurn(t *testing.T) {
 	r := newNmRoom(t)
 	r.hold("(HOLD)(NATIVEAFTER)")
 	c := r.change("haiku", nil)
@@ -387,7 +384,7 @@ func TestNextmodelA6AppStartedTurn(t *testing.T) {
 
 // Fixture control (passes on the base): an idle change applies at once, the fake
 // reports the new model for the next turn, and a held turn ends on release with its
-// own model.
+// Own model.
 func TestNextmodelFixtureControl(t *testing.T) {
 	r := newNmRoom(t)
 	r.hold("(HOLD)")

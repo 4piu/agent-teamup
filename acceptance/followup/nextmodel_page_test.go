@@ -1,4 +1,4 @@
-//go:build acceptance && (p6one || p62a)
+//go:build acceptance && (workerhost || managedagents)
 
 package followup
 

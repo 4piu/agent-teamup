@@ -1,4 +1,4 @@
-//go:build acceptance && p4a2seam
+//go:build acceptance && addressedmail
 
 package followup
 
@@ -11,11 +11,11 @@ import (
 	"time"
 )
 
-// A-6 (BIGDELETE M-1, M-2; scale): a connector whose member has mail_paused set
+// (BIGDELETE; scale): a connector whose member has mail_paused set
 // and 10 000 messages waiting reads nothing from the room while 100 more
 // arrive (no messages:summary and no message read, counted at the room), and
-// after resume makes exactly one summary read, then lands today's way.
-func TestBDA6PausedMailReadsNothing(t *testing.T) {
+// After resume makes exactly one summary read, then lands today's way.
+func TestPausedMailReadsNothing(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	proxy := f.newFaultProxy(t)

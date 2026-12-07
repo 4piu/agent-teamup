@@ -9,12 +9,15 @@ import {openPlugins, productRoot, required} from "./pluginpage-fixture";
 let room: PluginSourceRoom;
 const serviceName = "P2 configuration fixture service";
 type Plugin = {plugin_id: string; enabled: boolean; runtime_state: string; observed_version: string; running_version?: string};
+const ownerInstallJourneyTitle = "base source install and existing workers survive candidate Managed agents replacement";
+
 test.beforeEach(async ({}, info) => {
-  test.skip(info.project.name === "phone" && info.title.startsWith("A-1"), "owner install journey runs once on desktop");
+  const ownerInstallJourney = info.title === ownerInstallJourneyTitle;
+  test.skip(info.project.name === "phone" && ownerInstallJourney, "owner install journey runs once on desktop");
   room = new PluginSourceRoom(`ps-${info.project.name}-${info.testId.replace(/[^\w-]/g, "_")}`, productRoot);
-  if (info.title.startsWith("A-1")) copyFileSync(required("PLUGINSOURCE_BASE_MANAGER"), room.manager);
+  if (ownerInstallJourney) copyFileSync(required("PLUGINSOURCE_BASE_MANAGER"), room.manager);
   await room.startPackages();
-  await room.setup(info.title.startsWith("A-1") ? ["webui", "session-manager"] : []);
+  await room.setup(ownerInstallJourney ? ["webui", "session-manager"] : []);
 });
 test.afterEach(async ({}, info) => {
   if (info.status === "skipped" || !room) return;
@@ -92,7 +95,7 @@ function applyCandidateMigration50() {
     "PRAGMA foreign_keys=ON;",
   ].join("\n")});
 }
-test("I-1 address redirect then uploaded replacement: fingerprint, progress, provenance and restart", async ({page}) => {
+test("address redirect then uploaded replacement: fingerprint, progress, provenance and restart", async ({page}) => {
   const first = room.servicePackage("1.0.0"), next = room.servicePackage("1.1.0");
   const config = join(room.project, ".teamup/config/plugins"); mkdirSync(config, {recursive: true});
   const state = join(room.root, "service-state"); mkdirSync(state);
@@ -133,7 +136,7 @@ test("I-1 address redirect then uploaded replacement: fingerprint, progress, pro
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   }
 });
-test("PN I-1 an installed plugin's row and Disable dialog use its package's display name", async ({page}) => {
+test("an installed plugin's row and Disable dialog use its package's display name", async ({page}) => {
   const file = room.servicePackage("1.0.0");
   const config = join(room.project, ".teamup/config/plugins"); mkdirSync(config, {recursive: true});
   const state = join(room.root, "service-state"); mkdirSync(state);
@@ -144,7 +147,7 @@ test("PN I-1 an installed plugin's row and Disable dialog use its package's disp
   const dialog = await description(page, `Install ${serviceName} 1.0.0?`, file, basename(file), "It is enabled after it installs.");
   await dialog.getByRole("button", {name: "Install", exact: true}).click();
   await running("1.0.0");
-  // PN-1/PN-2: the row reads the manifest's display name (the install dialog's name) with the plugin ID beneath, not the bare ID.
+  // the row reads the manifest's display name (the install dialog's name) with the plugin ID beneath, not the bare ID.
   const plugin = panel.locator(".plugin-row").filter({has: page.getByText("p2.fixture")});
   await expect(plugin).toHaveCount(1);
   const name = plugin.getByText(serviceName, {exact: true});
@@ -152,7 +155,7 @@ test("PN I-1 an installed plugin's row and Disable dialog use its package's disp
   await expect(plugin.locator(".hint").filter({hasText: /^\s*p2\.fixture\s*$/})).toBeVisible();
   const [nameBox, idBox] = await Promise.all([name.boundingBox(), plugin.getByText("p2.fixture", {exact: true}).boundingBox()]);
   expect(idBox!.y, "the plugin ID is beneath the name").toBeGreaterThan(nameBox!.y);
-  // PN-3: the Disable dialog names the plugin by the same name.
+  // the Disable dialog names the plugin by the same name.
   await plugin.getByRole("button", {name: "Disable", exact: true}).click();
   const disable = page.getByRole("dialog", {name: `Disable ${serviceName}?`, exact: true});
   await expect(disable).toBeVisible();
@@ -170,21 +173,21 @@ test("PN I-1 an installed plugin's row and Disable dialog use its package's disp
   }
   writeFileSync(join(room.evidence, "PN-I-1.json"), JSON.stringify({name: serviceName, id: "p2.fixture", project: test.info().project.name}, null, 2));
 });
-test("PK I-1a an incomplete package is refused at the check", async ({page}) => {
+test("an incomplete package is refused at the check", async ({page}) => {
   const panel = await openPlugins(page, room);
   const staging = join(room.project, ".teamup/run/plugin-packages");
-  // PK-2: a package without THIRD_PARTY_NOTICES.txt is refused when chosen: the message, no dialog, nothing staged.
+  // a package without THIRD_PARTY_NOTICES.txt is refused when chosen: the message, no dialog, nothing staged.
   await choose(page, panel, room.servicePackage("1.0.0", {notices: false, name: "service-no-notices"}));
   await expect(panel.getByRole("alert")).toContainText("This isn't a Teamup plugin package.");
   await expect(page.getByRole("dialog", {name: /^Install /})).toHaveCount(0);
   expect(existsSync(staging) ? readdirSync(staging) : []).toEqual([]);
 });
-test("PK I-1b a package's defaults apply at once, with no room restart", async ({page}) => {
+test("a package's defaults apply at once, with no room restart", async ({page}) => {
   const log = join(room.project, ".teamup/logs/server.log");
   const starts = () => (readFileSync(log, "utf8").match(/ starting at /g) ?? []).length;
   const startsBefore = starts();
   const panel = await openPlugins(page, room);
-  // PK-4: a service whose config-defaults set its state_dir installs, then runs with that section, with no restart.
+  // a service whose config-defaults set its state_dir installs, then runs with that section, with no restart.
   const state = join(room.root, "service-state"); mkdirSync(state);
   const file = room.servicePackage("1.0.0", {defaults: {state_dir: state}});
   await choose(page, panel, file);
@@ -199,7 +202,7 @@ test("PK I-1b a package's defaults apply at once, with no room restart", async (
   expect(starts(), "the room was not restarted").toBe(startsBefore);
   writeFileSync(join(room.evidence, "PK-I-1.json"), JSON.stringify({startsBefore, startsAfter: starts(), ledger: ledger.split("\n").length}, null, 2));
 });
-test("I-2 refuse core and http; Cancel discards; restart forgets staged file", async ({page}) => {
+test("refuse core and http; Cancel discards; restart forgets staged file", async ({page}) => {
   const file = room.servicePackage("1.0.0");
   const panel = await openPlugins(page, room);
   await choose(page, panel, room.corePackage());
@@ -229,7 +232,7 @@ test("I-2 refuse core and http; Cancel discards; restart forgets staged file", a
   await expect(panel.getByRole("alert")).toContainText("This package is no longer waiting to be installed. Choose it again.");
   expect(room.teamup("plugin", "list", "--json")).not.toContain("p2.fixture");
 });
-test("A-1 base source install and existing workers survive candidate Managed agents replacement", async ({page}) => {
+test(ownerInstallJourneyTitle, async ({page}) => {
   const actors = await room.startTwoWorkers(); const before = room.nativeConversations();
   expect(before).toHaveLength(2);
   const sourceToolchain = JSON.parse(readFileSync(join(room.project, ".teamup/toolchain.json"), "utf8"));

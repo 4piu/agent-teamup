@@ -36,7 +36,7 @@ async function focusedStop(page: Page): Promise<Stop | null> {
     const covered = !(hit && (element.contains(hit) || hit.contains(element) || (element instanceof HTMLInputElement && element.labels?.[0]?.contains(hit))));
     const style = getComputedStyle(element);
     let indicator = (style.outlineStyle !== "none" && Number.parseFloat(style.outlineWidth) > 0) || style.boxShadow !== "none";
-    // AT-361 / Alice's ruling: the phone textarea's visible ring is drawn
+    // / Alice's ruling: the phone textarea's visible ring is drawn
     // on its composer wrapper, rather than on the textarea itself.
     if (!indicator && innerWidth <= 640 && element.matches("textarea#composer-text:focus-visible") && element.parentElement?.matches(".composer-box")) {
       const ring = getComputedStyle(element.parentElement, "::before");
@@ -113,7 +113,7 @@ test("landscape focus keeps the captured unread action in place even after the l
   await request.post(`${mock}/test/seed-demo`); await latestBeforeUnread(page);
   // Use one receipt source for the legacy page inbox and the new unread summary.
   await request.post(`${mock}/test/derived-inbox`, {data:{on:true}});
-  // P-2: capture the same initial unread summary as the page, before presentation Seen.
+  // capture the same initial unread summary as the page, before presentation Seen.
   const unread = await (await request.get(`${mock}/test/room/api/v1/members/human_self/unread`)).json();
   const history = (await (await request.get(`${mock}/test/room/api/v1/messages?channel_id=chn_global`)).json()).messages;
   const unseenIDs = history.filter((m: {id:string;read_state:Array<{member_id:string;seen_at:string|null}>})=>m.read_state.some(r=>r.member_id==='human_self'&&r.seen_at===null)).map((m:{id:string})=>m.id);
@@ -142,7 +142,7 @@ test("landscape focus keeps the captured unread action in place even after the l
   let olderReads = 0, exactReads = 0, acknowledgments = 0;
   page.on("request", request => {
     const url = new URL(request.url());
-    // P5 R-22/R-28: presentation uses the passive Seen write.
+    // presentation uses the passive Seen write.
     if (url.pathname.endsWith("inbox:seen")) acknowledgments++;
     if (url.pathname.endsWith(`/messages/${earliest.id}`)) exactReads++;
     if (url.pathname.endsWith("/messages") && Number(url.searchParams.get("at_or_before_sequence")) <= 40) olderReads++;
@@ -225,7 +225,7 @@ test("remote removal of focused channel content restores the captured unread act
     recipient_member_ids: [], read_state: [], content: {format: "text/plain", text: "Original ops message"}};
   const reply = {...original, id: "ops_reply", accepted_sequence: 202, reply_to_message_id: original.id,
     content: {format: "text/plain", text: "A reply in ops"}};
-  // P5 R-33/R-34: the unread entry and loaded history share a null Seen fact.
+  // the unread entry and loaded history share a null Seen fact.
   const unread = {...history[0], read_state: [{member_id: "human_self", seen_at: null, reply_state: null, replied_at: null}]};
   const inbox = {messages: [unread], has_more: false, next_after_sequence: 1, unseen_total: 1, unseen_urgent: 0};
   // The single unread entry is a history receipt, the source of /unread.
@@ -470,7 +470,7 @@ for (const size of sizes) {
 }
 
 test("landmarks and headings give screen-reader users a map of the page", async ({page, request}) => {
-  // 6924946 / X-7: this heading-map arm needs a configured project title.
+  // this heading-map arm needs a configured project title.
   const configured = await request.post(`${mock}/test/project-config`, {data: {display_name: "Teamup"}});
   expect(configured.ok()).toBe(true);
   await loadDemo(page);

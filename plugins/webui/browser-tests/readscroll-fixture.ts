@@ -4,8 +4,8 @@ import {test as base, expect, type Locator, type Page} from '@playwright/test';
 import {dirname, join, resolve} from 'node:path';
 import {writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {W6RealRoom} from './w6-real-fixture';
-import {openRoom, navigation} from './s1s2-fixture';
+import {W6RealRoom} from './room-connection-real-fixture';
+import {openRoom, navigation} from './shell-and-storage-fixture';
 
 const plugin = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export type SeedChannel = {id: string; name: string; ids: string[]; unreadIDs: string[]; foldedIDs: string[]};
@@ -79,7 +79,7 @@ export async function menu(page: Page, name: string) {
   await openRowMenu(page, row, name);
   return page.getByRole('menuitem', {name: 'Mark all as read', exact: true});
 }
-/** AT-319 TD-2/TD-4: the row's ⋯ (hover; touch: the open channel's row only), else a right-click on the row, as a long press does. */
+/** conversation-layout: the row's ⋯ (hover; touch: the open channel's row only), else a right-click on the row, as a long press does. */
 export async function openRowMenu(page: Page, row: Locator, name: string) {
   const trigger = row.getByRole('button', {name: `Actions for # ${name}`, exact: true});
   if (!test.info().project.use.isMobile) {await row.hover(); await trigger.click();}
@@ -96,7 +96,7 @@ export async function automatic(page: Page, on: boolean) {
 }
 export async function topAligned(page: Page, id: string) {
   const article = page.locator(`[data-message-id="${id}"] article`); await expect(article).toBeVisible();
-  // R-6: visible scroll padding, with at most 4px of layout rounding; never above the scroller.
+  // visible scroll padding, with at most 4px of layout rounding; never above the scroller.
   await expect.poll(async () => {
     const offset = (await article.boundingBox())!.y - (await pane(page).boundingBox())!.y;
     const padding = await pane(page).evaluate(element => parseFloat(getComputedStyle(element).scrollPaddingTop));

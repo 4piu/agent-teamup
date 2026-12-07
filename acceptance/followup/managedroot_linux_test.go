@@ -1,9 +1,9 @@
-//go:build acceptance && p6one && linux
+//go:build acceptance && workerhost && linux
 
 package followup
 
 import "testing"
 
-func TestMANAGEDROOTA4HostLaunchCarriesProject(t *testing.T) {
+func TestHostLaunchCarriesProject(t *testing.T) {
 	testMANAGEDROOTA4HostLaunchCarriesProject(t)
 }

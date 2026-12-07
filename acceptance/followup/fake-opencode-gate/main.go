@@ -134,7 +134,7 @@ func (g *gate) record(kind string, fields map[string]any) {
 func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/api/experimental/usage/limits":
-		// AUTORESUME2 O-2: the model-free usage read is answered from usage-limits.json
+		// the model-free usage read is answered from usage-limits.json
 		// beside this executable, or fails (usage-limits-fail); each read is recorded.
 		g.record("usage_read", map[string]any{"query": r.URL.RawQuery})
 		if g.flag("usage-limits-fail") {

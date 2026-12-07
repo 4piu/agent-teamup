@@ -1,10 +1,10 @@
 import {openPhoneSearch} from "./phone-controls";
-// AT-165 ATTACHSEARCH A-1 (mock-server arm): Search finds messages by their
-// files' names and shows a files line. Oracles: spec AS-1, AS-2, AS-3, AS-5.
-// Matching semantics themselves are proven by the real-core chat tests (U-2).
+// ATTACHSEARCH (mock-server arm): Search finds messages by their
+// files' names and shows a files line.
+// Matching semantics themselves are proven by the real-core chat tests.
 import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "./csp-test";
-import {p5Receipt} from "./p5-receipt-fixture";
+import {p5Receipt} from "./receipt-fixture";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const panel = (page: Page) => page.getByRole("dialog", {name: "Search messages", exact: true});
@@ -62,7 +62,7 @@ async function search(page: Page, text: string) {
 
 const filesLine = (r: ReturnType<typeof row>) => r.locator('[title*="."]').filter({has: r.page().locator("mark")});
 
-test("a file-name word finds the messages and each row shows its marked names (AS-1, AS-3, AS-5)", async ({page}) => {
+test("a file-name word finds the messages and each row shows its marked names", async ({page}) => {
   await search(page, "report");
   await expect(results(page)).toHaveCount(7); // 1,3,4,5,6 and 8 by name; 7 by text
   await expect(results(page).first()).toContainText("long name"); // message 8 is the newest matching message
@@ -73,11 +73,11 @@ test("a file-name word finds the messages and each row shows its marked names (A
   expect((await filesLine(one).textContent())!.startsWith("Q3 ")).toBe(true);
   await expect(row(page, "no files at all")).not.toContainText(".pdf");
   await expect(filesLine(row(page, "no files at all"))).toHaveCount(0);
-  // A removed file's name is still searchable (CO-18).
+  // A removed file's name is still searchable.
   await expect(row(page, "removed one")).toContainText("old report.pdf");
 });
 
-test("accents fold, phrases and trailing-star prefixes match names, text and names combine (AS-1)", async ({page}) => {
+test("accents fold, phrases and trailing-star prefixes match names, text and names combine", async ({page}) => {
   await search(page, "resume");
   await expect(results(page)).toHaveCount(1);
   await expect(results(page).first().locator("mark")).toHaveText(["Résumé"]);
@@ -92,7 +92,7 @@ test("accents fold, phrases and trailing-star prefixes match names, text and nam
   await expect(results(page)).toHaveCount(1);
 });
 
-test("an empty text shows the files line in place of the excerpt, named by the first matched file (AS-5)", async ({page}) => {
+test("an empty text shows the files line in place of the excerpt, named by the first matched file", async ({page}) => {
   await search(page, "report-a");
   const only = results(page).first();
   await expect(results(page)).toHaveCount(1);
@@ -141,7 +141,7 @@ test("only the first matched file name windows a late match; the second keeps it
   expect(shown.startsWith("…")).toBe(true);expect(shown).toContain(`, ${secondFocusName}`);expect(shown).not.toContain(`, …${secondFocusName}`);
 });
 
-test("the one-channel scope keeps only that channel's file matches, and opening a result opens its message (AS-2)", async ({page}) => {
+test("the one-channel scope keeps only that channel's file matches, and opening a result opens its message", async ({page}) => {
   await search(page, "report");
   await panel(page).getByRole("radio", {name: /This channel/}).check();
   await expect(panel(page).locator(".search-results")).toHaveAttribute("data-stale", "false");

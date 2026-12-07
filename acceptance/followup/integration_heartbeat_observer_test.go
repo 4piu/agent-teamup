@@ -79,7 +79,7 @@ func TestIntegrationHeartbeatObserverDryRun(t *testing.T) {
 }
 
 // A hung native capability probe is a realistic failure. This diagnostic
-// measures the actual heartbeat interval without changing the native cases.
+// Measures the actual heartbeat interval without changing the native
 func TestIntegrationHeartbeatSlowCapabilityDiagnostic(t *testing.T) {
 	if os.Getenv("FU_HEARTBEAT_OBSERVER") == "" {
 		t.Skip("integration observer opt-in")

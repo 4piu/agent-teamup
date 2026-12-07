@@ -6,7 +6,7 @@ import {settleSeen} from "./seen-helpers";
 import {prepareWorkerCard, seedCatalogRoom, settleOpening, settleScroll, surfaces, useMock} from "./catalog-surfaces";
 import {extras} from "./bounds-extras";
 
-// DSYS-1 A-3: the existing axe options (violations only, WCAG 2.x A and AA tags) on every screen the BOUNDS walk visits, at 1440 and
+// the existing axe options (violations only, WCAG 2.x A and AA tags) on every screen the BOUNDS walk visits, at 1440 and
 // 390 px, light and dark, with two accents. 0 violations.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 useMock(mock);

@@ -1,6 +1,6 @@
 import {expect, type Page, type TestInfo} from "@playwright/test";
 
-// BOUNDS: the layout-bounds check (spec BOUNDS BD-1 to BD-5). Given a page in a state it measures every visible element and
+// BOUNDS: the layout-bounds check. Given a page in a state it measures every visible element and
 // returns what sticks out of its container, is clipped by it, overlaps a sibling or has its text cut off. A finding fails the case;
 // the findings are attached to the test result as `layout-bounds.json`. Tester-owned.
 //
@@ -11,7 +11,7 @@ import {expect, type Page, type TestInfo} from "@playwright/test";
 //   overlap   two in-flow siblings whose border boxes intersect by more than 1 px in both axes.
 //   text-cut  an element with its own text, overflow hidden/clip and more content than room, without an ellipsis, a line clamp or middle truncation.
 //
-// A focus ring or outline drawn outside the border box counts as part of its element; an inset ring never trips anything (page.md FR-1).
+// A focus ring or outline drawn outside the border box counts as part of its element; an inset ring never trips anything.
 
 export type BoundsKind = "outside" | "clipped" | "overlap" | "text-cut";
 export interface BoundsRect {x: number; y: number; width: number; height: number}
@@ -27,11 +27,11 @@ export interface BoundsFinding {
   theme: string;
   caseName: string;
   note: string;
-  /** True for an element that is itself an intended layer or dot (BD-5); a finding with one is a false alarm. */
+  /** True for an element that is itself an intended layer or dot; a finding with one is a false alarm. */
   layer: boolean[];
 }
 
-/** BD-5: intended layers. A new exception is added only with a one-line reason here and is reviewed like an oracle change. */
+/** intended layers. A new exception is added only with a one-line reason here and is reviewed like an oracle change. */
 export const layerExceptions: Array<{selector: string; reason: string}> = [
   {selector: "dialog, [role=dialog], .ui-sheet, .member-sheet", reason: "dialogs and sheets are drawn over the page"},
   {selector: ".ui-popup, [role=menu], .ui-popover, .usage-popover, .status-popover, .reaction-popover", reason: "menus and popovers are drawn over the page"},
@@ -46,15 +46,15 @@ export const intentionalClips: Array<{selector: string; reason: string}> = [
   {selector: ".question-source-clip[data-clamped=\"true\"]", reason: "the Questions message is deliberately clipped to five lines and has Show more"},
   {selector: "[data-folded=\"true\"]", reason: "a long message is folded to a fixed height and has Show more"}
 ];
-/** BD-2a: deliberate sideways scrollers. A container wider inside than outside is a finding unless it is one of these; one-line reason each, reviewed like an oracle change. */
+/** deliberate sideways scrollers. A container wider inside than outside is a finding unless it is one of these; one-line reason each, reviewed like an oracle change. */
 export const sidewaysScrollers: Array<{selector: string; reason: string}> = [
   {selector: "pre, code, .table-scroll, .code-snippet", reason: "a code block or table scrolls sideways on purpose"},
   {selector: "[role=tablist]", reason: "a tab strip scrolls sideways on purpose"},
   {selector: "[data-scroll]", reason: "marked as a deliberate sideways scroller in the page"}
 ];
-/** BD-5a: an interactive value's hover, focus or open background grows outward by its own padding (cancelled by an equal negative margin) so its text stays on the column's edge (page.md SP-2). Not a finding while the overshoot on each side is no more than the element's own padding on that side. */
+/** an interactive value's hover, focus or open background grows outward by its own padding (cancelled by an equal negative margin) so its text stays on the column's edge. Not a finding while the overshoot on each side is no more than the element's own padding on that side. */
 export const interactiveBleed = "button, a[href], summary, [role=button], [role=link], [role=tab], [role=menuitem], [tabindex]:not([tabindex=\"-1\"])";
-/** Middle truncation (SP-6) and other deliberate cuts: the element is allowed to hold more text than room. */
+/** Middle truncation and other deliberate cuts: the element is allowed to hold more text than room. */
 const truncationSelector = ".ui-truncated-text, .ui-truncated-head, .ui-truncated-tail, .ui-truncated";
 
 /** Measures `scope` (the whole page by default) in its current state. */
@@ -68,9 +68,9 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
     const cs = (element: Element) => { let value = styleOf.get(element); if (!value) { value = getComputedStyle(element); styleOf.set(element, value); } return value; };
     const px = (value: string) => parseFloat(value) || 0;
     const clear = (color: string) => /^(rgba\(0, 0, 0, 0\)|transparent)$/.test(color) || /\/ 0\)$/.test(color) || /^rgba\(.*, 0\)$/.test(color);
-    // AT-361 PL-5, Alice's 2026-11-29 ruling: these compact phone controls paint
+    // Alice's 2026-11-29 ruling: these compact phone controls paint
     // inside a fully transparent border used only to extend their tap area. Measure
-    // their paint here; B-3 independently probes 44px hit areas and neighbouring controls.
+    // their paint here. The tap-target case probes 44 px hit areas and neighbouring controls.
     const layoutBox = (element: Element) => {
       const box = element.getBoundingClientRect(), style = cs(element);
       if (window.innerWidth > 640 || !element.matches(".conversation-heading > button, header.topbar .search-form input[type=search], .composer .recipient-chips li > .icon-button, .composer .add-recipient, .composer .priority-field select, .composer-box .attachment-picker > .icon-button, .composer-box .send-button") || style.backgroundClip !== "padding-box") return box;
@@ -80,7 +80,7 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
     };
     const rectOf = (element: Element) => { const box = layoutBox(element); return {x: box.x, y: box.y, width: box.width, height: box.height}; };
     const paints = (element: Element) => { const style = cs(element); return !clear(style.backgroundColor) || style.backgroundImage !== "none" || (style.boxShadow !== "none" && !/inset/.test(style.boxShadow)) || ["Top", "Right", "Bottom", "Left"].some((side) => px(style.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0 && style.getPropertyValue(`border-${side.toLowerCase()}-style`) !== "none" && !clear(style.getPropertyValue(`border-${side.toLowerCase()}-color`))); };
-    /** BD-5a: an interactive element whose overshoot on every side is within its own padding on that side (page.md SP-2). */
+    /** an interactive element whose overshoot on every side is within its own padding on that side. */
     const withinOwnPadding = (element: Element, over: {left: number; right: number; top: number; bottom: number}) => {
       if (!element.matches(bleed)) return false;
       const style = cs(element);
@@ -102,7 +102,7 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
     };
     const snippet = (element: Element) => (element.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 50);
 
-    // BD-1: what counts as visible.
+    // what counts as visible.
     const skipTags = new Set(["SCRIPT", "STYLE", "META", "LINK", "TITLE", "HEAD", "NOSCRIPT", "TEMPLATE", "BR", "WBR", "COL", "COLGROUP", "OPTION", "OPTGROUP"]);
     const visibleCache = new Map<Element, boolean>();
     const visible = (element: Element): boolean => {
@@ -129,7 +129,7 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
       return false;
     };
 
-    // A ring or outline drawn outside the border box is part of the element (FR-1); an inset one is not.
+    // A ring or outline drawn outside the border box is part of the element; an inset one is not.
     const extent = (element: Element, box: DOMRect) => {
       const style = cs(element);
       let left = 0, top = 0, right = 0, bottom = 0;
@@ -180,7 +180,7 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
       const style = cs(element);
       const ring = extent(element, box);
 
-      // BD-2 clipped.
+      // clipped.
       const holder = clipper(element);
       if (holder && holder.matches(clips)) {
         // an intended clip
@@ -198,7 +198,7 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
         findings.push({kind: "clipped", el: [element, document.documentElement], rects: [rectOf(element), {x: 0, y: 0, width: window.innerWidth, height: window.innerHeight}], note: `${Math.round(Math.max(ring.right - window.innerWidth, -ring.left))}px past the viewport`});
       }
 
-      // BD-2 outside: past a parent that draws something and does not clip it.
+      // outside: past a parent that draws something and does not clip it.
       const parent = element.parentElement;
       if (parent && parent !== document.body && parent !== top && style.display !== "contents") {
         const ps = cs(parent);
@@ -212,7 +212,7 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
         }
       }
 
-      // BD-4 text cut.
+      // text cut.
       const hasText = [...element.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() !== "");
       if (hasText && style.display !== "inline" && !element.closest(truncation)) {
         const xCut = clippingValue(style.overflowX) && element.scrollWidth > element.clientWidth + TOL;
@@ -227,12 +227,12 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
       }
     }
 
-    // BD-2a: a container whose content is wider than it (scroll width past client width by more than 1 px), whatever its overflow
+    // a container whose content is wider than it (scroll width past client width by more than 1 px), whatever its overflow
     // except where it clips (that is `clipped`, or an intended ellipsis), is `outside` and names the widest child causing it.
     // Vertical scrolling is never a finding.
     // What a person can see of an element: its own box only if it paints (border, background, shadow), plus its text and media.
     // An invisible hit-target margin (a ghost button with negative margins) reaches past its container but shows nothing there.
-    // `edge` is the container's content edge; an interactive value inside it that bleeds no more than its own padding (BD-5a) shows nothing past it.
+    // `edge` is the container's content edge; an interactive value inside it that bleeds no more than its own padding shows nothing past it.
     const paintedRight = (element: Element, edge: number): number => {
       let right = paints(element) || ["IMG", "SVG", "CANVAS", "VIDEO"].includes(element.tagName.toUpperCase()) ? layoutBox(element).right : -Infinity;
       const range = document.createRange();
@@ -269,7 +269,7 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
       findings.push({kind: "outside", el: [culprit, container], rects: [rectOf(culprit), rectOf(container)], note: `${Math.round(reach - edge)}px sideways past ${describe(container)}, which scrolls sideways`});
     }
 
-    // BD-3 overlap among in-flow siblings.
+    // overlap among in-flow siblings.
     const parents = new Set<Element>();
     for (const element of all) if (element.parentElement) parents.add(element.parentElement);
     for (const parent of parents) {

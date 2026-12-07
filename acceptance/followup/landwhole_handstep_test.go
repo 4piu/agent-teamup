@@ -1,4 +1,4 @@
-//go:build acceptance && p4a2seam
+//go:build acceptance && addressedmail
 
 package followup
 
@@ -45,7 +45,7 @@ func handStepRemoveKeys(t *testing.T, f *fixture) {
 	}
 }
 
-// handStepSQL is the L-8 record step, as SQL on the stopped room's database
+// handStepSQL is the record step, as SQL on the stopped room's database
 // (the body column is a BLOB, so the JSON functions read it as text): every stored client record whose batch is not null loses mb and bb,
 // gets shown replaced by its IDs in order, and its revision goes up by one.
 const handStepSQL = `
@@ -90,15 +90,15 @@ func messageSequence(t *testing.T, f *fixture, id string) int64 {
 	return m.Sequence
 }
 
-// LANDWHOLE A-6 (L-6, L-8), the rehearsal on a scratch room copy: a room with
+// the rehearsal on a scratch room copy: a room with
 // the two keys in settings.json and a member file, and one client record with a
 // batch in flight in the retired shape (mb, bb, shown as {id, cut}) next to one
-// with no batch. The L-8 hand step runs on the stopped room; the candidate
+// with no batch. The hand step runs on the stopped room; the candidate
 // then starts with no problem line, the in-flight batch is looked up and, being
 // uncertain, lands again whole from the new IDs-only record, and the record
 // with no batch is untouched. The live-room snapshot arm is run only when the
-// delivery PM gives that slot.
-func TestLandwholeA6HandStep(t *testing.T) {
+// Delivery PM gives that slot.
+func TestLandwholeHandStep(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	optionsA, memberA := enrollMember(t, f, "123e4567-e89b-12d3-a456-4266141740a1")

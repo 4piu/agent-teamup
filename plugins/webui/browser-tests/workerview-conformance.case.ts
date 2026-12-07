@@ -4,7 +4,7 @@ import {readFileSync,writeFileSync} from "node:fs";
 import {dirname,join,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {request as httpRequest} from "node:http";
-import {W3Room} from "./w3-real-fixture";
+import {W3Room} from "./worker-card-states-real-fixture";
 
 const plugin=resolve(dirname(fileURLToPath(import.meta.url)),"..");
 let room:W3Room;
@@ -19,11 +19,11 @@ const bodySchema=(path:string,verb:string,status?:string)=>status?spec().paths[p
 test.beforeEach(async({},info)=>{room=new W3Room(`wv-u9-${info.testId.replace(/\W/g,"").slice(-12)}`,plugin);await room.setup(plugin);});
 test.afterEach(async({},info)=>{if(room){writeFileSync(join(room.evidence,"case.json"),JSON.stringify({title:info.title,status:info.status,errors:info.errors.map(e=>e.message)},null,2));await room.cleanup();}});
 
-test("U-9 four real routes and live.member worker.activity conform to frozen OpenAPI schemas",async()=>{
+test("four real routes and live.member worker.activity conform to frozen OpenAPI schemas",async()=>{
   const worker=await room.create("WORKERVIEW wire worker");await room.report(worker.member_id,{state:"running",sub_state:"busy"});
   const hostHandle=readFileSync(join(room.hostState,"session_handle"),"utf8");
   // Read the independent live stream; GET /members also verifies the projected
-  // document. No in-process room seam is used by this conformance case.
+  // document. No in-process room seam is used by this conformance
   let raw="";const live:any[]=[];let ready!:()=>void;const connected=new Promise<void>(done=>{ready=done;});
   const stream=httpRequest({socketPath:`\0teamup-v1-u${process.getuid?.()}-${room.roomID}`,method:"GET",path:"/v1/events",headers:{Authorization:`TeamupSession ${room.operator}`,Accept:"text/event-stream"}},response=>{
     expect(response.statusCode).toBe(200);response.on("data",data=>{raw+=data.toString();let cut;while((cut=raw.indexOf("\n\n"))>=0){const frame=raw.slice(0,cut);raw=raw.slice(cut+2);const event=frame.split("\n").find(l=>l.startsWith("event:"))?.slice(6).trim();const text=frame.split("\n").filter(l=>l.startsWith("data:")).map(l=>l.slice(5).trimStart()).join("\n");if(text){live.push({event,data:JSON.parse(text)});if(event==="live.snapshot")ready();}}});
@@ -61,7 +61,7 @@ test("U-9 four real routes and live.member worker.activity conform to frozen Ope
   } finally {stream.destroy();}
 });
 
-test("U-9 agent conversation read is forbidden even for a nonexistent worker",async()=>{
+test("agent conversation read is forbidden even for a nonexistent worker",async()=>{
   const identity={connector_protocol:1,adapter_id:"fixture.local",adapter_version:"1",subject_namespace:"fixture",subject_value:"wv-agent",display_name:"WORKERVIEW agent"};
   expect((await room.coreCall("POST","/v1/sessions/agent:join",{...identity,idempotency_key:"wv-agent"})).status).toBe(200);
   const attached=await room.coreCall<any>("POST","/v1/sessions/agent",identity);expect(attached.status).toBe(201);

@@ -87,7 +87,7 @@ test("connection loss greys the profile dot without changing declared status", a
     await page.keyboard.press("Escape");
     await expect.poll(async () => { const box = (await page.locator("#channel-panel").boundingBox())!; return box.x + box.width; }).toBeLessThanOrEqual(0);
   }
-  // P7 A6.4/A9.2/A26: loss has one notice, no extra detail or live Retry.
+  // Loss has one notice, no extra detail or live Retry.
   await expect(notice).toHaveCount(1);
   await expect(notice.locator("[data-slot=alert-title]")).toHaveText("Lost the live connection. Reconnecting…");
   await expect(notice.locator("[data-slot=alert-description]")).toHaveCount(0);

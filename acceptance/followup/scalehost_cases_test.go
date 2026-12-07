@@ -1,4 +1,4 @@
-//go:build acceptance && p6one
+//go:build acceptance && workerhost
 
 package followup
 
@@ -13,9 +13,9 @@ import (
 	"time"
 )
 
-// SCALEHOST A-10 / R-7. Real room and service credentials: events are observed
-// on independent service/member streams, never by reading the room database.
-func TestSCALEHOSTA10RefreshAuthorizationAndStreamIsolation(t *testing.T) {
+// Real room and service credentials: events are observed
+// On independent service/member streams, never by reading the room database.
+func TestRefreshAuthorizationAndStreamIsolation(t *testing.T) {
 	r := newP6Room(t)
 	_, agent := r.f.connectOrFatal("scalehost-viewer", "scalehost-viewer")
 	path := "/v1/hosts/" + r.host.serviceID + "/candidates:refresh"
@@ -78,9 +78,9 @@ func TestSCALEHOSTA10RefreshAuthorizationAndStreamIsolation(t *testing.T) {
 	})
 }
 
-// A-6: actual schema/configuration-problem path and live host report. The
-// invalid file must not silently replace the previously accepted limit.
-func TestSCALEHOSTA6LiveLimitAndInvalidConfiguration(t *testing.T) {
+// actual schema/configuration-problem path and live host report. The
+// Invalid file must not silently replace the previously accepted limit.
+func TestLiveLimitAndInvalidConfiguration(t *testing.T) {
 	h := integrationS4Host(t, "off")
 	dir := filepath.Join(h.f.root, "home", ".claude", "projects", "scale")
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -134,10 +134,10 @@ func TestSCALEHOSTA6LiveLimitAndInvalidConfiguration(t *testing.T) {
 	}
 }
 
-// A-6 also checks nonempty lists from every native transport. Claude's physical
+// also checks nonempty lists from every native transport. Claude's physical
 // 2,000-transcript and invalid-setting arm is above; this arm makes a limit of
 // 50 meaningful for Codex, Copilot and OpenCode rather than accepting empty lists.
-func TestSCALEHOSTA6NativeAppLimits(t *testing.T) {
+func TestNativeAppLimits(t *testing.T) {
 	h := scaleHostWithListCount(t, false, false, 2000)
 	counts := func() map[string]int {
 		var doc struct {

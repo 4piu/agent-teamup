@@ -1,6 +1,6 @@
 import {openSettings as openRoomSettings} from "./phone-controls";
 import {openMemberCard,closeMemberCard} from "./member-card-helpers";
-import {pairW1W2FromTerminal as pairFromTerminal} from "./w1w2-helpers";
+import {pairW1W2FromTerminal as pairFromTerminal} from "./settings-and-pairing-helpers";
 import {expect, test, type Page} from "./csp-test";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 import {chooseStatus, openProjectRename} from "./preference-controls";
@@ -150,7 +150,7 @@ test.afterAll(async () => {
   if (artifacts && artifacts.startsWith(join(tmpdir(), "teamup-real-webui-"))) rmSync(artifacts, {recursive: true, force: true});
 });
 
-test("P6 R-30/R-35: real core BYOC Pause and Resume use worker commands and preserve identity", async ({page}) => {
+test("real core BYOC Pause and Resume use worker commands and preserve identity", async ({page}) => {
   const attached = await joinAgent(roomID, "real-webui-pause", "Pause Probe");
   expect(attached.status).toBe(201);
   const memberID = attached.body.member.id;
@@ -323,7 +323,7 @@ test("real core admits browser files once, serves exact bytes, and removes only 
   expect(removed.status()).toBe(410);
 });
 
-test("AT220-01 integration: configured room name survives second-tab reload without changing identity", async ({page,context},info)=>{
+test("feedback-01 integration: configured room name survives second-tab reload without changing identity", async ({page,context},info)=>{
  info.annotations.push({type:"stage",description:"integration: legacy real-room harness and full redesign gate; new slice coverage is next-slice.real.spec.ts"});
  teamup("config","set","display_name","Disposable 协作 🚀");teamup("config","reload");
  await pairFromTerminal(page,launchURL,()=>browserOutput);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");const before=await (await page.request.get(await browserAPI(page, "/snapshot"))).json();
@@ -353,7 +353,7 @@ test("real core preserves exact browser admission and shows live read state", as
   await page.getByRole("button", {name: "Send message"}).click();
   await expect(page.locator(".composer").getByRole("button", {name: "Retry", exact: true})).toBeVisible();
   // Accepted-message local apply, rather than an obsolete full-snapshot read,
-  // is the barrier before retrying the frozen request (AT-134 C-8).
+  // is the barrier before retrying the frozen request .
   await expect(page.locator("#message-scroller").getByRole("article").filter({hasText: text})).toHaveCount(1);
   await expect(page.getByRole("textbox", {name: "Message"})).toHaveValue(text);
   await expect(page.locator(".recipient-chips")).toContainText("Disposable Worker");
@@ -368,7 +368,7 @@ test("real core preserves exact browser admission and shows live read state", as
   const afterRetry = JSON.parse(teamup("history", "--limit", "100", "--json")) as {messages: Array<{content: {text: string}}>};
   expect(afterRetry.messages.filter((message) => message.content.text === text)).toHaveLength(1);
   const originalArticle = page.getByRole("article", {name: /Message from/}).filter({hasText: text});
-  // W5-2: an admitted message with no Seen recipients has the Sent footer.
+  // An admitted message with no Seen recipients has the Sent footer.
   await expect(originalArticle.getByRole("button", {name: "Sent; show who", exact: true})).toBeVisible();
   await page.unroute(apiPath("/api/v1/messages"));
 
@@ -414,7 +414,7 @@ test("real core preserves exact browser admission and shows live read state", as
     expect(admittedResponse.status()).toBe(201);
     const admitted = await admittedResponse.json() as MessageAdmissionResponse;
     expect(admitted).not.toHaveProperty("recipient_results");
-    // P5 R-22/R-35 and interfaces/p5.yaml ReadState: no stored state field.
+    // and interfaces/p5.yaml ReadState: no stored state field.
     expect(admitted.message.read_state).toEqual([{member_id: memberID, seen_at: null, reply_state: null, replied_at: null, owes_reply: false}]);
     const readArticle = page.getByRole("article", {name: /Message from/}).filter({hasText: readText});
     await expect(readArticle).toBeVisible();
@@ -428,7 +428,7 @@ test("real core preserves exact browser admission and shows live read state", as
     await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
     await expect(page.getByRole("article", {name: /Message from/}).filter({hasText: readText}).getByRole("button", {name: "Seen by Protocol Worker; show who", exact: true})).toBeVisible();
     for (const removed of ["Queued in Teamup", "Steered", "Redeliver", "Clear pending queue"]) await expect(page.getByText(removed)).toHaveCount(0);
-    // P7 P-5 / R-15 (57cdc265): offline rows use a dot and last-seen
+    // (57cdc265): offline rows use a dot and last-seen
     // detail; historical activity remains an exact member-document fact.
     const ended = await coreCall(roomID, "DELETE", "/v1/session", undefined, handle);
     expect(ended.status).toBe(204);
@@ -449,18 +449,18 @@ test("real core preserves exact browser admission and shows live read state", as
 });
 
 /**
- * AT-134 case list, written from the reader's point of view:
+ * case list, written from the reader's point of view:
  * - A message sent in another open tab appears once, in order, without the reader losing or reloading the room around it.
  * - Every well-formed accepted message advances open Mentions, For you and Questions views, including a message in another channel.
  * - A message in another channel stays out of the open channel; an existing copy of the sender's own message is still read only when needed and is not duplicated.
  * - Unread counts refresh only for a person addressed by the message; bystanders do not pay for an inbox read.
  * - Mentions, For you and Questions each refresh once while open and do no work while closed. The real-browser probe below uses For you.
- * - A 404 removes any shown copy and advances an affected open view; other failed or malformed exact reads do one safe room refresh and use AT-144's Out of date notice if that refresh cannot finish.
+ * - A 404 removes any shown copy and advances an affected open view; other failed or malformed exact reads do one safe room refresh and use failure-notices's Out of date notice if that refresh cannot finish.
  * - The batch threshold counts every distinct ID which issues an exact read, even when the tab already shows a copy.
  * - A locally applied message survives an older room refresh racing it.
  * - The same behavior holds with two tabs and realistic history, and no internal error text or brief connection notice appears.
  */
-async function sendAT134Message(page: Page, text: string): Promise<MessageAdmissionResponse> {
+async function sendUnreadPlacementMessage(page: Page, text: string): Promise<MessageAdmissionResponse> {
   await clearDefaultRecipients(page);
   await chooseRecipient(page, {label: "Disposable Worker"});
   await page.getByRole("textbox", {name: "Message", exact: true}).fill(text);
@@ -471,7 +471,7 @@ async function sendAT134Message(page: Page, text: string): Promise<MessageAdmiss
   return await admitted.json() as MessageAdmissionResponse;
 }
 
-async function sendAT134Mention(page: Page, text: string): Promise<MessageAdmissionResponse> {
+async function sendUnreadPlacementMention(page: Page, text: string): Promise<MessageAdmissionResponse> {
   await clearDefaultRecipients(page);
   await chooseRecipient(page, {label: "Disposable Worker"});
   const box = page.getByRole("textbox", {name: "Message", exact: true});
@@ -491,12 +491,12 @@ async function showChannelNavigation(page: Page) {
     await button.click();
 }
 
-async function createAT134Channel(page: Page, name: string) {
+async function createUnreadPlacementChannel(page: Page, name: string) {
   await showChannelNavigation(page);
   await page.getByRole("button", {name: "New channel", exact: true}).click();
   const dialog = page.getByRole("dialog", {name: "New channel", exact: true});
   await dialog.getByRole("textbox", {name: "Name", exact: true}).fill(name);
-  await dialog.getByRole("textbox", {name: "Description", exact: true}).fill("AT-134 other-channel revision probe");
+  await dialog.getByRole("textbox", {name: "Description", exact: true}).fill("unread-placement other-channel revision probe");
   await dialog.getByRole("button", {name: "Create", exact: true}).click();
   await expect(dialog).toHaveCount(0);
   // Opening New channel closes the phone drawer, even while it slides away.
@@ -517,7 +517,7 @@ function readsAfterMessagePost(sender: Page, reader: Page): string[] {
   return reads;
 }
 
-test("AT-134: another open tab applies one accepted message without rereading the room", async ({page, context}, testInfo) => {
+test("another open tab applies one accepted message without rereading the room", async ({page, context}, testInfo) => {
   await pairFromTerminal(page, launchURL, () => browserOutput);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const other = await context.newPage();
@@ -525,55 +525,55 @@ test("AT-134: another open tab applies one accepted message without rereading th
     await pairFromTerminal(other, launchURL, () => browserOutput);
     await expect(other.locator(".connection")).toHaveAttribute("data-state", "connected");
     const reads = readsAfterMessagePost(page, other);
-    const admitted = await sendAT134Message(page, `AT-134 two-tab local apply ${Date.now()}`);
+    const admitted = await sendUnreadPlacementMessage(page, `unread-placement two-tab local apply ${Date.now()}`);
     await expect(other.locator(`[data-message-id="${admitted.message.id}"]`)).toHaveCount(1);
     await testInfo.attach("reader-requests.json", {body: JSON.stringify(reads, null, 2), contentType: "application/json"});
   } finally { await other.close(); }
 });
 
-test("AT-134: an open For you view rereads once from a local message revision without a room refresh", async ({page, context}, testInfo) => {
+test("an open For you view rereads once from a local message revision without a room refresh", async ({page, context}, testInfo) => {
   await pairFromTerminal(page, launchURL, () => browserOutput);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const other = await context.newPage();
   try {
     await pairFromTerminal(other, launchURL, () => browserOutput);
     await expect(other.locator(".connection")).toHaveAttribute("data-state", "connected");
-    const channel = `at134-other-${Date.now()}`;
-    await createAT134Channel(page, channel);
+    const channel = `unread-placement-other-${Date.now()}`;
+    await createUnreadPlacementChannel(page, channel);
     await showChannelNavigation(other);
     await expect(other.locator(".channel-button").filter({hasText: `# ${channel}`})).toBeVisible();
     await other.getByRole("button", {name: "For you", exact: true}).click();
     await expect(other.getByRole("region", {name: "Messages for you"})).not.toHaveAttribute("aria-busy", "true");
     const reads = readsAfterMessagePost(page, other);
-    const admitted = await sendAT134Message(page, `AT-134 open-view revision ${Date.now()}`);
+    const admitted = await sendUnreadPlacementMessage(page, `unread-placement open-view revision ${Date.now()}`);
     await expect(other.locator(`[data-for-you-id="${admitted.message.id}"]`)).toHaveCount(1);
     await testInfo.attach("open-view-requests.json", {body: JSON.stringify(reads, null, 2), contentType: "application/json"});
   } finally { await other.close(); }
 });
 
-test("AT-134: an open Mentions view rereads through the locally applied message without a room refresh", async ({page, context}, testInfo) => {
+test("an open Mentions view rereads through the locally applied message without a room refresh", async ({page, context}, testInfo) => {
   await pairFromTerminal(page, launchURL, () => browserOutput);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const other = await context.newPage();
   try {
     await pairFromTerminal(other, launchURL, () => browserOutput);
     await expect(other.locator(".connection")).toHaveAttribute("data-state", "connected");
-    const channel = `at134-mention-${Date.now()}`;
-    await createAT134Channel(page, channel);
+    const channel = `unread-placement-mention-${Date.now()}`;
+    await createUnreadPlacementChannel(page, channel);
     await showChannelNavigation(other);
     await expect(other.locator(".channel-button").filter({hasText: `# ${channel}`})).toBeVisible();
     await other.getByRole("button", {name: "Mentions", exact: true}).click();
     const view = other.getByRole("region", {name: "Mentions", exact: true});
     await expect(view).not.toHaveAttribute("aria-busy", "true");
     const reads = readsAfterMessagePost(page, other);
-    const text = `AT-134 open-mentions revision ${Date.now()}`;
-    const admitted = await sendAT134Mention(page, text);
+    const text = `unread-placement open-mentions revision ${Date.now()}`;
+    const admitted = await sendUnreadPlacementMention(page, text);
     await expect(view.locator("li").filter({hasText: text})).toHaveCount(1);
     await testInfo.attach("open-mentions-requests.json", {body: JSON.stringify(reads, null, 2), contentType: "application/json"});
   } finally { await other.close(); }
 });
 
-test("AT-134 exploratory: one failed message read warns while one room fallback recovers", async ({page, context}, testInfo) => {
+test("exploratory: one failed message read warns while one room fallback recovers", async ({page, context}, testInfo) => {
   await pairFromTerminal(page, launchURL, () => browserOutput);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const other = await context.newPage();
@@ -596,7 +596,7 @@ test("AT-134 exploratory: one failed message read warns while one room fallback 
       await route.continue();
     });
 
-    const admitted = await sendAT134Message(page, `AT-134 failed-read fallback ${Date.now()}`);
+    const admitted = await sendUnreadPlacementMessage(page, `unread-placement failed-read fallback ${Date.now()}`);
     const warning = other.getByRole("alert").filter({hasText: "Some information may be out of date."});
     await expect(warning).toBeVisible();
     await expect(warning.getByRole("button", {name: "Retry", exact: true})).toBeVisible();

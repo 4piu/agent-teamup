@@ -383,7 +383,7 @@ func claudeToolText(result *mcp.CallToolResult) string {
 // connector, rotated binding/acquisition authority, and woke through the
 // driver socket. P6-1 replaces all of that: the managed start reads
 // TEAMUP_MANAGED_* and attaches by subject with hello/joined on the managed
-// link (acceptance/followup B13a-d, tag p6one); busy/idle come from the
+// link (worker-host acceptance tests with tag workerhost); busy/idle come from the
 // host; binding and acquisition IDs are deleted (R-38); managed landing is
 // the link's land/land_result (P4b acceptance). The kept property, one
 // stable member across a connector restart, is B13d.

@@ -1,7 +1,7 @@
 import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "./csp-test";
 
-// AT-51/AT-500: the composer offers Low, Normal and Urgent; all three effects
+// the composer offers Low, Normal and Urgent; all three effects
 // are the field's tooltip and accessible description; the priority
 // is remembered across sends (Urgent applies to one message, then the last non-urgent choice returns) and is kept for an exact retry.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
@@ -52,7 +52,7 @@ test("the priority choice offers Low, Normal and Urgent, defaults to Normal and 
 });
 
 for (const theme of ["light", "dark"] as const) {
-  test(`AT-457 priority text clears the chevron in ${theme}`, async ({page}, info) => {
+  test(`priority text clears the chevron in ${theme}`, async ({page}, info) => {
     const width = info.project.name === "phone" ? 390 : 1440;
     await page.setViewportSize({width, height: info.project.name === "phone" ? 844 : 900});
     await page.emulateMedia({colorScheme: theme});

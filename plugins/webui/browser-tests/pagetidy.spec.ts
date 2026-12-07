@@ -1,12 +1,12 @@
 import {openSettings as openRoomSettings} from "./phone-controls";
-// PAGETIDY (AT-319) B-4, the reader's arm: a person who cannot administer the room sees no Room tab and no Change button.
+// the reader's arm: a person who cannot administer the room sees no Room tab and no Change button.
 import {expect, test} from "./csp-test";
 import {expectPageConnected, openPaired} from "./auth-helpers";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 test.beforeEach(async ({request}) => { await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`); });
 
-test("PAGETIDY B-4 a non-operator's Settings: General then Access, no Room tab or room-name row", async ({page, request}) => {
+test("a non-operator's Settings: General then Access, no Room tab or room-name row", async ({page, request}) => {
   const room = await (await request.get(`${mock}/test/snapshot`)).json();
   await request.post(`${mock}/test/snapshot`, {data: {...room, caller: {role: "agent", member_id: "mem_codex"}}});
   await openPaired(page); await expectPageConnected(page);

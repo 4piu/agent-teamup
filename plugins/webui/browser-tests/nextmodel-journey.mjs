@@ -1,4 +1,4 @@
-// A-1 driver. Only UI actions and authenticated reads; the companion real-room
+// driver. Only UI actions and authenticated reads; the companion real-room
 // harness owns native turn control and the native model/no-wake/order oracles.
 import fs from 'node:fs';
 import path from 'node:path';

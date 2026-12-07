@@ -208,7 +208,7 @@ test("Questions list and detail render annotated body chips", async ({page, requ
   await expect(page.locator(".question-source").getByRole("button",{name:"Member Owner"})).toBeVisible();
 });
 
-test("dismissed chips use one serialized read, AT-46 card, fallback and Retry", async ({page, request}, info) => {
+test("dismissed chips use one serialized read, member-mentions card, fallback and Retry", async ({page, request}, info) => {
   await request.post(`${mock}/test/former-member`, {data: {fail_reads: 1}});
   await append(request, mentioned("msg_former", 201, "Hello @Former", [{start: 6, length: 7, kind: "member", id: "human_former", name: "Former", state: "dismissed", source: "explicit"}]));
   await ready(page);
@@ -228,13 +228,13 @@ test("Mentions handles empty, error Retry, paging, live refresh, and opening", a
   await ready(page); await openPersonal(page, info.project.name, "Mentions");
   await expect(page.getByText("No one has mentioned you yet.")).toBeVisible();
   await request.post(`${mock}/test/mention-pages`, {data: {fail_reads: 1}});
-  // R-36a: only a refresh re-reads an open personal view; a cursor_reset is one.
+  // only a refresh re-reads an open personal view; a cursor_reset is one.
   await request.post(`${mock}/test/pagepaths/action`, {data: {cursor_reset: true}});
   await expect(page.getByRole("alert")).toContainText("Something went wrong. Try again.");
   await page.locator(".mentions-view").getByRole("alert").filter({hasText: "Couldn’t load mentions"}).getByRole("button", {name: "Retry", exact: true}).click();
   await expect(page.getByText("No one has mentioned you yet.")).toBeVisible();
 
-  // MB-2 merges arrivals into an open view, so the 21 mentions are in the room before the view opens.
+  // merges arrivals into an open view, so the 21 mentions are in the room before the view opens.
   if (info.project.name === "phone") await page.getByRole("button", {name: "Channels", exact: true}).click();
   await page.getByRole("button", {name: "# global", exact: true}).click();
   for (let index = 0; index < 21; index++) await append(request, mentioned(`msg_page_${index}`, 201 + index, `Mention ${index} @Owner`, [{start: 9 + String(index).length, length: 6, kind: "member", id: "human_self", name: "Owner", state: "active", source: "explicit"}]));
@@ -249,7 +249,7 @@ test("Mentions handles empty, error Retry, paging, live refresh, and opening", a
   await expect(page.getByRole("heading", {name: "# global", exact: true})).toBeVisible();
 });
 
-test("a removed mention target reports failure and leaves the list (BASEFIXPAGE G-4)", async ({page, request}, info) => {
+test("a removed mention target reports failure and leaves the list", async ({page, request}, info) => {
   // In # webui, which the page has not loaded, so opening a row reads the message itself.
   const mention = (id: string, sequence: number) => mentioned(id, sequence, `Gone test ${id} @Owner`, [{start: 15 + id.length, length: 6, kind: "member", id: "human_self", name: "Owner", state: "active", source: "explicit"}], {channel_id: "chn_webui"});
   await append(request, mention("msg_gone_a", 201));

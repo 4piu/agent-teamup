@@ -79,14 +79,14 @@ jobs:
           set -o pipefail
           release_json="$(mktemp /tmp/teamup-release-conformance.XXXXXX.jsonl)"
           trap 'rm -f -- "$release_json"' EXIT
-          go test -json ./conformance -run '^(TestR8BaseReleaseIsReproducible|TestR8PluginReleasesAreReproducibleAndLocallyInstallable)$' -count=1 | tee "$release_json"
+          go test -json ./conformance -run '^(TestBaseReleaseIsReproducible|TestPluginReleasesAreReproducibleAndLocallyInstallable)$' -count=1 | tee "$release_json"
           python3 scripts/check-go-test-skips.py \
             --expected /dev/null \
             --stage release \
-            --require-run TestR8BaseReleaseIsReproducible \
-            --require-run TestR8PluginReleasesAreReproducibleAndLocallyInstallable \
-            --require-run TestR8PluginReleasesAreReproducibleAndLocallyInstallable/webui \
-            --require-run TestR8PluginReleasesAreReproducibleAndLocallyInstallable/session-manager \
+            --require-run TestBaseReleaseIsReproducible \
+            --require-run TestPluginReleasesAreReproducibleAndLocallyInstallable \
+            --require-run TestPluginReleasesAreReproducibleAndLocallyInstallable/webui \
+            --require-run TestPluginReleasesAreReproducibleAndLocallyInstallable/session-manager \
             "$release_json"
       - name: Vet
         env:

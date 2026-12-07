@@ -2,7 +2,7 @@ import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "./csp-test";
 
 // The bell follows the browser's permission while the page stays open (owner's
-// Safari report, AT-16). Decision: change a mocked permission after load, then
+// Safari report, notification-permission). Decision: change a mocked permission after load, then
 // dispatch the page events a person's return produces, and read the rendered
 // bell. Serves: proof that the focus and visibility listeners and the hook's
 // subscription are wired, which unit tests of the controller cannot show.

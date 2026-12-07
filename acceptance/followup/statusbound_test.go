@@ -18,7 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Spec STATUSBOUND (AT-190) acceptance A-1, A-3: with the room server paused
+// Spec STATUSBOUND acceptance: with the room server paused
 // (SIGSTOP) and its connections open, a connector's `status` answers within
 // 40 s (+1 s) with `The room isn't reachable right now. Try again.`; after
 // SIGCONT the next `status` and a `send` work on the same connector process.
@@ -99,7 +99,7 @@ func humanMember(t *testing.T, f *fixture) string {
 	return ""
 }
 
-// A-1 and A-3 for the person-run Claude Code connector.
+// And for the person-run Claude Code connector.
 func TestStatusboundClaudePausedRoom(t *testing.T) {
 	f := newFixture(t)
 	f.up()
@@ -118,7 +118,7 @@ func TestStatusboundClaudePausedRoom(t *testing.T) {
 	text, failed, took, err := callWithin(peer, "status", map[string]any{"session_id": subject}, nil)
 	expectUnreachable(t, "Claude Code", text, failed, took, err)
 	resume()
-	// A-3: the same connector process works again; no session was created by the expired call
+	// the same connector process works again; no session was created by the expired call
 	f.waitFor(20*time.Second, func() bool {
 		text, failed, _, err := callWithin(peer, "status", map[string]any{"session_id": subject}, nil)
 		return err == nil && !failed && connectedText.MatchString(text)
@@ -132,7 +132,7 @@ func TestStatusboundClaudePausedRoom(t *testing.T) {
 	}
 }
 
-// A-1 and A-3 for the Codex connector.
+// Codex calls expire while the room is paused and recover on the same connector.
 func TestStatusboundCodexPausedRoom(t *testing.T) {
 	f := newFixture(t)
 	f.up()

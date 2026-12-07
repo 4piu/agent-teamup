@@ -1,4 +1,4 @@
-// Command logplugin is the SCALEDISK log-writing service (derived from the P2 fixture service): a plugin service that
+// Command logplugin is the SCALEDISK log-writing service (derived from the room-configuration fixture service): a plugin service that
 // holds its own service session, reads its configuration sections from the
 // service context, follows /v1/events from the context's sequence, and appends
 // every context and every frame it receives to a ledger file. It decides

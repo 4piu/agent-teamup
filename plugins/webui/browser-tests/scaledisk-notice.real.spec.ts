@@ -4,11 +4,11 @@ import {closeSync, ftruncateSync, mkdirSync, openSync, readdirSync} from "node:f
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {pairFromTerminal} from "./auth-helpers";
-import {W6RealRoom} from "./w6-real-fixture";
+import {W6RealRoom} from "./room-connection-real-fixture";
 
-// SCALEDISK A-16 (page) and A-17 (page): the attachment notice in
-// Settings → Diagnostics (R-22), against a real room with 20 GiB of sparse
-// attachment files (200 sparse files adding up to 20 GiB, R-19).
+// The attachment notice appears in
+// Settings → Diagnostics, against a real room with 20 GiB of sparse
+// attachment files (200 sparse files adding up to 20 GiB).
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const text = "Attachments use 20 GB. Nothing is removed automatically.";
 let room: W6RealRoom;
@@ -37,7 +37,7 @@ async function diagnostics(page: Page) {
 }
 
 for (const width of [1280, 390]) {
-  test(`A16 page: the attachment notice is first in Diagnostics at ${width} px`, async ({page}, info) => {
+  test(`page: the attachment notice is first in Diagnostics at ${width} px`, async ({page}, info) => {
     await page.setViewportSize({width, height: width === 390 ? 844 : 900});
     const panel = await diagnostics(page);
     const notice = panel.getByText(text, {exact: true});
@@ -56,7 +56,7 @@ for (const width of [1280, 390]) {
   });
 }
 
-test("A17 page: raising attachments_warn_bytes removes the notice within 30 s", async ({page}) => {
+test("page: raising attachments_warn_bytes removes the notice within 30 s", async ({page}) => {
   const panel = await diagnostics(page);
   await expect(panel.getByText(text, {exact: true})).toBeVisible();
   room.teamup("config", "set", "attachments_warn_bytes", String(30 * 1024 ** 3));

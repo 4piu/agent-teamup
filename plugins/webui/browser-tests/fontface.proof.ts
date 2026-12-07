@@ -8,8 +8,8 @@ const systemStack = 'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont
 const inter = /^Inter(?:[ -]|$)/;
 const expectedFaces = {"400": "Inter-Regular", "600": "Inter-SemiBold", "700": "Inter-Bold"} as const;
 
-// AT-456: verify that the container aliases the page’s system stack to the pinned Inter faces.
-test("AT-456: the container resolves the system stack to Inter", async ({page}) => {
+// verify that the container aliases the page’s system stack to the pinned Inter faces.
+test("the container resolves the system stack to Inter", async ({page}) => {
   await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const {picked, stack} = await page.evaluate((weights) => {

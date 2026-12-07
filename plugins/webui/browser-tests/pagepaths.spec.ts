@@ -16,14 +16,14 @@ test.afterEach(async({request},info)=>{
  await request.post(`${mock}/test/reset`);
 });
 
-test('PAGEPATHS A-1 cursor_reset while reading 2000 pages back retains the anchor with bounded reads',async({page,request})=>{
+test('cursor_reset while reading 2000 pages back retains the anchor with bounded reads',async({page,request})=>{
  test.setTimeout(60000);await seed(request);await start(page);await attachments(page);await revealWithin(page,attachmentAction(page,1),'msg_path_0_1');
  const before=await anchorOffset(page,'msg_path_0_1');expect(before,'jump established the cursor-reset anchor').not.toBeNull();const mark=await marker(request);await control(request,{cursor_reset:true});await wait(2500);await paint(page);
  const reads=since(await trace(request),mark);expect.soft(reads.filter(isSnapshot)).toHaveLength(1);expect.soft(historyReads(reads).length).toBeLessThanOrEqual(3);
  expect.soft(await anchorOffset(page,'msg_path_0_1')).toBeCloseTo(before!,0);expect(await windowCount(page)).toBeLessThanOrEqual(300);
 });
 
-test('PAGEPATHS A-2 600 arrivals across a one-minute stream gap refresh only the latest window and summary',async({page,request})=>{
+test('600 arrivals across a one-minute stream gap refresh only the latest window and summary',async({page,request})=>{
  test.setTimeout(100000);await seed(request);await start(page);await wait(2000);await control(request,{hold:true});
  const started=Date.now();let last='';for(let i=0;i<600;i++){
   const r=await control(request,{arrivals:1});last=r.ids[0];await wait(Math.max(0,started+(i+1)*100-Date.now()));
@@ -35,7 +35,7 @@ test('PAGEPATHS A-2 600 arrivals across a one-minute stream gap refresh only the
  await assertBadges(page,await summary(request));expect(await windowCount(page)).toBeLessThanOrEqual(300);
 });
 
-test('PAGEPATHS A-3 start uses one unread summary, no inbox, and its badges/first targets',async({page,request})=>{
+test('start uses one unread summary, no inbox, and its badges/first targets',async({page,request})=>{
  test.setTimeout(60000);await seed(request);await start(page);await wait(2500);
  const reads=await trace(request);expect.soft(reads.filter(isInbox)).toHaveLength(0);expect.soft(reads.filter(isUnread)).toHaveLength(1);
  const truth=await summary(request);expect(truth.total).toBe(50000);await assertBadges(page,truth);
@@ -43,7 +43,7 @@ test('PAGEPATHS A-3 start uses one unread summary, no inbox, and its badges/firs
  const c=truth.channels[0];await revealWithin(page,page.getByRole('button',{name:new RegExp(`^Jump to first unread in # path-1: ${c.unread} unread messages`)}),c.first_unread_message_id);
 });
 
-test('PAGEPATHS A-4 3000 Seen updates in one minute only read the 40 shown distinct messages',async({page,request})=>{
+test('3000 Seen updates in one minute only read the 40 shown distinct messages',async({page,request})=>{
  test.setTimeout(100000);await seed(request);await start(page);await wait(2000);const shown=(await shownIDs(page)).slice(-40),mark=await marker(request),started=Date.now();
  for(let i=0;i<60;i++){
   const ids=Array.from({length:50},(_,j)=>{const n=i*50+j;return n<40?shown[n]:`msg_path_0_${n+1}`;});
@@ -54,13 +54,13 @@ test('PAGEPATHS A-4 3000 Seen updates in one minute only read the 40 shown disti
  expect.soft(messages.length).toBeLessThanOrEqual(40);expect.soft(reads.filter(isSnapshot).length).toBeLessThanOrEqual(1);
 });
 
-test('PAGEPATHS A-5 5000 replayed hints cause one refresh and no per-message storm',async({page,request})=>{
+test('5000 replayed hints cause one refresh and no per-message storm',async({page,request})=>{
  test.setTimeout(60000);await seed(request);await start(page);await wait(2000);await page.locator('#message-scroller').evaluate(el=>{el.scrollTop=0;});await page.getByRole('button',{name:'Load older messages',exact:true}).click();await expect.poll(()=>windowCount(page)).toBeGreaterThan(40);const shown=await shownIDs(page),mark=await marker(request);
  await control(request,{ids:Array.from({length:5000},(_,i)=>i<shown.length?shown[i]:`msg_path_1_${i+1}`),event_type:'message.reactions.updated'});await wait(3000);
  const reads=since(await trace(request),mark);expect.soft(reads.filter(isSnapshot)).toHaveLength(1);expect.soft(historyReads(reads).length).toBeLessThanOrEqual(2);expect.soft(messageReads(reads)).toHaveLength(0);
 });
 
-test('PAGEPATHS A-6 thirty agents reconnect/status/Away within one minute cause member reads only',async({page,request})=>{
+test('thirty agents reconnect/status/Away within one minute cause member reads only',async({page,request})=>{
  test.setTimeout(100000);await seed(request);await start(page);await wait(2000);const mark=await marker(request),began=Date.now();
  for(let i=0;i<30;i++){await control(request,{member_events:3,member_start:i,human_away:i===15});await wait(Math.max(0,began+(i+1)*2000-Date.now()));}
  await wait(1500);const reads=since(await trace(request),mark);
@@ -68,9 +68,9 @@ test('PAGEPATHS A-6 thirty agents reconnect/status/Away within one minute cause 
  const members=reads.filter(r=>/^\/api\/v1\/members\/(mem_path_\d+|human_self)$/.test(r.path));expect.soft(members.length).toBeGreaterThanOrEqual(30);expect.soft(members.length).toBeLessThanOrEqual(91);
 });
 
-test('PAGEPATHS A-7 2000 attachment rows visited; file-bearing announcements alone refresh one page per 5s',async({page,request})=>{
+test('2000 attachment rows visited; file-bearing announcements alone refresh one page per 5s',async({page,request})=>{
  test.setTimeout(120000);await seed(request);await start(page);const list=await attachments(page);let reads=await trace(request);
- // Count traversed API rows, not retained DOM rows: the far end must drop at300.
+ // Count traversed API rows, not retained DOM rows: the far end must drop pairing-code.
  for(let i=0;i<39;i++){
   const before=reads.filter(r=>r.path==='/api/v1/attachments').length;
   await list.locator('.scroll-more').scrollIntoViewIfNeeded();await expect.poll(async()=> (await trace(request)).filter(r=>r.path==='/api/v1/attachments').length).toBeGreaterThan(before);
@@ -87,7 +87,7 @@ test('PAGEPATHS A-7 2000 attachment rows visited; file-bearing announcements alo
 });
 
 
-test('PAGEPATHS A-12 unread burst refreshes open Attachments once; plain burst refreshes neither closed files nor Questions',async({page,request})=>{
+test('unread burst refreshes open Attachments once; plain burst refreshes neither closed files nor Questions',async({page,request})=>{
  test.setTimeout(60000);await seed(request);await start(page);const list=await attachments(page);
  // The burst's new file must belong to the refreshed first page. Largest
  // first would leave its ten-byte file behind thousands of older files.
@@ -109,7 +109,7 @@ test('PAGEPATHS A-12 unread burst refreshes open Attachments once; plain burst r
  const after=since(await trace(request),plainMark);expect.soft(after.filter(r=>r.path==='/api/v1/attachments')).toHaveLength(0);expect(after.filter(r=>r.path.endsWith('/question-batches'))).toHaveLength(0);
 });
 
-test('PAGEPATHS A-8 Answered newest first; only three question events refresh the first page',async({page,request})=>{
+test('Answered newest first; only three question events refresh the first page',async({page,request})=>{
  test.setTimeout(60000);await seed(request);await start(page);
  const toggle=page.getByRole('button',{name:'Channels',exact:true});if(await toggle.isVisible()&&await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
  await page.getByRole('button',{name:/^Questions/}).click();await page.getByRole('button',{name:'Answered',exact:true}).click();await expect(page.locator('.question-row').first()).toBeVisible();
@@ -122,7 +122,7 @@ test('PAGEPATHS A-8 Answered newest first; only three question events refresh th
  expect(await page.locator('.question-row').count()).toBeLessThanOrEqual(300);
 });
 
-test('PAGEPATHS A-9 compressed 1500-arrival session bounds DOM/heap/clicks/requests with member churn',async({page,request})=>{
+test('compressed 1500-arrival session bounds DOM/heap/clicks/requests with member churn',async({page,request})=>{
  test.setTimeout(8*60000);const room=await seed(request);const ids=Array.from({length:1500},(_,i)=>`msg_live_path_${room.through_sequence+(i+1)*2}`);
  await observeArrivalFrames(page,ids);await watchResponsiveness(page);await start(page);await wait(2000);const session=await cdp(page),mark=await marker(request),started=Date.now();
  let baseline:{elements:number;heap:number}|undefined;

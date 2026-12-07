@@ -1,11 +1,11 @@
 import {seedDemoWorker} from "./worker-preconditions";
 import {cardEdit} from "./member-card-helpers";
-// Alice 3fffafb, R-46 (msg_20mgwacebxjmbq12th04r6mktc): Name/Description alert rows
+// Name/Description alert rows
 // stay mounted when empty. Error oracles target nonempty alerts and retain strict uniqueness.
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type APIRequestContext, type Locator, type Page} from "./csp-test";
-// P6 R-11/R-46: drive the actual dialogs and inspect the shared HTTP ingress
+// drive the actual dialogs and inspect the shared HTTP ingress
 // ledger. Successful commands close; pending/unknown requests stay frozen.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 type Step = {kind:string; state?:string; result_text?:string; hold?:boolean; lose?:boolean};
@@ -46,7 +46,7 @@ async function tryToChange(page:Page, dialog:Locator, request:APIRequestContext,
     await control.click({force:true}); await page.keyboard.press("ArrowDown"); await page.keyboard.type("changed");
     expect(await control.evaluate((element:HTMLElement) => {element.focus(); return document.activeElement === element;})).toBe(false);
   }
-  // R-11: an explicit submit after a lost reply is the permitted same-key retry.
+  // an explicit submit after a lost reply is the permitted same-key retry.
   if (!uncertain) await dialog.locator("form").evaluate((form:HTMLFormElement) => form.requestSubmit());
   await page.waitForTimeout(300);
   expect(await values()).toEqual(before); expect({posts:await posts(request),commands:await commands(request)}).toEqual(sentBefore);
@@ -66,7 +66,7 @@ const unknown = "The result is unknown; check the agent's card in People before 
 test.beforeEach(async ({request}) => {await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`); await script(request,[]);});
 test.afterAll(async ({request}) => {await request.post(`${mock}/test/reset`);});
 
-test("P6 R-11/R-46: delayed admission freezes every control and sends one command", async ({page,request}) => {
+test("delayed admission freezes every control and sends one command", async ({page,request}) => {
   await script(request,[{kind:"create",hold:true}]); await load(page); const dialog = await addAgent(page); await start(dialog,"first agent");
   await expect.poll(async () => (await (await request.get(`${mock}/test/held-commands`)).json()).held).toBe(1);
   await expectFrozen(dialog); await tryToChange(page,dialog,request);
@@ -77,7 +77,7 @@ test("P6 R-11/R-46: delayed admission freezes every control and sends one comman
   await expect(page.locator("#roster-panel .person").filter({hasText:"first agent"})).toBeVisible();
 });
 
-test("P6 R-46: success closes and reopening starts a fresh entry without sending", async ({page,request}) => {
+test("success closes and reopening starts a fresh entry without sending", async ({page,request}) => {
   await script(request,[{kind:"create",state:"done"},{kind:"create",state:"done"}]); await load(page);
   let dialog = await addAgent(page); await start(dialog,"one"); await expect(dialog).toHaveCount(0);
   dialog = await addAgent(page);
@@ -89,7 +89,7 @@ test("P6 R-46: success closes and reopening starts a fresh entry without sending
   expect((await posts(request)).map(post => post.args.display_name)).toEqual(["one","two"]);
 });
 
-test("P6 R-46: failure shows its exact reason, unlocks kept fields and deliberate retry sends one new command", async ({page,request}) => {
+test("failure shows its exact reason, unlocks kept fields and deliberate retry sends one new command", async ({page,request}) => {
   await script(request,[{kind:"create",state:"failed",result_text:failure},{kind:"create",state:"done"}]); await load(page);
   const dialog = await addAgent(page); await dialog.getByRole("textbox", {name:"Description",exact:true}).fill("kept description"); await start(dialog,"first");
   await expect(dialog.getByRole("alert").filter({hasText:/\S/})).toHaveText(failure);
@@ -103,7 +103,7 @@ test("P6 R-46: failure shows its exact reason, unlocks kept fields and deliberat
   expect((await posts(request)).map(post => post.args.display_name)).toEqual(["first","second"]);
 });
 
-test("P6 R-46: cancelling a failure sends nothing; reopening requires a deliberate new entry", async ({page,request}) => {
+test("cancelling a failure sends nothing; reopening requires a deliberate new entry", async ({page,request}) => {
   await script(request,[{kind:"create",state:"failed",result_text:failure},{kind:"create",state:"done"}]); await load(page);
   let dialog = await addAgent(page); await start(dialog,"kept name"); await expect(dialog.getByRole("alert").filter({hasText:/\S/})).toHaveText(failure);
   await expect(dialog.getByRole("button", {name:"Dismiss error",exact:true})).toHaveCount(0);
@@ -113,13 +113,13 @@ test("P6 R-46: cancelling a failure sends nothing; reopening requires a delibera
   expect((await posts(request)).map(post => post.args.display_name)).toEqual(["kept name","kept name"]);
 });
 
-test("P6 R-46: pending add stays frozen until done with no duplicate", async ({page,request}) => {
+test("pending add stays frozen until done with no duplicate", async ({page,request}) => {
   await load(page); const dialog = await addAgent(page); await start(dialog,"pending");
   await expect(dialog.getByRole("status").filter({hasText:"Waiting for the agent manager"})).toContainText("Creating pending…"); await expectFrozen(dialog); await tryToChange(page,dialog,request);
   await finish(request); await expect(dialog).toHaveCount(0); expect(await posts(request)).toHaveLength(1);
 });
 
-test("P6 R-10/R-46: unknown outcome stays frozen with no Add another or duplicate", async ({page,request}) => {
+test("unknown outcome stays frozen with no Add another or duplicate", async ({page,request}) => {
   await script(request,[{kind:"create",state:"unknown",result_text:unknown}]); await load(page);
   const dialog = await addAgent(page); await start(dialog,"unknown");
   await expect(dialog.getByRole("alert").filter({hasText:/\S/})).toHaveText(unknown);
@@ -129,7 +129,7 @@ test("P6 R-10/R-46: unknown outcome stays frozen with no Add another or duplicat
   expect(await posts(request)).toHaveLength(1); await closeWithEnter(page,dialog,request,1);
 });
 
-test("P6 R-11: lost admission stays frozen and explicit retry repeats the same request and key", async ({page,request}) => {
+test("lost admission stays frozen and explicit retry repeats the same request and key", async ({page,request}) => {
   await script(request,[{kind:"create",lose:true}]); await load(page);
   const failed:string[]=[]; page.on("requestfailed", req => {if (new URL(req.url()).pathname.endsWith("/api/v1/workers")) failed.push(req.failure()?.errorText ?? "failed");});
   const dialog = await addAgent(page); await start(dialog,"lost");
@@ -153,7 +153,7 @@ async function changeModel(page:Page) {
 }
 // Explicit service-backed model-list refresh/retry/dismiss is retired. Its
 // surviving cache property is in applied-model; command error properties follow.
-test("P6 R-27/R-46: failed model command retries deliberately and cancelling sends nothing", async ({page,request}) => {
+test("failed model command retries deliberately and cancelling sends nothing", async ({page,request}) => {
   await seedDemoWorker(page, "mem_worker1", "idle");
   await script(request,[{kind:"change_model",state:"failed",result_text:"The app didn't confirm the change."},{kind:"change_model",state:"failed",result_text:"offline"}]);
   await load(page); const dialog = await changeModel(page);
@@ -167,7 +167,7 @@ test("P6 R-27/R-46: failed model command retries deliberately and cancelling sen
   expect(await posts(request,"change_model")).toHaveLength(before+1);
 });
 
-test("P6 R-46: repeated model failures retain exact text and narrow error geometry", async ({page,request}, info) => {
+test("repeated model failures retain exact text and narrow error geometry", async ({page,request}, info) => {
   await seedDemoWorker(page, "mem_worker1", "idle");
   test.skip(info.project.name !== "desktop", "one project captures both narrow widths");
   await script(request,[{kind:"change_model",state:"failed",result_text:"catalog unavailable"},{kind:"change_model",state:"failed",result_text:"catalog unavailable"}]);
@@ -190,7 +190,7 @@ test("P6 R-46: repeated model failures retain exact text and narrow error geomet
   expect(await posts(request,"change_model")).toHaveLength(2);
 });
 
-test("P6 R-46: model command actions stay on one row at 390 and 320px without clipping reason", async ({page,request}) => {
+test("model command actions stay on one row at 390 and 320px without clipping reason", async ({page,request}) => {
   await seedDemoWorker(page, "mem_worker1", "idle");
   await script(request,[{kind:"change_model",state:"failed",result_text:"this worker's app cannot change models"}]);
   await page.setViewportSize({width:390,height:760}); await load(page); const dialog = await changeModel(page);
@@ -206,7 +206,7 @@ test("P6 R-46: model command actions stay on one row at 390 and 320px without cl
 });
 
 for (const colorScheme of ["light","dark"] as const) for (const width of [undefined,320] as const) {
-  test(`P6 R-46: result states in ${colorScheme}${width ? ` at ${width}px` : ""} pass axe and are captured`, async ({page,request},info) => {
+  test(`result states in ${colorScheme}${width ? ` at ${width}px` : ""} pass axe and are captured`, async ({page,request},info) => {
   await seedDemoWorker(page, "mem_worker1", "idle");
     test.skip(width===320 && info.project.name!=="phone", "320px captured once in phone project");
     await page.emulateMedia({colorScheme}); if(width) await page.setViewportSize({width,height:760});

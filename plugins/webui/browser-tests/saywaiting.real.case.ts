@@ -4,7 +4,7 @@ import {createInterface} from 'node:readline';
 import {randomUUID} from 'node:crypto';
 import {writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
-import {W6RealRoom} from './w6-real-fixture';
+import {W6RealRoom} from './room-connection-real-fixture';
 import {pairFromTerminal} from './auth-helpers';
 const plugin=resolve('..','webui');
 class Hook {

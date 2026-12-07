@@ -1,4 +1,4 @@
-// TIDYTEXT A-1, page half. Pairs a headless browser to the scratch Web UI, opens
+// page half. Pairs a headless browser to the scratch Web UI, opens
 // the new agent's card and records whether it shows a description line.
 // usage: node tidytext-card.mjs <request.json>; env TT_CODE is the pairing code,
 // TT_PLAYWRIGHT names @playwright/test/index.mjs.

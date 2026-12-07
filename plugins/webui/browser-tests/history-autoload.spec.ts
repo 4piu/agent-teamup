@@ -44,7 +44,7 @@ test.beforeEach(async ({request, page}) => {
   });
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
-  // Keep two real pages under R-7's 100-message size, with no unread-open jump.
+  // Keep two real pages below 100 messages each, with no unread-open jump.
   const {demoRoom} = await import("./demo-room.mjs");
   const demo = demoRoom();
   const history = Array.from({length: 200}, (_, index) => ({...demo.history[index % 80], id: `history_${index + 1}`, accepted_sequence: index + 1,
@@ -149,7 +149,7 @@ test("multiple real wheel inputs toward the boundary issue only one page", async
   await page.route(messagesURL, route => { if (older(route.request().url())) calls++; return route.continue(); });
   await scroller(page).evaluate(element => { element.scrollTop = element.clientHeight + 450; }); await paint(page);
   await scroller(page).hover();
-  // IBF L-001 arm (b), spec09 §13: reach the boundary using bounded native input.
+  // Reach the boundary using bounded native input.
   // Initial anchor restoration can finish after the setup scroll; four deltas need not reach the top.
   for (let step = 0; step < 64; step++) {
     if (step >= 2 && await scroller(page).evaluate(element => element.scrollTop <= 64)) break;

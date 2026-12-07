@@ -176,7 +176,7 @@ func decodeExternalObject(t *testing.T, data []byte) map[string]any {
 	return value
 }
 
-func TestR7DExternalBridgePublicContract(t *testing.T) {
+func TestExternalBridgePublicContract(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping external bridge fixture")
 	}
@@ -241,7 +241,7 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 		harness.run(t, project, "plugin", "restart", all.pluginID, "--json")
 		waitServiceAvailability(t, api, operator, all.serviceID, "ready")
 		rolled := publish(1, false)
-		// P3/P6 remove public service generations. Restart resets resources, so
+		// Restart resets resources, so
 		// revision1 applies again under the same service identity.
 		for _, event := range []map[string]any{created, updated, tombstoned, rolled} {
 			if _, present := event["service_generation"]; present {
@@ -474,7 +474,7 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 	})
 }
 
-func TestR7DExternalBridgeGenerationFencing(t *testing.T) {
+func TestExternalBridgeGenerationFencing(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping external bridge fixture")
 	}
@@ -511,7 +511,7 @@ func TestR7DExternalBridgeGenerationFencing(t *testing.T) {
 	}
 }
 
-func TestR7DExternalBridgeSSEDoesNotRenewLeaseOrPresence(t *testing.T) {
+func TestExternalBridgeSSEDoesNotRenewLeaseOrPresence(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping external bridge fixture")
 	}

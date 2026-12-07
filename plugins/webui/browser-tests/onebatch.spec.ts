@@ -1,12 +1,12 @@
 import {expect, test} from "./csp-test";
 import {openPaired} from "./auth-helpers";
-import {p5Receipt} from "./p5-receipt-fixture";
+import {p5Receipt} from "./receipt-fixture";
 import {receiptsTrigger} from "./message-actions";
 import {reachMessage} from "./conversation-window";
 import {personScroll, readToLatest} from "./readscroll-test-setup";
 import {batchMessageIDs} from "./message-batch-route";
 
-// Spec ONEBATCH (AT-304) O-4 (B-1, MB-10): twenty shown messages become Seen inside one 100 ms
+// Spec ONEBATCH: twenty shown messages become Seen inside one 100 ms
 // read batch while the person is at the bottom. Every footer shows the new state, in one page
 // update (one frame with footer changes), and the scroller moves at most once. Desktop and phone.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
@@ -19,7 +19,7 @@ test.beforeEach(async ({request}) => {
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-test("O-4 twenty Seen events inside one batch update every footer in one page update and move the scroller at most once", async ({page, request}) => {
+test("twenty Seen events inside one batch update every footer in one page update and move the scroller at most once", async ({page, request}) => {
   test.setTimeout(60_000);
   for (const [i, id] of ids.entries()) {
     const snap = await (await request.get(`${mock}/test/snapshot`)).json();

@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// INSTFIX, dev-notes 88f5f91: eight slice-level CLI/server cases. Every
+// eight slice-level CLI/server cases. Every
 // installation, HOME, source fixture and signal target belongs to this test.
 func ifWrite(t *testing.T, path string, data []byte, mode os.FileMode) {
 	t.Helper()
@@ -91,7 +91,7 @@ func ifCheckout(t *testing.T, f *fixture) string {
 	return s
 }
 
-func TestINSTFIXA1BrokenSelfUpdateKeepsLauncher(t *testing.T) {
+func TestBrokenSelfUpdateKeepsLauncher(t *testing.T) {
 	f := ifFixture(t)
 	entry := ifEntry(t)
 	old, err := os.ReadFile(entry)
@@ -203,7 +203,7 @@ func ifFinish(t *testing.T, p *ifCopy) {
 		t.Fatal("owned installer failed to finish")
 	}
 }
-func TestINSTFIXA2ConcurrentCopiesKeepFirstFolder(t *testing.T) {
+func TestConcurrentCopiesKeepFirstFolder(t *testing.T) {
 	f := ifFixture(t)
 	source, keeper := ifSlowSource(t, f)
 	first := ifStart(t, f, source, "first")
@@ -226,7 +226,7 @@ func TestINSTFIXA2ConcurrentCopiesKeepFirstFolder(t *testing.T) {
 		t.Fatalf("install.md §5.3: second install deleted first run's folder %s while its copy was active", stage)
 	}
 }
-func TestINSTFIXA3SIGTERMCopyRemovesRunFolder(t *testing.T) {
+func TestSIGTERMCopyRemovesRunFolder(t *testing.T) {
 	f := ifFixture(t)
 	source, keeper := ifSlowSource(t, f)
 	p := ifStart(t, f, source, "signalled")
@@ -241,7 +241,7 @@ func TestINSTFIXA3SIGTERMCopyRemovesRunFolder(t *testing.T) {
 		t.Fatalf("install.md §5.3.5: run folder survives SIGTERM during copy: %s (%v)", stage, err)
 	}
 }
-func TestINSTFIXA4SourceCoreInstallRefreshesOwnedPlugin(t *testing.T) {
+func TestSourceCoreInstallRefreshesOwnedPlugin(t *testing.T) {
 	f := ifFixture(t)
 	entry := ifEntry(t)
 	f.env = append(f.env, "TEAMUP_MANAGER_EXECUTABLE="+entry)
@@ -270,7 +270,7 @@ func TestINSTFIXA4SourceCoreInstallRefreshesOwnedPlugin(t *testing.T) {
 		t.Fatal("install.md §9.5: source core install did not refresh owned plugin to new core rendering")
 	}
 }
-func TestINSTFIXA5VersionOriginsAndOrder(t *testing.T) {
+func TestVersionOriginsAndOrder(t *testing.T) {
 	f := ifFixture(t)
 	path := filepath.Join(f.teamup(), "toolchain.json")
 	raw, err := os.ReadFile(path)
@@ -309,7 +309,7 @@ func TestINSTFIXA5VersionOriginsAndOrder(t *testing.T) {
 		previous = i
 	}
 }
-func TestINSTFIXA6MissingAttachmentBackupExitOne(t *testing.T) {
+func TestMissingAttachmentBackupExitOne(t *testing.T) {
 	f := ifFixture(t)
 	f.up()
 	owner := f.operator()
@@ -331,7 +331,7 @@ func TestINSTFIXA6MissingAttachmentBackupExitOne(t *testing.T) {
 		t.Fatalf("install.md §10.7: want exit1 and %q; got exit%d %s", want, code, text)
 	}
 }
-func TestINSTFIXA7DestroyRecognizesAttachmentAndHostStores(t *testing.T) {
+func TestDestroyRecognizesAttachmentAndHostStores(t *testing.T) {
 	f := ifFixture(t)
 	attachment := filepath.Join(f.teamup(), "data/attachments/att_instfix")
 	host := filepath.Join(f.teamup(), "data/host/host.sqlite3")
@@ -367,7 +367,7 @@ func TestINSTFIXA7DestroyRecognizesAttachmentAndHostStores(t *testing.T) {
 		t.Fatalf("recognized attachment/host listed as unknown: %s%s", out, errOut)
 	}
 }
-func TestINSTFIXA8DirectCoreReportsAbsoluteLauncher(t *testing.T) {
+func TestDirectCoreReportsAbsoluteLauncher(t *testing.T) {
 	f := ifFixture(t)
 	dir := filepath.Join(f.root, "bin")
 	entry := filepath.Join(dir, "teamup")

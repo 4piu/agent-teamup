@@ -1,10 +1,10 @@
 import {expect, test, type Locator, type Page} from "./csp-test";
 import {openPaired} from "./auth-helpers";
-import {p6Fixture, p6Worker, mock} from "./p6-fixture";
+import {p6Fixture, p6Worker, mock} from "./worker-fixture";
 import {memberCard, openMemberCard, personRow} from "./member-card-helpers";
 
-// AT-321 WORKERUI (spec dev-notes/implementation/2026-11-18-workerui-worker-card-menu-and-conversation-layout-contract-claude.md):
-// B-1 card, B-2 panel and tabs, B-3 menu triggers, B-4 ✎ and the role, B-5 conversation layout.
+// WORKERUI :
+// card, panel and tabs, menu triggers, ✎ and the role, conversation layout.
 // Wire fixtures only (page.route on the page's own reads); the real-room seam is Theo's acceptance on the composed head.
 const member = "mem_worker1", name = "opencode-worker a1b2c3";
 const description = "Builds and reviews the store migration for the Web UI. ".repeat(6).trim(); // > 300 characters
@@ -45,11 +45,11 @@ async function serveConversation(page: Page, body: () => unknown) {
 test.beforeEach(async ({request}) => { await request.post(`${mock}/test/reset`); });
 test.afterEach(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-test.describe("B-1 the card (WU-1 to WU-6a, WU-L1)", () => {
+test.describe("the card", () => {
   test("regions, texts, description clamp and sizes", async ({page}) => {
     await load(page);
     const card = await openMemberCard(page, row(page));
-    // WU-2: no presence word or Managed chip for an online managed worker; the chip is the app.
+    // no presence word or Managed chip for an online managed worker; the chip is the app.
     await expect(card.locator(".member-card-chips")).not.toContainText(/Managed|Online/);
     await expect(card.getByRole("button", {name: "Edit details", exact: true})).toHaveCount(0);
     await expect(card.getByRole("button", {name: /^Model: /})).toBeVisible();
@@ -79,7 +79,7 @@ test.describe("B-1 the card (WU-1 to WU-6a, WU-L1)", () => {
     test.skip(phone(page), "desktop geometry");
     await load(page);
     const card = await openMemberCard(page, row(page));
-    // Measured at the base (main 7845190b, 1280x900, this fixture): 553 px. WU-1 / B-1: the card must be shorter.
+    // At 1280×900 the fixture previously measured 553 px. The card must be shorter.
     const height = (await card.boundingBox())!.height;
     testInfo.annotations.push({type: "card-height", description: String(height)});
     expect(height).toBeLessThan(553);
@@ -93,7 +93,7 @@ test.describe("B-1 the card (WU-1 to WU-6a, WU-L1)", () => {
     await expect(card.locator(".member-card-chips")).not.toContainText("Managed");
   });
 
-  test("Usage is one fact with a meter per window; historical greys its segment (WU-3)", async ({page}) => {
+  test("Usage is one fact with a meter per window; historical greys its segment", async ({page}) => {
     const limit = (kind: string, minutes: number, used: number, historical = false) => ({bucket_id: "claude", bucket_label: null, slot: kind, kind, window_minutes: minutes, used_percent: used, resets_at: "2026-11-19T15:00:00Z", observed_at: "2026-11-18T05:00:00Z", source: "t", historical});
     await load(page, {}, {...p6Worker("running", "idle"), limits: [limit("five_hour", 300, 42), limit("weekly", 10080, 71, true)]});
     const card = await openMemberCard(page, row(page));
@@ -105,7 +105,7 @@ test.describe("B-1 the card (WU-1 to WU-6a, WU-L1)", () => {
     await expect(fact(card, "Limits")).toHaveCount(0);
   });
 
-  test("keyboard into the card: Arrow Down, Tab walk, Tab out, Shift+Tab back, Escape (WU-6a)", async ({page}) => {
+  test("keyboard into the card: Arrow Down, Tab walk, Tab out, Shift+Tab back, Escape", async ({page}) => {
     test.skip(phone(page), "desktop popover");
     await load(page);
     const avatar = row(page).locator(".member-avatar-button");
@@ -131,7 +131,7 @@ test.describe("B-1 the card (WU-1 to WU-6a, WU-L1)", () => {
   });
 });
 
-test.describe("B-2 the panel and its tabs (WU-6 to WU-8, WU-L2)", () => {
+test.describe("the panel and its tabs", () => {
   async function commandsFixture(page: Page) {
     const reads: string[] = [];
     let items = [{command_id: "cmd_00000000000000000000000001", member_id: member, kind: "stop", args: {}, sender: {kind: "operator", member_id: null}, state: "done", result_text: null, created_at: "2026-11-18T05:00:00Z", finished_at: "2026-11-18T05:00:01Z"}];
@@ -174,7 +174,7 @@ test.describe("B-2 the panel and its tabs (WU-6 to WU-8, WU-L2)", () => {
     await expect(menuTrigger(page)).toBeFocused();
   });
 
-  test("Commands: a hint re-reads the first page; failure shows Try again; leaving discards (WU-8)", async ({page, request}) => {
+  test("Commands: a hint re-reads the first page; failure shows Try again; leaving discards", async ({page, request}) => {
     await load(page);
     const commands = await commandsFixture(page);
     await serveConversation(page, () => threeTurns());
@@ -194,8 +194,8 @@ test.describe("B-2 the panel and its tabs (WU-6 to WU-8, WU-L2)", () => {
   });
 
   for (const width of [1440, 900, 390]) for (const theme of ["light", "dark"] as const) {
-    test(`AT-398 the panel alert has the header's side margins at ${width} px in ${theme}`, async ({page}, testInfo) => {
-      test.skip(testInfo.project.name === "phone", "sets the exact AT-398 viewport");
+    test(`worker-menu the panel alert has the header's side margins at ${width} px in ${theme}`, async ({page}, testInfo) => {
+      test.skip(testInfo.project.name === "phone", "sets the exact worker-menu viewport");
       await page.setViewportSize({width, height: width === 390 ? 844 : 900});
       await load(page);
       await page.route(url => url.pathname.endsWith(`/api/v1/workers/${member}/conversation`), route => route.fulfill({status: 502, json: {error: {code: "host_no_answer", message: "The host did not answer."}}}));
@@ -220,7 +220,7 @@ test.describe("B-2 the panel and its tabs (WU-6 to WU-8, WU-L2)", () => {
           headerInnerRight: headerBox.right - parseFloat(headerStyle.paddingRight),
         };
       });
-      testInfo.annotations.push({type: "AT-398 geometry", description: JSON.stringify(geometry)});
+      testInfo.annotations.push({type: "worker-menu geometry", description: JSON.stringify(geometry)});
       expect.soft(geometry.alertLeft, "alert stays inside the panel's left edge").toBeGreaterThanOrEqual(geometry.panelLeft);
       expect.soft(geometry.alertRight, "alert stays inside the panel's right edge").toBeLessThanOrEqual(geometry.panelRight);
       expect.soft(Math.abs(geometry.alertLeft - geometry.headerInnerLeft), "alert and header left margins match").toBeLessThanOrEqual(1);
@@ -233,7 +233,7 @@ test.describe("B-2 the panel and its tabs (WU-6 to WU-8, WU-L2)", () => {
     await serveConversation(page, () => threeTurns());
     const card = await openMemberCard(page, row(page));
     await card.getByRole("button", {name: "Conversation", exact: true}).click();
-    // CP-7 now slides the panel into place. Observe its final geometry with
+    // now slides the panel into place. Observe its final geometry with
     // the original dimensions/tolerances, rather than one animation frame.
     await expect(async () => {
       const box = (await sidePanel(page).boundingBox())!;
@@ -241,7 +241,7 @@ test.describe("B-2 the panel and its tabs (WU-6 to WU-8, WU-L2)", () => {
     }).toPass({timeout: 5_000});
   });
 
-  test("host going offline keeps the Conversation tab with the offline text (WV-21)", async ({page, request}) => {
+  test("host going offline keeps the Conversation tab with the offline text", async ({page, request}) => {
     const fixture = await load(page);
     await serveConversation(page, () => threeTurns());
     const card = await openMemberCard(page, row(page));
@@ -253,7 +253,7 @@ test.describe("B-2 the panel and its tabs (WU-6 to WU-8, WU-L2)", () => {
   });
 });
 
-test.describe("B-3 the member menu (WU-9, WU-10, WU-11, WU-L3)", () => {
+test.describe("the member menu", () => {
   test("groups, order and removed items, operator", async ({page}) => {
     await load(page);
     await openMenu(page);
@@ -326,7 +326,7 @@ test.describe("B-3 the member menu (WU-9, WU-10, WU-11, WU-L3)", () => {
   });
 });
 
-test.describe("B-4 ✎ and the role (WU-4, WU-12)", () => {
+test.describe("✎ and the role", () => {
   test("role confirmation opens alone from the menu and preserves failure/cancel focus", async ({page}) => {
     await load(page, {}, p6Worker("running", "idle"));
     await openMenu(page);
@@ -359,7 +359,7 @@ test.describe("B-4 ✎ and the role (WU-4, WU-12)", () => {
   });
 });
 
-test.describe("B-5 the conversation (WU-13 to WU-18)", () => {
+test.describe("the conversation", () => {
   async function openPanel(page: Page, body: () => unknown) {
     await load(page);
     const reads = await serveConversation(page, body);
@@ -405,7 +405,7 @@ test.describe("B-5 the conversation (WU-13 to WU-18)", () => {
   });
 
   test("a running tool opens its group by itself and a toggle survives the live update", async ({page, request}) => {
-    // WV-19: Running only while busy and no prompt follows, so the running tool sits in the last turn.
+    // Running only while busy and no prompt follows, so the running tool sits in the last turn.
     let items = history([prompt(1), reply(1), tool(1), tool(2, "running"), tool(3), tool(4), tool(5), tool(6), reply(4)]);
     const {panel} = await openPanel(page, () => items);
     const group = panel.getByRole("button", {name: /^Used 6 tools/});

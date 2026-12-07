@@ -16,7 +16,7 @@ test.beforeEach(async ({request, page}) => {
   await expectPageConnected(page);
 });
 
-test("SENDFOCUS A-2 refused Send returns focus to Message and keeps the draft", async ({page}) => {
+test("refused Send returns focus to Message and keeps the draft", async ({page}) => {
   const box = page.getByRole("textbox", {name: "Message", exact: true});
   await page.route(messages, route => route.request().method() === "POST"
     ? route.fulfill({status: 403, json: {error: {code: "forbidden", message: "Controlled send refusal"}}})
@@ -28,7 +28,7 @@ test("SENDFOCUS A-2 refused Send returns focus to Message and keeps the draft", 
   await expect(box).toBeFocused();
 });
 
-test("SENDFOCUS A-2 lost Send and its exact Retry each return focus to Message", async ({page, request}) => {
+test("lost Send and its exact Retry each return focus to Message", async ({page, request}) => {
   const box = page.getByRole("textbox", {name: "Message", exact: true});
   await request.post(`${mock}/test/lose-next-message-response`);
   await box.fill("Lost response exact draft");
@@ -49,7 +49,7 @@ test("SENDFOCUS A-2 lost Send and its exact Retry each return focus to Message",
 });
 
 for (const answer of ["admitted", "refused", "lost"] as const) {
-  test(`SENDFOCUS A-2 ${answer} Send preserves focus moved into the message list`, async ({page}) => {
+  test(`${answer} Send preserves focus moved into the message list`, async ({page}) => {
     let release!: () => void;
     const held = new Promise<void>(resolve => { release = resolve; });
     let intercepted = 0;

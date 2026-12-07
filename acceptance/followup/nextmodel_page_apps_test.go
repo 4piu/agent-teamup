@@ -1,4 +1,4 @@
-//go:build acceptance && p62a
+//go:build acceptance && managedagents
 
 package followup
 

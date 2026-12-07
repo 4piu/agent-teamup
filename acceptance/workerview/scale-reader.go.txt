@@ -1,4 +1,4 @@
-// U-6 executable: copied by run-scale.py into a disposable source archive so
+// executable: copied by run-scale.py into a disposable source archive so
 // the public adapter seam can be exercised without changing developer files.
 package main
 

@@ -1,4 +1,4 @@
-//go:build acceptance && p6one
+//go:build acceptance && workerhost
 
 package followup
 
@@ -8,13 +8,13 @@ import (
 	"time"
 )
 
-// LIVEFIRST A-1 (AT-279): twelve managed workers (the real host and managed
+// twelve managed workers (the real host and managed
 // connectors, the fake app). After a baseline and after each of five whole-room
 // restarts, every worker is sent one message at once; each must be Seen within
 // 60 s. After the first restart the message goes out right after the room
 // answers (workers still starting); after the later ones, once every worker
-// reads running and idle.
-func TestLiveFirstA1ManyWorkersRestart(t *testing.T) {
+// Reads running and idle.
+func TestLiveFirstManyWorkersRestart(t *testing.T) {
 	r := newIhRoom(t)
 	const n, cycles = 12, 5
 	var ms []string

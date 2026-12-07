@@ -2,10 +2,7 @@
 
 package scaleroom
 
-// SCALEROOM acceptance cases A-3 to A-15 (spec implementation/2026-11-04-
-// scaleroom-room-bounds-contract-claude.md). A-1 and A-2 (host reports) are in
-// acceptance/followup/scaleroom_host_test.go, which has the fake host. A-16
-// (the live-room migration rehearsal) is a queued live-data run, not here.
+// These cases use a real room. Host reports use the fake host in the follow-up package.
 //
 // Every case runs the exact core build named by SR_BINARY on a real room in a
 // scratch project with its own home. The scale cases restore a cached copy of
@@ -85,8 +82,8 @@ func (f *fixture) setKey(key string, value int64) {
 	f.must("config", "set", key, fmt.Sprint(value))
 }
 
-// A-3: every durable event is stored with payload {} (R-3).
-func TestA3EveryEventPayloadIsEmpty(t *testing.T) {
+// Every durable event is stored with payload {}.
+func TestEveryEventPayloadIsEmpty(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	person := f.sender()
@@ -138,13 +135,13 @@ func TestA3EveryEventPayloadIsEmpty(t *testing.T) {
 	}
 }
 
-// A-4: the first pruning pass (R-4, R-5, R-6), default settings, scale fixture.
-func TestA4PruningAfterStart(t *testing.T) { pruneAfterStart(t, false) }
+// The first pruning pass, default settings, scale fixture.
+func TestPruningAfterStart(t *testing.T) { pruneAfterStart(t, false) }
 
-// A-4, owner-data arm: the room's floor is already above old events, as in the
+// owner-data arm: the room's floor is already above old events, as in the
 // owner's room (12,392 events at or below its floor). Pruning takes every event
-// older than the retention window wherever it sits relative to the floor.
-func TestA4PruningBelowFloor(t *testing.T) { pruneAfterStart(t, true) }
+// Older than the retention window wherever it sits relative to the floor.
+func TestPruningBelowFloor(t *testing.T) { pruneAfterStart(t, true) }
 
 func pruneAfterStart(t *testing.T, floorAboveOldEvents bool) {
 	f, _ := scaleRoom(t, scaleLarge())
@@ -162,7 +159,7 @@ func pruneAfterStart(t *testing.T, floorAboveOldEvents bool) {
 		if n := f.dbQueryInt(`SELECT count(*) FROM durable_events WHERE sequence <= ? AND committed_at_us < ? AND event_type <> 'service.runtime.updated'`, startFloor, cut); n < 1000 {
 			t.Fatalf("fixture precondition: only %d old events at or below the floor %d", n, startFloor)
 		}
-		// B-2: events newer than 7 days stay; the 15 minutes allow for the run's own length
+		// events newer than 7 days stay; the 15 minutes allow for the run's own length
 		keepAfter = time.Now().Add(-7*24*time.Hour + 15*time.Minute).UnixMicro()
 		recentBelow = f.dbQueryInt(`SELECT count(*) FROM durable_events WHERE sequence <= ? AND committed_at_us >= ?`, startFloor, keepAfter)
 		if recentBelow < 1000 {
@@ -215,9 +212,9 @@ func pruneAfterStart(t *testing.T, floorAboveOldEvents bool) {
 	}
 }
 
-// A-5: sends during the first pruning pass stay within 1.5x of sends without
-// pruning (R-6): the same scale room started once with pruning off.
-func TestA5SendsDuringPruningPass(t *testing.T) {
+// sends during the first pruning pass stay within 1.5x of sends without
+// Pruning: the same scale room started once with pruning off.
+func TestSendsDuringPruningPass(t *testing.T) {
 	run := func(label string, retentionMS int64) (p time.Duration, pruned int64) {
 		f, info := scaleRoom(t, scaleLarge())
 		before := f.dbQueryInt(`SELECT count(*) FROM durable_events`)
@@ -262,9 +259,9 @@ func TestA5SendsDuringPruningPass(t *testing.T) {
 	}
 }
 
-// A-6: a page stream replaying 4,000 events while a pruning pass runs over them
-// (R-5, R-8).
-func TestA6ReplayDuringPruning(t *testing.T) {
+// a page stream replaying 4,000 events while a pruning pass runs over them
+
+func TestReplayDuringPruning(t *testing.T) {
 	f, info := scaleRoom(t, scaleLarge())
 	w := info.NewestSeq
 	n := w - 4000
@@ -318,9 +315,9 @@ func tryUp(f *fixture) error {
 	return nil
 }
 
-// A-7: reconnecting after a long absence replays up to max_replay_events
-// changes and resets beyond it (R-7).
-func TestA7ReplayBound(t *testing.T) {
+// reconnecting after a long absence replays up to max_replay_events
+// Changes and resets beyond it.
+func TestReplayBound(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		extra int
@@ -406,9 +403,9 @@ func (f *fixture) backdateEvents(age time.Duration) {
 	}
 }
 
-// A-8: a connector away longer than the log's window gets every current
-// instruction from its summary and a reset stream (R-7, R-9).
-func TestA8InstructionsAfterLongAbsence(t *testing.T) {
+// a connector away longer than the log's window gets every current
+// Instruction from its summary and a reset stream.
+func TestInstructionsAfterLongAbsence(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	person := f.sender()
@@ -482,8 +479,8 @@ func TestA8InstructionsAfterLongAbsence(t *testing.T) {
 	}
 }
 
-// A-9: through_sequence is the watermark even when nothing changed (R-9).
-func TestA9QuietRoomWatermark(t *testing.T) {
+// Through_sequence is the watermark even when nothing changed.
+func TestQuietRoomWatermark(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	person := f.sender()
@@ -506,9 +503,9 @@ func TestA9QuietRoomWatermark(t *testing.T) {
 	}
 }
 
-// A-10: a repeated key is answered from the ledger inside the window and is a
-// new request after it (R-10).
-func TestA10IdempotencyWindow(t *testing.T) {
+// a repeated key is answered from the ledger inside the window and is a
+// New request after it.
+func TestIdempotencyWindow(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	person := f.sender()
@@ -604,8 +601,8 @@ func removeFile(p string) error           { return os.Remove(p) }
 func fileExists(p string) bool            { _, err := os.Stat(p); return err == nil }
 func readFile(p string) string            { b, _ := os.ReadFile(p); return string(b) }
 
-// A-11: send latency at scale and reply reminders (R-11).
-func TestA11DeadlineTimer(t *testing.T) {
+// Send latency at scale and reply reminders.
+func TestDeadlineTimer(t *testing.T) {
 	p := func(f *fixture, info roomInfo, label string) time.Duration {
 		person := f.sender()
 		var lat []time.Duration
@@ -679,9 +676,9 @@ func TestA11DeadlineTimer(t *testing.T) {
 	}
 }
 
-// A-12: deleting a channel with 1% of the room's messages costs the same per
-// message at scale, and the 2,000-message delete completes within 1 s (R-12).
-func TestA12ChannelDelete(t *testing.T) {
+// deleting a channel with 1% of the room's messages costs the same per
+// Message at scale, and the 2,000-message delete completes within 1 s.
+func TestChannelDelete(t *testing.T) {
 	del := func(sc scale) (time.Duration, int) {
 		f, info := scaleRoom(t, sc)
 		f.up()
@@ -754,8 +751,8 @@ func TestA12ChannelDelete(t *testing.T) {
 	}
 }
 
-// A-13: history filters and search cost what they match (R-13).
-func TestA13HistoryAndSearch(t *testing.T) {
+// History filters and search cost what they match.
+func TestHistoryAndSearch(t *testing.T) {
 	type result struct{ recipient, mention, search time.Duration }
 	run := func(sc scale) (res result, bodies [3]string) {
 		f, info := scaleRoom(t, sc)
@@ -794,8 +791,8 @@ func TestA13HistoryAndSearch(t *testing.T) {
 	}
 }
 
-// A-14: the attachments dialog and the start-up file check (R-14).
-func TestA14Attachments(t *testing.T) {
+// The attachments dialog and the start-up file check.
+func TestAttachments(t *testing.T) {
 	timed := func(sc scale, orphans bool) (newest, size time.Duration, f *fixture) {
 		f, info := scaleRoom(t, sc)
 		_ = info
@@ -858,8 +855,8 @@ func TestA14Attachments(t *testing.T) {
 	}
 }
 
-// A-15: the three new settings (R-15).
-func TestA15Settings(t *testing.T) {
+// The three new settings.
+func TestSettings(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	shown := f.must("config", "show")

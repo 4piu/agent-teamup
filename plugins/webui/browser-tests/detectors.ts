@@ -1,7 +1,7 @@
 import AxeBuilder from "./axe";
 import type {Page} from "@playwright/test";
 
-// The UI-7 detectors (contract §7.2): the mechanical classes of layout and structure defects that the audit found, run on
+// The detectors: the mechanical classes of layout and structure defects that the audit found, run on
 // every catalog surface. Each finding names the detector, a selector for the element, its text and what is wrong.
 
 export type DetectorName = "overflow" | "unbroken-text" | "duplicate-text" | "small-target" | "contrast";

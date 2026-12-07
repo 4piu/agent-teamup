@@ -2,9 +2,9 @@ import {openSettings as openRoomSettings} from "./phone-controls";
 import {readMessageEnd} from "./seen-helpers";
 const sidebarOrderURL = (url: URL) => url.pathname.endsWith("/sidebar-order");
 const unreadURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/unread");
-// P5 R-22/R-28/R-34/R-35: migrate presentation callers to Seen; intent/assertions retained.
+// migrate presentation callers to Seen; intent/assertions retained.
 import {expect, test, type APIRequestContext, type Page} from "./csp-test";
-import {p5Receipt} from "./p5-receipt-fixture";
+import {p5Receipt} from "./receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {reachMessage} from "./conversation-window";
 import {batchReadsMessage} from "./message-batch-route";
@@ -12,7 +12,7 @@ import {batchReadsMessage} from "./message-batch-route";
 const origin = () => new URL(test.info().project.use.baseURL as string).origin;
 
 /*
-AT-144 cases, in the owner's words:
+failure-notices cases, in the owner's words:
 T-1 A failed read mark is visible and its one explicit retry saves the same mark.
 T-2 Each stale read (inbox count, reaction, sidebar order and question) shows one shared warning; Retry clears it.
 T-3 A refused agent check replaces the waiting state, and Check again makes one request.
@@ -57,7 +57,7 @@ const message = (id: string, unread = false) => ({
 test.beforeEach(async ({request}) => reset(request));
 test.afterAll(async ({request}) => reset(request, false));
 
-test("T-1 a failed read mark is visible and Try again saves that same mark", async ({page, request}) => {
+test("a failed read mark is visible and Try again saves that same mark", async ({page, request}) => {
   const unread = message("msg_read_mark", true);
   await request.post(`${origin()}/test/mailbox`, {data: {history: [unread], inbox: {messages: [unread], has_more: false,
     next_after_sequence: 1, unseen_total: 1, unseen_urgent: 0}}});
@@ -78,7 +78,7 @@ test("T-1 a failed read mark is visible and Try again saves that same mark", asy
   await expect(notice).toHaveCount(0);
 });
 
-test("T-2 an inbox-count failure shows one stale warning and Retry clears it", async ({page}) => {
+test("an inbox-count failure shows one stale warning and Retry clears it", async ({page}) => {
   let reads = 0, failing = true;
   let release!: () => void;
   const successfulRead = new Promise<void>(resolve => { release = resolve; });
@@ -98,7 +98,7 @@ test("T-2 an inbox-count failure shows one stale warning and Retry clears it", a
   } finally { release(); }
 });
 
-test("T-2 a reaction re-read failure shows one stale warning and Retry clears it", async ({page, request}) => {
+test("a reaction re-read failure shows one stale warning and Retry clears it", async ({page, request}) => {
   await request.post(`${origin()}/test/reactions-seed`, {data: {history: [message("msg_stale_reaction")], lose: {POST: 0, DELETE: 0}}});
   await connected(page);
   let reads = 0;
@@ -110,7 +110,7 @@ test("T-2 a reaction re-read failure shows one stale warning and Retry clears it
   await retryStale(page);
 });
 
-test("T-2 a sidebar-order failure keeps the default order, shows one warning and Retry clears it", async ({page}) => {
+test("a sidebar-order failure keeps the default order, shows one warning and Retry clears it", async ({page}) => {
   let reads = 0;
   await page.route(sidebarOrderURL, route => route.request().method() === "GET" && ++reads === 1
     ? route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw order cause"}}}) : route.continue());
@@ -122,7 +122,7 @@ test("T-2 a sidebar-order failure keeps the default order, shows one warning and
   await retryStale(page);
 });
 
-test("T-2 a question re-read after an already-answered result shows one warning and Retry clears it", async ({page, request}) => {
+test("a question re-read after an already-answered result shows one warning and Retry clears it", async ({page, request}) => {
   const question = {...message("msg_stale_question"), content: {format: "text/plain", text: "Choose one"}, question_batch: {
     answerer_member_id: "human_self", state: "open", questions: [{id: "q1", prompt: "Which?", multi_select: false,
       choices: [{id: "a", label: "A", recommended: true}]}], answers: null, closed_by_member_id: null, closed_at: null,
@@ -149,13 +149,13 @@ test("T-2 a question re-read after an already-answered result shows one warning 
   await expect(notice).toHaveCount(0);
 });
 
-test("P6 R-34/R-35: a refused host read shows one stale notice and Retry retries explicitly", async ({page}) => {
+test("a refused host read shows one stale notice and Retry retries explicitly", async ({page}) => {
   let reads=0,refuse=true;
   await page.route(url=>url.pathname.endsWith("/api/v1/hosts"),route=>{reads++;return refuse?route.fulfill({status:403,json:{error:{code:"fixture_secret",message:"raw inspect refusal"}}}):route.continue();});
   await connected(page);const notice=staleNotice(page);await expect(notice).toHaveCount(1);await expect(notice).not.toContainText(raw);const before=reads;refuse=false;await notice.getByRole("button",{name:"Retry",exact:true}).click();await expect.poll(()=>reads).toBe(before+1);await expect(notice).toHaveCount(0);
 });
 
-test("T-4 a failed exact-request Retry keeps only the uncertain notice beside the retry", async ({page, request}) => {
+test("a failed exact-request Retry keeps only the uncertain notice beside the retry", async ({page, request}) => {
   await connected(page);
   await request.post(`${origin()}/test/lose-next-message-response`);
   await page.getByRole("textbox", {name: "Message", exact: true}).fill("This exact request must stay visible");
@@ -179,7 +179,7 @@ test("T-4 a failed exact-request Retry keeps only the uncertain notice beside th
   await expect(retry).toBeVisible();
 });
 
-test("T-5 denied notifications are off and disabled in Settings with the browser-blocked explanation", async ({page}) => {
+test("denied notifications are off and disabled in Settings with the browser-blocked explanation", async ({page}) => {
   await page.addInitScript(() => {
     class DeniedNotification { static permission = "denied" as NotificationPermission; static requestPermission = async () => "denied" as NotificationPermission; }
     Object.defineProperty(window, "Notification", {value: DeniedNotification, configurable: true});
@@ -197,7 +197,7 @@ test("T-5 denied notifications are off and disabled in Settings with the browser
   await expect(page.getByRole("dialog", {name, exact: true}).getByText("Your browser blocked notifications for this page.", {exact: true})).toBeVisible();
 });
 
-// P6 R-35 withdraws T-6: the Conversation room-action panel and its Retry
+// withdraws: the Conversation room-action panel and its Retry
 // are removed. Room-message/reaction/read-mark failure assertions remain.
 
 type Failure = {name: string; status: number; code: string; expected: string | RegExp; message?: string; details?: Record<string, unknown>};
@@ -210,7 +210,7 @@ const visibleFailures: Failure[] = [
   {name: "deleted channel", status: 409, code: "channel_deleted", expected: "This channel was deleted."},
   {name: "dismissed member", status: 409, code: "member_dismissed", expected: "This member is no longer in the room."},
   {name: "removed file", status: 410, code: "attachment_removed", expected: "This file was removed."},
-  // ca46296 M-034 / P2-P3 R-11: delayed rate-limit arm retired; undelayed stays.
+  // delayed rate-limit arm retired; undelayed stays.
   {name: "rate limit without delay", status: 429, code: "rate_limited", expected: "Too many requests. Wait a moment and try again."},
   {name: "too large", status: 413, code: "limit_exceeded", expected: /16 KB.*limit/i, details: {setting: "max_message_bytes", limit: 16384}},
   {name: "server", status: 503, code: "internal", expected: "Something went wrong. Try again."},
@@ -221,7 +221,7 @@ const visibleFailures: Failure[] = [
   {name: "unreviewed input", status: 400, code: "invalid_request", message: "fixture_secret unlisted reason", expected: "The room didn't accept this. Check what you entered and try again."}
 ];
 
-for (const failure of visibleFailures) test(`T-7 ${failure.name} uses only its reviewed plain sentence`, async ({page}) => {
+for (const failure of visibleFailures) test(`${failure.name} uses only its reviewed plain sentence`, async ({page}) => {
   const warnings: string[] = [];
   page.on("console", message => { if (message.type() === "warning") warnings.push(message.text()); });
   await connected(page);
@@ -239,7 +239,7 @@ for (const failure of visibleFailures) test(`T-7 ${failure.name} uses only its r
   await expect.poll(() => warnings.some(value => value.includes(failure.message ?? "fixture_secret"))).toBe(true);
 });
 
-test("T-7 an unreadable reply keeps the exact request and retries without a duplicate key", async ({page}) => {
+test("an unreadable reply keeps the exact request and retries without a duplicate key", async ({page}) => {
   await connected(page);
   const keys:string[]=[];
   await page.route(url => url.pathname.endsWith("/api/v1/messages"), route => {
@@ -257,7 +257,7 @@ test("T-7 an unreadable reply keeps the exact request and retries without a dupl
   await expect.poll(()=>keys.length).toBe(2);expect(keys[1]).toBe(keys[0]);expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
 });
 
-test("T-7 an invalid stream document shows only the reconnecting sentence", async ({page, request}) => {
+test("an invalid stream document shows only the reconnecting sentence", async ({page, request}) => {
   await connected(page);
   await request.post(`${origin()}/test/invalid-durable-event`);
   const notice = page.getByRole("alert").filter({hasText: "Lost the live connection. Reconnecting…"});
@@ -266,7 +266,7 @@ test("T-7 an invalid stream document shows only the reconnecting sentence", asyn
   await expect(page.getByText(/invalid durable|fixture_secret/i)).toHaveCount(0);
 });
 
-test("T-8 Disconnected hides an unresolved stale notice, and reconnect without a successful read reveals it again", async ({page, request}) => {
+test("Disconnected hides an unresolved stale notice, and reconnect without a successful read reveals it again", async ({page, request}) => {
   let failInbox = true;
   await page.route(unreadURL, route => failInbox
     ? route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw inbox cause"}}}) : route.continue());

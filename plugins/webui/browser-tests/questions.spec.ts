@@ -7,7 +7,7 @@ import {message, openHistory} from "./conversation-history-fixture";
 import {messageAction} from "./message-actions";
 import {openPhoneSearch} from "./phone-controls";
 
-// Q&A in the browser (AT-25, contract §3-§6), against the mock room.
+// Q&A in the browser , against the mock room.
 // Decision: drive the real inline form and the Questions view and count what
 // reached the mock's ledger. Serves: proof that nothing submits by accident,
 // that a draft is shared and survives navigation, that a lost response is
@@ -59,8 +59,8 @@ test.beforeEach(async ({request}) => {
 });
 test.afterAll(async ({request}) => { await script(request, []); await request.post(`${mock}/test/reset`); });
 
-test("AT-370 opening Questions puts visible focus on the phone switch and names it", async ({page, request}, info) => {
-  await seed(request, [asked("msg_at370")]);
+test("opening Questions puts visible focus on the phone switch and names it", async ({page, request}, info) => {
+  await seed(request, [asked("msg_questions")]);
   await load(page);
   const phone = info.project.name === "phone";
 
@@ -197,7 +197,7 @@ test("a complete Submit answers once, sends one reply and moves the batch to Ans
   await expect(page.getByRole("button", {name: "Submit answers"})).toHaveCount(0);
 });
 
-test("a removed question target reports failure and leaves the list (BASEFIXPAGE G-4)", async ({page, request}) => {
+test("a removed question target reports failure and leaves the list", async ({page, request}) => {
   // In # webui, which the page has not loaded, so opening the message reads it.
   // Told apart by sender: the list row names who asked.
   await seed(request, [asked("msg_gone_q", {channel_id: "chn_webui"}), asked("msg_keep_q", {channel_id: "chn_webui", sender_member_id: "mem_codex"})]);
@@ -223,7 +223,7 @@ test("a lost response is retried only as itself: one key, one body, one reply", 
   await seed(request, [asked("msg_q1")]);
   await script(request, [{operation: "submit", outcome: "lose"}]);
   await load(page);
-  // b3758db: hold terminal-state, live-reply and the asked message's own re-read (R-36c) until the exact retry is clicked.
+  // b3758db: hold terminal-state, live-reply and the asked message's own re-read until the exact retry is clicked.
   const held: Route[] = [];
   let releasing = false;
   const heldReads = (url: URL) => url.pathname.endsWith("/api/v1/messages") || batchMessageIDs(url).some(id => /^msg_(qa_reply_[^/]+|q1)$/.test(id)) || url.pathname.endsWith("/api/v1/members/human_self/question-batches");
@@ -457,10 +457,10 @@ async function expectSourceLines(page: Page, visible: number, total: number) {
   expect(Math.abs(lines.showing - visible), "lines within the visible clip").toBeLessThan(0.05);
 }
 
-test("AT-476 shows five lines, expands, reclamps in view, and shows a short message whole", async ({page, request}) => {
+test("shows five lines, expands, reclamps in view, and shows a short message whole", async ({page, request}) => {
   const long = questionText(20);
   const short = questionText(3);
-  expect((await seed(request, [withQuestionText("msg_at476_long", long), withQuestionText("msg_at476_short", short, "mem_codex")])).ok()).toBe(true);
+  expect((await seed(request, [withQuestionText("msg_QUESTION_DETAIL_long", long), withQuestionText("msg_QUESTION_DETAIL_short", short, "mem_codex")])).ok()).toBe(true);
   await load(page);
   await openQuestions(page);
   await openDetail(page);
@@ -483,7 +483,7 @@ test("AT-476 shows five lines, expands, reclamps in view, and shows a short mess
   await expect(more).toBeInViewport({ratio: 1});
   await more.click();
   await detailView(page).getByRole("button", {name: "All questions", exact: true}).click();
-  await page.locator('[data-question-id="msg_at476_short"] .ui-list-primary').click();
+  await page.locator('[data-question-id="msg_QUESTION_DETAIL_short"] .ui-list-primary').click();
   await expect(detailView(page).getByRole("heading")).toBeFocused();
   expect(await source.textContent()).toBe(short);
   await expectSourceLines(page, 3, 3);
@@ -493,10 +493,10 @@ test("AT-476 shows five lines, expands, reclamps in view, and shows a short mess
   await expect(more).toHaveAttribute("aria-expanded", "false");
 });
 
-test("AT-476 remeasures a four-line question message when its card narrows and widens", async ({page, request}, info) => {
+test("remeasures a four-line question message when its card narrows and widens", async ({page, request}, info) => {
   test.skip(info.project.name !== "desktop", "one resize journey spans both widths");
   await page.setViewportSize({width: 1440, height: 833});
-  expect((await seed(request, [withQuestionText("msg_at476_wrap", questionText(4, "Each of these words fits on one line when the pane is wide. "))])).ok()).toBe(true);
+  expect((await seed(request, [withQuestionText("msg_QUESTION_DETAIL_wrap", questionText(4, "Each of these words fits on one line when the pane is wide. "))])).ok()).toBe(true);
   await load(page);
   await openQuestions(page);
   await openDetail(page);
@@ -513,11 +513,11 @@ test("AT-476 remeasures a four-line question message when its card narrows and w
 });
 
 for (const width of [1440, 900, 390]) for (const colorScheme of ["light", "dark"] as const) {
-  test(`AT-476 Questions bounds and axe at ${width} ${colorScheme}`, async ({page, request}, info) => {
+  test(`Questions bounds and axe at ${width} ${colorScheme}`, async ({page, request}, info) => {
     test.skip((width === 390) !== (info.project.name === "phone"), "use the matching pointer and viewport project");
     await page.setViewportSize({width, height: 844});
     await page.emulateMedia({colorScheme});
-    expect((await seed(request, [withQuestionText("msg_at476_matrix", questionText(20))])).ok()).toBe(true);
+    expect((await seed(request, [withQuestionText("msg_QUESTION_DETAIL_matrix", questionText(20))])).ok()).toBe(true);
     await load(page);
     await openQuestions(page);
     await expect(page.locator(".question-row")).toHaveCount(1);
@@ -551,8 +551,8 @@ for (const width of [1440, 900, 390]) for (const colorScheme of ["light", "dark"
   });
 }
 
-const answerSourceID = "msg_at487_source";
-const oldAnswerID = "msg_at487_old_answer";
+const answerSourceID = "msg_QUESTION_REPLY_source";
+const oldAnswerID = "msg_QUESTION_REPLY_old_answer";
 const writtenAnswer = "Keep the sapphire wording.";
 const plainAnswer = "Answers to your questions:\n\n1. Which default?\n   Choice: last_state\n\n2. Which platforms?\n   Choice: macOS\n\n3. Anything else?\n   Answer:\nKeep the sapphire wording.\n";
 const answerPayload = [
@@ -586,7 +586,7 @@ async function watchAnswerFrames(page: Page, id: string) {
       frame = requestAnimationFrame(sampleFrame);
     };
     frame = requestAnimationFrame(sampleFrame);
-    Object.assign(window, {at487Frames: {
+    Object.assign(window, {questionReplyFrames: {
       frames, commits,
       stop: () => { observer.disconnect(); cancelAnimationFrame(frame); }
     }});
@@ -597,7 +597,7 @@ async function expectFirstAnswerFrame(page: Page, id: string) {
   const row = answerRow(page, id);
   await expect(row).toBeInViewport();
   const sample = () => page.evaluate(() => {
-    const {frames, commits} = (window as unknown as {at487Frames: {frames: boolean[]; commits: boolean[]}}).at487Frames;
+    const {frames, commits} = (window as unknown as {questionReplyFrames: {frames: boolean[]; commits: boolean[]}}).questionReplyFrames;
     return {frames, commits};
   });
   await expect.poll(async () => (await sample()).frames.length).toBeGreaterThan(0);
@@ -606,7 +606,7 @@ async function expectFirstAnswerFrame(page: Page, id: string) {
   await expect(row.locator('.message-answer [data-chosen="true"] .question-label')).toHaveText(["last_state", "macOS"]);
   await expect(row.locator('.message-answer [data-chosen="false"] .question-label')).toHaveText(["off", "Linux", "Linux"]);
   await expect(row.locator(".message-answer .question-answer-text")).toContainText(writtenAnswer);
-  await page.evaluate(() => (window as unknown as {at487Frames: {stop: () => void}}).at487Frames.stop());
+  await page.evaluate(() => (window as unknown as {questionReplyFrames: {stop: () => void}}).questionReplyFrames.stop());
 }
 
 async function submitInQuestions(page: Page, request: APIRequestContext) {
@@ -634,7 +634,7 @@ async function submitInQuestions(page: Page, request: APIRequestContext) {
 }
 
 for (const colorScheme of ["light", "dark"] as const) {
-  test(`AT-487 A-5 submitted answer is structured on first conversation paint in ${colorScheme}`, async ({page, request}, info) => {
+  test(`submitted answer is structured on first conversation paint in ${colorScheme}`, async ({page, request}, info) => {
     await page.emulateMedia({colorScheme});
     await submitInQuestions(page, request);
     await expectLayoutBounds(page, info, "conversation with an answer row", "#message-scroller");
@@ -643,7 +643,7 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
-test("AT-487 A-5/A-6 old answer paints without its source page and copies and searches plain content", async ({page, request, context}) => {
+test("old answer paints without its source page and copies and searches plain content", async ({page, request, context}) => {
   const history = Array.from({length: 380}, (_, index) => message(index + 1));
   history[0] = message(1, asked(answerSourceID, {}, {
     state: "answered", answers: answerPayload, closed_by_member_id: "human_self",

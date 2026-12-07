@@ -33,7 +33,7 @@ const memberNames = (page: Page) => memberRows(page).locator(".person-name");
 const channelRow = (page: Page, label: string) => channelRows(page).filter({has: page.locator(".channel-label", {hasText: new RegExp(`^${label}$`)})});
 const memberRow = (page: Page, name: string) => memberRows(page).filter({has: page.locator(".person-name", {hasText: name})});
 const saved = async (request: APIRequestContext) => (await (await request.get(`${mock}/test/sidebar-order`)).json());
-/** The channel details panel; it no longer holds the sidebar position (PAGEPOLISH M-3). */
+/** The channel details panel; it no longer holds the sidebar position. */
 async function channelDetails(page: Page, label: string) {
   await showChannels(page);
   const row = channelRow(page, label);

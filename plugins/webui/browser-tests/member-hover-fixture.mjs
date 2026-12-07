@@ -1,4 +1,4 @@
-// AT-351 tester-owned fixture. Only the mock server calls this; no native worker.
+// tester-owned fixture. Only the mock server calls this; no native worker.
 export function memberHoverFixture(read, publish) {
   let timer, ticks = 0;
   const stop = () => { clearInterval(timer); timer = undefined; };

@@ -17,10 +17,10 @@ import (
 	"time"
 )
 
-// I-3: the native app owns the busy state. A loopback Anthropic-compatible
+// the native app owns the busy state. A loopback Anthropic-compatible
 // provider holds a real execution open; no signal or native prompt is faked.
 // Only inference is controlled, so these are not live-model results.
-func TestIntegrationOpenCodeOwnI3Busy(t *testing.T) {
+func TestIntegrationOpenCodeOwnBusy(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once, released sync.Once
 	var calls atomic.Int32
@@ -72,7 +72,7 @@ func TestIntegrationOpenCodeOwnI3Busy(t *testing.T) {
 			"capabilities": map[string]any{"tools": true, "input": []string{"text"}, "output": []string{"text"}},
 		}},
 	}}})
-	// D-2/D-3 configure a due landing immediately. The native queue bypasses
+	// configure a due landing immediately. The native queue bypasses
 	// the busy gate, not a person's independently configured mail delay.
 	o := newOwnOCOptions(t, ownOCOptions{env: []string{"OPENCODE_CONFIG_CONTENT=" + string(cfg)}, model: map[string]string{"providerID": "owned-fixture", "id": "fixture"}, normalDelay: "0"})
 	f := o.f
@@ -121,12 +121,12 @@ func TestIntegrationOpenCodeOwnI3Busy(t *testing.T) {
 		}
 		o.assertItemDelivery(land.Frame.Payload.BatchID, land.Frame.Payload.Prompt, c.delivery)
 		f.waitFor(3*time.Second, func() bool { return o.seen(m.ID) }, "native acceptance records Seen without acknowledgement")
-		t.Logf("I-3 %s while real execution blocked: delivery%s delay%s one actual native item; accepted/Seen/noack", c.priority, c.delivery, elapsed)
+		t.Logf("%s while real execution blocked: delivery%s delay%s one actual native item; accepted/Seen/noack", c.priority, c.delivery, elapsed)
 	}
 	code, body = o.request("POST", "/api/session/"+o.session+"/interrupt", nil)
 	if code != 200 {
 		t.Fatalf("owned native execution cleanup: %d %s", code, body)
 	}
 	released.Do(func() { close(release) })
-	t.Logf("I-3 one owned native session; loopback inference requests%d, real model calls0", calls.Load())
+	t.Logf("one owned native session; loopback inference requests%d, real model calls0", calls.Load())
 }

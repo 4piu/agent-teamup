@@ -6,7 +6,7 @@ import {fileURLToPath} from "node:url";
 // {} is one non-empty segment; {}:verb is a non-empty name, a colon and exactly that verb.
 const file = JSON.parse(readFileSync(join(dirname(dirname(fileURLToPath(import.meta.url))), "browser-route-allowlist.json"), "utf8"));
 const allowed = file.allowed.map(([method, pattern]) => ({method, segments: pattern.replace(/^\/v1\//, "").split("/")}));
-// AT-481 stages the browser fixture before the product route lands, so the mock accepts Arabic alongside the
+// stages the browser fixture before the product route lands, so the mock accepts Arabic alongside the
 // catalogs already declared by the real proxy. The composed product head adds the same exact path to the interface file.
 const catalogs = new Set([...file.catalogs, "/locales/ar.json"]);
 

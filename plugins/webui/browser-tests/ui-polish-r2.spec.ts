@@ -21,10 +21,10 @@ test.beforeEach(async ({request}) => {
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-test("P6 R-35 / C-1: the member card has one CP-4 Conversation footer", async ({page}) => {
+test("the member card has one Conversation footer", async ({page}) => {
   await load(page);
   const card = await openMemberCard(page, personRow(page, worker));
-  // CP-4 / WV-17: one Conversation button for this online managed worker;
+  // one Conversation button for this online managed worker;
   // the removed History and More actions controls stay absent.
   const foot = card.locator(".member-card-footer");
   await expect(foot.getByRole("button")).toHaveCount(1);
@@ -33,7 +33,7 @@ test("P6 R-35 / C-1: the member card has one CP-4 Conversation footer", async ({
   await expect(card.getByRole("button", {name: "More actions"})).toHaveCount(0);
 });
 
-test("C-2: every recipient picker row's content starts at the row's left padding, including Everyone and the group rows", async ({page}) => {
+test("every recipient picker row's content starts at the row's left padding, including Everyone and the group rows", async ({page}) => {
   await load(page);
   // Clear the default recipients so the picker offers Everyone and the members.
   if (page.viewportSize()!.width < 600) await page.keyboard.press("Escape");
@@ -55,7 +55,7 @@ test("C-2: every recipient picker row's content starts at the row's left padding
   expect(offsets.some((row) => row.id === "*")).toBe(true);
 });
 
-test("C-3 / AT-369: hover and focus reveal ⋯ without moving row content; touch keeps it visible at 44 px", async ({page}, info) => {
+test("hover and focus reveal ⋯ without moving row content; touch keeps it visible at 44 px", async ({page}, info) => {
   await load(page);
   const rows = page.locator("#roster-panel .person");
   expect(await rows.count()).toBeGreaterThan(3);
@@ -102,7 +102,7 @@ test("C-3 / AT-369: hover and focus reveal ⋯ without moving row content; touch
   const compact = parseFloat(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)) * 1.75;
   expect(Math.abs(hovered.more!.width - compact)).toBeLessThanOrEqual(.5);
   expect(Math.abs(hovered.more!.height - compact)).toBeLessThanOrEqual(.5);
-  // Keyboard focus on ⋯ shows it too; pointer-returned focus alone stays hidden (AT-352).
+  // Keyboard focus on ⋯ shows it too; pointer-returned focus alone stays hidden .
   await page.mouse.move(2, 2);
   await page.keyboard.press("Tab");
   await target.locator(".member-actions .ui-button").focus();
@@ -114,7 +114,7 @@ test("C-3 / AT-369: hover and focus reveal ⋯ without moving row content; touch
   }
 });
 
-// C-4: the decided Settings texts (contract B.4). General and Access show exactly the listed help texts and labels.
+// the decided Settings texts (contract B.4). General and Access show exactly the listed help texts and labels.
 async function settingsTab(page: Page, tab: string) {
   await openRoomSettings(page);
   const panel = page.getByRole("dialog", {name: "Settings", exact: true});
@@ -122,11 +122,11 @@ async function settingsTab(page: Page, tab: string) {
   return panel;
 }
 
-test("C-4: General has no help text, and its options explain themselves", async ({page}) => {
+test("General has no help text, and its options explain themselves", async ({page}) => {
   await load(page, false);
   const panel = await settingsTab(page, "General");
   await expect(panel.getByRole("radiogroup", {name: "Theme", exact: true}).getByRole("radio", {name: "System", exact: true})).toBeVisible();
-  // P7 R-1/R-9: Room entry meanings and display-name help remain.
+  // Room entry meanings and display-name help remain.
   for (const name of ["Appearance", "Notifications", "Messages"]) {
     const section=panel.locator(".ui-form-section").filter({has:page.locator("legend",{hasText:new RegExp(`^${name}$`)})});
     await expect(section).toHaveCount(1);
@@ -134,14 +134,14 @@ test("C-4: General has no help text, and its options explain themselves", async 
   }
   const labelsOf = (group: string) => panel.getByRole("radiogroup", {name: group, exact: true}).getByRole("radio").evaluateAll((radios) => radios.map((radio) => radio.closest("label")!.textContent!.trim()));
   expect(await labelsOf("Theme")).toEqual(["System", "Light", "Dark"]);
-  // ca46296 M-104 / P7 R-11: restart policy is read-only; radiogroup arm retired.
+  // restart policy is read-only; radiogroup arm retired.
   for (const gone of ["Shown in this browser and its tab.", "Instructions every agent in this room follows.", "Applies from the next server stop.", "Choose this browser's colour scheme.",
     "Display only; messages are still marked read and failure warnings remain visible.", "Shift+Enter always adds a new line.", "Follow the system", "Managed agents stay stopped.", "Agents that were set to run come back."]) {
     await expect(panel.getByText(gone), gone).toHaveCount(0);
   }
 });
 
-test("C-4: Access keeps the live pairing code without redundant help", async ({page}) => {
+test("Access keeps the live pairing code without redundant help", async ({page}) => {
   await load(page, false);
   const panel = await settingsTab(page, "Access");
   await expect(panel.getByRole("region", {name: "Trusted browsers", exact: true})).toBeVisible();
@@ -151,7 +151,7 @@ test("C-4: Access keeps the live pairing code without redundant help", async ({p
   for (const gone of ["Enter this code in the browser you want to trust.", "Applies to browsers paired from now on", "Counts from when this browser last opened the Web UI"]) await expect(panel.getByText(gone), gone).toHaveCount(0);
 });
 
-test("C-4: Plugins and Diagnostics show each decided removal and replacement", async ({page}) => {
+test("Plugins and Diagnostics show each decided removal and replacement", async ({page}) => {
   await load(page, false);
   const plugins = await settingsTab(page, "Plugins");
   await expect(plugins.getByText("Runs managed agents.", {exact: true})).toBeVisible();
@@ -167,7 +167,7 @@ test("C-4: Plugins and Diagnostics show each decided removal and replacement", a
   }
 });
 
-test("C-5: section headings use sentence case and base type, and row labels are plain 400-weight text", async ({page}) => {
+test("section headings use sentence case and base type, and row labels are plain 400-weight text", async ({page}) => {
   await load(page, false);
   const panel = await settingsTab(page, "General");
   const probe = (name: string) => page.evaluate((variable) => { const element = document.createElement("span"); element.style.color = `var(${variable})`; document.body.append(element); const colour = getComputedStyle(element).color; element.remove(); return colour; }, name);
@@ -191,7 +191,7 @@ test("C-5: section headings use sentence case and base type, and row labels are 
   for (const label of labels) { expect(label.size, label.text!).toBe(base); expect(label.weight).toBe("400"); expect(label.colour).toBe(ink); }
 });
 
-test("C-6: replying to your own message (Reply and Reply all) addresses its original recipients; nobody left means Everyone", async ({page, request}) => {
+test("replying to your own message (Reply and Reply all) addresses its original recipients; nobody left means Everyone", async ({page, request}) => {
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   const self = snapshot.caller.member_id as string;
   const agents = (snapshot.members as {id: string; kind: string; membership: string; display_name: string}[]).filter((member) => member.kind === "agent" && member.membership === "active").slice(0, 2);
@@ -212,11 +212,11 @@ test("C-6: replying to your own message (Reply and Reply all) addresses its orig
   }
 });
 
-// P6 R-36 replaces manager pause states with reported app state. AT-369 keeps
+// replaces manager pause states with reported app state. hover-card keeps
 // every agent badge text-only, including transitional states.
 const pausing = "opencode-worker a1b2c3";
 for (const [state, sub_state, word] of [["starting", null, "Starting"], ["recovering", null, "Recovering"], ["running", "busy", "Busy"], ["stopped", null, "Stopped"], ["needs_you", null, "Needs you"]] as const) {
-  test(`P6 R-36 / C-7: report ${state}/${sub_state} shows text-only "${word}"`, async ({page, request}) => {
+  test(`report ${state}/${sub_state} shows text-only "${word}"`, async ({page, request}) => {
     const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
     const worker = snapshot.members.find((member: {id:string}) => member.id === "mem_worker1").worker;
     expect((await request.post(`${mock}/test/worker`, {data:{member_id:"mem_worker1", worker:{...worker, state, sub_state}}})).ok()).toBe(true);
@@ -227,7 +227,7 @@ for (const [state, sub_state, word] of [["starting", null, "Starting"], ["recove
   });
 }
 
-test("C-7 / AT-369: a transitional badge stays text-only under either motion preference", async ({page, request}) => {
+test("a transitional badge stays text-only under either motion preference", async ({page, request}) => {
   await page.emulateMedia({reducedMotion: "reduce"});
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   const worker = snapshot.members.find((member: {id:string}) => member.id === "mem_worker1").worker;

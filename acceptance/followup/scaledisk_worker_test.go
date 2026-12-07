@@ -1,14 +1,14 @@
-//go:build acceptance && p62a
+//go:build acceptance && managedagents
 
 package followup
 
-// SCALEDISK A-22, worker arm (R-9): a managed worker whose connector log has
+// worker arm: a managed worker whose connector log has
 // rotated (current plus .1 to .3) is removed with Remove; its log files go,
 // every other member's log and unattached.log stay. fake-claude, no model.
 // The rotated files are placed by the test (the worker's connector writes the
 // current file; the rotations are state a long-lived worker would have).
 //
-// Run: go test -tags 'acceptance p62a' -count=1 -timeout 15m -run '^TestScalediskA22WorkerRemove$' -v ./acceptance/followup
+// Run: go test -tags 'acceptance managedagents' -count=1 -timeout 15m -run '^TestScalediskWorkerRemove$' -v ./acceptance/followup
 
 import (
 	"net/http"
@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-func TestScalediskA22WorkerRemove(t *testing.T) {
+func TestScalediskWorkerRemove(t *testing.T) {
 	r := newP62Room(t)
 	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "sd-a22-worker", "args": map[string]any{
 		"host": r.hostID, "template": "claude-worker", "folder": r.f.project, "model": "sonnet", "effort": "medium", "display_name": "sd-a22-worker", "description": "", "autocompact": "auto"}})

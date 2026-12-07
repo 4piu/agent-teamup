@@ -1,4 +1,4 @@
-//go:build acceptance && p6one
+//go:build acceptance && workerhost
 
 package followup
 
@@ -13,8 +13,8 @@ import (
 	"time"
 )
 
-// AT-294 DISMISSWORKER A-4 and A-5: the real room and host, `claude` replaced by
-// fake-claude (no model), in a scratch room. Rules D-1, D-2, D-3.
+// the real room and host, `claude` replaced by
+// fake-claude (no model), in a scratch room.
 
 const dwKeptText = "Claude Code can't delete a conversation from Teamup; it was kept."
 
@@ -58,9 +58,9 @@ func (h *p6RealHost) dwCreate(t *testing.T, name string) (string, int) {
 	return "", 0
 }
 
-// A-4 (D-2): Nov 4's shape. `remove {conversation: delete}` on a Claude Code
-// worker is carried out as keep: done, with the kept text, nothing left behind.
-func TestDismissworkerA4RemoveDeleteOnClaudeCode(t *testing.T) {
+// Nov 4's shape. `remove {conversation: delete}` on a Claude Code
+// Worker is carried out as keep: done, with the kept text, nothing left behind.
+func TestDismissworkerRemoveDeleteOnClaudeCode(t *testing.T) {
 	h := newP6RealHost(t)
 	db := h.dwStore(t)
 	member, pid := h.dwCreate(t, "dw-a4")
@@ -82,10 +82,10 @@ func TestDismissworkerA4RemoveDeleteOnClaudeCode(t *testing.T) {
 	}
 	t.Logf("remove delete: state=%s result_text=%q", cmd.State, text)
 	if cmd.State != "done" {
-		t.Errorf("D-2: remove {delete} on Claude Code must answer done, got %q (%q)", cmd.State, text)
+		t.Errorf("remove {delete} on Claude Code must answer done, got %q (%q)", cmd.State, text)
 	}
 	if text != dwKeptText {
-		t.Errorf("D-2: result text = %q, want %q", text, dwKeptText)
+		t.Errorf("result text = %q, want %q", text, dwKeptText)
 	}
 	listed := false
 	for _, m := range cf2List(t, h.f) {
@@ -94,23 +94,23 @@ func TestDismissworkerA4RemoveDeleteOnClaudeCode(t *testing.T) {
 		}
 	}
 	if listed {
-		t.Errorf("D-2: agent list still shows the removed member")
+		t.Errorf("agent list still shows the removed member")
 	}
 	h.f.waitFor(30*time.Second, func() bool { return dwRows(t, db, member) == 0 }, "host store row deleted")
 	if n := dwRows(t, db, member); n != 0 {
-		t.Errorf("D-2: host store still has %d row(s) for the removed member", n)
+		t.Errorf("host store still has %d row(s) for the removed member", n)
 	}
 	for _, m := range h.f.members(h.owner) {
 		if m.ID == member && m.Membership != "dismissed" {
-			t.Errorf("D-2: member membership = %q, want dismissed", m.Membership)
+			t.Errorf("member membership = %q, want dismissed", m.Membership)
 		}
 	}
 	if dwAlive(pid) {
-		t.Errorf("D-2: the app (pid %d) is still running", pid)
+		t.Errorf("the app (pid %d) is still running", pid)
 	}
 }
 
-// dwBaseCommit is main when AT-294 was frozen: the host that made Nov 4's orphan.
+// dwBaseCommit is main when dismiss-worker was frozen: the host that made Nov 4's orphan.
 const dwBaseCommit = "0fbbf3bc"
 
 // dwBaseBundle builds the session-manager host of dwBaseCommit from git and
@@ -152,10 +152,10 @@ func (h *p6RealHost) dwSelectHost(t *testing.T, bundle string) {
 	h.f.must("plugin", "enable", sessionManagerID, "--json")
 }
 
-// A-5 (D-3, D-1): an orphan carried across an install. The base host makes
+// an orphan carried across an install. The base host makes
 // Nov 4's orphan (remove {delete} refused, member dismissed, row stays); the
-// candidate host, started afterwards, must remove it and say so once.
-func TestDismissworkerA5OrphanCarriedAcrossInstall(t *testing.T) {
+// Candidate host, started afterwards, must remove it and say so once.
+func TestDismissworkerOrphanCarriedAcrossInstall(t *testing.T) {
 	h := newP6RealHost(t)
 	candidate := filepath.Join(h.f.root, "manager-bundle")
 	base := h.dwBaseBundle(t)
@@ -198,12 +198,12 @@ func TestDismissworkerA5OrphanCarriedAcrossInstall(t *testing.T) {
 		time.Sleep(500 * time.Millisecond)
 	}
 	if n := dwRows(t, db, member); n != 0 {
-		t.Errorf("D-3/D-1: the candidate host left %d row(s) for the dismissed member", n)
+		t.Errorf("the candidate host left %d row(s) for the dismissed member", n)
 	}
 	if got := strings.Count(hostLog(), line); got != 1 {
-		t.Errorf("D-1: host log holds %q %d times, want once", line, got)
+		t.Errorf("host log holds %q %d times, want once", line, got)
 	}
 	if dwRows(t, db, other) != 1 {
-		t.Errorf("D-3: the other worker's row was touched")
+		t.Errorf("the other worker's row was touched")
 	}
 }

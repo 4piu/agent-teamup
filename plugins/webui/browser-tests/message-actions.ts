@@ -1,6 +1,6 @@
 import {expect, type Locator, type Page} from "@playwright/test";
 
-/** Whether this device cannot hover: there a message's actions are one overflow button (contract UI-2 §1). */
+/** Whether this device cannot hover: there a message's actions are one overflow button. */
 export const touchDevice = (page: Page) => page.evaluate(() => matchMedia("(hover: none)").matches);
 
 export type MessageAction = "Reply" | "Reply all" | "Add reaction" | "Copy text";
@@ -27,7 +27,7 @@ export async function messageAction(page: Page, row: Locator, action: MessageAct
   await row.getByRole("button", {name: direct[action], exact: true}).click();
 }
 
-/** A message's receipts are one "Seen by" trigger (contract UI-2 §2); it opens the names with Read or Seen and the time. */
+/** A message's receipts are one "Seen by" trigger; it opens the names with Read or Seen and the time. */
 export const receiptsTrigger = (row: Locator) => row.getByRole("button", {name: /^(Seen by|Sent)/});
 export async function receiptList(page: Page, row: Locator): Promise<Locator> {
   await receiptsTrigger(row).click();
@@ -37,7 +37,7 @@ export async function receiptList(page: Page, row: Locator): Promise<Locator> {
 }
 
 /**
- * A channel row's menu (AT-319 TD-3, TD-4): the row's own ⋯ (shown on hover or focus with a pointer, and on touch for the open
+ * A channel row's menu : the row's own ⋯ (shown on hover or focus with a pointer, and on touch for the open
  * channel's row only); on touch every other row opens it by a right-click at the row, as a long press does. `label` is the row's
  * own name, such as "# ops". Returns the open menu.
  */

@@ -1,4 +1,4 @@
-//go:build acceptance && p62a
+//go:build acceptance && managedagents
 
 package followup
 
@@ -10,10 +10,10 @@ import (
 	"time"
 )
 
-// A-7 / R-8: the owner's real signed-in Codex, scratch project, only threads
+// the owner's real signed-in Codex, scratch project, only threads
 // created by this fixture. Keep the specified 3 x 5 workload; an assertion failure
-// stops at its first decisive violation rather than attempting a green retry.
-func TestSCALEHOSTA7ThreeCodexWorkersFiveClears(t *testing.T) {
+// Stops at its first decisive violation rather than attempting a green retry.
+func TestThreeCodexWorkersFiveClears(t *testing.T) {
 	r := newP62Room(t)
 	native := r.native(r.work)
 	var own struct {
@@ -96,7 +96,7 @@ func TestSCALEHOSTA7ThreeCodexWorkersFiveClears(t *testing.T) {
 			// app versions whose thread/read record omits an archived flag.
 			listed := unarchived()
 			if listed[old] {
-				t.Fatalf("A-7 round=%d worker=%d old thread %s is still unarchived", round, i, old)
+				t.Fatalf("round=%d worker=%d old thread %s is still unarchived", round, i, old)
 			}
 			if len(listed) != 4 || !listed[own.Thread.ID] || !listed[fresh] {
 				t.Fatalf("unarchived scratch project threads=%d want 3 workers + person's own; fresh=%t own=%t", len(listed), listed[fresh], listed[own.Thread.ID])

@@ -1,7 +1,7 @@
 import {expect, test} from "./csp-test";
 import {axeFindings, pageFindings, type Finding} from "./detectors";
 
-// Each detector has one passing and one failing fixture page (UI-7 §9). The pages are static HTML, so no room is needed.
+// Each detector has one passing and one failing fixture page . The pages are static HTML, so no room is needed.
 
 const page = (body: string, css = "") => `<!doctype html><meta charset="utf-8"><style>body{margin:0;font:16px sans-serif}${css}</style><main id="root">${body}</main>`;
 const only = (findings: Finding[], detector: string) => findings.filter((finding) => finding.detector === detector);

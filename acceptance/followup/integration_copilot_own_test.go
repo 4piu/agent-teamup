@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-// C-1 on the real installed/signed-in native runtime, generated extension
+// on the real installed/signed-in native runtime, generated extension
 // and actual Go bridge. The SDK owns a newly created native session; it is
 // not a fake SDK and never attaches to another conversation. Only inference
 // uses a loopback provider. All native mail and acceptance paths are real.
@@ -166,7 +166,7 @@ finally {
 	return o, &calls
 }
 
-func TestIntegrationCopilotOwnC1(t *testing.T) {
+func TestIntegrationCopilotOwnBatchesNormalMail(t *testing.T) {
 	o, calls := newOwnCopilot(t, "5000")
 	f := o.f
 	if err := os.WriteFile(filepath.Join(f.root, "hold-result"), nil, 0600); err != nil {
@@ -290,7 +290,7 @@ func restartOwnCopilotBridge(t *testing.T, o *ownOC) {
 		}
 	}
 }
-func TestIntegrationCopilotOwnC3(t *testing.T) {
+func TestIntegrationCopilotOwnUrgentFlushesWaitingMail(t *testing.T) {
 	o, calls := newOwnCopilot(t, "60000")
 	f := o.f
 	person, channel := f.sender(), f.channelID(o.operator)
@@ -317,9 +317,9 @@ func TestIntegrationCopilotOwnC3(t *testing.T) {
 	if len(o.observations("mail.land")) != 1 {
 		t.Fatal("extra urgent handover")
 	}
-	t.Logf("C-3 actual Copilot urgent flush delay%s ordered waiting+urgent accepted/Seen/noack; loopback%d real model0", elapsed, calls.Load())
+	t.Logf("actual Copilot urgent flush delay%s ordered waiting+urgent accepted/Seen/noack; loopback%d real model0", elapsed, calls.Load())
 }
-func TestIntegrationCopilotOwnC7(t *testing.T) {
+func TestIntegrationCopilotOwnRecoversAfterConnectorLoss(t *testing.T) {
 	o, calls := newOwnCopilot(t, "5000")
 	f := o.f
 	a := f.post(f.sender(), f.channelID(o.operator), o.member, "cp-c7-waiting", nil)
@@ -338,9 +338,9 @@ func TestIntegrationCopilotOwnC7(t *testing.T) {
 	if len(o.observations("mail.land")) != 1 {
 		t.Fatal("duplicate waiting handover")
 	}
-	t.Logf("C-7 actual bridge killed before handover; same native session/member resumed, one rendering/input/accepted/Seen; loopback%d real model0", calls.Load())
+	t.Logf("actual bridge killed before handover; same native session/member resumed, one rendering/input/accepted/Seen; loopback%d real model0", calls.Load())
 }
-func TestIntegrationCopilotOwnC8(t *testing.T) {
+func TestIntegrationCopilotOwnRefusedHandoverDoesNotMarkSeen(t *testing.T) {
 	o, calls := newOwnCopilot(t, "0")
 	f := o.f
 	if err := os.WriteFile(filepath.Join(f.root, "hold-result"), nil, 0600); err != nil {
@@ -364,5 +364,5 @@ func TestIntegrationCopilotOwnC8(t *testing.T) {
 	if len(o.observations("mail.land")) != 2 {
 		t.Fatal("extra uncertain replay")
 	}
-	t.Logf("C-8 actual bridge killed after native accepted/before core received result; same session/member, new batch ID, same mail once, accepted/Seen; loopback%d real model0", calls.Load())
+	t.Logf("actual bridge killed after native accepted/before core received result; same session/member, new batch ID, same mail once, accepted/Seen; loopback%d real model0", calls.Load())
 }

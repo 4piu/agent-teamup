@@ -1,6 +1,6 @@
 import {expect, test, type Locator} from "@playwright/test";
 
-// ST-5 extends the associated label invisibly on coarse pointers. Test the
+// extends the associated label invisibly on coarse pointers. Test the
 // actual hit and checked state, including when the label owns the hit.
 export async function setChoiceByHit(control: Locator, checked = true) {
   if (await control.isChecked() === checked) return;

@@ -20,10 +20,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// FUC-3e and the connector arm of FUC-3g, follow-up R-14..R-19.
+// and the connector arm of, follow-up.
 // These drive each shipping connector entry point against a real room.
 // Controlled MCP/bridge peers isolate the protocol boundary; this is not
-// native-application or generated-plugin acceptance.
+// Native-application or generated-plugin acceptance.
 func TestIntegrationProtocolClientRefusalDirections(t *testing.T) {
 	for _, direction := range []struct{ name, flags, sentence string }{
 		{"room_newer", "-X github.com/4piu/agent-teamup/internal/connectorprotocol.minConnectorProtocol=2", updateSentence},
@@ -45,7 +45,7 @@ func TestIntegrationProtocolClientRefusalDirections(t *testing.T) {
 					f.up()
 					text, failed, log := protocolClientJoin(t, f, app)
 					if !failed || !strings.Contains(text, direction.sentence) {
-						t.Fatalf("R-19 %s %s: want error tool result containing %q; failed=%v text=%s stderr=%s", direction.name, app, direction.sentence, failed, text, log)
+						t.Fatalf("%s %s: want error tool result containing %q; failed=%v text=%s stderr=%s", direction.name, app, direction.sentence, failed, text, log)
 					}
 					other := updateSentence
 					if direction.sentence == other {
@@ -54,7 +54,7 @@ func TestIntegrationProtocolClientRefusalDirections(t *testing.T) {
 					if strings.Contains(text, other) {
 						t.Fatalf("wrong-direction wording also shown: %s", text)
 					}
-					t.Logf("R-19 %s %s refusal: %s; stderr=%s", direction.name, app, text, log)
+					t.Logf("%s %s refusal: %s; stderr=%s", direction.name, app, text, log)
 					if direction.name == "client_newer" {
 						// Observe with protocol 2 so the observer itself is admissible
 						// under either test build; never use a rejected client's handle.
@@ -249,9 +249,9 @@ func protocolClientJoin(t *testing.T, f *fixture, app string, after ...protocolA
 	return text, failed, readLog()
 }
 
-// FUC-3f: retain the original connector process across the supported normal
+// retain the original connector process across the supported normal
 // stop, entry install --from, and server start. Claude's unchanged oracle is
-// TestC7UpgradedRoomRefusesRunningConnector in acceptance/p3-storage.
+// TestUpgradedRoomRefusesRunningConnector in acceptance/p3-storage.
 func TestIntegrationProtocolUpgradeRunningClients(t *testing.T) {
 	if err := os.MkdirAll(scratchParent(), 0700); err != nil {
 		t.Fatal(err)
@@ -321,11 +321,11 @@ func TestIntegrationProtocolUpgradeRunningClients(t *testing.T) {
 				if err != nil || same != before {
 					t.Fatalf("connector PID/binary changed: %s want%s err%v", same, before, err)
 				}
-				t.Logf("FUC-3f %s: connector pid%d binary%s retained; selected upgraded core%s; tool result=%s", app, pid, before, after, result)
+				t.Logf("%s: connector pid%d binary%s retained; selected upgraded core%s; tool result=%s", app, pid, before, after, result)
 				return result, isError
 			})
 			if !failed || !strings.Contains(text, updateSentence) || !strings.Contains(log, updateSentence) {
-				t.Fatalf("FUC-3f %s must show update in tool result and stderr: error=%v text=%s stderr=%s", app, failed, text, log)
+				t.Fatalf("%s must show update in tool result and stderr: error=%v text=%s stderr=%s", app, failed, text, log)
 			}
 		})
 	}

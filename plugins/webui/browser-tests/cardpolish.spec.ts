@@ -3,13 +3,13 @@ import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {writeFileSync} from "node:fs";
 import {openPaired} from "./auth-helpers";
-import {mock, p6Fixture, p6Worker} from "./p6-fixture";
+import {mock, p6Fixture, p6Worker} from "./worker-fixture";
 import {memberCard, openMemberCard, personRow, closeMemberCard} from "./member-card-helpers";
 import {WorkerviewRoom, scroller} from "./workerview-fixture";
 import {formatTime, fullTime} from "../frontend/src/time-format";
 
-// AT-323 frozen CARDPOLISH: B-1..B-6. Geometry/style use controlled wire data;
-// B-2 uses the shared real-room/real-host harness and the model-free Claude app.
+// Geometry and styling use controlled wire data.
+// uses the shared real-room/real-host harness and the model-free Claude app.
 const workerID = "mem_worker1", workerName = "Worker " + "abcdefghij".repeat(5) + "xyz"; // 60 characters
 const humanName = "A person whose full name is deliberately long enough to wrap across several lines";
 const phone = (page: Page) => page.viewportSize()!.width < 640;
@@ -33,7 +33,7 @@ async function load(page: Page, sub = "idle", usage = false) {
 const gauge = (page: Page, n = 42) => page.getByRole("button", {name: `Usage: ${n}% highest`, exact: true});
 const usage = (page: Page) => page.getByRole("heading", {name: "Usage", level: 3, exact: true}).locator("xpath=ancestor::*[contains(@class,'ui-popover')][1]");
 
-for (const sub of ["idle", "busy"]) test(`CARDPOLISH B-1 ${sub}: header alignment, ellipsis, value geometry and keyboard`, async ({page}) => {
+for (const sub of ["idle", "busy"]) test(`${sub}: header alignment, ellipsis, value geometry and keyboard`, async ({page}) => {
   await load(page, sub);
   const row = personRow(page, workerName), card = await openMemberCard(page, row);
   const name = card.locator(".member-card-name"), identity = card.locator(".member-card-identity");
@@ -64,14 +64,14 @@ for (const sub of ["idle", "busy"]) test(`CARDPOLISH B-1 ${sub}: header alignmen
     await expect(memberCard(page).getByRole("button", {name: /^Model: /})).toBeFocused();
   }
 });
-test("CARDPOLISH B-1 person: full long name wraps", async ({page}) => {
+test("person: full long name wraps", async ({page}) => {
   await load(page); const card = await openMemberCard(page, personRow(page, humanName)), name = card.locator(".member-card-name");
   await expect(name).toHaveText(humanName);
   const metrics = await name.evaluate(el => {const range = document.createRange(); range.selectNodeContents(el); return {lines: [...range.getClientRects()].map(r => r.y), clipped: el.scrollWidth > el.clientWidth, ellipsis: getComputedStyle(el).textOverflow};});
   expect(new Set(metrics.lines).size).toBeGreaterThan(1); expect(metrics.clipped).toBe(false); expect(metrics.ellipsis).not.toBe("ellipsis");
 });
 
-test.describe("CARDPOLISH B-2 real room", () => {
+test.describe("real room", () => {
   let room: WorkerviewRoom;
   test.setTimeout(120000);
   test.beforeEach(async ({}, info) => {
@@ -82,7 +82,7 @@ test.describe("CARDPOLISH B-2 real room", () => {
   test.afterEach(async ({}, info) => {
     if (room) {writeFileSync(join(room.evidence, "cardpolish.json"), JSON.stringify({title: info.title, status: info.status, errors: info.errors}, null, 2)); await room.cleanup();}
   });
-  for (const modality of ["pointer", "keyboard"] as const) test(`CARDPOLISH B-6 real panel header, rounds and status (${modality})`, async ({page}) => {
+  for (const modality of ["pointer", "keyboard"] as const) test(`real panel header, rounds and status (${modality})`, async ({page}) => {
     const check = expect.configure({soft: true, timeout: 250});
     const w = await room.create("CARDPOLISH layout worker"), today = new Date(Date.now() - 7200000).toISOString(), earlier = new Date(Date.now() - 172800000).toISOString();
     const reply = (id: string, text: string) => ({type: "assistant", uuid: id, timestamp: today, message: {role: "assistant", content: [{type: "text", text}]}});
@@ -143,7 +143,7 @@ test.describe("CARDPOLISH B-2 real room", () => {
   });
 
   test("owner-run agent Edit details has no Role row and restores trigger focus", async ({page}) => {
-    // Alice's addd44e ruling: B-2 edits an owner-run agent, not the room's sole human.
+    // Edit an owner-run agent so the room retains its human.
     const enrolled = await room.coreCall<any>("POST", "/v1/sessions/agent:join", {
       adapter_id: "cardpolish-scripted", adapter_version: "1", subject_namespace: "cardpolish", subject_value: "details-target",
       display_name: "CARDPOLISH owner-run agent", idempotency_key: "cardpolish-details-target", connector_protocol: 1});
@@ -196,7 +196,7 @@ test.describe("CARDPOLISH B-2 real room", () => {
   });
 });
 
-test("CARDPOLISH B-3 one foot and Conversation / Actions tabs, empty and failed actions", async ({page}) => {
+test("one foot and Conversation / Actions tabs, empty and failed actions", async ({page}) => {
   const fixture = await load(page); const panel = page.getByRole("dialog", {name: workerName, exact: true});
   const card = await openMemberCard(page, personRow(page, workerName));
   await expect(card.locator(".member-card-footer").getByRole("button")).toHaveText(["Conversation"]);
@@ -214,7 +214,7 @@ test("CARDPOLISH B-3 one foot and Conversation / Actions tabs, empty and failed 
   await page.keyboard.press("Escape");
 });
 
-test("CARDPOLISH B-3 failed actions keep Try again", async ({page}) => {
+test("failed actions keep Try again", async ({page}) => {
   await load(page);
   await page.route(url => url.pathname.endsWith(`/workers/${workerID}/commands`), route => route.fulfill({status: 502, json: {error: {code: "host_no_answer", message: "The host did not answer."}}}));
   const card = await openMemberCard(page, personRow(page, workerName)); await card.getByRole("button", {name: "Conversation", exact: true}).click();
@@ -222,7 +222,7 @@ test("CARDPOLISH B-3 failed actions keep Try again", async ({page}) => {
   await expect(panel.getByText("Couldn't load the actions. Can't reach the room. Check your connection and try again.", {exact: true})).toBeVisible(); await expect(panel.getByRole("button", {name: "Try again", exact: true})).toBeVisible();
 });
 
-test("CARDPOLISH B-4 usage hover timer, pin, Escape, tap, bounds and live rows", async ({page}) => {
+test("usage hover timer, pin, Escape, tap, bounds and live rows", async ({page}) => {
   const fixture = await load(page, "idle", true), button = gauge(page);
   await expect(button).toBeVisible(); await expect(page.locator("#roster-panel .usage-block")).toHaveCount(0);
   if (!phone(page)) {
@@ -284,7 +284,7 @@ async function closesWithMotion(page: Page, root: Locator, reduced: boolean) {
   if (reduced && await root.count()) expect(await root.evaluate(el => el.getAnimations({subtree: true}).filter(a => a.playState === "running").length)).toBe(0);
   await expect(root).toHaveCount(0);
 }
-for (const reduced of [false, true]) test(`CARDPOLISH B-5 motion and first-frame text reduced=${reduced}`, async ({page}) => {
+for (const reduced of [false, true]) test(`motion and first-frame text reduced=${reduced}`, async ({page}) => {
   await page.emulateMedia({reducedMotion: reduced ? "reduce" : "no-preference"}); await load(page, "idle", true);
   await watchOpening(page, ".member-card, .member-sheet"); const card = await openMemberCard(page, personRow(page, workerName));
   await opening(page, card, workerName, reduced, phone(page) ? "normal" : "fast"); await closesWithMotion(page, card, reduced);

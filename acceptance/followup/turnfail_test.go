@@ -1,9 +1,8 @@
-//go:build acceptance && p62a
+//go:build acceptance && managedagents
 
 package followup
 
-// TURNFAIL (AT-327, implementation/2026-11-19-turnfail-failed-turns-show-contract-
-// claude.md, cases A-1 to A-3; U-1 to U-5 are the developer's). A real core and
+// Failed turns drive a real core and
 // session-manager host in a scratch room, a managed Codex worker whose app is
 // the model-free fake of fake-codex-app (the conformance fixture behind a
 // WebSocket-over-socket wrapper). The fake's scenario fixes each turn's outcome:
@@ -12,7 +11,7 @@ package followup
 // no real Codex home: CODEX_HOME is a scratch directory.
 //
 // Run: FU_BINARY=<core> FU_EXPECTED_SHA256=<sha> FU_SCRATCH=/tmp/tf \
-//   go test -tags 'acceptance p62a' -count=1 -timeout 20m -run '^TestTurnfail' -v ./acceptance/followup
+//   go test -tags 'acceptance managedagents' -count=1 -timeout 20m -run '^TestTurnfail' -v ./acceptance/followup
 
 import (
 	"encoding/json"
@@ -158,63 +157,63 @@ func tfTurns(first string, rest ...string) []string {
 	return turns
 }
 
-// A-1 (TF-2, TF-5): every turn after Create fails with the recorded
-// unauthorized shape.
-func TestTurnfailA1UnauthorizedStopsTheWorker(t *testing.T) {
+// every turn after Create fails with the recorded
+// Unauthorized shape.
+func TestTurnfailUnauthorizedStopsTheWorker(t *testing.T) {
 	r := newTFRoom(t, tfTurns("complete", "fail_unauthorized"), false)
 	m := r.createCodex("tf-a1", "auto")
 	first := r.f.post(r.person, r.channel, m, "(TF-A1-1) Reply with OK.", nil)
 	r.f.waitFor(30*time.Second, func() bool { s, _, _ := r.worker(m); return s == "needs_you" },
 		"TF-2: the worker reads needs_you after the unauthorized turn")
 	if got := r.reasonOf(m); got != tfSignIn {
-		t.Errorf("TF-2: needs_you text = %q, want %q", got, tfSignIn)
+		t.Errorf("needs_you text = %q, want %q", got, tfSignIn)
 	}
 	if tr := r.hostTrace(); !strings.Contains(tr, "turn ended for ") || !strings.Contains(tr, ": failed") {
-		t.Errorf("TF-5: the host trace has no `turn ended for <batch>: failed` row:\n%s", tr)
+		t.Errorf("the host trace has no `turn ended for <batch>: failed` row:\n%s", tr)
 	}
 	// The next mail is held for the stopped worker, never offered to the app.
 	second := r.f.post(r.person, r.channel, m, "(TF-A1-2) Reply with OK.", nil)
 	time.Sleep(5 * time.Second)
 	if _, seen := r.seenBy(second.ID, m); seen {
-		t.Errorf("TF-2: the second mail was seen by the stopped worker")
+		t.Errorf("the second mail was seen by the stopped worker")
 	}
 	_ = first
 }
 
-// A-2 (TF-3): one turn fails another way, the next succeeds.
-func TestTurnfailA2OtherFailureWarnsThenClears(t *testing.T) {
+// One turn fails another way, the next succeeds.
+func TestTurnfailOtherFailureWarnsThenClears(t *testing.T) {
 	r := newTFRoom(t, []string{"complete", "fail_server_overloaded", "complete", "complete", "complete", "complete", "complete", "complete"}, false)
 	m := r.createCodex("tf-a2", "auto")
 	first := r.f.post(r.person, r.channel, m, "(TF-A2-1) Reply with OK.", nil)
 	r.f.waitFor(30*time.Second, func() bool { return r.reasonOf(m) == tfLastFail }, "TF-3: the warning after the failed turn")
 	if s, sub, _ := r.worker(m); s != "running" || sub != "idle" {
-		t.Errorf("TF-3: the worker stays usable, got %s · %s", s, sub)
+		t.Errorf("the worker stays usable, got %s · %s", s, sub)
 	}
 	if _, seen := r.seenBy(first.ID, m); !seen {
-		t.Errorf("TF-3: the first mail was taken by the worker")
+		t.Errorf("the first mail was taken by the worker")
 	}
 	if log := r.hostLog(); !strings.Contains(log, "Codex's turn failed:") {
-		t.Errorf("TF-3: the host log has no `worker <id>: Codex's turn failed: <message>` line")
+		t.Errorf("the host log has no `worker <id>: Codex's turn failed: <message>` line")
 	}
 	second := r.f.post(r.person, r.channel, m, "(TF-A2-2) Reply with OK.", nil)
 	r.f.waitFor(30*time.Second, func() bool { _, seen := r.seenBy(second.ID, m); return seen }, "TF-3: mail flows after the failed turn")
 	r.f.waitFor(30*time.Second, func() bool { return r.reasonOf(m) == "" }, "TF-3: the warning clears once a later turn succeeds")
 }
 
-// A-3 (TF-4): the setup turn of a Clear fails.
-func TestTurnfailA3ClearWithFailedSetupTurnFails(t *testing.T) {
+// The setup turn of a Clear fails.
+func TestTurnfailClearWithFailedSetupTurnFails(t *testing.T) {
 	r := newTFRoom(t, tfTurns("complete", "fail_unauthorized"), false)
 	m := r.createCodex("tf-a3", "auto")
 	old := r.thread(m)
 	c := r.run(m, "clear", nil, 120*time.Second)
 	if c.State != "failed" || c.text() != tfSignIn {
-		t.Errorf("TF-4: clear = state %q text %q, want failed with %q", c.State, c.text(), tfSignIn)
+		t.Errorf("clear = state %q text %q, want failed with %q", c.State, c.text(), tfSignIn)
 	}
 	if now := r.thread(m); now != old {
-		t.Errorf("TF-4: the old conversation stays the worker's: %s, now %s", old, now)
+		t.Errorf("the old conversation stays the worker's: %s, now %s", old, now)
 	}
 	raw, _ := os.ReadFile(filepath.Join(r.wrapper, "app-calls.jsonl"))
 	if !strings.Contains(string(raw), `"thread/delete"`) {
-		t.Errorf("TF-4: the failed setup thread was not deleted (app-calls: %q)", raw)
+		t.Errorf("the failed setup thread was not deleted (app-calls: %q)", raw)
 	}
 }

@@ -1,9 +1,8 @@
-//go:build acceptance && p6one
+//go:build acceptance && workerhost
 
 package followup
 
-// SCALEROOM A-1 and A-2 (spec implementation/2026-11-04-scaleroom-room-bounds-
-// contract-claude.md, R-1, R-2): the room records a worker or host report in the
+// The room records a worker or host report in the
 // change log only when something the page shows changed. The fake host sends
 // the reports; the oracle counts durable events in the room's database.
 
@@ -47,11 +46,11 @@ func (r *p6Room) workerReport(member string, state string, model string, context
 	})
 }
 
-// A-1: 30 workers report on a fast cycle; the log gets 30 first reports plus
+// 30 workers report on a fast cycle; the log gets 30 first reports plus
 // the 20 reports that changed the state, model or effort, not one per report.
 // The 10-minute length is the spec's soak; the count does not depend on the
-// time, so the rounds are set by SR_A1_ROUNDS (default 20 per worker).
-func TestScaleroomA1WorkerReports(t *testing.T) {
+// Time, so the rounds are set by SR_A1_ROUNDS (default 20 per worker).
+func TestScaleroomWorkerReports(t *testing.T) {
 	rounds := 20
 	if v, err := strconv.Atoi(os.Getenv("SR_A1_ROUNDS")); err == nil && v > 0 {
 		rounds = v
@@ -114,9 +113,9 @@ func TestScaleroomA1WorkerReports(t *testing.T) {
 	}
 }
 
-// A-2: the same capability report in another candidate order appends nothing;
-// a new candidate appends one host.updated.
-func TestScaleroomA2HostReports(t *testing.T) {
+// the same capability report in another candidate order appends nothing;
+// A new candidate appends one host.updated.
+func TestScaleroomHostReports(t *testing.T) {
 	r := newP6Room(t) // sends the first report
 	const (
 		c1 = "11111111-1111-4111-8111-111111111111"

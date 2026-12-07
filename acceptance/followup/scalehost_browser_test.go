@@ -1,4 +1,4 @@
-//go:build acceptance && p62a
+//go:build acceptance && managedagents
 
 package followup
 
@@ -14,9 +14,9 @@ import (
 	"time"
 )
 
-// A-4 crosses the actual native app, host, authenticated route and shipping
-// page. The browser uses a new context and is paired only to this scratch room.
-func TestSCALEHOSTA4ActualCodexConversationAppearsInOpenDialog(t *testing.T) {
+// crosses the actual native app, host, authenticated route and shipping
+// Page. The browser uses a new context and is paired only to this scratch room.
+func TestActualCodexConversationAppearsInOpenDialog(t *testing.T) {
 	r := newP62Room(t)
 	f := r.f
 	bundle := filepath.Join(f.root, "web-bundle")
@@ -122,10 +122,10 @@ func TestSCALEHOSTA4ActualCodexConversationAppearsInOpenDialog(t *testing.T) {
 	case e := <-done:
 		os.WriteFile(filepath.Join(f.root, "browser-result.log"), []byte(out.String()), 0600)
 		if e != nil {
-			t.Fatalf("A-4 browser: %v\n%s", e, out.String())
+			t.Fatalf("browser: %v\n%s", e, out.String())
 		}
 		t.Log(out.String())
 	case <-time.After(35 * time.Second):
-		t.Fatalf("A-4 observer exceeded 20s oracle + setup/exit margin: %s", out.String())
+		t.Fatalf("observer exceeded 20s oracle + setup/exit margin: %s", out.String())
 	}
 }

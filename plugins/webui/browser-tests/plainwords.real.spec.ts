@@ -1,8 +1,8 @@
 import {openSettings as openRoomSettings} from "./phone-controls";
 import {chooseBrowserExpiry,trustedBrowserRow} from "./trusted-browser-helpers";
 import {test,expect,type Page} from "./csp-test";
-import {W3Room} from "./w3-real-fixture";
-import {W6RealRoom} from "./w6-real-fixture";
+import {W3Room} from "./worker-card-states-real-fixture";
+import {W6RealRoom} from "./room-connection-real-fixture";
 import {pairFromTerminal} from "./auth-helpers";
 import {personRow,openMemberCard} from "./member-card-helpers";
 import {readFileSync,writeFileSync} from "node:fs";
@@ -18,15 +18,29 @@ let room:W6RealRoom;
 let closeFault:(()=>Promise<void>)|undefined;
 let started=0;
 const records:unknown[]=[];
+const seedRecipientCases = new Set([
+  "two room 401s produce launcher 503 and page Retry",
+  "cookie removed gives unauthenticated plain overlay",
+  "clock expiry gives expired plain overlay",
+  "another browser revokes trust and overlay is plain",
+]);
+const workerRoomCases = new Set([
+  ...seedRecipientCases,
+  "real room session ended outside launcher repairs send and card once",
+  "host offline real refusal and invalid_request fault are worded safely",
+  "host-owned undo sentence appears once in card and History",
+]);
+
 test.beforeEach(async({page},info)=>{started=Date.now();records.length=0;closeFault=undefined;
   page.on("response",response=>{if(response.status()>=400)void response.json().then(body=>records.push({browser_refusal:new URL(response.url()).pathname,status:response.status(),body})).catch(()=>{});});
   const original=process.env.TEAMUP_W6_WEBUI_BIN;
   if(info.title.includes("clock expiry"))process.env.TEAMUP_W6_WEBUI_BIN=process.env.PLAINWORDS_CLOCK_BIN;
   if(info.title.includes("missing assets"))process.env.TEAMUP_W6_WEBUI_BIN=process.env.PLAINWORDS_MISSING_BIN;
-  try {room=!info.title.includes("self-revoke")&&info.title.match(/A-[12345]/)?new W3Room(`${info.project.name}-${info.testId}`,plugin):new W6RealRoom(`${info.project.name}-${info.testId}`,plugin);}
+  const useWorkerRoom = workerRoomCases.has(info.title);
+  try {room=useWorkerRoom?new W3Room(`${info.project.name}-${info.testId}`,plugin):new W6RealRoom(`${info.project.name}-${info.testId}`,plugin);}
   finally {process.env.TEAMUP_W6_WEBUI_BIN=original;}
   if(info.title.includes("clock expiry")){process.env.PLAINWORDS_CLOCK_FILE=join(room.root,"clock");writeFileSync(process.env.PLAINWORDS_CLOCK_FILE,"0");}
-  if(room instanceof W3Room){await room.setup(plugin);if(info.title.match(/A-[23]/)){const recipient=await room.create("PLAINWORDS recipient");await room.report(recipient.member_id);}}else await room.start(plugin);
+  if(room instanceof W3Room){await room.setup(plugin);if(seedRecipientCases.has(info.title)){const recipient=await room.create("PLAINWORDS recipient");await room.report(recipient.member_id);}}else await room.start(plugin);
 });
 test.afterEach(async({},info)=>{
   try{if(closeFault)await closeFault();}finally{if(room)await room.cleanup();}
@@ -54,7 +68,7 @@ async function card(page:Page,name:string){if(page.viewportSize()!.width<640)awa
 async function access(page:Page){await openRoomSettings(page);await page.getByRole("tab",{name:"Access",exact:true}).click();return page.getByRole("region",{name:"Trusted browsers",exact:true});}
 async function denied(page:Page,text:string){const dialog=page.getByRole("dialog",{name:"Browser connection",exact:true});await expect(dialog).toBeVisible();await expect(dialog.getByText(text,{exact:true})).toBeVisible();await expect(dialog.getByRole("link",{name:"Open project address",exact:true})).toBeVisible();await expect(dialog).not.toContainText("is invalid");}
 
-test("A-1 real room session ended outside launcher repairs send and card once",async({page})=>{
+test("real room session ended outside launcher repairs send and card once",async({page})=>{
   const w=room as W3Room,name="PLAINWORDS worker";const worker=await w.create(name);await w.report(worker.member_id);
   let endWrite=true,endRead=true;
   const launch=await proxy(async(r)=>{
@@ -76,7 +90,7 @@ test("A-1 real room session ended outside launcher repairs send and card once",a
   expect(writes.map(r=>r.status)).toEqual([401,201]);expect(writes[0].body).toBe(writes[1].body);expect(writes[0].key).toBe(writes[1].key);
 });
 
-test("A-2 two room 401s produce launcher 503 and page Retry",async({page})=>{
+test("two room 401s produce launcher 503 and page Retry",async({page})=>{
   let remaining=2;
   const launch=await proxy(async(r,s)=>{if(r.method==="POST"&&r.url==="/v1/messages"&&remaining>0){if(remaining===2){const handle=String(r.headers.authorization).replace(/^TeamupSession /,"");const ended=await room.coreCall("DELETE","/v1/session",undefined,handle);expect(ended.status).toBe(204);records.push({outside_session_close:"two-refusal precondition",status:ended.status});}remaining--;s.writeHead(401,{"Content-Type":"application/json"});s.end(JSON.stringify({error:{code:"unauthenticated",message:"session is not authenticated"}}));return true;}return false;});
   await paired(page,launch.launchURL,launch.output);const response=await send(page,"PLAINWORDS rejected twice");
@@ -85,11 +99,11 @@ test("A-2 two room 401s produce launcher 503 and page Retry",async({page})=>{
   expect(remaining).toBe(0);expect(records.filter((r:any)=>r.path==="/v1/messages")).toHaveLength(2);
 });
 
-test("A-3 cookie removed gives unauthenticated plain overlay",async({page,context})=>{
+test("cookie removed gives unauthenticated plain overlay",async({page,context})=>{
   await paired(page);await context.clearCookies();await send(page,"cookie removed");
   await denied(page,"This browser is not trusted for this project. Pair it again from the project address.");
 });
-test("A-3 clock expiry gives expired plain overlay",async({page})=>{
+test("clock expiry gives expired plain overlay",async({page})=>{
   const clock=process.env.PLAINWORDS_CLOCK_FILE!;writeFileSync(clock,"0");
   try{await paired(page);await access(page);await chooseBrowserExpiry(page,"Disposable browser","1");
     await expect(trustedBrowserRow(page,"Disposable browser").locator(".trusted-browser-times")).toContainText("Revoked after 1 day inactive");
@@ -97,7 +111,7 @@ test("A-3 clock expiry gives expired plain overlay",async({page})=>{
     writeFileSync(clock,"86401");for(const value of ["hidden","visible"]){await page.evaluate(state=>{Object.defineProperty(document,"visibilityState",{configurable:true,value:state});document.dispatchEvent(new Event("visibilitychange"));},value);}await denied(page,"This browser was unused too long and must be paired again.");
   }finally{writeFileSync(clock,"0");}
 });
-test("A-3 another browser revokes trust and overlay is plain",async({page,browser})=>{
+test("another browser revokes trust and overlay is plain",async({page,browser})=>{
   await paired(page);const context=await browser.newContext({viewport:page.viewportSize()!});
   try{const admin=await context.newPage();await paired(admin,room.launchURL,()=>room.browserOutput,"PLAINWORDS administrator");const panel=await access(admin);
     await expect(panel.locator(".trusted-browser-list > li").filter({hasText:"Disposable browser"}).getByRole("button",{name:"Revoke Disposable browser",exact:true})).toHaveCount(1);await panel.locator(".trusted-browser-list > li").filter({hasText:"Disposable browser"}).getByRole("button",{name:"Revoke Disposable browser",exact:true}).click();
@@ -107,7 +121,7 @@ test("A-3 another browser revokes trust and overlay is plain",async({page,browse
 });
 
 
-test("A-3 self-revoke successful receipt overrides an earlier stream denial",async({page})=>{
+test("self-revoke successful receipt overrides an earlier stream denial",async({page})=>{
   await paired(page);const panel=await access(page);
   let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});let receiptHeld=false;
   await page.route(url=>/\/trusted-clients\/[^/]+:revoke$/.test(url.pathname),async route=>{
@@ -128,7 +142,7 @@ test("A-3 self-revoke successful receipt overrides an earlier stream denial",asy
   }finally{release();await page.unrouteAll({behavior:"wait"});}
 });
 
-test("A-4 host offline real refusal and invalid_request fault are worded safely",async({page})=>{
+test("host offline real refusal and invalid_request fault are worded safely",async({page})=>{
   const w=room as W3Room,name="PLAINWORDS refusal worker",worker=await w.create(name);await w.report(worker.member_id);
   await paired(page);if(page.viewportSize()!.width<640)await page.getByRole("button",{name:"Members",exact:true}).click();
   const open=async()=>{const row=personRow(page,name);await row.hover();await row.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();await page.getByRole("menuitem",{name:"Clear conversation",exact:true}).click();return page.getByRole("dialog",{name:`Clear ${name}?`,exact:true});};
@@ -140,7 +154,7 @@ test("A-4 host offline real refusal and invalid_request fault are worded safely"
   expect(document.error.code).toBe("host_offline");await expect(dialog.getByRole("alert")).toContainText(document.error.message);await noDenied(page);
 });
 
-test("A-5 host-owned undo sentence appears once in card and History",async({page})=>{
+test("host-owned undo sentence appears once in card and History",async({page})=>{
   const w=room as W3Room,name="PLAINWORDS rollback",worker=await w.create(name);await w.report(worker.member_id);await paired(page);
   const view=await card(page,name);const command=await w.command(worker.member_id,"clear");
   const file=join(w.evidence,"host-result.json");
@@ -154,29 +168,29 @@ test("A-5 host-owned undo sentence appears once in card and History",async({page
   records.push({method:"committed real host actor + refusing adapter, real room host result route, committed shipping assets",command:command.command_id,text});
 });
 
-test("A-6 wrong Host returns exact plain sentence",async()=>{
+test("wrong Host returns exact plain sentence",async()=>{
   const response=await new Promise<{status:number,type:string|undefined,body:string}>((resolveCall,reject)=>{const req=httpRequest(room.launchURL,{headers:{Host:"wrong.example"}},res=>{let body="";res.on("data",chunk=>body+=chunk);res.on("end",()=>resolveCall({status:res.statusCode!,type:res.headers["content-type"],body}));});req.on("error",reject);req.end();});
   expect(response.status).toBe(421);expect(response.type).toBe("text/plain; charset=utf-8");
   expect(response.body).toBe("This address isn't the one this Teamup Web UI serves. Open the address it printed when it started.\n");
 });
-test("A-6 missing assets scratch launcher returns exact plain sentence",async()=>{
+test("missing assets scratch launcher returns exact plain sentence",async()=>{
   const response=await fetch(room.launchURL);expect(response.status).toBe(500);expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
   expect(await response.text()).toBe("This Teamup Web UI is missing part of its page. Reinstall Teamup, then open the project address again.\n");
 });
-test("A-7 bad stored tab ID repairs normally",async({page})=>{
+test("bad stored tab ID repairs normally",async({page})=>{
   await page.addInitScript(id=>sessionStorage.setItem(`teamup:browser-tab:${id}`,"bad"),room.roomID);await paired(page);
   expect(await page.evaluate(id=>sessionStorage.getItem(`teamup:browser-tab:${id}`),room.roomID)).toMatch(/^[0-9a-f]{32}$/);await noDenied(page);await expect(page.locator("body")).not.toContainText("is invalid");
 });
-test("A-8 invalid project path gives plain entry sentence",async({page})=>{
+test("invalid project path gives plain entry sentence",async({page})=>{
   await page.route(/\/not-a-project\/app\.(js|css)$/,async route=>{const asset=new URL(route.request().url()).pathname.split("/").at(-1)!;const response=await page.request.get(new URL(asset,room.launchURL).href);await route.fulfill({response});});
   await page.route("**/not-a-project/",async route=>{const response=await page.request.get(room.launchURL);await route.fulfill({response});});
   await page.goto(new URL("/not-a-project/",room.launchURL).href);await expect(page.getByText("This isn't a Teamup project address. Open the address Teamup printed when it started.",{exact:true})).toBeVisible();
 });
-test("A-8 malformed entry gives plain connection sentence",async({page})=>{
+test("malformed entry gives plain connection sentence",async({page})=>{
   await page.route("**/entry",route=>route.fulfill({json:{}}));await page.goto(room.launchURL);
   await expect(page.getByText("Could not connect. Try the project address again.",{exact:true})).toBeVisible();
 });
-test("A-8 remembered locator from another project returns pairing frame",async({page})=>{
+test("remembered locator from another project returns pairing frame",async({page})=>{
   await paired(page);await page.route("**/browser-session",async route=>{const response=await route.fetch();const body=await response.json();await route.fulfill({response,json:{...body,project_id:"prj_other"}});});
   await page.goto(room.launchURL);await expect(page.getByText("Pair this browser again with the current code.",{exact:true})).toBeVisible();await expect(page.getByRole("textbox",{name:"Enter code",exact:true})).toBeVisible();
 });

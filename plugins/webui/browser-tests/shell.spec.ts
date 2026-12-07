@@ -1,4 +1,4 @@
-import {p5Receipt} from "./p5-receipt-fixture";
+import {p5Receipt} from "./receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type Page} from "./csp-test";
@@ -87,7 +87,7 @@ test("a reconnect announces a missed arrival once and counts it as new", async (
     recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "Sent while the stream was down"}, priority: "normal", reply_to_message_id: null,
     created_at: "2026-10-12T10:32:00Z", read_state: [p5Receipt("human_self")]}});
   await request.post(`${mock}/test/core-up`);
-  // ca46296 M-099 / owner (b), P7 R-34: missed arrivals count after reconnect.
+  // Missed arrivals count after reconnect.
   await expect(page.locator("main .visually-hidden[role=status]").filter({hasText: /new message/})).toHaveText("1 new message in # global");
   const arrival = page.getByRole("button", {name: /1 new message/});
   await expect(arrival).toHaveCount(1);
@@ -102,7 +102,7 @@ test("the conversation opens at the latest message", async ({page}) => {
 });
 
 test("loading older messages keeps the reader's place", async ({page, request}) => {
-  // R-7: the latest page is 100, so seed 200 to leave an older page to load.
+  // the latest page is 100, so seed 200 to leave an older page to load.
   await seedLongDemo(request, 200, true);
   await loadDemo(page);
   await scroller(page).evaluate((element) => { element.scrollTop = 0; });
@@ -185,7 +185,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 }
 
 test("after Load older, a live arrival keeps the older message being read, its place and focus", async ({page, request}) => {
-  // R-7: the latest page is 100, so seed 200 to leave an older page to load.
+  // the latest page is 100, so seed 200 to leave an older page to load.
   await seedLongDemo(request, 200, true);
   await loadDemo(page);
   await scroller(page).evaluate((element) => { element.scrollTop = 0; });

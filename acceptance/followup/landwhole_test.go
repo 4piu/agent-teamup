@@ -14,10 +14,10 @@ const (
 	landBatchGone   = "was removed; a landing holds as many whole messages as the app accepts, up to land_message_count; delete the key"
 )
 
-// LANDWHOLE A-4 (L-7): the two byte settings are refused wherever a person can
+// the two byte settings are refused wherever a person can
 // set them, and a file that still carries either key gives its problem line
-// without refusing the start.
-func TestLandwholeA4RemovedKeysAreRefused(t *testing.T) {
+// Without refusing the start.
+func TestLandwholeRemovedKeysAreRefused(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	owner := f.operator()

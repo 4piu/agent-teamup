@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-func TestR7BFirstPartyWebUILaunch(t *testing.T) {
+func TestFirstPartyWebUILaunch(t *testing.T) {
 	harness := newConformanceHarness(t)
 	harness.env = append(harness.env, "TEAMUP_AMBIENT_CLIENT_SECRET=must-not-pass")
 	clientDirectory := filepath.Join(harness.root, "fixture-client")

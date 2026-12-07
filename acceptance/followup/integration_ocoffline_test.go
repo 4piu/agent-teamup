@@ -1,4 +1,4 @@
-//go:build acceptance && p6one
+//go:build acceptance && workerhost
 
 package followup
 
@@ -13,9 +13,9 @@ import (
 	"time"
 )
 
-// OCOFFLINE A-1..A-3: dev-notes 300c2b6, B-1..B-3. A real installed
+// The fixture uses a real installed
 // OpenCode, real session-manager and core; only network isolation is injected.
-// Run explicitly; A-2 makes one minimal real model turn after recovery.
+// Run explicitly; makes one minimal real model turn after recovery.
 type offlineRoom struct {
 	f                                        *fixture
 	owner, host, member, subject, nativeHome string
@@ -166,14 +166,14 @@ func TestIntegrationOCOfflineSignedRecovery(t *testing.T) {
 		for time.Now().Before(deadline) {
 			last = r.worker(t)
 			if last["state"] == "needs_you" {
-				t.Fatalf("B-1 signed-in offline worker must never need sign-in: %v", last)
+				t.Fatalf("signed-in offline worker must never need sign-in: %v", last)
 			}
 			if last["state"] == "recovering" && last["reason"] == "Can't reach OpenCode. Still trying." {
 				return
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
-		t.Fatalf("B-1 warning after configured recovery_warning_ms=5000: %v", last)
+		t.Fatalf("warning after configured recovery_warning_ms=5000: %v", last)
 	})
 	t.Run("A2AutomaticRecoveryAndOneMail", func(t *testing.T) {
 		if err := os.Remove(filepath.Join(r.f.root, "offline")); err != nil {
@@ -237,7 +237,7 @@ func TestIntegrationOCOfflineSignedRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		if count != 1 {
-			t.Fatalf("B-3 normal message lands once: native user copies=%d", count)
+			t.Fatalf("normal message lands once: native user copies=%d", count)
 		}
 	})
 }
@@ -254,7 +254,7 @@ c=sqlite3.connect(sys.argv[1]+'/.local/share/opencode/opencode.db');c.execute('d
 	r.f.must("agent", "start", r.member, "--json")
 	w := r.wait(t, 45*time.Second, func(w map[string]any) bool { return w["state"] == "needs_you" }, "A-3 credential-only provider requires sign-in")
 	if w["reason"] != "Sign in to OpenCode on this machine, then press Start." {
-		t.Fatalf("B-1 exact sign-in text: %v", w)
+		t.Fatalf("exact sign-in text: %v", w)
 	}
-	t.Log("A-3 behavior oracle passed: Needs you and exact sign-in reason; cleanup follows")
+	t.Log("behavior oracle passed: Needs you and exact sign-in reason; cleanup follows")
 }

@@ -1,4 +1,4 @@
-# Exact intentional Go-test skips for the AT-19 Linux x86-64 release candidate.
+# Exact intentional Go-test skips for the release-packaging Linux x86-64 release candidate.
 # Derived statically at product fe205c1d from test skip branches, Linux build
 # tags, CI environment/commands, and go-list test-file metadata; no test matrix.
 # Data rows are sorted lexicographically as stage<TAB>module<TAB>package<TAB>test.
@@ -37,7 +37,7 @@ cgo	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodeProjectPlu
 # reason: credentialed Claude socket probe is opt-in; authority: credential/model grant; owner: connector/live owner
 cgo	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestProbeClaudeDirectCrossSessionSocketReceipt
 # reason: expensive plugin packaging is isolated in the release stage; authority: release-stage opt-in; owner: release owner
-cgo	root	github.com/4piu/agent-teamup/conformance	TestR8PluginReleasesAreReproducibleAndLocallyInstallable
+cgo	root	github.com/4piu/agent-teamup/conformance	TestPluginReleasesAreReproducibleAndLocallyInstallable
 # reason: installed Amp plugin probe is opt-in; authority: installed-harness live grant; owner: connector/live owner
 cgo	root	github.com/4piu/agent-teamup/internal/connectors/amp	TestLivePinnedAmpLoadsProjectPluginModelFree
 # reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: connector test-fixture owner
@@ -159,7 +159,7 @@ plain	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodeProjectP
 # reason: credentialed Claude socket probe is opt-in; authority: credential/model grant; owner: connector/live owner
 plain	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestProbeClaudeDirectCrossSessionSocketReceipt
 # reason: expensive plugin packaging is isolated in the release stage; authority: release-stage opt-in; owner: release owner
-plain	root	github.com/4piu/agent-teamup/conformance	TestR8PluginReleasesAreReproducibleAndLocallyInstallable
+plain	root	github.com/4piu/agent-teamup/conformance	TestPluginReleasesAreReproducibleAndLocallyInstallable
 # reason: installed Amp plugin probe is opt-in; authority: installed-harness live grant; owner: connector/live owner
 plain	root	github.com/4piu/agent-teamup/internal/connectors/amp	TestLivePinnedAmpLoadsProjectPluginModelFree
 # reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: connector test-fixture owner
@@ -281,7 +281,7 @@ race	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodeProjectPl
 # reason: credentialed Claude socket probe is opt-in; authority: credential/model grant; owner: connector/live owner
 race	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestProbeClaudeDirectCrossSessionSocketReceipt
 # reason: expensive plugin packaging is isolated in the release stage; authority: release-stage opt-in; owner: release owner
-race	root	github.com/4piu/agent-teamup/conformance	TestR8PluginReleasesAreReproducibleAndLocallyInstallable
+race	root	github.com/4piu/agent-teamup/conformance	TestPluginReleasesAreReproducibleAndLocallyInstallable
 # reason: installed Amp plugin probe is opt-in; authority: installed-harness live grant; owner: connector/live owner
 race	root	github.com/4piu/agent-teamup/internal/connectors/amp	TestLivePinnedAmpLoadsProjectPluginModelFree
 # reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: connector test-fixture owner

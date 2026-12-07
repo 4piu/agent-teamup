@@ -1,4 +1,4 @@
-//go:build acceptance && p6one
+//go:build acceptance && workerhost
 
 package followup
 
@@ -13,13 +13,12 @@ import (
 	"time"
 )
 
-// DELIVTRACE (AT-280, implementation/2026-11-05-delivtrace-delivery-trace-contract-claude.md
-// §Acceptance A-1 to A-4; A-5 is the developer's unit test): every delivery hop
+// Every delivery hop
 // leaves a line in the connector trace and the host trace. Scratch room, the
-// real session-manager host with the model-free fake app. A-1 covers the Claude
-// app; the other apps' landings are covered at the install smoke (T-4).
+// real session-manager host with the model-free fake app. covers the Claude
+// app; the other apps' landings are covered at the install smoke.
 //
-// Run: go test -tags 'acceptance p6one' -count=1 -timeout 30m -v -run '^TestDelivtrace' ./acceptance/followup
+// Run: go test -tags 'acceptance workerhost' -count=1 -timeout 30m -v -run '^TestDelivtrace' ./acceptance/followup
 
 var batchRE = regexp.MustCompile(`bat_[0-9a-z]+`)
 
@@ -105,11 +104,11 @@ func (r *ihRoom) waitSeen(member, id string, within time.Duration, what string) 
 	r.f.waitFor(within, func() bool { return landSeen(r.f, id, member) }, what)
 }
 
-// A-1 (T-2, T-3, T-4): a message lands normally. The connector trace reads,
+// a message lands normally. The connector trace reads,
 // lands, gets the receipt and sees the turn start; the host trace receives the
 // frame, hands it to the app and sees the turn start; one batch ID throughout,
-// in time order; no message text; both files mode 0600.
-func TestDelivtraceA1NormalLanding(t *testing.T) {
+// In time order; no message text; both files mode 0600.
+func TestDelivtraceNormalLanding(t *testing.T) {
 	t.Parallel()
 	r := newIhRoom(t)
 	c := r.worker("dt-a1")
@@ -154,7 +153,7 @@ func TestDelivtraceA1NormalLanding(t *testing.T) {
 	if recvAt.Before(landAt.Add(-time.Second)) {
 		t.Errorf("host received %s before the connector landed it %s", recvAt, landAt)
 	}
-	// T-3: no message text, prompt text or names.
+	// no message text, prompt text or names.
 	for _, path := range []string{conn, host} {
 		raw, _ := os.ReadFile(path)
 		for _, secret := range []string{"SECRETTEXT", "dt-a1", "hello"} {
@@ -168,10 +167,10 @@ func TestDelivtraceA1NormalLanding(t *testing.T) {
 	}
 }
 
-// A-2 (T-1, T-2): the worker is busy for two minutes, then mail is paused, then
+// the worker is busy for two minutes, then mail is paused, then
 // the link closes with a batch in flight. Each hold is named once, the dropped
-// batch and the closed link are logged, and the re-landing has its rows.
-func TestDelivtraceA2HoldsAndDrops(t *testing.T) {
+// Batch and the closed link are logged, and the re-landing has its rows.
+func TestDelivtraceHoldsAndDrops(t *testing.T) {
 	t.Parallel()
 	r := newIhRoom(t)
 	c := r.worker("dt-a2")
@@ -231,10 +230,10 @@ func TestDelivtraceA2HoldsAndDrops(t *testing.T) {
 	}
 }
 
-// A-3 (T-1, T-2; AT-279's shape): clear the worker with a batch in flight, then
+// clear the worker with a batch in flight, then
 // send. The trace names where the next batch stops, or shows it landing: after
-// the clear the connector trace always says what it did with the new mail.
-func TestDelivtraceA3ClearWithBatchInFlight(t *testing.T) {
+// The clear the connector trace always says what it did with the new mail.
+func TestDelivtraceClearWithBatchInFlight(t *testing.T) {
 	t.Parallel()
 	r := newIhRoom(t)
 	c := r.worker("dt-a3")
@@ -278,10 +277,10 @@ func TestDelivtraceA3ClearWithBatchInFlight(t *testing.T) {
 	}
 }
 
-// A-4 (interfaces, T-5): a trace past 1 MiB rotates to .trace.1 and the file
+// a trace past 1 MiB rotates to.trace.1 and the file
 // restarts; with the trace path unwritable, mail still lands and the connector
-// reports it in its diagnostics once.
-func TestDelivtraceA4RotationAndWriteFailure(t *testing.T) {
+// Reports it in its diagnostics once.
+func TestDelivtraceRotationAndWriteFailure(t *testing.T) {
 	t.Parallel()
 	r := newIhRoom(t)
 	c := r.worker("dt-a4")

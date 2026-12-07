@@ -1,12 +1,12 @@
 import {expect,test} from './csp-test';
 import {dirname,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {W6RealRoom} from './w6-real-fixture';
-import {pairW1W2FromTerminal} from './w1w2-helpers';
+import {W6RealRoom} from './room-connection-real-fixture';
+import {pairW1W2FromTerminal} from './settings-and-pairing-helpers';
 
 const plugin=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 // A fresh private room per case isolates startup reads and unread state; both viewports may run in parallel.
-test('PAGEPATHS A-3r: real browser startup reads one successful unread summary and shows both channel counts',async({page},info)=>{
+test('real browser startup reads one successful unread summary and shows both channel counts',async({page},info)=>{
  test.setTimeout(180000);
  const room=new W6RealRoom(`pagepaths-unread-${info.project.name}-${info.workerIndex}`,plugin);
  let releaseSeen!:()=>void;const seenGate=new Promise<void>(done=>{releaseSeen=done;});

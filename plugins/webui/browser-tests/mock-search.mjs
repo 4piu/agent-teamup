@@ -45,7 +45,7 @@ function excerptOf(text, merged) {
   while (end < points.length && bytes + Buffer.byteLength(points[end]) <= budget) bytes += Buffer.byteLength(points[end++]);
   return {text: points.slice(begin, end).join(""), text_start: begin, ranges: merged.filter(([a, b]) => b > begin && a < end).map(([a, b]) => [Math.max(a, begin) - begin, Math.min(b, end) - begin]), cut_before: begin > 0, cut_after: end < points.length};
 }
-// ATTACHSEARCH AS-1..AS-3: a message is its text plus its file names (one
+// a message is its text plus its file names (one
 // field, send order, line-feed separated); every term must be found in either.
 // Returns null, or {search_excerpt, search_files}. `files` = [{id, file_name}].
 export function searchMessage(text, files, query) {

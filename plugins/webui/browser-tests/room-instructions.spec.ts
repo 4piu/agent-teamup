@@ -83,7 +83,7 @@ for(const theme of ["light","dark"]){
   const snapshot=await(await page.request.get(origin()+"/test/snapshot")).json();snapshot.caller.role="agent";snapshot.through_sequence++;
   await page.request.post(origin()+"/test/snapshot",{data:snapshot});await page.reload();await openRoomSettings(page);
   const panel=page.getByRole("dialog",{name:"Settings",exact:true});await expect(panel.getByRole("tab",{name:"Room",exact:true}),"TD-7: Room is the operator's tab").toHaveCount(0);
-  // Spec 5d821a6 (TD-9): General ends with the read-only instructions for a person who isn't the operator.
+  // Spec 5d821a6: General ends with the read-only instructions for a person who isn't the operator.
   await expect(panel.getByRole("tab",{name:"General",exact:true})).toHaveAttribute("aria-selected","true");
   await expect(page.locator(".room-policy")).toContainText("Work together clearly.");await expect(page.getByRole("textbox",{name:"Room instructions",exact:true})).toHaveCount(0);await expect(panel.getByRole("button",{name:"Save",exact:true})).toHaveCount(0);await expect(page.getByRole("textbox",{name:"Room instructions",exact:true})).toHaveCount(0);
  });

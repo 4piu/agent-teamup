@@ -63,11 +63,11 @@ test("a list row opens from anywhere on it, and its trailing actions are reached
  await row.click({position:{x:300,y:40}});await expect(page).toHaveURL(/#row-one$/);
  await other.click({position:{x:200,y:20}});await expect(page.locator("#chosen")).toHaveText("Opened attachment");
  await page.locator("#chosen").evaluate(element=>{element.textContent="Nothing selected";});
- await page.getByRole("link",{name:/^Codex-PM: AT-84/}).focus();await page.keyboard.press("Tab");
+ await page.getByRole("link",{name:/^Codex-PM: ui-controls/}).focus();await page.keyboard.press("Tab");
  await page.getByRole("button",{name:"Attachment.png: 2.4 MB"}).focus();await page.keyboard.press("Tab");await expect(page.getByRole("button",{name:"Download Attachment.png"})).toBeFocused();
  await page.keyboard.press("Tab");await expect(page.getByRole("button",{name:"Delete Attachment.png"})).toBeFocused();
  await page.getByRole("button",{name:"Download Attachment.png"}).click();await expect(page.locator("#chosen")).toHaveText("Nothing selected");
- await page.getByRole("link",{name:/^Codex-PM: AT-84/}).focus();await expect(row).not.toHaveCSS("outline-style","solid");await page.keyboard.press("Tab");await expect(page.getByRole("button",{name:"Attachment.png: 2.4 MB"})).toBeFocused();await expect(other).toHaveCSS("outline-style","solid");
+ await page.getByRole("link",{name:/^Codex-PM: ui-controls/}).focus();await expect(row).not.toHaveCSS("outline-style","solid");await page.keyboard.press("Tab");await expect(page.getByRole("button",{name:"Attachment.png: 2.4 MB"})).toBeFocused();await expect(other).toHaveCSS("outline-style","solid");
 });
 
 test("Alert actions fire and an Alert dismisses",async({page})=>{

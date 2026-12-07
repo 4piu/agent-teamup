@@ -49,7 +49,7 @@ test("the card lists the rest in plain words, with bars that also state their nu
   const weekly = card.getByRole("meter", {name: "Weekly limit"});
   await expect(weekly).toHaveAttribute("aria-valuenow", "71");
   await expect(weekly).toHaveAttribute("aria-valuetext", /^71% used, resets /);
-  await expect(card.locator(".member-usage-block", {hasText: /^Weekly · 71% · resets /})).toBeVisible(); // AT-347: `<name> · <N>% · resets <time>`
+  await expect(card.locator(".member-usage-block", {hasText: /^Weekly · 71% · resets /})).toBeVisible(); // usage-layout: `<name> · <N>% · resets <time>`
   await expect(card.locator(".member-card-chips")).toContainText("Claude Code 2.1.288");
   // Teamup's observed-at wording, never "since", and no evidence sources.
   await expect(card.locator("dd", {hasText: /^Observed /})).toBeVisible();

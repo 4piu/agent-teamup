@@ -1,11 +1,11 @@
 import {defineConfig, devices} from "@playwright/test";
 const port=Number(process.env.TEAMUP_MOCK_PORT??4179),host=process.env.TEAMUP_MOCK_HOST??"127.0.0.1",origin=`http://${host}:${port}`;
-const resolverHosts = [...new Set([host, "at355.test", "at356.test"])].filter(value => value !== "127.0.0.1");
+const resolverHosts = [...new Set([host, "insecure-http.test", "phone-layout.test"])].filter(value => value !== "127.0.0.1");
 
 export default defineConfig({
   testDir: "./browser-tests",
   outputDir: process.env.TEAMUP_BROWSER_OUTPUT_DIR ? `${process.env.TEAMUP_BROWSER_OUTPUT_DIR}/artifacts` : undefined,
-  testIgnore: ["pluginpage.real.spec.ts", "pluginsource.real.spec.ts", "real-room.spec.ts", "qa-real.spec.ts", "catalog.spec.ts", "p6-workers.real.spec.ts", "pagescale-soak.spec.ts", "pagepaths.spec.ts", "scaledisk-notice.real.spec.ts", "at367-viewer-touch.spec.ts"],
+  testIgnore: ["pluginpage.real.spec.ts", "pluginsource.real.spec.ts", "real-room.spec.ts", "qa-real.spec.ts", "catalog.spec.ts", "worker-lifecycle.real.spec.ts", "pagescale-soak.spec.ts", "pagepaths.spec.ts", "scaledisk-notice.real.spec.ts", "viewer-touch.spec.ts"],
   timeout: 30_000,
   expect: {timeout: 5_000},
   fullyParallel: false,

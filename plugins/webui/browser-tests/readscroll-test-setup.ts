@@ -1,6 +1,6 @@
 import {expect, type APIRequestContext, type Page} from '@playwright/test';
 
-/** Keep an older-page target outside R-7's 100-message latest page. */
+/** Keep an older-page target outside 100-message latest page. */
 export async function seedLongDemo(request: APIRequestContext, total = 200, read = false) {
   const {demoRoom} = await import('./demo-room.mjs');
   const demo = demoRoom();
@@ -16,7 +16,7 @@ export async function seedLongDemo(request: APIRequestContext, total = 200, read
   return everyone;
 }
 
-/** R-6's supported fallback: the latest page opens before the summary arrives. */
+/** supported fallback: the latest page opens before the summary arrives. */
 export async function latestBeforeUnread(page: Page) {
   let release!: () => void;
   let latest = new Promise<void>(done => { release = done; });
@@ -30,13 +30,13 @@ export async function latestBeforeUnread(page: Page) {
       && url.searchParams.get('limit') === '100' && !url.searchParams.has('after_sequence')) release();
   });
   await page.route(url => url.pathname.endsWith('/api/v1/members/human_self/unread'), async route => {
-    // AT-298 ruling: a late capture with no scroll since entering opens at the first unread; the bar is offered only when the
+    // ruling: a late capture with no scroll since entering opens at the first unread; the bar is offered only when the
     // person scrolled first. This state is the bar's, so a real wheel scroll precedes the late summary.
     try { await latest; if (!scrolled) { scrolled = true; await personScroll(page); } } catch { /* the case ended */ } await route.continue().catch(() => undefined);
   });
 }
 
-/** A person's wheel scroll inside the message scroller (R-6's "has scrolled"); after its first row has rendered. */
+/** A person's wheel scroll inside the message scroller; after its first row has rendered. */
 export async function personScroll(page: Page, delta = -60) {
   const scroller = page.locator('#message-scroller');
   // A case whose first page fails has no row to scroll: the summary then simply arrives.
@@ -50,7 +50,7 @@ export async function personScroll(page: Page, delta = -60) {
   for (let step = 0; step < 3; step++) { await page.mouse.wheel(0, delta / 3); await page.waitForTimeout(60); }
 }
 
-/** Read the open window to its latest message with real wheel input (R-2), as the old open did by itself. */
+/** Read the open window to its latest message with real wheel input, as the old open did by itself. */
 export async function readToLatest(page: Page) {
   const scroller = page.locator('#message-scroller');
   await expect(scroller).toBeVisible();
@@ -64,7 +64,7 @@ export async function readToLatest(page: Page) {
   }
 }
 
-/** The seeded demo room with nothing unread: it opens at its latest message (R-6 opens a channel with unread at its first unread). */
+/** The seeded demo room with nothing unread: it opens at its latest message. */
 export async function seedDemoRead(request: APIRequestContext) {
   const {demoRoom} = await import('./demo-room.mjs');
   const demo = demoRoom();

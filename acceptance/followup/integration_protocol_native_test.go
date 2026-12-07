@@ -22,10 +22,10 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-// R-19/FUC-3e: the real native app calls its real MCP child and receives
+// the real native app calls its real MCP child and receives
 // the refusal as a tool result. Only inference is replaced by a loopback
 // provider. The provider selects an advertised read-only tool; it does not
-// fabricate an MCP result, thread metadata or a connector response.
+// Fabricate an MCP result, thread metadata or a connector response.
 func TestIntegrationProtocolCodexNativeConsumer(t *testing.T) {
 	for _, direction := range []struct{ name, flags, sentence string }{
 		{"room_newer", "-X github.com/4piu/agent-teamup/internal/connectorprotocol.minConnectorProtocol=2", updateSentence},
@@ -263,7 +263,7 @@ func TestIntegrationProtocolCodexNativeConsumer(t *testing.T) {
 
 // The actual Claude client owns MCP initialization, call and result handling.
 // Its trust choice is user-scope state, so it uses the same disposable-profile
-// exception as the native Claude delivery cases, with a copied credential.
+// Exception as the native Claude delivery cases, with a copied credential.
 func TestIntegrationProtocolClaudeNativeConsumer(t *testing.T) {
 	for _, direction := range []struct{ name, flags, sentence string }{
 		{"room_newer", "-X github.com/4piu/agent-teamup/internal/connectorprotocol.minConnectorProtocol=2", updateSentence},
@@ -428,10 +428,10 @@ func installProtocolConsumer(t *testing.T, f *fixture, app string) {
 	f.env = before
 }
 
-// R-19: run the installed, unmodified JavaScript consumers against the real
+// run the installed, unmodified JavaScript consumers against the real
 // bridge and room. SDK/context peers supply only the native plugin interface;
 // they never fabricate bridge replies. These are generated-consumer tests,
-// distinct from the native application delivery and MCP cases above.
+// Distinct from the native application delivery and MCP cases above.
 func TestIntegrationProtocolGeneratedConsumers(t *testing.T) {
 	for _, direction := range []struct{ name, flags, sentence string }{
 		{"room_newer", "-X github.com/4piu/agent-teamup/internal/connectorprotocol.minConnectorProtocol=2", updateSentence},

@@ -9,11 +9,11 @@ import (
 	"time"
 )
 
-// LIVEFIRST A-5 (interfaces, L-1/L-2): the first frame of every event stream is
+// the first frame of every event stream is
 // a live.snapshot. With a cursor the room can replay from it carries
 // cursor_reset:false, no cursor field, and the SSE id is the client's cursor;
-// with no cursor it is a reset: cursor_reset:true, cursor W, id W.
-func TestLiveFirstA5SnapshotFrames(t *testing.T) {
+// With no cursor it is a reset: cursor_reset:true, cursor W, id W.
+func TestLiveFirstSnapshotFrames(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.operator()

@@ -1,7 +1,7 @@
 import {openSettings as openRoomSettings, toggleChoiceAtPaintedCenter} from "./phone-controls";
 import {chromium, type Page} from '@playwright/test';
 import {spawn} from 'node:child_process';
-import {pairW1W2FromTerminal} from './w1w2-helpers';
+import {pairW1W2FromTerminal} from './settings-and-pairing-helpers';
 import {browserRouteAllowed as fileAllows} from './mock-allowlist.mjs';
 import {test, expect, channel, menu, openRowMenu, personal, automatic, rows, pane, paint, topAligned, navigation} from './readscroll-fixture';
 import {expectWindowCount, windowCount} from './conversation-window';
@@ -13,9 +13,9 @@ const seenThrough = (url: URL) => /\/api\/v1\/members\/[^/]+\/inbox:seen-through
 const messages = (url: URL) => url.pathname.endsWith('/api/v1/messages');
 const markAllDialog = (page: Page) => page.getByRole('dialog', {name: /^Mark \d+ messages? in \d+ channels? as read\?$/});
 
-// Unit A-1 and A-2 belong to the page and room developers. These cases exercise
+// Unit belong to the page and room developers. These cases exercise
 // the real room, real launcher proxy and committed shipping page assets.
-test('READSCROLL A-3: real route and browser allowlist preserve cutoff and idempotent count', async ({page, readscroll: f}, info) => {
+test('real route and browser allowlist preserve cutoff and idempotent count', async ({page, readscroll: f}, info) => {
   const c = await f.seed('route', 14, 12);
   const traffic: Array<{method: string; path: string; intent: string | string[] | undefined; signed: boolean; body: unknown}> = [];
   const proxy = await f.room.protocolMismatchLauncher(false, async (request, _response, body) => {
@@ -60,7 +60,7 @@ test('READSCROLL A-3: real route and browser allowlist preserve cutoff and idemp
   }
 });
 
-test('READSCROLL A-4: 46 unread in 166 messages, nine folded, read by ordinary wheel without dwell', async ({page, readscroll: f}, info) => {
+test('46 unread in 166 messages, nine folded, read by ordinary wheel without dwell', async ({page, readscroll: f}, info) => {
   const c = await f.seed('folded-history', 166, 46, 9); await f.open(page);
   await channel(page, c.name); await topAligned(page, c.unreadIDs[0]);
   const observedFolded = new Set<string>(); let previous = 46, decreases = 0;
@@ -79,7 +79,7 @@ test('READSCROLL A-4: 46 unread in 166 messages, nine folded, read by ordinary w
   await info.attach('fixture', {body: JSON.stringify({history: c.ids.length, initialUnread: c.unreadIDs.length, folded: c.foldedIDs, observedFolded: [...observedFolded], decreases}), contentType: 'application/json'});
 });
 
-test('READSCROLL A-5: sparse 7441 history opens 60+100, pages 100, bounded window, channel cutoff', async ({page, readscroll: f}, info) => {
+test('sparse 7441 history opens 60+100, pages 100, bounded window, channel cutoff', async ({page, readscroll: f}, info) => {
   const c = await f.seed('sparse-history', 7441, 60); await f.open(page); const reads: URL[] = [];
   page.on('request', request => {const url = new URL(request.url()); if (request.method() === 'GET' && messages(url) && url.searchParams.get('channel_id') === c.id) reads.push(url);});
   await channel(page, c.name); await topAligned(page, c.unreadIDs[0]);
@@ -108,7 +108,7 @@ test('READSCROLL A-5: sparse 7441 history opens 60+100, pages 100, bounded windo
   await info.attach('page-requests', {body: JSON.stringify(reads.map(url => url.toString())), contentType: 'application/json'});
 });
 
-test('READSCROLL A-6: all-read cancel, exact dialog counts, confirm, second-tab badges within two seconds', async ({page, context, readscroll: f}) => {
+test('all-read cancel, exact dialog counts, confirm, second-tab badges within two seconds', async ({page, context, readscroll: f}) => {
   const {medium, short} = await f.liveShape(); await f.open(page); await automatic(page, false); await personal(page);
   const second = await context.newPage();
   try {
@@ -125,7 +125,7 @@ test('READSCROLL A-6: all-read cancel, exact dialog counts, confirm, second-tab 
   } finally {await second.close();}
 });
 
-test('READSCROLL A-7: N follows sidebar order (no next button); composer N types; empty N status', async ({page, readscroll: f}) => {
+test('N follows sidebar order (no next button); composer N types; empty N status', async ({page, readscroll: f}) => {
   const a = await f.seed('read-channel', 0, 0), b = await f.seed('next-channel', 14, 12), c = await f.seed('last-channel', 14, 12);
   await f.open(page); await automatic(page, false); await channel(page, a.name);
   await navigation(page);
@@ -135,7 +135,7 @@ test('READSCROLL A-7: N follows sidebar order (no next button); composer N types
   const target = after === `# ${b.name}` ? b : c;
   // Close the phone drawer by re-entering the current channel.
   await channel(page, a.name);
-  // AT-319 TD-6: the button is gone; N alone opens the next unread channel in sidebar order.
+  // the button is gone; N alone opens the next unread channel in sidebar order.
   await expect(page.getByRole('button', {name: /^Next unread channel/})).toHaveCount(0);
   await pane(page).focus(); await page.keyboard.press('n'); await expect(page.locator('#messages-heading')).toHaveText(`# ${target.name}`); await topAligned(page, target.unreadIDs[0]);
   const composer = page.getByRole('textbox', {name: 'Message', exact: true}); await composer.fill(''); await composer.press('n'); await expect(composer).toHaveValue('n');
@@ -146,7 +146,7 @@ test('READSCROLL A-7: N follows sidebar order (no next button); composer N types
   await expect(page.getByRole('status').filter({hasText: 'No unread channels.'})).toBeVisible();
 });
 
-for (const kind of ['channel', 'all'] as const) test(`READSCROLL A-8: ${kind} retry retains its action cutoff; a fresh action uses the current summary`, async ({page, readscroll: f}) => {
+for (const kind of ['channel', 'all'] as const) test(`${kind} retry retains its action cutoff; a fresh action uses the current summary`, async ({page, readscroll: f}) => {
   const c = await f.seed('refusal', 14, 12); await f.open(page); await automatic(page, false);
   let fail = true; const bodies: any[] = [];
   await page.route(seenThrough, route => {bodies.push(route.request().postDataJSON()); return fail ? route.fulfill({status: 500, json: {error: {code: 'internal', message: 'Controlled refusal'}}}) : route.continue();});
@@ -155,7 +155,7 @@ for (const kind of ['channel', 'all'] as const) test(`READSCROLL A-8: ${kind} re
   const scope = kind === 'all' ? markAllDialog(page) : page;
   const alert = scope.getByRole('alert').filter({hasText: kind === 'all' ? "Couldn't mark messages as read." : `Couldn't mark # ${c.name} as read.`});
   await expect(alert).toBeVisible(); expect(await f.count(c.id)).toBe(12); expect(bodies).toHaveLength(1);
-  // R-9/R-10 design reset: observe the summary received by this browser,
+  // design reset: observe the summary received by this browser,
   // rather than reading a newer cutoff only through the fixture's own session.
   const refreshed = page.waitForResponse(async response => {
     const url = new URL(response.url());
@@ -185,7 +185,7 @@ for (const kind of ['channel', 'all'] as const) test(`READSCROLL A-8: ${kind} re
   await expect.poll(() => f.count(c.id)).toBe(0);
 });
 
-test('READSCROLL A-9: a genuinely background tab leaves live arrivals unread and focus checks immediately', async ({readscroll: f}, info) => {
+test('a genuinely background tab leaves live arrivals unread and focus checks immediately', async ({readscroll: f}, info) => {
   // Chromium headless keeps every page focused even with focus emulation off.
   // A private virtual display gives this case real browser focus transitions.
   const display = spawn('Xvfb', ['-displayfd', '1', '-screen', '0', '1280x1024x24', '-nolisten', 'tcp'], {stdio: ['ignore', 'pipe', 'pipe']});
@@ -228,8 +228,8 @@ test('READSCROLL A-9: a genuinely background tab leaves live arrivals unread and
   }
 });
 
-// Supports A-10; the final-head 15-minute exploratory desktop/phone session is separate.
-test('READSCROLL A-10: desktop/phone controls fit; setting defaults on, persists off, and dialog fits', async ({page, readscroll: f}, info) => {
+// Supports; the final-head 15-minute exploratory desktop/phone session is separate.
+test('desktop/phone controls fit; setting defaults on, persists off, and dialog fits', async ({page, readscroll: f}, info) => {
   const c = await f.seed('screen-check', 14, 12); await f.open(page);
   await openRoomSettings(page);
   const settings = page.getByRole('dialog', {name: 'Settings', exact: true});
@@ -250,8 +250,8 @@ test('READSCROLL A-10: desktop/phone controls fit; setting defaults on, persists
   await page.keyboard.press('Escape'); expect(await f.count(c.id)).toBe(12);
 });
 
-// R-6's amended latest page is independent of an unread-centered open.
-test('READSCROLL A-4/A-5 delta: a read channel opens its latest 100 messages', async ({page, readscroll: f}) => {
+// amended latest page is independent of an unread-centered open.
+test('a read channel opens its latest 100 messages', async ({page, readscroll: f}) => {
   const c = await f.seed('latest-page', 166, 0); await f.open(page);
   const response = page.waitForResponse(response => {
     const url = new URL(response.url());
@@ -266,8 +266,8 @@ test('READSCROLL A-4/A-5 delta: a read channel opens its latest 100 messages', a
   expect(mounted.at(-1)).toBe(c.ids.at(-1));
 });
 
-// The exploratory A-10 session also checks hover/focus, short labels and menus.
-test('READSCROLL A-10 delta: every channel has a row menu; mouse hover and keyboard focus reveal it in the badge\'s place, with no pencil', async ({page, readscroll: f}, info) => {
+// The exploratory session also checks hover/focus, short labels and menus.
+test('every channel has a row menu; mouse hover and keyboard focus reveal it in the badge\'s place, with no pencil', async ({page, readscroll: f}, info) => {
   const unread = await f.seed('menu-unread', 14, 12), read = await f.seed('menu-read', 0, 0);
   await f.open(page); await navigation(page);
   for (const c of [unread, read]) {

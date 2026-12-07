@@ -5,7 +5,7 @@ import {expect, test, type Locator, type Page} from "./csp-test";
 import {messageAction, touchDevice} from "./message-actions";
 import {reachMessage} from "./conversation-window";
 
-// AT-61 / PAGEPOLISH E-1..E-7: the reaction picker by category, as an anchored, non-modal popover that closes like any popup.
+// the reaction picker by category, as an anchored, non-modal popover that closes like any popup.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const count = 30;
 const id = (index: number) => `msg_p${String(index).padStart(2, "0")}`;
@@ -46,7 +46,7 @@ async function open(page: Page, index = 1) {
 /** The search field, category row and footer are pinned inside the popup, the popup lies inside the viewport, and the body is the one scroller between them. */
 async function expectGeometry(page: Page, label: string) {
   const view = page.viewportSize()!, dialog = picker(page);
-  // SP-1 / R-5: an empty preview occupies no space; the populated footer
+  // an empty preview occupies no space; the populated footer
   // keeps the same viewport and ordering oracle as the other pinned regions.
   const footer = dialog.locator('[data-region="footer"]');
   await searchField(page).focus();
@@ -230,7 +230,7 @@ test("fifty opens and closes return the DOM and listeners to the pre-open baseli
   await reachMessage(page, id(1));
   const baseline = await measure();
   for (let i = 0; i < 50; i++) await cycle();
-  // AT-364 B-2: measure after the last live close ends, then collect garbage.
+  // measure after the last live close ends, then collect garbage.
   // No extra one-second grace period is part of this oracle.
   await page.locator('[role="dialog"][aria-label="Reactions"]').evaluateAll(async nodes => {
     await Promise.all(nodes.flatMap(node => node.getAnimations().map(animation => animation.finished.catch(() => {}))));

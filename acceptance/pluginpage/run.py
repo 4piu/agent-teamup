@@ -63,7 +63,7 @@ try:
         subprocess.run(command, cwd=repo, env=env, stdout=out, stderr=subprocess.STDOUT, check=True)
         seed_repo = repo
         if suite == "pluginsource":
-            # A-1 starts with the exact assigned base, independently of the candidate.
+            # starts with the exact assigned base, independently of the candidate.
             base = subprocess.check_output(["git", "rev-parse", "c7c7fa77"], cwd=repo, text=True).strip()
             manifest["source_seed_base"] = base
             seed_repo = scratch / "base-source"
@@ -72,7 +72,7 @@ try:
             command = ["go", "build", "-p=2", "-o", str(scratch / "inputs/base-teamup"), "./cmd/teamup"]
             out.write(json.dumps(command) + "\n"); out.flush()
             subprocess.run(command, cwd=seed_repo, env=env, stdout=out, stderr=subprocess.STDOUT, check=True)
-            command = ["go", "build", "-p=2", "-tags=acceptance", "-o", str(scratch / "inputs/package-service"), "./acceptance/p2-config/fixture-service"]
+            command = ["go", "build", "-p=2", "-tags=acceptance", "-o", str(scratch / "inputs/package-service"), "./acceptance/room-configuration/fixture-service"]
             out.write(json.dumps(command) + "\n"); out.flush()
             subprocess.run(command, cwd=repo, env=env, stdout=out, stderr=subprocess.STDOUT, check=True)
         source_seed = scratch / "source-seed"

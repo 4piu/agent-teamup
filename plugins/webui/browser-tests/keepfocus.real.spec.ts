@@ -1,11 +1,11 @@
-import {test, expect, openRoom} from './s1s2-fixture';
+import {test, expect, openRoom} from './shell-and-storage-fixture';
 
 test.afterEach(async ({page}, info) => {
   await info.attach('focus-transition-events', {contentType:'application/json', body:JSON.stringify({head:process.env.TEAMUP_W6_PRODUCT_HEAD, viewport:page.viewportSize(), events:await page.evaluate(() => (window as any).__keepfocusEvents ?? [])})});
 });
 
 for (const trigger of ['Enter', 'wheel'] as const) {
-  test(`KEEPFOCUS A-1 ${trigger} preserves focused Jump to latest until next Tab`, async ({page, room, agent}, info) => {
+  test(`${trigger} preserves focused Jump to latest until next Tab`, async ({page, room, agent}, info) => {
     test.setTimeout(90_000);
     const session = await room.coreCall<any>('POST', '/v1/sessions/operator', {connector_protocol: 1, attach_human: true});
     expect(session.status).toBe(201);

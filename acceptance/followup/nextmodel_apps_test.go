@@ -1,8 +1,8 @@
-//go:build acceptance && p62a
+//go:build acceptance && managedagents
 
 package followup
 
-// NEXTMODEL (AT-202) fixtures for the real Codex and OpenCode apps, and one
+// NEXTMODEL  fixtures for the real Codex and OpenCode apps, and one
 // held-turn journey on each that fails on the base (a change_model on a busy
 // worker is refused there). Only inference is a stand-in: nmProvider is a
 // loopback provider that answers the Responses API (Codex) and the Messages API
@@ -12,9 +12,9 @@ package followup
 //
 // The held request is the turn: while it is held the app is busy, and it keeps
 // the model it was sent with; the next request after a change names the pair the
-// worker runs on. Tess's A-1 reuses nmProvider, nmCodexRoom and nmOpenCodeRoom.
+// worker runs on. The acceptance journey reuses nmProvider, nmCodexRoom and nmOpenCodeRoom.
 //
-// Run: go test -tags 'acceptance p62a' -count=1 -timeout 30m -v -run '^TestNextmodelApp' ./acceptance/followup
+// Run: go test -tags 'acceptance managedagents' -count=1 -timeout 30m -v -run '^TestNextmodelApp' ./acceptance/followup
 
 import (
 	"encoding/json"
@@ -343,7 +343,7 @@ func nmHeldJourney(t *testing.T, r *p62Room, provider *nmProvider, member, next 
 	r.waitIdle(member, 60*time.Second)
 }
 
-// A-1 fixture proof, Codex: a change while the turn is held applies at its end.
+// Fixture proof, Codex: a change while the turn is held applies at its end.
 func TestNextmodelAppCodexHeldTurn(t *testing.T) {
 	r, provider := nmCodexRoom(t)
 	m := r.createCodex("nm-codex", "auto")
@@ -358,7 +358,7 @@ func TestNextmodelAppCodexHeldTurn(t *testing.T) {
 	nmHeldJourney(t, r, provider, m, next, nextEffort, model, next)
 }
 
-// A-1 fixture proof, OpenCode.
+// Fixture proof, OpenCode.
 func TestNextmodelAppOpenCodeHeldTurn(t *testing.T) {
 	r, provider := nmOpenCodeRoom(t)
 	m := r.create("nm-oc")

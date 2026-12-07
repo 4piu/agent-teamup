@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bounded real-server KEEPPLACE runner; product binaries embed committed shipping assets."""
 import argparse, hashlib, json, os, pathlib, shutil, subprocess, time
-p=argparse.ArgumentParser();p.add_argument('--head',required=True);p.add_argument('--binaries',type=pathlib.Path,required=True);p.add_argument('--scratch',type=pathlib.Path,required=True);p.add_argument('--evidence',type=pathlib.Path,required=True);p.add_argument('--node-modules',type=pathlib.Path,required=True);p.add_argument('--grep',default='KEEPPLACE');p.add_argument('--project');a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--head',required=True);p.add_argument('--binaries',type=pathlib.Path,required=True);p.add_argument('--scratch',type=pathlib.Path,required=True);p.add_argument('--evidence',type=pathlib.Path,required=True);p.add_argument('--node-modules',type=pathlib.Path,required=True);p.add_argument('--grep',default='.');p.add_argument('--project');a=p.parse_args()
 work=pathlib.Path(__file__).resolve().parents[3];a.binaries=a.binaries.resolve();a.scratch=a.scratch.resolve();a.evidence=a.evidence.resolve();a.node_modules=a.node_modules.resolve()
 def resources():return dict(load=os.getloadavg()[0],ram=int(next(x.split()[1] for x in pathlib.Path('/proc/meminfo').read_text().splitlines() if x.startswith('MemAvailable:')))*1024,disk=shutil.disk_usage(a.scratch.parent).free)
 def allowed(r):return r['load']<12 and r['ram']>=4e9 and r['disk']>=5e9

@@ -13,10 +13,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// I-5's real native refusal mechanism is an owned SQLite storage failure.
+// real native refusal mechanism is an owned SQLite storage failure.
 // No app API or promise is substituted. Only this process's soft file-size
-// limit is lowered, after attach; bridge/core limits and data stay unaffected.
-func TestIntegrationOpenCodeOwnI5Rejection(t *testing.T) {
+// Limit is lowered, after attach; bridge/core limits and data stay unaffected.
+func TestIntegrationOpenCodeOwnRejection(t *testing.T) {
 	o := newOwnOCOptions(t, ownOCOptions{normalDelay: "0", privateStorage: true})
 	var before unix.Rlimit
 	if err := unix.Prlimit(o.cmd.Process.Pid, unix.RLIMIT_FSIZE, nil, &before); err != nil {
@@ -155,5 +155,5 @@ func TestIntegrationOpenCodeOwnI5Rejection(t *testing.T) {
 	}
 	_ = os.WriteFile(filepath.Join(o.f.root, "inbox-final.json"), inbox, 0600)
 	_ = os.WriteFile(filepath.Join(o.f.root, "room-messages.txt"), []byte(roomRaw), 0600)
-	t.Logf("I-5: %d actual native refusals; exact0600 member log/RFC3339UTC/stderr, status last10 newestfirst, not Seen; no room/native injection; native reason%q", len(results), results[0].Frame.Payload.Reason)
+	t.Logf("%d actual native refusals; exact0600 member log/RFC3339UTC/stderr, status last10 newestfirst, not Seen; no room/native injection; native reason%q", len(results), results[0].Frame.Payload.Reason)
 }

@@ -5,7 +5,7 @@ import {expect, test} from "./csp-test";
 import {conversationRows, expectWindowCount, windowCount} from "./conversation-window";
 import {openPaired} from "./auth-helpers";
 
-// P7 A6.4 and A9.2: stream loss has one notice; it recovers automatically.
+// Stream loss has one notice; it recovers automatically.
 const streamLossText = "Lost the live connection. Reconnecting…";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? "4179"}`;
@@ -15,7 +15,7 @@ test.beforeEach(async ({request}) => {
   await request.post(`${mock}/test/seed-demo`);
 });
 
-// P7 A26 replaces the seven manual-live-Retry cases; ordinary-read Retry below stays.
+// The stream retries automatically. Ordinary reads still offer manual Retry.
 async function recoveryPage(page: import("@playwright/test").Page) {
   // 6924946: initial Seen events advance the resume cursor; observe them before opening.
   const seenPending = new Set<import("@playwright/test").Request>();
@@ -68,13 +68,13 @@ function resumeOnly(log: Awaited<ReturnType<typeof recoveryPage>>) {
   test.info().annotations.push({type:"recovery requests",description:JSON.stringify({attempts:log.attempts,counts:log.counts})});
   expect(log.maximum(), "A26: no overlapping reconnect requests").toBe(1);
 }
-test("C-2 A26: automatic recovery completes on quiet stream headers without a snapshot frame", async ({page}) => {
+test("automatic recovery completes on quiet stream headers without a snapshot frame", async ({page}) => {
   const log = await recoveryPage(page);
   await drop(page); await recovered(page);
   resumeOnly(log);
 });
 for (const arm of ["snapshot", "history"] as const) {
-  test(`C-3 ${arm} A26: cursor replay keeps every old item and adds new items exactly once`, async ({page}) => {
+  test(`${arm} cursor replay keeps every old item and adds new items exactly once`, async ({page}) => {
     const log = await recoveryPage(page);
     const beforeCount = await windowCount(page);
     const old = (await conversationRows(page).evaluateAll(nodes => nodes.map(n => ({id: n.getAttribute("data-message-id"), text: n.querySelector(".message-content")?.textContent ?? ""})))).slice(-3);
@@ -109,7 +109,7 @@ for (const arm of ["snapshot", "history"] as const) {
     } finally {release();}
   });
 }
-test("C-3 pre-open A26: eight serial attempts follow P3 backoff through its 10 s cap with one probe each", async ({page}, info) => {
+test("eight serial attempts follow connection backoff through its 10 s cap with one probe each", async ({page}, info) => {
   test.setTimeout(60_000);
   const log = await recoveryPage(page);
   const failures: number[] = [];
@@ -132,7 +132,7 @@ test("C-3 pre-open A26: eight serial attempts follow P3 backoff through its 10 s
   await info.attach("a26-backoff.json", {body: JSON.stringify({lost, attempts: log.attempts, failure_times: failures, expected_delays: delays, observed_intervals: intervals, counts: log.counts}), contentType: "application/json"});
 });
 for (const repeated of [false, true]) {
-  test(`C-7 ${repeated ? "rapid repeated loss/restore" : "one loss"} A26: one attempt owns recovery while scrolled back`, async ({page}, info) => {
+  test(`${repeated ? "rapid repeated loss/restore" : "one loss"} one attempt owns recovery while scrolled back`, async ({page}, info) => {
     const log = await recoveryPage(page);
     const scroller = page.locator("#message-scroller");
     expect(await scroller.evaluate(node => node.scrollHeight > node.clientHeight), "setup: populated history actually scrolls").toBe(true);
@@ -153,7 +153,7 @@ for (const repeated of [false, true]) {
         await drop(page); await expect.poll(() => log.attempts.length).toBe(round + 1);
         await expect.poll(() => intercepted).toBe(1);
         if (repeated) for (let n = 0; n < 3; n++) await page.request.post(`${mock}/test/recovery`, {data: {drop: true, quiet: true}});
-        // Longer than the first two P3 delays: a pending attempt must not spawn another timer's request.
+        // Longer than the first two reconnect delays: a pending attempt must not spawn another timer's request.
         await page.waitForTimeout(1100);
         expect(log.attempts).toHaveLength(round + 1); expect(log.maximum()).toBe(1);
         release(); await recovered(page);
@@ -168,7 +168,7 @@ for (const repeated of [false, true]) {
   });
 }
 
-test("C-9: a held limits read shows loading and disables an attachment send until the limits arrive", async ({page}) => {
+test("a held limits read shows loading and disables an attachment send until the limits arrive", async ({page}) => {
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
   await page.route(url => /\/api\/v1\/config$/.test(url.pathname), async route => { await held; await route.continue(); });
@@ -181,7 +181,7 @@ test("C-9: a held limits read shows loading and disables an attachment send unti
   await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeEnabled();
 });
 
-test("C-10: a failed limits read exposes a clean explicit Retry without an automatic loop", async ({page}) => {
+test("a failed limits read exposes a clean explicit Retry without an automatic loop", async ({page}) => {
   let reads = 0;
   await page.route(url => /\/api\/v1\/config$/.test(url.pathname), async route => {
     reads++;
@@ -202,7 +202,7 @@ test("C-10: a failed limits read exposes a clean explicit Retry without an autom
 });
 
 for (const limits of ["loading", "failed"] as const) {
-  test(`C-12: a message without attachments sends while limits are ${limits}`, async ({page, request}) => {
+  test(`a message without attachments sends while limits are ${limits}`, async ({page, request}) => {
     let release: (() => void) | undefined;
     const held = new Promise<void>(resolve => { release = resolve; });
     await page.route(url => /\/api\/v1\/config$/.test(url.pathname), route => limits === "loading" ? held.then(() => route.continue()) : route.abort("failed"), {times: 1});
@@ -215,7 +215,7 @@ for (const limits of ["loading", "failed"] as const) {
   });
 }
 
-test("A26 pending recovery: one loss notice appears within 1 s, stays while pending and clears on open", async ({page}) => {
+test("pending recovery: one loss notice appears within 1 s, stays while pending and clears on open", async ({page}) => {
   const log = await recoveryPage(page);
   let release!: () => void; const held = new Promise<void>(resolve => {release = resolve;});
   let intercepted = 0;
@@ -228,8 +228,8 @@ test("A26 pending recovery: one loss notice appears within 1 s, stays while pend
   } finally {release();}
 });
 
-// P7 R-41 keeps the attachment property but forbids sending during loss.
-test("R-41: attachment limits load during loss and the file sends after reconnecting", async ({page, request}) => {
+// keeps the attachment property but forbids sending during loss.
+test("attachment limits load during loss and the file sends after reconnecting", async ({page, request}) => {
   await request.post(`${mock}/test/attachments`, {data: {limits: {max_message_bytes: 16384, max_attachment_bytes: 5, max_message_attachments: 1}}});
   let streamFailed = true, intercepted = 0;
   await page.route(url => url.pathname.endsWith("/api/v1/events"), route => {if(streamFailed){intercepted++;return route.abort("failed");}return route.continue();});
@@ -259,9 +259,9 @@ test("R-41: attachment limits load during loss and the file sends after reconnec
   expect(result.attempts[0].files).toEqual([{file_name: "proof.log", media_type: "text/plain", size_bytes: 5, sha256: createHash("sha256").update("proof").digest("hex")}]);
 });
 
-test("S5 A30: one page shares its lease and ordinary reload keeps the tab ID", async ({page}, info) => {
-  // BT-11/BT-13: one events stream, lease renewals, and no retired presence stream.
-  // Real room wake/admission coverage lives in ONESTREAM A-2, not this wire fixture.
+test("one page shares its lease and ordinary reload keeps the tab ID", async ({page}, info) => {
+  // one events stream, lease renewals, and no retired presence stream.
+  // Real room wake/admission coverage lives in ONESTREAM, not this wire fixture.
   await page.clock.install();
   const requests: {url: string; body: unknown}[] = [];
   // Browser requestfinished/requestfailed does not reliably retire an SSE on reload.
@@ -310,9 +310,9 @@ test("S5 A30: one page shares its lease and ordinary reload keeps the tab ID", a
   await info.attach("s5-tab-lifetime.json", {body: JSON.stringify({first_tab: tab, reloaded_tab: reloaded,
     first_events_load: new URL(firstEvents!.url).searchParams.get("load"), reloaded_events_load: new URL(reloadEvents.url).searchParams.get("load"),
     first_alive: firstAlive!.body, reload_alive: reloadAlive.body}), contentType: "application/json"});
-  // A30 is checked first: the old page must fail for recreating the tab ID.
+  // Check the stable tab ID first so recreating it fails before the other checks.
   expect(reloaded, "A30 ordinary reload retains the same sessionStorage tab ID").toBe(tab);
-  // A31 preserves the separate per-load lifetime and exact lease body shape.
+  // Each load keeps its own lifetime and sends the exact lease body.
   const firstLoad = new URL(firstEvents!.url).searchParams.get("load");
   const reloadLoad = new URL(reloadEvents.url).searchParams.get("load");
   expect(firstLoad).toMatch(/^[0-9a-f]{32}$/);

@@ -1,4 +1,4 @@
-// P5 R-22/R-35/R-40: canonical receipt fields; deadline/geometry oracles unchanged.
+// canonical receipt fields; deadline/geometry oracles unchanged.
 import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 
@@ -51,7 +51,7 @@ async function expectFits(page: Page, target: ReturnType<Page["locator"]>) {
 
 test.afterEach(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-test("A3 reply deadline state applies only to agent recipients on desktop and phone in light and dark", async ({page, request}, testInfo) => {
+test("reply deadline state applies only to agent recipients on desktop and phone in light and dark", async ({page, request}, testInfo) => {
   const due = message("msg_deadline_due", 199, "Return the review result", sameDayReplyBy, [
     {member_id: "human_peer", owes_reply: false, seen_at: "2026-10-24T08:39:00Z", reply_state: null, replied_at: null},
     {member_id: "mem_codex", owes_reply: true, seen_at: "2026-10-24T08:40:00Z", reply_state: "notified", replied_at: null},

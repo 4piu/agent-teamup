@@ -65,7 +65,7 @@ test("background use never renews activation; expired return stops foreground ca
  await page.evaluate(async()=>{await fetch("pairing-code");await fetch("browser-session");});const unchanged=(await fixture(page)).view.clients[0];expect(unchanged.last_activated_at).toBe(first.last_activated_at);
  await page.request.post(`${mock}/test/auth`,{data:{expire:first.id}});const before=(await fixture(page)).calls.length;await visibility(page,"visible");await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toContainText("unused too long");const calls=(await fixture(page)).calls.slice(before);expect(calls.some((call:{path:string})=>call.path.includes("/api/"))).toBe(false);expect(calls.filter((call:{path:string})=>call.path.endsWith("browser-session:activate"))).toHaveLength(1);expect(state.path).toContain("/c/");
 });
-test("launcher activation loss re-activates silently once, with no overlay and no reconnect activation loop (AT-122 A2)",async({page})=>{
+test("launcher activation loss re-activates silently once, with no overlay and no reconnect activation loop",async({page})=>{
  await pair(page);const activations=async()=>((await fixture(page)).calls as {path:string}[]).filter(call=>call.path.endsWith("browser-session:activate")).length;
  expect(await activations()).toBe(1);await page.request.post(`${mock}/test/auth`,{data:{restart:true}});
  await expect.poll(activations,{timeout:20_000}).toBe(2);await page.waitForTimeout(3000);expect(await activations()).toBe(2);
@@ -91,7 +91,7 @@ test("unavailable storage gives honest manual pairing and in-memory continuation
  const state=await fixture(page);await page.goto(`${mock}${prefix}`);await expect(page.getByRole("status")).toHaveText("This browser can't save the address. Reloading may need pairing again.");
  await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button",{name:"Pair browser",exact:true}).click();await page.getByRole("textbox",{name:"Browser name",exact:true}).fill("Manual browser");await page.getByRole("button",{name:"Save and continue",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");await expect(page.getByRole("status").filter({hasText:"This browser can't save the address. Reloading may need pairing again."})).toBeVisible();expect(new URL(page.url()).pathname).toBe(prefix);
 });
-test("rapid hidden returns coalesce into one activation and never remount the draft or show the overlay (AT-122 A1)",async({page})=>{
+test("rapid hidden returns coalesce into one activation and never remount the draft or show the overlay",async({page})=>{
  await pair(page);const draft=page.getByRole("textbox",{name:"Message",exact:true});await draft.fill("Same draft node");const identity=await draft.elementHandle();
  let count=0;let release!:()=>void;const held=new Promise<void>(done=>release=done);let entered!:()=>void;const first=new Promise<void>(done=>entered=done);
  await page.route("**/browser-session:activate",async route=>{count++;entered();await held;await route.continue();});
@@ -162,7 +162,7 @@ test("Settings errors dismiss by origin and recover without discarding edits or 
  const captureErrors=async(state:string)=>{for(const colorScheme of ["light","dark"] as const){await page.emulateMedia({colorScheme});expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);}await page.emulateMedia({colorScheme:"light"});};
  await page.setViewportSize({width:info.project.name==="phone"?320:1280,height:800});await pair(page);const draft=page.getByRole("textbox",{name:"Message",exact:true});await draft.fill("Retained Settings draft");
  let badList=true,badCode=true;
- // ca46296 M-103: both read origins use the same room-problem wording.
+ // both read origins use the same room-problem wording.
  // Deliver list first so identical notices remain distinguishable by origin;
  // retain their nodes to prove Retry removes only the list notice.
  let releaseCode!:()=>void;const codeGate=new Promise<void>(done=>releaseCode=done);

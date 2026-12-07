@@ -1,4 +1,4 @@
-//go:build acceptance && p6one
+//go:build acceptance && workerhost
 
 package followup
 
@@ -21,10 +21,7 @@ import (
 	"time"
 )
 
-// AUTORESUME (AT-291, implementation/2026-11-05-autoresume-usage-limit-wait-and-
-// resume-contract-claude.md §Acceptance A-1 to A-7 and A-9; A-8 is Tess's page and
-// CLI case, A-10 the install rehearsal, A-11 and A-12 the developers' unit tests,
-// A-13 the conformance case). The real core and the real session-manager host with
+// The real core and session-manager host run with
 // `claude` replaced by fake-claude, scripted from the F-LIMIT and F-STOP records:
 // a refused turn writes the recorded synthetic transcript record (error
 // rate_limit, with resetsAt) and ends as a normal result; a free turn ends as
@@ -33,11 +30,10 @@ import (
 // "refuse_count": refuse this many more turns}. Landed frames are read from
 // records/by-member/<member>/user-*.json.
 //
-// A refused turn is made by sending the worker one mail (the trigger). "The page
-// shows" in A-1 and A-3 is read from the room's worker record, which the page
-// renders (Tess's A-8 reads the page itself).
+// One addressed message triggers the refused turn. These cases read the worker
+// record that the page renders.
 //
-// Run: go test -tags 'acceptance p6one' -count=1 -timeout 40m -v -run '^TestAutoresume' ./acceptance/followup
+// Run: go test -tags 'acceptance workerhost' -count=1 -timeout 40m -v -run '^TestAutoresume' ./acceptance/followup
 
 const (
 	arNote   = "Your usage limit has reset. Carry on with the work you were doing when it stopped."
@@ -224,12 +220,12 @@ func (r *csRoom) arCommand(member, kind string, args map[string]any) (status int
 	return res.Status, "refused", e.Error.Message
 }
 
-// A-1 (L-1 to L-4, L-10, L-15; journey, the 28 October failure): a turn is refused with
+// a turn is refused with
 // resetsAt 90 s away; three mails arrive during the wait. The room shows limited with
 // resumes_at at the reset within 1 s; nothing lands while limited; at the reset the app
 // receives exactly the note, then the three mails in one batch, each taken once; the
-// worker ends running idle.
-func TestAutoresumeA1LimitWaitAndResume(t *testing.T) {
+// Worker ends running idle.
+func TestAutoresumeLimitWaitAndResume(t *testing.T) {
 	r := newCsRoom(t)
 	m := r.worker("ar-a1")
 	reset := time.Now().Add(100 * time.Second).Truncate(time.Second)
@@ -277,11 +273,11 @@ func TestAutoresumeA1LimitWaitAndResume(t *testing.T) {
 	}
 }
 
-// A-2 (L-1, L-3; failure): no resetsAt and limit_retry_interval_ms 60 000; the app refuses
+// no resetsAt and limit_retry_interval_ms 60 000; the app refuses
 // the first note and is free for the second. The first note comes about 60 s after the
 // limit, the worker is limited again with a new resumes_at, the second note about 60 s
-// later, then mail flows.
-func TestAutoresumeA2RetryInterval(t *testing.T) {
+// Later, then mail flows.
+func TestAutoresumeRetryInterval(t *testing.T) {
 	r := (&csRoom{}).arStartRoom(t, 60000)
 	m := r.worker("ar-a2")
 	r.arControl(m, time.Time{}, time.Time{}, 2) // the trigger and the first note
@@ -314,9 +310,9 @@ func TestAutoresumeA2RetryInterval(t *testing.T) {
 	r.waitSeenBy(next, m, 40*time.Second)
 }
 
-// A-3 (L-6, L-15; journey): the reset is an hour away and the person presses Try now:
-// the note lands within 1 s and the command ends done.
-func TestAutoresumeA3TryNow(t *testing.T) {
+// the reset is an hour away and the person presses Try now:
+// The note lands within 1 s and the command ends done.
+func TestAutoresumeTryNow(t *testing.T) {
 	r := newCsRoom(t)
 	m := r.worker("ar-a3")
 	reset := time.Now().Add(time.Hour).Truncate(time.Second)
@@ -341,9 +337,9 @@ func TestAutoresumeA3TryNow(t *testing.T) {
 	r.waitIdle(m, 30*time.Second)
 }
 
-// A-4 (L-7; seam): two managed Claude workers on one host. A is limited (reset an
-// hour away); B ends a free turn. A's note lands within 1 s of B's turn end.
-func TestAutoresumeA4AccountFreeAgain(t *testing.T) {
+// two managed Claude workers on one host. A is limited (reset an
+// Hour away); B ends a free turn. A's note lands within 1 s of B's turn end.
+func TestAutoresumeAccountFreeAgain(t *testing.T) {
 	r := newCsRoom(t)
 	a := r.worker("ar-a4-a")
 	b := r.worker("ar-a4-b")
@@ -373,10 +369,10 @@ func TestAutoresumeA4AccountFreeAgain(t *testing.T) {
 	}
 }
 
-// A-5 (L-9; failure, restart): the host restarts while a worker is limited (reset in
+// the host restarts while a worker is limited (reset in
 // 2 min). Afterwards the worker is limited with the same resumes_at and its process is
-// not started; at the reset it starts, joins and receives the note.
-func TestAutoresumeA5HostRestart(t *testing.T) {
+// Not started; at the reset it starts, joins and receives the note.
+func TestAutoresumeHostRestart(t *testing.T) {
 	r := newCsRoom(t)
 	m := r.worker("ar-a5")
 	reset := time.Now().Add(130 * time.Second).Truncate(time.Second)
@@ -423,10 +419,10 @@ func TestAutoresumeA5HostRestart(t *testing.T) {
 	}
 }
 
-// A-6 (L-5; failure): the app exits while the worker is limited. The worker never shows
+// the app exits while the worker is limited. The worker never shows
 // recovering and nothing restarts before resumes_at; at it the app starts, joins and
-// receives the note.
-func TestAutoresumeA6AppExitsWhileLimited(t *testing.T) {
+// Receives the note.
+func TestAutoresumeAppExitsWhileLimited(t *testing.T) {
 	r := newCsRoom(t)
 	m := r.worker("ar-a6")
 	reset := time.Now().Add(100 * time.Second).Truncate(time.Second)
@@ -457,10 +453,10 @@ func TestAutoresumeA6AppExitsWhileLimited(t *testing.T) {
 	}
 }
 
-// A-6b (L-5a; failure): the resume's start fails three times before the note. The worker
+// the resume's start fails three times before the note. The worker
 // stays limited throughout (never recovering); the starts follow the backoff, about
 // 1, 2 and 4 s apart; the note lands once, after the join.
-func TestAutoresumeA6bResumeStartFails(t *testing.T) {
+func TestAutoresumeResumeStartFails(t *testing.T) {
 	r := newCsRoom(t)
 	m := r.worker("ar-a6b")
 	reset := time.Now().Add(60 * time.Second).Truncate(time.Second)
@@ -513,10 +509,10 @@ func TestAutoresumeA6bResumeStartFails(t *testing.T) {
 	}
 }
 
-// A-7 (L-8; failure) and AT-508 LM-1/LM-2: clear, compact and stop_task on a
+// Clear, compact and stop_task on a
 // limited worker give the exact refusal texts; change_model applies and retries
-// at once; stop ends stopped with resumes_at null.
-func TestAutoresumeA7CommandsWhileLimited(t *testing.T) {
+// At once; stop ends stopped with resumes_at null.
+func TestAutoresumeCommandsWhileLimited(t *testing.T) {
 	r := newCsRoom(t)
 	m := r.worker("ar-a7")
 	reset := time.Now().Add(time.Hour).Truncate(time.Second)
@@ -543,18 +539,18 @@ func TestAutoresumeA7CommandsWhileLimited(t *testing.T) {
 	began := time.Now()
 	status, state, text := r.arCommand(m, "change_model", map[string]any{"model": "haiku", "effort": nil})
 	if status != http.StatusCreated || state != "done" {
-		t.Fatalf("AT508_PRODUCT_FAILURE: change_model on a limited worker: status %d, state %q, text %q, want 201 and done", status, state, text)
+		t.Fatalf("MODEL_LIMIT_PRODUCT_FAILURE: change_model on a limited worker: status %d, state %q, text %q, want 201 and done", status, state, text)
 	}
 	frames := r.arWaitFrame(t, m, 2, 5*time.Second, "the immediate retry after the model change")
 	if frames[1].Text != arNote {
-		t.Errorf("AT508_PRODUCT_FAILURE: the frame after change_model is %q, want the retry note %q", frames[1].Text, arNote)
+		t.Errorf("MODEL_LIMIT_PRODUCT_FAILURE: the frame after change_model is %q, want the retry note %q", frames[1].Text, arNote)
 	}
 	if d := frames[1].At.Sub(began); d > time.Second+500*time.Millisecond {
-		t.Errorf("AT508_PRODUCT_FAILURE: the retry note landed %s after change_model, want within 1 s", d)
+		t.Errorf("MODEL_LIMIT_PRODUCT_FAILURE: the retry note landed %s after change_model, want within 1 s", d)
 	}
 	r.waitIdle(m, 30*time.Second)
 	if got := r.p6RealHost.worker(m); got == nil || got.Model == nil || *got.Model != "haiku" || got.Effort != nil {
-		t.Errorf("AT508_PRODUCT_FAILURE: the committed pair after change_model is %+v, want haiku with no effort", got)
+		t.Errorf("MODEL_LIMIT_PRODUCT_FAILURE: the committed pair after change_model is %+v, want haiku with no effort", got)
 	}
 	status, state, text = r.arCommand(m, "stop", nil)
 	if status != http.StatusCreated || state != "done" {
@@ -568,9 +564,9 @@ func TestAutoresumeA7CommandsWhileLimited(t *testing.T) {
 
 var arDeadlineRE = regexp.MustCompile(`limit reached, resumes (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d))`)
 
-// A-9 (L-13; failure): a request to a limited worker passes its reply deadline: the
-// notice to the sender names "limit reached, resumes <time>" with the worker's resumes_at.
-func TestAutoresumeA9ReplyDeadlineNames(t *testing.T) {
+// a request to a limited worker passes its reply deadline: the
+// Notice to the sender names "limit reached, resumes <time>" with the worker's resumes_at.
+func TestAutoresumeReplyDeadlineNames(t *testing.T) {
 	r := newCsRoom(t)
 	m := r.worker("ar-a9")
 	reset := time.Now().Add(time.Hour).Truncate(time.Second)
@@ -633,7 +629,7 @@ func arProcesses(parts ...string) []string {
 
 // Fixture self-check (no product, no room): a refused turn writes the recorded
 // synthetic transcript record with resetsAt and ends as a normal result; the next
-// free turn writes its result record and carries the scripted rate_limit_event.
+// Free turn writes its result record and carries the scripted rate_limit_event.
 func TestAutoresumeFixtureSelfCheck(t *testing.T) {
 	f := newFixture(t)
 	dir := filepath.Join(f.root, "fakeclaude")
@@ -725,11 +721,11 @@ func TestAutoresumeFixtureSelfCheck(t *testing.T) {
 	}
 }
 
-// A-13 (Interfaces; conformance): the interface files carry the new wire shape and a
+// (Interfaces; conformance): the interface files carry the new wire shape and a
 // real limited worker's document conforms to the Worker schema of openapi-v1.json.
 // WorkerReport and Worker: state has limited; resumes_at and limits are required;
-// quota is gone; limits holds at most 8 RuntimeLimitWindow objects.
-func TestAutoresumeA13WireConformance(t *testing.T) {
+// Quota is gone; limits holds at most 8 RuntimeLimitWindow objects.
+func TestAutoresumeWireConformance(t *testing.T) {
 	r := newCsRoom(t)
 	root := r.f.repoRoot()
 	raw, err := os.ReadFile(filepath.Join(root, "protocol", "openapi-v1.json"))

@@ -1,4 +1,4 @@
-// Event tap for E1-C1: holds one room event stream (own tab ID, the trusted cookie) and logs each event's type, so the
+// This event tap holds one room event stream (own tab ID, the trusted cookie) and logs each event's type, so the
 // report can show the new event types really arrived while the page made no whole-room reload.
 // Usage (inside ns.sh): node sse-tap.mjs <storage.json> <events-url-without-tab> <out.ndjson> <seconds>
 import http from "node:http";

@@ -11,47 +11,47 @@ import (
 	"time"
 )
 
-// C-4 (T-2): pause holds messages; Resume answers the held one exactly once.
+// pause holds messages; Resume answers the held one exactly once.
 // Resume after a plain release also works.
-func TestC4PauseAndResume(t *testing.T) {
+func TestPauseAndResume(t *testing.T) {
 	r := newRoom(t, builds.candidate)
 	w := r.mustSpawn(variantModel)
 	r.expectManagedOnline(w, "C-4")
 	inspect := r.inspect(w)
 	command := r.invoke("controller.pause", map[string]any{"binding_id": w.bindingID, "expected_revision": inspect["revision"]})
 	if command["state"] != "succeeded" {
-		t.Fatalf("C-4: Pause didn't succeed: %s", compact(command, "state", "terminal_code", "terminal_summary"))
+		t.Fatalf("Pause didn't succeed: %s", compact(command, "state", "terminal_code", "terminal_summary"))
 	}
 	if !r.awaitWorker(w, 60*time.Second, func(record map[string]any) bool { return record["pause_state"] == "paused" }) {
-		t.Fatalf("C-4: the worker isn't paused after 60 s: %s", compact(r.inspect(w), workerFields...))
+		t.Fatalf("the worker isn't paused after 60 s: %s", compact(r.inspect(w), workerFields...))
 	}
 	token := r.ask(w, "c4held")
 	time.Sleep(20 * time.Second)
 	if n := r.replies(w, token); n != 0 {
-		t.Fatalf("C-4: a paused worker answered %d times", n)
+		t.Fatalf("a paused worker answered %d times", n)
 	}
 	r.resume(w, "C-4 after pause")
 	if !r.awaitReply(w, token, 120*time.Second) {
-		t.Fatalf("C-4: the held message wasn't answered within 120 s of Resume: %s", compact(r.inspect(w), workerFields...))
+		t.Fatalf("the held message wasn't answered within 120 s of Resume: %s", compact(r.inspect(w), workerFields...))
 	}
 	time.Sleep(20 * time.Second)
 	if n := r.replies(w, token); n != 1 {
-		t.Errorf("C-4: the held message was answered %d times, not once", n)
+		t.Errorf("the held message was answered %d times, not once", n)
 	}
 	// Resume after a plain release.
 	inspect = r.inspect(w)
 	command = r.invoke("controller.release", map[string]any{"binding_id": w.bindingID, "expected_revision": inspect["revision"]})
 	if command["state"] != "succeeded" {
-		t.Fatalf("C-4: release didn't succeed: %s", compact(command, "state", "terminal_code", "terminal_summary"))
+		t.Fatalf("release didn't succeed: %s", compact(command, "state", "terminal_code", "terminal_summary"))
 	}
 	r.resume(w, "C-4 after release")
 	token = r.ask(w, "c4release")
 	if !r.awaitReply(w, token, 120*time.Second) {
-		t.Fatalf("C-4: no reply after Resume following a release: %s", compact(r.inspect(w), workerFields...))
+		t.Fatalf("no reply after Resume following a release: %s", compact(r.inspect(w), workerFields...))
 	}
 }
 
-// C-5 (T-3, A1.3 as amended by A2 and A3.1): a start that can't connect to
+// a start that can't connect to
 // Teamup fails definitely. It leaves one visible failed entry, a failed worker
 // with its member and nothing stuck starting, and the owner's Remove (the
 // worker's removal, then the member's dismissal, as the Web UI does in one
@@ -59,25 +59,25 @@ func TestC4PauseAndResume(t *testing.T) {
 // project's core refuses to run the OpenCode bridge for the length of the
 // start (a broken connector install, which K4 tells the owner to reinstall).
 // On the old build the start fails on its own, at the same step.
-func TestC5StartThatCannotConnect(t *testing.T) {
+func TestStartThatCannotConnect(t *testing.T) {
 	r := newRoom(t, builds.candidate)
 	before := r.memberIDs()
 	// An explicit effort, so the old build's start reaches the connect step.
 	input := map[string]any{"harness_id": "opencode", "model": variantModel, "reasoning_effort": "high"}
 	command := r.whileBridgeBroken(func() map[string]any { command, _ := r.spawnWith(input); return command })
-	t.Logf("C-5: the start ended %s", compact(command, "state", "terminal_code", "terminal_summary"))
+	t.Logf("the start ended %s", compact(command, "state", "terminal_code", "terminal_summary"))
 	if command["state"] != "failed" || command["terminal_code"] != "connect_failed" {
-		t.Errorf("C-5: want a definite failed start (connect_failed), have %s", compact(command, "state", "terminal_code", "terminal_summary"))
+		t.Errorf("want a definite failed start (connect_failed), have %s", compact(command, "state", "terminal_code", "terminal_summary"))
 	}
 	r.expectOneFailedEntryThenRemove(before, "C-5")
 }
 
-// C-6 and C-7 (A1.2, A1.4): a project upgraded from the build that broke
+// A project upgraded from the build that broke
 // OpenCode starts. The failed attempts' leftovers can each be cleared in one
 // step, the old plugin copy is replaced by the install, and a new worker
 // starts. A stale plugin found at start is refused with K7, naming the
-// bootstrap command.
-func TestC6C7UpgradeFromBrokenBuild(t *testing.T) {
+// Bootstrap command.
+func TestUpgradeFromBrokenBuild(t *testing.T) {
 	r := newRoom(t, builds.base)
 	before := r.memberIDs()
 	// The owner's attempts set an effort, which reaches the connect step.
@@ -100,24 +100,24 @@ func TestC6C7UpgradeFromBrokenBuild(t *testing.T) {
 			inspect := result(r.invoke("worker.inspect", map[string]any{"binding_id": id}))
 			command := r.invoke("worker.remove", map[string]any{"binding_id": id, "expected_revision": inspect["revision"], "conversation": "keep"})
 			if command["state"] != "succeeded" {
-				t.Errorf("C-6: removing the stuck worker %s didn't succeed: %s", id, compact(command, "state", "terminal_code", "terminal_summary"))
+				t.Errorf("removing the stuck worker %s didn't succeed: %s", id, compact(command, "state", "terminal_code", "terminal_summary"))
 			}
 		}
 		for _, id := range leftoverMembers {
 			if out, err := r.run("dismiss", id, "--yes"); err != nil {
-				t.Errorf("C-6: dismissing the leftover member %s didn't succeed: %v %s", id, err, truncate(out, 300))
+				t.Errorf("dismissing the leftover member %s didn't succeed: %v %s", id, err, truncate(out, 300))
 			}
 		}
 		if stuck := r.bindingsIn("creating"); len(stuck) != 0 {
-			t.Errorf("C-6: %d workers are still stuck starting after the clean-up", len(stuck))
+			t.Errorf("%d workers are still stuck starting after the clean-up", len(stuck))
 		}
 		for _, id := range r.newMembers(before) {
-			t.Errorf("C-6: member %s from the failed attempt is still in the room: %s", id, compact(r.member(id), "name", "kind", "presence", "state"))
+			t.Errorf("member %s from the failed attempt is still in the room: %s", id, compact(r.member(id), "name", "kind", "presence", "state"))
 		}
 	})
 	t.Run("C-7 the install replaced the old plugin and a worker starts", func(t *testing.T) {
 		defer r.use(t)()
-		t.Logf("C-7: the install changed the plugin file: %v", !bytes.Equal(r.pluginFile(), oldPlugin))
+		t.Logf("the install changed the plugin file: %v", !bytes.Equal(r.pluginFile(), oldPlugin))
 		w := r.mustSpawn(variantModel)
 		r.expectManagedOnline(w, "C-7")
 	})
@@ -136,18 +136,18 @@ func TestC6C7UpgradeFromBrokenBuild(t *testing.T) {
 		creating := len(r.bindingsIn("creating"))
 		command, _ := r.spawn(variantModel)
 		summary, _ := command["terminal_summary"].(string)
-		// A3.2: the reason names the real install command.
+		// The reason names the real install command.
 		if command["state"] != "failed" || !strings.Contains(summary, "teamup connector opencode install") {
-			t.Errorf("C-7: a start with a stale plugin should be refused naming `teamup connector opencode install`: %s", compact(command, "state", "terminal_code", "terminal_summary"))
+			t.Errorf("a start with a stale plugin should be refused naming `teamup connector opencode install`: %s", compact(command, "state", "terminal_code", "terminal_summary"))
 		}
 		if !bytes.Equal(r.pluginFile(), oldPlugin) {
-			t.Errorf("C-7: the start wrote into the project's plugin file (A1.2: only the install writes it)")
+			t.Errorf("the start wrote into the project's plugin file (A1.2: only the install writes it)")
 		}
 		if len(r.bindingsIn("creating")) != creating {
-			t.Errorf("C-7: the refused start left a worker stuck starting")
+			t.Errorf("the refused start left a worker stuck starting")
 		}
 		for _, id := range r.newMembers(members) {
-			t.Errorf("C-7: the refused start left member %s: %s", id, compact(r.member(id), "name", "kind", "presence", "state"))
+			t.Errorf("the refused start left member %s: %s", id, compact(r.member(id), "name", "kind", "presence", "state"))
 		}
 	})
 }
@@ -289,7 +289,7 @@ func (r *room) whileBridgeBroken(start func() map[string]any) map[string]any {
 		case command := <-done:
 			restore()
 			if !swappedOnce {
-				r.t.Errorf("C-5: the start returned before OpenCode ran, so the connector was never broken: %s", compact(command, "state", "terminal_code", "terminal_summary"))
+				r.t.Errorf("the start returned before OpenCode ran, so the connector was never broken: %s", compact(command, "state", "terminal_code", "terminal_summary"))
 			}
 			return command
 		case <-time.After(50 * time.Millisecond):

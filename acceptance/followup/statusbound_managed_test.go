@@ -1,4 +1,4 @@
-//go:build acceptance && p6one
+//go:build acceptance && workerhost
 
 package followup
 
@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// Spec STATUSBOUND acceptance A-4 (needs the p6one host stand-ins, like the
+// Spec STATUSBOUND acceptance (needs the workerhost host stand-ins, like the
 // other managed Claude cases).
 
 // callManaged has the fake-claude stand-in call a tool of its connector the way
@@ -45,7 +45,7 @@ func (h *p6RealHost) callManaged(tool string, args map[string]any) (text string,
 	return "", true, time.Since(start), fmt.Errorf("no answer within 70 s")
 }
 
-// A-4: a managed Claude worker, the room paused.
+// A managed Claude worker, the room paused.
 func TestStatusboundManagedClaudePausedRoom(t *testing.T) {
 	h := newP6RealHost(t)
 	c := h.create("sb-worker", "sonnet", "medium")

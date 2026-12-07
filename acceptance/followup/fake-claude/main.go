@@ -1,7 +1,7 @@
 //go:build acceptance
 
 // fake-claude stands in for `claude --print --input-format stream-json
-// --output-format stream-json` for the P6-1 host cases (host.md §9). It
+// --output-format stream-json` for the managed Claude host cases. It
 // records each launch (argv, the TEAMUP_MANAGED_* environment, folder) under
 // records/ beside its executable; answers list_models, get_settings and
 // apply_flag_settings; starts the --mcp-config server as an MCP client, as
@@ -54,7 +54,7 @@ func main() {
 	self, _ := os.Executable()
 	records := filepath.Join(filepath.Dir(self), "records")
 	_ = os.MkdirAll(records, 0o700)
-	// AT-334's fake upgrade changes only the version answer. No connector,
+	// model-repair's fake upgrade changes only the version answer. No connector,
 	// turn or start-failure response is synthesized by this arm.
 	if len(args) == 1 && args[0] == "--version" {
 		version, err := os.ReadFile(filepath.Join(records, "app-version"))
@@ -75,7 +75,7 @@ func main() {
 	rec, _ := json.Marshal(map[string]any{"args": args, "env": env, "cwd": cwd, "pid": os.Getpid(), "at": time.Now().UTC().Format(time.RFC3339Nano)})
 	_ = os.WriteFile(filepath.Join(records, fmt.Sprintf("launch-%d-%d.json", time.Now().UnixNano(), os.Getpid())), rec, 0o600)
 
-	// AUTORESUME A-6b: records/startfail-<member>.json holds a count; while it is above
+	// records/startfail-<member>.json holds a count; while it is above
 	// zero a start exits at once, before it joins, and the count goes down by one.
 	if member := env["TEAMUP_MANAGED_MEMBER"]; member != "" {
 		file := filepath.Join(records, "startfail-"+member+".json")
@@ -117,7 +117,7 @@ func main() {
 				if s, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil); err == nil {
 					defer s.Close()
 					go serveCalls(ctx, s, records)
-					// LINKLOST A-5: records/connector-ttl-ms makes the app end its own
+					// records/connector-ttl-ms makes the app end its own
 					// connector that many milliseconds after it attached; records/app-ttl-ms
 					// ends the app itself that long after it attached.
 					if ms := ttlMs(filepath.Join(records, "connector-ttl-ms")); ms > 0 {
@@ -217,7 +217,7 @@ func main() {
 				}
 				resp = map[string]any{"effective": map[string]any{}, "sources": []any{}, "applied": applied}
 			case "set_model":
-				// NEXTMODEL (AT-202): the native switch. Claude Code answers it mid-turn too
+				// NEXTMODEL : the native switch. Claude Code answers it mid-turn too
 				// and changes the setting for later calls (F-MODEL); a turn already open
 				// keeps the model it started on.
 				var sm struct {
@@ -261,7 +261,7 @@ func main() {
 
 // switchModel notes a model switch in records/set-model-<ns>.json and applies it to
 // later turns, unless records/set-model-mode holds "ignore": then the app answers
-// success and keeps its model, as an app that doesn't confirm (NEXTMODEL A-5).
+// success and keeps its model, as an app that doesn't confirm.
 func switchModel(t *turns, records, model string) bool {
 	mode := ""
 	if raw, err := os.ReadFile(filepath.Join(records, "set-model-mode")); err == nil {
@@ -364,7 +364,7 @@ func (t *turns) run() {
 		}
 		next := t.pending[0]
 		t.mu.Unlock()
-		// LINKLOST A-2: while records/hold exists the app has accepted the frame
+		// while records/hold exists the app has accepted the frame
 		// but hasn't taken it into a turn (the host's landing stays queued).
 		for {
 			if _, err := os.Stat(filepath.Join(t.records, "hold")); err != nil {
@@ -391,7 +391,7 @@ func (t *turns) run() {
 // does so after a background task ends; F-STOP record): it stays open for ten
 // minutes or until an interrupt, and ends with a result that names no user
 // frame. A frame carrying (QUEUED) waits behind it, so it is still queued when an
-// interrupt arrives (CLAUDESTOP C-4).
+// interrupt arrives.
 func (t *turns) native() {
 	cancel := make(chan struct{})
 	t.mu.Lock()
@@ -408,7 +408,7 @@ func (t *turns) native() {
 }
 
 func (t *turns) turn(f landed, cancel chan struct{}) {
-	// Claude says it took the prompt into a turn (the host's Seen evidence, SEEN-1).
+	// Claude says it took the prompt into a turn.
 	emit(map[string]any{"type": "command_lifecycle", "state": "started", "command_uuid": f.uuid, "session_id": t.session})
 	if strings.Contains(f.text, "(WORKERVIEW)") {
 		t.workerview(f, cancel)
@@ -416,7 +416,7 @@ func (t *turns) turn(f landed, cancel chan struct{}) {
 	}
 	// A frame carrying (BUSY<n>) keeps the turn open for n seconds, then
 	// records that the turn finished (records/turn-done-<n>.json); the model
-	// makes no Teamup call meanwhile (LINKLOST A-3, IDLEHOLD A-3). (LONG) is a
+	// makes no Teamup call meanwhile. (LONG) is a
 	// turn that stays open for ten minutes, which only an interrupt ends; the
 	// marker (TOOLS) makes a stopped turn end aborted_tools, not aborted_streaming
 	// (CLAUDESTOP).
@@ -487,15 +487,15 @@ func (t *turns) turn(f landed, cancel chan struct{}) {
 	if t.refuse(f) {
 		return
 	}
-	// IDLEHOLD A-4: a frame carrying (AUTHFAIL) ends the turn with the native
-	// authentication failure the host classifies as needs_you (D-R24).
+	// a frame carrying (AUTHFAIL) ends the turn with the native
+	// authentication failure the host classifies as needs_you.
 	if strings.Contains(f.text, "(AUTHFAIL)") {
 		emit(map[string]any{"type": "assistant", "session_id": t.session, "error": "authentication_failed", "message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "Please run /login"}}}})
 		emit(map[string]any{"type": "result", "subtype": "error", "is_error": true, "result": "Please run /login", "session_id": t.session, "user_message_uuid": f.uuid})
 		return
 	}
 	assistant := map[string]any{"role": "assistant", "model": turnModel, "content": []map[string]any{{"type": "text", "text": "ok"}}}
-	// CONTEXTUSE A-3: a message carrying (CTXUSE) gets F-CONTEXT's usage shapes
+	// a message carrying (CTXUSE) gets F-CONTEXT's usage shapes
 	// (Claude Code 2.1.302): the root assistant frame's usage and, on the result,
 	// the model's contextWindow in modelUsage.
 	ctxUse := strings.Contains(f.text, "(CTXUSE)")

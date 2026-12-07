@@ -6,7 +6,7 @@
 // both ways unchanged, appending every line to the file named in tee.log with
 // its direction and time. The settings are files, not environment variables:
 // the core starts a service plugin with an allowlisted environment, so ambient
-// variables never reach the host or this wrapper. The P6-2b cases read stopReason and the order of prompts from that
+// variables never reach the host or this wrapper. The managed Copilot cases read stopReason and the order of prompts from that
 // record, so no case depends on what the model chose to say.
 //
 // Log lines are JSON: {"t":RFC3339Nano,"pid":<tee pid>,"ev":"start"|"to"|"from"|"exit", ...}.

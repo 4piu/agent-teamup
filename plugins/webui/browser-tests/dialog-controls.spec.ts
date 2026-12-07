@@ -1,4 +1,4 @@
-// Alice 3fffafb, R-46 (msg_20mgwacebxjmbq12th04r6mktc): Name/Description alert rows
+// Name/Description alert rows
 // stay mounted when empty. Error oracles target nonempty alerts and retain strict uniqueness.
 import {expect, test, type Locator} from "./csp-test";
 import {openPaired} from "./auth-helpers";
@@ -30,14 +30,14 @@ async function bounded(row: Locator, viewport: {width:number;height:number}) {
 test.beforeEach(async ({request}) => {await request.post(`${mock}/test/reset`);await request.post(`${mock}/test/seed-demo`);});
 test.afterAll(async ({request}) => {await request.post(`${mock}/test/reset`);});
 for (const theme of ["light","dark"] as const) {
-  test(`P6 R-46: actual dialog Cancel uses outline geometry in ${theme}`, async ({page}, info) => {
+  test(`actual dialog Cancel uses outline geometry in ${theme}`, async ({page}, info) => {
     const viewport={width:info.project.name==="phone"?320:1280,height:800};await page.setViewportSize(viewport);await page.emulateMedia({colorScheme:theme});
     await openPaired(page);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
     await page.request.post(`${mock}/test/worker-script`, {data:[{kind:"create",state:"failed",result_text:"The configured app is temporarily unavailable; try the existing action again."}]});
     if (info.project.name==="phone") await page.getByRole("button",{name:"Members",exact:true}).click();
     await page.getByRole("button",{name:"Add agent",exact:true}).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click();const dialog=page.getByRole("dialog",{name:"Create agent",exact:true});
     await dialog.getByRole("textbox",{name:"Name",exact:true}).fill("geometry");
-    // P7 P-10 / a33611e: failing Create preserves the choices scroll position.
+    // / a33611e: failing Create preserves the choices scroll position.
     const content=dialog.locator(".add-agent-content"),scrollBeforeCreate=await content.evaluate(node=>node.scrollTop);
     await dialog.getByRole("button",{name:"Create",exact:true}).click();
     await expect(dialog.getByRole("alert").filter({hasText:/\S/})).toContainText("The configured app is temporarily unavailable; try the existing action again.");

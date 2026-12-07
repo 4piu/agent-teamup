@@ -1,4 +1,4 @@
-import {p5Receipt} from "./p5-receipt-fixture";
+import {p5Receipt} from "./receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type Page} from "./csp-test";
@@ -32,7 +32,7 @@ test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); }
 // Decision: exercise the target through the draft, not only posted-message
 // quotes. Serves: the owner's raw-ID report. Evidence: those surfaces had
 // separate markup. Alternative: reuse posted-reply tests (missed the bug).
-// Cost: focused draft, navigation, cancellation and accessibility cases.
+// Cost: focused draft, navigation, cancellation and accessibility
 test("the composer quotes the sender and text and links to the exact original without losing the draft", async ({page, request}) => {
   await load(page);
   await reply(page);
@@ -64,7 +64,7 @@ test("Cancel reply removes only the target and keeps the draft text", async ({pa
   await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json())?.reply_to_message_id).toBeNull();
 });
 
-// AT-412: a reply draft belongs to its own channel. Another channel shows
+// a reply draft belongs to its own channel. Another channel shows
 // its own composer; coming back restores the quote, text and recipients.
 const draftKey = (channel: string) => `teamup.webui.v1:["prj_browser_test","/test-launch/","draft","human_self","${channel}"]`;
 async function seedDraft(page: Page, channel: string, value: object) {

@@ -2,11 +2,11 @@
 
 package scaleroom
 
-// BIGDELETE (AT-269) acceptance, cases A-1, A-2 and A-3: deleting a channel of
+// BIGDELETE acceptance, cases: deleting a channel of
 // 100 000 messages hides it at once, purges it in the background in short
 // batches, resumes after a restart, and leaves every other channel served.
-// A-6 (a connector with paused mail) is acceptance/followup/bigdelete_mail_test.go;
-// A-4 is the developer's unit test; A-5 is the install rehearsal.
+// (a connector with paused mail) is acceptance/followup/bigdelete_mail_test.go;
+// is the developer's unit test; is the install rehearsal.
 //
 // The room is the ROOMSCALE template (a 100 000-message channel with receipts,
 // mentions and a rare word, nine channels of 10 000), topped up before the
@@ -268,10 +268,10 @@ func (r *bdRoom) nothingLeft(t *testing.T) {
 
 func bdServerLog(f *fixture) string { return readFile(f.teamup() + "/logs/server.log") }
 
-// A-1 (D-1, D-3, D-5; scale): the delete answers within 1 s; a client sending
+// scale): the delete answers within 1 s; a client sending
 // once a second and reading its inbox once a second into another channel is
-// answered within 250 ms throughout; the purge finishes and nothing remains.
-func TestBDA1BigDeleteDoesNotStopTheRoom(t *testing.T) {
+// Answered within 250 ms throughout; the purge finishes and nothing remains.
+func TestBigDeleteDoesNotStopTheRoom(t *testing.T) {
 	r := bdNewRoom(t)
 	f := r.f
 	type sample struct {
@@ -317,7 +317,7 @@ func TestBDA1BigDeleteDoesNotStopTheRoom(t *testing.T) {
 	defer stopClient()          // also when the test ends early: the client must not outlive it
 	time.Sleep(3 * time.Second) // a baseline before the delete
 	res, answered := r.delete(t)
-	t.Logf("A-1: the delete answered %d in %s", res.Status, answered.Round(time.Millisecond))
+	t.Logf("the delete answered %d in %s", res.Status, answered.Round(time.Millisecond))
 	deleteAt := time.Now().Add(-answered)
 	if res.Status != http.StatusOK || !strings.Contains(string(res.Body), `"deleted"`) {
 		t.Fatalf("the delete answered %d %s, want 200 {\"deleted\": true}", res.Status, res.Body)
@@ -329,7 +329,7 @@ func TestBDA1BigDeleteDoesNotStopTheRoom(t *testing.T) {
 	endAt := time.Now()
 	time.Sleep(2 * time.Second)
 	stopClient()
-	t.Logf("A-1: the purge finished %s after the delete", purged.Round(time.Millisecond))
+	t.Logf("the purge finished %s after the delete", purged.Round(time.Millisecond))
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -350,7 +350,7 @@ func TestBDA1BigDeleteDoesNotStopTheRoom(t *testing.T) {
 			t.Errorf("a %s at +%s took %s, want within %s", s.what, s.at.Sub(deleteAt).Round(time.Millisecond), s.took.Round(time.Millisecond), bdBound)
 		}
 	}
-	t.Logf("A-1: %d samples while the delete ran, slowest %s", during, worst.Round(time.Millisecond))
+	t.Logf("%d samples while the delete ran, slowest %s", during, worst.Round(time.Millisecond))
 	if want := int(purged / time.Second); during < want {
 		t.Errorf("only %d samples fall in the %s the purge took; the client did not keep up", during, purged.Round(time.Second))
 	}
@@ -363,10 +363,10 @@ func TestBDA1BigDeleteDoesNotStopTheRoom(t *testing.T) {
 	}
 }
 
-// A-2 (D-4; restart): stop the server (SIGTERM) halfway through the purge and
+// stop the server (SIGTERM) halfway through the purge and
 // start it; the channel stays gone on every route, the purge resumes and
-// finishes, nothing remains.
-func TestBDA2RestartResumesThePurge(t *testing.T) {
+// Finishes, nothing remains.
+func TestRestartResumesThePurge(t *testing.T) {
 	r := bdNewRoom(t)
 	f := r.f
 	res, _ := r.delete(t)
@@ -387,7 +387,7 @@ func TestBDA2RestartResumesThePurge(t *testing.T) {
 	}
 	f.down()
 	left := r.bigRows()
-	t.Logf("A-2: stopped with %d of %d messages left", left, rsBig)
+	t.Logf("stopped with %d of %d messages left", left, rsBig)
 	if left == 0 {
 		t.Fatal("fixture precondition: the purge finished before the stop completed")
 	}
@@ -401,7 +401,7 @@ func TestBDA2RestartResumesThePurge(t *testing.T) {
 	}
 }
 
-// goneOnEveryRoute checks D-2 for the channel under delete.
+// goneOnEveryRoute checks for the channel under delete.
 func (r *bdRoom) goneOnEveryRoute(t *testing.T, when string) {
 	t.Helper()
 	f := r.f
@@ -456,12 +456,12 @@ func (r *bdRoom) observe(t *testing.T) bdAnswers {
 
 func errCode(r apiResult) string { return r.errorCode() }
 
-// A-3 (D-2; regression of visible state): right after the delete answers,
+// right after the delete answers,
 // before the purge ends, every reader sees what it sees for a deleted channel.
 // The answers during the purge are compared with the answers to the same
 // requests once the purge is done (today's deleted channel); only a send into
-// the channel differs by design: 409 channel_busy while it is being deleted.
-func TestBDA3HiddenAtOnce(t *testing.T) {
+// The channel differs by design: 409 channel_busy while it is being deleted.
+func TestHiddenAtOnce(t *testing.T) {
 	r := bdNewRoom(t)
 	f := r.f
 	before := f.do(http.MethodGet, "/v1/members/"+r.info.Person+"/unread", r.sender, nil)
