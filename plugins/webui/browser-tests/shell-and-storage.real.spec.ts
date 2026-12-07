@@ -5,7 +5,7 @@ import {test, expect, openRoom, navigation} from "./shell-and-storage-fixture";
 import {chooseRecipient, clearDefaultRecipients} from "./composer-helpers";
 import type {MessageAdmissionResponse} from "../frontend/src/types";
 
-// Frozen shell-landmarks-search-bound contract: S1-1..4 and S2-1..2.
+// Check shell landmarks and the search window on a real room.
 // Existing shell/geometry/drawer/focus cases are intentionally unchanged.
 test("shell has no region or aria-allowed-role violations", async ({page, room, agent}, info) => {
   void agent;

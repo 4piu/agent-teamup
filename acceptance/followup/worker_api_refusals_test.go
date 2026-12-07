@@ -8,11 +8,6 @@ import (
 	"testing"
 )
 
-// Cases for the seam-sweep rulings (Alice ,
-// the worker-report refusal order, the
-// caller check before every 400 on the command lists (D-R47 step 1), and the
-// dismissal 404 body (interface file).
-
 // A well-formed member ID (the last character carries no stray bits) that no
 // member has.
 const p6UnknownMember = "mem_00000000000000000000000000"
@@ -41,11 +36,11 @@ func expectHostRefusal(t *testing.T, what string, rep hostReply, status int, cod
 	}
 }
 
-// (as ruled in c6cd7f8): a body the schema refuses (including the
+// A body the schema refuses (including the
 // sub_state rule) is 400 invalid_request before anything else; then an
 // unknown member is 404 not_found; then a dismissed member is 409
-// member_removed whatever the body carries; only then D-R17, whose first
-// Check is an undeclared subject namespace: 409 rebind_invalid.
+// member_removed whatever the body carries. The rebind is checked last:
+// an undeclared subject namespace gets 409 rebind_invalid.
 func TestWorkerHostReportRefusalOrder(t *testing.T) {
 	r := newP6Room(t)
 	live := r.create("r14-live")
@@ -67,17 +62,17 @@ func TestWorkerHostReportRefusalOrder(t *testing.T) {
 	expectHostRefusal(t, "running without idle/busy for a live member", put(live.MemberID, missingSubState), http.StatusBadRequest, "invalid_request")
 	expectHostRefusal(t, "a valid report about an unknown member", put(p6UnknownMember, p6Report("running", "idle", nil)), http.StatusNotFound, "not_found")
 	removed := put(gone.MemberID, p6Report("running", "idle", undeclared))
-	expectHostRefusal(t, "a dismissed member with an undeclared rebind (409 member_removed before D-R17)", removed, http.StatusConflict, "member_removed")
+	expectHostRefusal(t, "a dismissed member with an undeclared rebind (409 member_removed before rebind validation)", removed, http.StatusConflict, "member_removed")
 	if removed.code() != "member_removed: The worker was removed." {
 		t.Errorf("member_removed carries `The worker was removed.`: %s", removed.Body)
 	}
 	expectHostRefusal(t, "an undeclared rebind namespace on a live member (409, not 400)", put(live.MemberID, p6Report("starting", nil, undeclared)), http.StatusConflict, "rebind_invalid")
 }
 
-// D-R47 step 1 (as ruled in c6cd7f8): the caller check runs before every 400;
+// The caller check runs before query validation;
 // a caller that isn't an operator or coordinator gets history 403 forbidden
 // and open-commands 200 {items: [], has_more: false}, even with an invalid
-// Limit or before.
+// limit or before.
 func TestWorkerHostCallerBeforeValidation(t *testing.T) {
 	r := newP6Room(t)
 	c := r.create("dr47-worker")

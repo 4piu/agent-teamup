@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// These deferred S4 cases use the real room and host, with model-free native
+// These lifecycle and template cases use the real room and host, with model-free native
 // adapters. Explicitly unavailable other apps keep the fixture isolated from
 // the owner's signed-in native applications.
 func integrationS4Host(t *testing.T, policy string) *p6RealHost {

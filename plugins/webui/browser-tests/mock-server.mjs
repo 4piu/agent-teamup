@@ -1122,7 +1122,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
 
 // Browser-only command ledger. Host results and worker reports are
 // independent fixture inputs: a done command never invents a confirmed model.
-// D-R47 read-only fixture projection, including cursors which left the open set.
+// Read-only fixture projection, including cursors which left the open set.
 function workerCommandPage(response,url,memberID) {
   const open=memberID===undefined,allowed=["operator","coordinator"].includes(snapshot.caller?.role);
   if(!allowed)return open?json(response,{items:[],has_more:false}):workerError(response,"forbidden","You can't control this worker.",403);

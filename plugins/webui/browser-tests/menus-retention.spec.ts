@@ -2,7 +2,7 @@ import {expect, test} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 import {openChannelDetails} from "./message-actions";
 
-// the real menus and popover, in the room, keep nothing after 50 open and close cycles (the S1 oracle).
+// the real menus and popover, in the room, keep nothing after 50 open and close cycles.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 
 test.beforeEach(async ({request}) => {

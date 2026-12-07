@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-// --- shared helpers for the remaining S1 cases ------------------------------
+// Shared helpers for chat limits and host storage.
 
 // rawCall makes one request without touching the test, so goroutines may use
 // it. The socket is resolved once by the caller.

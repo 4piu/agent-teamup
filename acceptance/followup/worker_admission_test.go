@@ -226,7 +226,7 @@ func TestWorkerHostHostEvents(t *testing.T) {
 	}
 }
 
-// G8 (cli.md §3, connector-tools.yaml): an agent's worker tools are exactly
+// An agent's worker tools are exactly
 // Hosts, worker_create, worker_command and worker_history.
 func TestWorkerHostWorkerTools(t *testing.T) {
 	f := newFixture(t)

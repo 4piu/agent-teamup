@@ -177,7 +177,7 @@ func TestRenderUsesLiveExcerptBytes(t *testing.T) {
 	if out, code := send(strings.Repeat("b", 2000)); code != 0 {
 		t.Fatalf("send after write (exit %d):\n%s", code, out)
 	}
-	// A8, fixed in advance: one render every 250 ms from the PUT response
+	// Schedule one render every 250 ms from the PUT response
 	// until 5 s, every sample recorded. The sequence must be zero or more
 	// 100-byte renders, then 600-byte renders through the end of the window,
 	// each with the excerpt marker. At least one 600 must appear by 5 s. A 100

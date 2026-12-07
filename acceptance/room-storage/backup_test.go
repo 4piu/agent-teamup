@@ -387,7 +387,7 @@ func (f *fixture) memberQuiet(handle, id string) string {
 	return "missing"
 }
 
-// B4 (second backup while one runs): a real overlap with no seam. Enough
+// The second backup starts during a real overlap with the first. Enough
 // attachment data is seeded that one backup runs for several seconds; the
 // second `teamup backup` starts while the first process is still alive and is
 // refused with `A backup is already running.`. If the first

@@ -18,9 +18,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// B12 and B13: a managed worker's connector attaches by its subject, and its
-// start (connector.md §1 "A managed connector's start", host.md §8).
-
 const p6Namespace = "claude-code-session-v1"
 
 // rebindWorker gives a created worker its real subject through the host's
@@ -44,7 +41,7 @@ func managedAttachBody(value string) map[string]any {
 	})
 }
 
-// B12 (interface file /v1/sessions/agent, D-R17): the managed member attaches
+// A managed member attaches through /v1/sessions/agent
 // by its subject with no managed_owner; an unknown subject is not_enrolled; a
 // dismissed worker is 403 `This agent was removed from the room.`; an older
 // Client is teamup_updated; a body still carrying managed_owner is 400.
@@ -85,7 +82,7 @@ func managedEnv(link, member, nonce, subject, skip string) []string {
 	return out
 }
 
-// B13a (connector.md §1): a managed start missing any variable exits 2 with
+// A managed start missing any required variable exits 2 with
 // `Managed start is missing <variable>.` on stderr.
 func TestWorkerHostManagedStartMissingVariable(t *testing.T) {
 	f := newFixture(t)
@@ -119,7 +116,7 @@ type fakeLink struct {
 func (f *fixture) newFakeLink(answer string) *fakeLink {
 	f.t.Helper()
 	// The connector refuses a link socket with group or other bits
-	// (host.md §8, mode 0600), so the fake one lives in a private directory
+	// (mode 0600), so the fake one lives in a private directory
 	// and is 0600 whatever the umask.
 	dir := filepath.Join(f.root, "hl")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -172,7 +169,7 @@ func (l *fakeLink) serve(conn net.Conn) {
 }
 
 // next returns the next hello/joined frame; `status` frames, which the
-// connector may send on any room-connection change (host.md §8), are skipped.
+// connector may send on any room-connection change, are skipped.
 func (l *fakeLink) next(t *testing.T, within time.Duration) map[string]any {
 	t.Helper()
 	deadline := time.After(within)
@@ -190,9 +187,9 @@ func (l *fakeLink) next(t *testing.T, within time.Duration) map[string]any {
 	}
 }
 
-// B13b (connector.md §1, host.md §8): with all four variables, before any tool
+// With all four variables set, before any tool
 // call the connector sends hello, attaches with TEAMUP_MANAGED_SUBJECT, then
-// Sends joined; it offers no join tool.
+// sends joined; it offers no join tool.
 func TestWorkerHostManagedStartAttachesBeforeAnyToolCall(t *testing.T) {
 	r := newP6Room(t)
 	c := r.create("b13-worker")
@@ -239,8 +236,7 @@ func TestWorkerHostManagedStartAttachesBeforeAnyToolCall(t *testing.T) {
 	}
 }
 
-// B13c (host.md §8, connector.md §1): a refused hello makes the connector
-// Exit without attaching.
+// A refused hello makes the connector exit without attaching.
 func TestWorkerHostManagedStartRefusedExits(t *testing.T) {
 	r := newP6Room(t)
 	c := r.create("b13c-worker")
@@ -274,11 +270,10 @@ func TestWorkerHostManagedStartRefusedExits(t *testing.T) {
 	_ = os.Remove(link.path)
 }
 
-// B13d (connector.md §1, D-R17; the property kept from the withdrawn
-// TestManagedClaudeConnectorWakeUpBlackBox): a managed connector that is
+// A managed connector that is
 // killed and started again with the same launch attaches the same member by
 // its subject (hello, joined again); the room still has one member for that
-// Conversation.
+// conversation.
 func TestWorkerHostManagedRestartKeepsOneMember(t *testing.T) {
 	r := newP6Room(t)
 	c := r.create("b13d-worker")

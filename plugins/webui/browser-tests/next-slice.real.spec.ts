@@ -71,7 +71,7 @@ for(const code of ["teamup_updated","replaced","room_too_old"] as const){
    await open(page,fault.launchURL,fault.output);const {text,form}=await draft(page);
    if(code==="replaced"){
     let intercepted=0;
-    // Inject only the real room's final wire event. S5 lifecycle production is integration coverage, not fabricated here.
+    // Inject only the real room's final wire event. Lifecycle event production is integration coverage, not fabricated here.
     await page.route(url => url.pathname.endsWith("/api/v1/events"),route=>{intercepted++;return route.fulfill({status:200,contentType:"text/event-stream",body:'event: connection.closed\ndata: {"type":"connection.closed","reason":"replaced"}\n\n'});});
     fault.dropEvents();
     await expect.poll(()=>intercepted,{timeout:15000}).toBe(1);

@@ -5,7 +5,6 @@ import {openPaired} from "./auth-helpers";
 import {mock, openP6Add, p6Command, p6Fixture} from "./worker-fixture";
 import {cardEdit, personRow} from "./member-card-helpers";
 
-// D-R8 and D-R36.
 // Caller-boundary evidence only; room/host admission is independently tested.
 test.afterEach(async ({request}) => {await request.post(`${mock}/test/reset`);});
 async function people(page: Page) {

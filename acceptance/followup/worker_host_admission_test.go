@@ -420,8 +420,8 @@ func TestWorkerHostCreateAdmittedAndDone(t *testing.T) {
 	}
 }
 
-// B3, B10(d), G3: a duplicate name, an empty name, a 65-character
-// Name and a control character are refused with D-R8's texts; nothing made.
+// Duplicate names, empty names, 65-character names and control characters
+// get their specific refusal text and create no worker.
 func TestWorkerHostNameRules(t *testing.T) {
 	r := newP6Room(t)
 	r.create("b3-taken")
@@ -590,7 +590,7 @@ func TestWorkerHostDismissManagedWorker(t *testing.T) {
 
 // ---- G. command line ----------------------------------------------------------
 
-// G7 (cli.md §1): `teamup agent hosts` prints the host block; an unknown
+// `teamup agent hosts` prints the host block; an unknown
 // worker and remove without --yes exit 2 with their texts; the removed
 // Commands are gone.
 func TestWorkerHostWorkerCommandLine(t *testing.T) {

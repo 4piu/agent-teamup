@@ -377,7 +377,7 @@ func (s *sandbox) buildFolders() []string {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	// install.md §5.3 rule 1 keeps a permanent build-root lock file; only a run-* folder is a leftover.
+	// The build-root lock file is permanent. Only a run-* folder is a leftover.
 	var names []string
 	for _, e := range entries {
 		if e.IsDir() && strings.HasPrefix(e.Name(), "run-") {

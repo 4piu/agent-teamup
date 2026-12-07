@@ -85,7 +85,7 @@ test("a failed re-read after reconnect (500 twice) shows only the loss notice un
   // While the re-reads fail, the notice is the only connection text and there is no Retry.
   await expect.poll(() => reads, {timeout: 20_000}).toBeGreaterThanOrEqual(1);
   await expect(page.getByText(lossText, {exact: true})).toBeVisible();
-  // every loss is the one `lost` state of the connection state machine (page.md 4.3)
+  // every loss is the one `lost` state of the connection state machine
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "lost");
   await expect(page.getByRole("button", {name: "Retry", exact: true})).toHaveCount(0);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected", {timeout: 20_000});

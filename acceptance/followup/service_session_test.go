@@ -45,8 +45,8 @@ func restartService(f *fixture, pluginID, dir, oldHandle string) string {
 	return handle
 }
 
-// S1 (room.md §2): a request from an ended service session is 401
-// Session_unknown; no service_generation is published.
+// A request from an ended service session is 401
+// session_unknown; no service_generation is published.
 func TestWorkerHostEndedSessionCantWrite(t *testing.T) {
 	f := newFixture(t)
 	f.up()
@@ -75,9 +75,9 @@ func TestWorkerHostEndedSessionCantWrite(t *testing.T) {
 	}
 }
 
-// S2, S3 (room.md §3): a new session's first ready publication appends one
+// A new session's first ready publication appends one
 // service.resources.reset and later ready publications none; each process
-// State change appends service.runtime.updated keyed by the service ID.
+// state change appends service.runtime.updated keyed by the service ID.
 func TestWorkerHostResourcesResetAndRuntimeEvents(t *testing.T) {
 	f := newFixture(t)
 	f.up()
@@ -128,12 +128,12 @@ func decodeSvcCommand(t *testing.T, body string) p6SvcCommand {
 	return doc.Command
 }
 
-// S4 (room.md §4, room-api.yaml service-commands): generic service commands
+// Generic service commands
 // go accepted → dispatched (claimed by the live session) → succeeded; a
 // claiming session that ends leaves the command outcome_unknown with
 // session_ended and its text, which a later session can't change (409
 // not_this_session); an accepted command outlives its requester's session
-// And is claimable; no effect, cancel or abandon field remains.
+// and is claimable; no effect, cancel or abandon field remains.
 func TestWorkerHostGenericServiceCommands(t *testing.T) {
 	f := newFixture(t)
 	f.up()
@@ -153,7 +153,7 @@ func TestWorkerHostGenericServiceCommands(t *testing.T) {
 		return decodeSvcCommand(t, string(res.Body)), string(res.Body)
 	}
 	report := func(id string) hostReply {
-		// room.md §4 as ruled : report_key and kind are removed.
+		// Result reports carry neither report_key nor kind.
 		return h.call(http.MethodPost, "/v1/service-commands/"+id+":report-result", map[string]any{
 			"outcome": "succeeded", "result": map[string]any{"service_generation": 1, "resource_id": "item_1", "resource_revision": 1}})
 	}
@@ -210,9 +210,8 @@ func TestWorkerHostGenericServiceCommands(t *testing.T) {
 	}
 }
 
-// S5 (room.md §5), the status half: the room's status carries no
-// work_holds. (The idle half, a dispatched command not holding the room up,
-// Needs a room without the fixture's hold; not coded here.)
+// The room status has no work_holds field. The idle test below uses a room
+// without the fixture's manual hold to check that a dispatched command cannot keep it up.
 func TestWorkerHostNoWorkHolds(t *testing.T) {
 	f := newFixture(t)
 	f.up()
@@ -221,7 +220,7 @@ func TestWorkerHostNoWorkHolds(t *testing.T) {
 		t.Fatalf("fixture precondition: status: exit %d %s", code, out)
 	}
 	if strings.Contains(out, "work_holds") {
-		t.Errorf("the status has no work_holds (room.md §5): %s", out)
+		t.Errorf("the status has no work_holds: %s", out)
 	}
 }
 
@@ -232,7 +231,7 @@ func serverRunning(f *fixture) bool {
 }
 
 // idleRoom is a room demand-started without the fixture's manual hold, under
-// a short idle timeout (room.md §5).
+// a short idle timeout.
 func idleRoom(t *testing.T) *fixture {
 	t.Helper()
 	f := newFixture(t)
@@ -253,13 +252,12 @@ func waitStopped(t *testing.T, f *fixture, within time.Duration, why string) {
 	}
 }
 
-// S5, the idle half :
-// the room stops once idle_timeout_ms has passed since the last activity
+// The room stops once idle_timeout_ms has passed since the last activity
 // (the start or end of an operator, agent or person request) with no request
 // being served and no hold. A dispatched generic command and service
 // sessions' requests don't hold it; a stream alone doesn't; requests marked
-// Teamup-Intent: passive don't ; a
-// Request in flight does; each request resets the timer.
+// Teamup-Intent: passive don't hold it. An active request in flight holds
+// the room and resets the timer.
 func TestWorkerHostIdleGate(t *testing.T) {
 	t.Run("dispatched command does not hold", func(t *testing.T) {
 		f := idleRoom(t)

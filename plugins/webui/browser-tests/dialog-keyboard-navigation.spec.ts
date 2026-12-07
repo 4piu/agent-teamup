@@ -1,7 +1,7 @@
 import {expect, test, type Page} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 
-// Tabs follow the WAI-ARIA tabs pattern, and Dialog and Sheet (now Base UI popups) keep page.md's focus rules:
+// Tabs follow the WAI-ARIA tabs pattern, and Dialog and Sheet (now Base UI popups) keep these focus rules:
 // focus goes into the popup on open, Escape closes it, and focus returns to the control that opened it. At 390 px, by keyboard alone.
 // The surfaces: Settings, channel details, Add agent (Create agent) and the member sheet.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;

@@ -11,10 +11,9 @@ import (
 	"time"
 )
 
-// two real `teamup install --from <checkout>` runs
+// Two real `teamup install --from <checkout>` runs
 // in one scratch project, started together, 20 times. Every pair: each run
-// finishes (exit 0) or is refused with the lifecycle lock's message (install.md
-// §5.4 rule 2); neither ever reports a vanished build folder (`no such file or
+// finishes (exit 0) or is refused with the lifecycle lock's message; neither ever reports a vanished build folder (`no such file or
 // directory`) or a lock it could not take (`resource temporarily unavailable`).
 // Env: IF_ENTRY (the candidate's launcher), IF_SOURCE (its checkout), and the
 // FU_* core pin of the fixture.

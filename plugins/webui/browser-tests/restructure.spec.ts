@@ -81,14 +81,6 @@ test("blank Name disables Create and an empty Description is sent explicitly",as
 const dialog=await add(page);await select(dialog,"Template").selectOption("claude");await field(dialog,"Name").fill("   ");await expect(dialog.getByRole("button",{name:"Create",exact:true})).toBeDisabled();expect(await commands(request)).toEqual([]);await field(dialog,"Name").fill("Required name");await create(dialog);expect((await commands(request))[0].args).toMatchObject({display_name:"Required name",description:""});
 });
 
-// D-R8 at; Alice .
-
-
-
-
-;
-
-
 test("switching templates cannot retain the previous app candidate",async({page,request})=>{
 const dialog=await add(page, "add_existing");await select(dialog,"Template").selectOption("codex");await select(dialog,"Conversation").selectOption("codex-existing-1");await select(dialog,"Template").selectOption("copilot");await expect(select(dialog,"Conversation")).toHaveValue("");await expect(select(dialog,"Conversation").locator('option[value="codex-existing-1"]')).toHaveCount(0);await expect(select(dialog,"Conversation").locator('option[value="1ab90560-6fa2-4d64-a7d8-ef307056ad7a"]')).toHaveCount(1);expect(await commands(request)).toEqual([]);
 });

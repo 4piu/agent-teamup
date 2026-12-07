@@ -1,4 +1,4 @@
-// Command fixture-plugin is the independently built R6 conformance service.
+// Command fixture-plugin is the independently built conformance service.
 // It intentionally imports only the Go standard library.
 package main
 

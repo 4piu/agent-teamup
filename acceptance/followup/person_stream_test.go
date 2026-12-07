@@ -80,7 +80,7 @@ func TestPersonStreamIncludesOtherMembersChannelMessages(t *testing.T) {
 	replayedID := otherMembersMessage("replay")
 	replayBarrier := barrier("replay")
 	replay := f.openLedger(person, cursor)
-	// This addressed control remains visible even under B1, distinguishing
+	// This addressed control remains visible with the recipient filter active, distinguishing
 	// broken addressing-filter semantics from a stream that never opened.
 	f.p4PositiveControl(replay, []string{replayBarrier})
 	assertPersonEvents(replay, replayedID, "replay")

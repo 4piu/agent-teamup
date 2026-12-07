@@ -5,7 +5,7 @@ import {expect, test, type Page} from "./csp-test";
 // and for a browser that must pair again, never while an activation is running.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 /**
- * The no-flash oracle (A1). It reads every MutationRecord, not the DOM when a callback happens to run: an overlay or an inert
+ * The no-flash check. It reads every MutationRecord, not the DOM when a callback happens to run: an overlay or an inert
  * attribute that appears and is removed within one task is still recorded. `watchGate` is defined in an init script, before any
  * page script and so before an activation starts, and the page's own watcher (`gateFlash`) is the one the tests read.
  */
