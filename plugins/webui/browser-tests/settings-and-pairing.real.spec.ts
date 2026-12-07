@@ -71,7 +71,7 @@ for (const [key, value, shown] of [["connection_timeout_ms", 91000, 91], ["allow
 
 for (const kind of ["config_edited", "config_stale", "config_invalid", "unknown_key", "forbidden", "other"] as const) {
   test(`${kind} retains edit and offers exact action`, async ({page}) => {
-    const panel = await open(page), row = entry(panel, "connection_timeout_ms"); await draft(row, 91); // 91 seconds = 91000 ms (TD-11)
+    const panel = await open(page), row = entry(panel, "connection_timeout_ms"); await draft(row, 91); // 91 seconds = 91000 ms
     let reply: any;
     await page.route(url => url.pathname.endsWith("/api/v1/config/settings"), async route => {
       const body = route.request().postDataJSON();

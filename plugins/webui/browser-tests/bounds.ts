@@ -174,7 +174,7 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
     };
 
     for (const element of all) {
-      if (isLayer(element)) continue; // BD-5: a layer is drawn over the page, so only what is inside it is measured
+      if (isLayer(element)) continue; // a layer is drawn over the page, so only what is inside it is measured
       const box = layoutBox(element);
       if (scrolledAway(element, box)) continue;
       const style = cs(element);
@@ -188,7 +188,7 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
         const hs = cs(holder), frame = holder.getBoundingClientRect();
         const inner = {left: frame.left + px(hs.borderLeftWidth), right: frame.right - px(hs.borderRightWidth), top: frame.top + px(hs.borderTopWidth), bottom: frame.bottom - px(hs.borderBottomWidth)};
         const across = ring.right > inner.left && ring.left < inner.right && ring.bottom > inner.top && ring.top < inner.bottom;
-        const ellipsized = hs.textOverflow === "ellipsis"; // BD-4: an ellipsis is the intended cut sideways
+        const ellipsized = hs.textOverflow === "ellipsis"; // an ellipsis is the intended cut sideways
         const xCut = clippingValue(hs.overflowX) && !ellipsized && (ring.right > inner.right + TOL || ring.left < inner.left - TOL);
         const yCut = clippingValue(hs.overflowY) && (ring.bottom > inner.bottom + TOL || ring.top < inner.top - TOL);
         if (across && (xCut || yCut)) {

@@ -225,7 +225,7 @@ for(const option of ["keep","archive","delete"] as const) test(`real managed ${o
   let card=await openMemberCard(page,row);
   await expect(fact(card,"Model")).toContainText(`${model} · medium`);
   await expect(fact(card,"Context")).toContainText("40%");
-  await expect(fact(card,"Usage").getByRole("meter",{name:"5-hour limit"})).toHaveAttribute("aria-valuetext",/^37% used/); // WU-3
+  await expect(fact(card,"Usage").getByRole("meter",{name:"5-hour limit"})).toHaveAttribute("aria-valuetext",/^37% used/);
 
   await closeMemberCard(page);
   await row.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();

@@ -379,7 +379,7 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   await expect(fact(card,"Activity")).toContainText("Observed");
   await expect(fact(card,"Model")).toContainText("gpt-x · high");
   await expect(fact(card,"Context")).toContainText("40%");
-  await expect(fact(card,"Usage").getByRole("meter",{name:"Weekly limit"})).toHaveAttribute("aria-valuetext",/^87% used/); // WU-3
+  await expect(fact(card,"Usage").getByRole("meter",{name:"Weekly limit"})).toHaveAttribute("aria-valuetext",/^87% used/);
   await expect(fact(card,"Subagents")).toContainText("2 running");
   await expect(fact(card,"Compaction")).toContainText("In progress");
   await expect(fact(card,"Conversation")).toContainText("Release review");
@@ -483,7 +483,7 @@ test("BYOC Pause/Resume uses worker commands and leaves native Stop separate",as
   const resume=page.getByRole("dialog",{name:"Resume room delivery for BYOC worker?"});
   await resume.getByRole("button",{name:"Resume room delivery",exact:true}).click();await expect(resume).toHaveCount(0);
   card=await openMemberCard(page,person);
-  await expect(card.locator(".fact").filter({has:page.locator("dt",{hasText:/^Delivery$/})})).toHaveCount(0); // WU-5: no fact while delivery is active
+  await expect(card.locator(".fact").filter({has:page.locator("dt",{hasText:/^Delivery$/})})).toHaveCount(0); // no fact while delivery is active
   await closeMemberCard(page);
   const {posts}=await(await request.get(`${mock}/test/worker-posts`)).json();
   expect(posts).toHaveLength(2);

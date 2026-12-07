@@ -137,7 +137,7 @@ test(`${kind} unknown is verbatim result_text`, async ({page, request}) => {
   await request.post(`${mock}/test/worker`, {data:{member_id:"mem_worker1", control_mode:"managed", worker}});
   await request.post(`${mock}/test/worker-script`, {data:[{kind, state:"unknown", result_text:text}]});
   await people(page);
-  if (kind === "change_model") await cardEdit(page, "opencode-worker a1b2c3", "Change model"); // WU-4: the ✎ on the card
+  if (kind === "change_model") await cardEdit(page, "opencode-worker a1b2c3", "Change model"); // the ✎ on the card
   else {
     const row = personRow(page, "opencode-worker a1b2c3");
     await row.hover();

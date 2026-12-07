@@ -41,7 +41,7 @@ async function settings(page: Page) {
 }
 async function editCodex(page: Page) {
   await members(page);
-  await cardEdit(page, "Codex 01a0b89d", "Edit details"); // WU-4: the ✎ after the name
+  await cardEdit(page, "Codex 01a0b89d", "Edit details"); // the ✎ after the name
   return page.getByRole("dialog").filter({has:page.getByRole("group",{name:"Picture",exact:true})});
 }
 function pictureWrites(page: Page) {

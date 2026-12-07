@@ -143,7 +143,7 @@ async function launch(shard, count, steps, extra, blobs, stopping) {
   shard.report = {status: 'passed', duration: 0, cases: []};
   shard.configResults = [];
   if (!shard.phase) {
-    // The other shards wait for the proof, so a wrong font stops the run before any
+    // The other shards wait for the proof, so a wrong font stops the run before any case starts.
     if (shard.index === 1) {try {await runFontProof(shard, baseEnv);} finally {proofResolved(shard.fontProof?.ok === true);}}
     else if (!await proofDone) shard.stopped = 'font proof failed on shard 1';
   }

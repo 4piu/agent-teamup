@@ -175,7 +175,7 @@ test("real core BYOC Pause and Resume use worker commands and preserve identity"
       expect(await admission.json()).toMatchObject({member_id:memberID,kind,state:"done"});
       await expect.poll(async()=>(await(await page.request.get(memberURL)).json()).mail_paused).toBe(kind==="pause");
       const member=await(await page.request.get(memberURL)).json();expect(member.id).toBe(memberID);expect(member.control_mode).toBe("byoc");
-      const card=await openMemberCard(page,person);const delivery=card.locator(".fact").filter({has:page.locator("dt",{hasText:/^Delivery$/})});if(kind==="pause")await expect(delivery).toContainText("Paused");else await expect(delivery).toHaveCount(0); // WU-5: only while pausedawait closeMemberCard(page);
+      const card=await openMemberCard(page,person);const delivery=card.locator(".fact").filter({has:page.locator("dt",{hasText:/^Delivery$/})});if(kind==="pause")await expect(delivery).toContainText("Paused");else await expect(delivery).toHaveCount(0); // only while paused
     }
     expect(commands[1].idempotency_key).not.toBe(commands[0].idempotency_key);
   } finally {

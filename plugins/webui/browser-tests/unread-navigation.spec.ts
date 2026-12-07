@@ -126,7 +126,7 @@ test("unread summary arriving after the latest page offers its captured older bo
   await expect(draft).toHaveValue("Keep this exact draft");
   expect(await page.locator(".composer-reply").textContent()).toBe(reply);
   expect(await page.locator(".recipient-chips").textContent()).toBe(recipients);
-  await readMessageEnd(page, row(page)); // R-1: unread_3 is Seen when its top passes, not by the jump itself.
+  await readMessageEnd(page, row(page)); // unread_3 is Seen when its top passes, not by the jump itself.
   await settleSeen(page);
   await channels(page);
   await page.locator(".channel-button").filter({hasText: "# ops"}).click();
@@ -225,7 +225,7 @@ test("repeated activation reuses the jump while later arrivals and ack do not re
   await request.post(`${mock}/test/update-read-state`, {data: {id: "arrival_during_jump",
     read_state: [p5Receipt("human_self", "2026-11-01T04:00:00Z")]}});
   await (await summary).finished(); await paint(page);
-  expect(refetches).toBe(0); // P-3: no message read outside the window.
+  expect(refetches).toBe(0); // no message read outside the window.
   await expect(article(page)).toBeInViewport();
   const box = await article(page).boundingBox();
   const scrollerY = (await page.locator("#message-scroller").boundingBox())!.y;
@@ -295,7 +295,7 @@ test("an arrival during held paging cannot erase the captured boundary even when
     await expect(article(page)).toBeFocused();
     await expect(row(page).getByText("New messages", {exact: true})).toHaveCount(1);
     await exactRows(1, 103, false);
-    await readMessageEnd(page, row(page)); // R-1: unread_3 is Seen when its top passes, not by the jump itself.
+    await readMessageEnd(page, row(page)); // unread_3 is Seen when its top passes, not by the jump itself.
     await settleSeen(page);
     await channels(page);
     await page.locator(".channel-button").filter({hasText: "# ops"}).click();
@@ -397,7 +397,7 @@ test("a failed cross-channel unread open stays here and Retry repeats the whole 
   expect(box.y).toBeGreaterThanOrEqual(viewport.y);
   expect(box.x + box.width).toBeLessThanOrEqual(viewport.x + viewport.width);
   expect(box.y + box.height).toBeLessThanOrEqual(viewport.y + viewport.height);
-  await topAligned(page, target); // R-6: the first unread sits at the top of the scroller, never centred.
+  await topAligned(page, target); // the first unread sits at the top of the scroller, never centred.
   expect({targetReads, olderReads, newerReads}).toEqual({targetReads: 2, olderReads: 2, newerReads: 2});
   await expect(error).toHaveCount(0); await expect(retry).toHaveCount(0);
 });

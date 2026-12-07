@@ -193,7 +193,7 @@ test("a managed worker's actions stay steady while the runtime refreshes", async
 test("saving an agent's details shows no warning on the way to closing", async ({page}) => {
   // Owner, 2026-10-14: an orange warning flashed while the dialog closed.
   await loadDemo(page);
-  await cardEdit(page, "opencode-worker a1b2c3", "Edit details"); // WU-4
+  await cardEdit(page, "opencode-worker a1b2c3", "Edit details");
   const dialog = page.getByRole("dialog", {name: "Edit opencode-worker a1b2c3"});
   await dialog.evaluate((element) => {
     const seen: string[] = [];
@@ -248,7 +248,7 @@ await loadDemo(page);await openMenu(page,"claude-live 6b4ffc41");await page.getB
 
 test("Edit details renames a member through a dialog", async ({page, request}) => {
   await loadDemo(page);
-  await cardEdit(page, "Codex 01a0b89d", "Edit details"); // WU-4
+  await cardEdit(page, "Codex 01a0b89d", "Edit details");
   const dialog = page.getByRole("dialog", {name: "Edit Codex 01a0b89d"});
   await dialog.getByRole("textbox", {name: "Name"}).fill("Codex reviewer");
   await dialog.getByRole("button", {name: "Save"}).click();
@@ -271,7 +271,7 @@ test("Remove from room explains, confirms with Cancel focused, and removes", asy
 test("the owner makes an agent a coordinator from the member menu", async ({page, request}) => {
   await loadDemo(page);
   await openMenu(page, "Codex 01a0b89d");
-  await page.getByRole("menuitem", {name: "Make a coordinator", exact: true}).click(); // CP-6
+  await page.getByRole("menuitem", {name: "Make a coordinator", exact: true}).click();
   await page.getByRole("dialog", {name: "Make Codex 01a0b89d a coordinator?"}).getByRole("button", {name: "Make coordinator"}).click();
   await expect.poll(async () => (await (await request.get(`${mock}/test/last-member-mutation`)).json())?.body?.profile).toBe("coordinator");
 });

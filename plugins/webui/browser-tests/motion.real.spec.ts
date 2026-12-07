@@ -172,12 +172,13 @@ for(const width of [1440,390]) {
   // page-drawn suggestions reverse on their original element too.
   await closePhonePane(page);
   const box=page.getByRole("textbox",{name:"Message",exact:true});
-  // Alice / Ivan: exercise typed input; paste-to-Escape is the separate accessibility defect.
+  // Type the seeded worker mention to exercise the keyboard input path.
+  const mention="@popover-motion";
   await expect(box).toHaveValue("");
-  await box.pressSequentially("@popover-motion");const suggestions=page.locator(".mention-picker");
+  await box.pressSequentially(mention);const suggestions=page.locator(".mention-picker");
   await expect(suggestions).toBeVisible();
   await suggestions.evaluate(el=>{(window as any).__popoverMotionSuggestion=el;return Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{})));});
-  await box.evaluate(el=>{(window as any).__popoverMotionMentionContinuity=new Promise<{before:number;after:number}>((resolve,reject)=>{
+  await box.evaluate((el,prefix)=>{(window as any).__popoverMotionMentionContinuity=new Promise<{before:number;after:number}>((resolve,reject)=>{
    const old=(window as any).__popoverMotionSuggestion as HTMLElement;
    const timer=setTimeout(()=>reject(new Error("no painted mention mid-close frame")),1000);
    const sample=()=>{
@@ -187,11 +188,11 @@ for(const width of [1440,390]) {
      // Same input path as a Backspace, delivered in the sampled frame so
      // automation transport cannot consume the short close interval.
      const setter=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!;
-     setter.call(el,"@motion");el.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"deleteContentBackward"}));
+     setter.call(el,prefix);el.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"deleteContentBackward"}));
      queueMicrotask(()=>resolve({before:opacity,after:Number(getComputedStyle(old).opacity)}));
     }else requestAnimationFrame(sample);
    };requestAnimationFrame(sample);
-  });});
+  });},mention.slice(0,-1));
   await box.press("Escape");
   const continuity=await page.evaluate(()=> (window as any).__popoverMotionMentionContinuity as Promise<{before:number;after:number}>);
   await expect(suggestions).toBeVisible();await expect(suggestions).not.toHaveAttribute("data-closing","");
@@ -199,7 +200,7 @@ for(const width of [1440,390]) {
   await expect(suggestions).toHaveCount(1);
   expect(Math.abs(continuity.after-continuity.before)).toBeLessThan(.25);
   // Record the setter-driven selection through a real typed key before the final single Escape.
-  await box.pressSequentially("4");await expect(box).toHaveValue("@popover-motion");
+  await box.pressSequentially(mention.slice(-1));await expect(box).toHaveValue(mention);
   await box.press("Escape");await expect(suggestions).toHaveCount(0);await box.fill("");
  });
  test(`live settings Fast Off System and persistence ${width}`,async({page},info)=>{

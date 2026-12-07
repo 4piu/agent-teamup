@@ -27,7 +27,7 @@ import (
 
 const (
 	ihIdle       = 10 * time.Second // TEAMUP_TEST_IDLE_TIMEOUT
-	ihRecheck    = 15 * time.Second // the gate's recheck delay (room.md §5, H-2)
+	ihRecheck    = 15 * time.Second // the idle gate's recheck delay
 	ihStopWithin = ihIdle + ihRecheck + 500*time.Millisecond
 )
 
@@ -157,40 +157,40 @@ func TestIdleholdWorkerHoldsRoom(t *testing.T) {
 	t.Parallel()
 	r := newIhRoom(t)
 	c := r.worker("ih-a1")
-	r.aliveFor(60*time.Second, "A-1")
+	r.aliveFor(60*time.Second, "while the enabled worker is quiet")
 	if st, sub, ok := r.stateQuietly(c.MemberID); !ok || st != "running" || sub != "idle" {
 		t.Errorf("the worker reads %q/%q after 60 s of quiet, want running/idle", st, sub)
 	}
 }
 
-// as, then the worker is stopped; the room stops within
-// Idle_timeout + recheck of the command's response.
+// After one switched-on worker has kept the room up for 60 s without
+// requests, stop it. The room stops within the idle timeout plus one recheck.
 func TestIdleholdLastHoldReleased(t *testing.T) {
 	t.Parallel()
 	r := newIhRoom(t)
 	c := r.worker("ih-a2")
-	r.aliveFor(60*time.Second, "A-2 before the stop")
+	r.aliveFor(60*time.Second, "before stopping the worker")
 	r.f.must("agent", "stop", c.MemberID)
 	stopped := time.Now()
-	r.f.waitFor(20*time.Second, func() bool { st, _, ok := r.stateQuietly(c.MemberID); return !ok || st == "stopped" }, "A-2: the worker reads stopped")
-	took := r.stopsWithin(stopped, ihStopWithin, "A-2")
+	r.f.waitFor(20*time.Second, func() bool { st, _, ok := r.stateQuietly(c.MemberID); return !ok || st == "stopped" }, "the worker reads stopped")
+	took := r.stopsWithin(stopped, ihStopWithin, "after stopping the worker")
 	t.Logf("the room stopped %s after the stop command", took.Round(100*time.Millisecond))
 }
 
-// a fake turn of 60 s that makes no Teamup call: the room stays up
-// Throughout and the turn ends normally.
+// The room stays up during a 60 s fake turn with no Teamup calls,
+// and the turn ends normally.
 func TestIdleholdLongTurnKeepsRoom(t *testing.T) {
 	t.Parallel()
 	r := newIhRoom(t)
 	c := r.worker("ih-a3")
 	r.f.post(r.f.sender(), r.f.channelID(r.owner), c.MemberID, "ih-a3 (BUSY60) a long turn", nil)
-	r.f.waitFor(40*time.Second, func() bool { return len(r.landedFrames()) >= 1 }, "A-3: the app takes the message")
-	r.aliveFor(55*time.Second, "A-3 during the turn")
+	r.f.waitFor(40*time.Second, func() bool { return len(r.landedFrames()) >= 1 }, "the app takes the message")
+	r.aliveFor(55*time.Second, "during the long turn")
 	r.f.waitFor(40*time.Second, func() bool {
 		done, _ := filepath.Glob(filepath.Join(r.records, "turn-done-*.json"))
 		return len(done) == 1
-	}, "A-3: the 60 s turn finishes")
-	r.f.waitFor(30*time.Second, func() bool { st, sub, ok := r.stateQuietly(c.MemberID); return ok && st == "running" && sub == "idle" }, "A-3: the worker is running and idle after the turn")
+	}, "the 60 s turn finishes")
+	r.f.waitFor(30*time.Second, func() bool { st, sub, ok := r.stateQuietly(c.MemberID); return ok && st == "running" && sub == "idle" }, "the worker is running and idle after the turn")
 }
 
 // A worker in needs_you doesn't hold the room.
@@ -200,8 +200,8 @@ func TestIdleholdNeedsYouDoesNotHold(t *testing.T) {
 	c := r.worker("ih-a4")
 	last := time.Now()
 	r.f.post(r.f.sender(), r.f.channelID(r.owner), c.MemberID, "ih-a4 (AUTHFAIL) the app asks to sign in", nil)
-	r.f.waitFor(40*time.Second, func() bool { st, _, ok := r.stateQuietly(c.MemberID); return ok && st == "needs_you" }, "A-4: the worker reads needs_you")
-	took := r.stopsWithin(last, ihStopWithin+10*time.Second, "A-4")
+	r.f.waitFor(40*time.Second, func() bool { st, _, ok := r.stateQuietly(c.MemberID); return ok && st == "needs_you" }, "the worker reads needs_you")
+	took := r.stopsWithin(last, ihStopWithin+10*time.Second, "after the worker needs attention")
 	t.Logf("the room stopped %s after the last request (the message)", took.Round(100*time.Millisecond))
 }
 
@@ -221,13 +221,13 @@ func (r *ihRoom) hostPID() int {
 	return 0
 }
 
-// the worker's last report says running, but its host's service
-// Session has ended: the report holds nothing and the room stops.
+// The worker's last report says running, but its host's service
+// session has ended: the report holds nothing and the room stops.
 func TestIdleholdDeadHostHoldsNothing(t *testing.T) {
 	t.Parallel()
 	r := newIhRoom(t)
 	r.worker("ih-a5")
-	r.aliveFor(30*time.Second, "A-5 before the host dies (the running worker holds the room)")
+	r.aliveFor(30*time.Second, "before the host dies, while the running worker holds the room")
 	// The room relaunches a service that was killed, at most three times within a
 	// minute (internal/plugins/host.go maxUnexpectedRestarts); the host is killed by
 	// its exact PID until no replacement comes, which is the state to test: a
@@ -250,7 +250,7 @@ func TestIdleholdDeadHostHoldsNothing(t *testing.T) {
 	if killed.IsZero() {
 		t.Fatalf("fixture precondition: the host runs before it is killed")
 	}
-	took := r.stopsWithin(killed, ihStopWithin, "A-5")
+	took := r.stopsWithin(killed, ihStopWithin, "after the host session ends")
 	t.Logf("the room stopped %s after the host session ended", took.Round(100*time.Millisecond))
 }
 
@@ -266,6 +266,6 @@ func TestIdleholdByocDoesNotHold(t *testing.T) {
 	last := time.Now()
 	r := &ihRoom{&p6RealHost{f: f}}
 	// Only the connector's heartbeats and status reports reach the room now.
-	took := r.stopsWithin(last, ihStopWithin, "A-6")
+	took := r.stopsWithin(last, ihStopWithin, "after the BYOC connector’s last active request")
 	t.Logf("the room stopped %s after the BYOC connector's last active request", took.Round(100*time.Millisecond))
 }

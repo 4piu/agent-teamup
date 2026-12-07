@@ -11,7 +11,7 @@ test.beforeAll(async({},info)=>{test.setTimeout(180000);room=new W3Room(`w3-${in
 test.afterAll(async()=>{if(room)await room.cleanup();});
 const fact=(card:Locator,label:string)=>card.locator(".fact").filter({has:card.page().locator("dt",{hasText:new RegExp(`^${label}$`)})});
 const chips=(card:Locator)=>card.locator(".member-card-chips");
-const workerLabels=["Start","Stop","Clear conversation","Compact","Stop current task"]; // WU-10: Change model is the card's ✎ now
+const workerLabels=["Start","Stop","Clear conversation","Compact","Stop current task"]; // Change model is the card's ✎ now
 async function menu(page:Page,name:string,expected:string[]) {
   const row=personRow(page,name);await row.hover();await row.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
   // Menu mounting is asynchronous; assert readiness before the exact action set,

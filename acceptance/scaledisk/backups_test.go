@@ -291,7 +291,7 @@ func TestBackupAnswerShape(t *testing.T) {
 		for k := range raw {
 			switch k {
 			case "path", "missing", "copied_attachments", "removed", "remove_failed":
-			case "previous_error": // R-15: only when a --to backup couldn't read the default folder
+			case "previous_error": // only when a --to backup couldn't read the default folder
 				if !explicit {
 					t.Errorf("%s: previous_error on a default backup: %s", label, r.Body)
 				}

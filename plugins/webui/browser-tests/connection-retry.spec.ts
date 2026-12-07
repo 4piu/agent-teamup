@@ -25,7 +25,7 @@ async function recoveryPage(page: import("@playwright/test").Page) {
   page.on("requestfailed", request => seenPending.delete(request));
   await openPaired(page);
   await expect(page.locator(".connection"), "setup: stream opened before loss").toHaveAttribute("data-state", "connected");
-  await readToLatest(page); // R-2: the demo opens at its first unread; reading to the latest produces the initial Seen this set-up observes
+  await readToLatest(page); // the demo opens at its first unread; reading to the latest produces the initial Seen this set-up observes
   await settleSeen(page);
   const attempts: Array<{at: number; cursor: string | null}> = [];
   const active = new Set<import("@playwright/test").Request>();

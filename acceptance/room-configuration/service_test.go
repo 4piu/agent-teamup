@@ -64,8 +64,9 @@ func (f *fixture) installService(pluginID string) *serviceFixture {
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		f.t.Fatal(err)
 	}
-	f.goBuild(filepath.Join(bundle, "teamup-p2-fixture-service"), "./acceptance/room-configuration/fixture-service", "acceptance")
-	manifest, err := os.ReadFile(filepath.Join(f.repoRoot(), "acceptance", "p2-config", "fixture-service", "manifest.json"))
+	const fixturePackage = "./acceptance/room-configuration/fixture-service"
+	f.goBuild(filepath.Join(bundle, "teamup-p2-fixture-service"), fixturePackage, "acceptance")
+	manifest, err := os.ReadFile(filepath.Join(f.repoRoot(), fixturePackage, "manifest.json"))
 	if err != nil {
 		f.t.Fatal(err)
 	}

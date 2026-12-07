@@ -126,7 +126,7 @@ const workerMenu = async (page: Page, name = worker) => {
 const workerDialog = (item: string, name = worker) => async (page: Page) => { if (item === "Change model") { await members(page); await cardEdit(page, name, item); } else { await workerMenu(page, name); await page.getByRole("menuitem", {name: item}).click(); } await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(300); };
 const channelDestructiveDialog = (action: "Archive channel" | "Delete channel") => async (page: Page) => {
   await openCatalogChannel(page, "release-readiness-and-rollout-coordination-for-the-fourth-quarter-2026", "msg_real_long_channel");
-  await page.getByRole("button", {name: "Edit channel", exact: true}).click(); // TD-5: the header's button
+  await page.getByRole("button", {name: "Edit channel", exact: true}).click(); // the header's button
   const panel = page.getByRole("dialog").last();
   await panel.getByRole("button", {name: action, exact: true}).click();
   await expect(page.getByRole("dialog").last()).toBeVisible();

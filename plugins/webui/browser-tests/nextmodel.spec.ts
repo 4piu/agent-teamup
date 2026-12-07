@@ -14,7 +14,7 @@ for (const adapter of ["claude-stream-json", "codex-app-server", "opencode-servi
     await f.member({control_mode:"managed", worker:{...p6Worker("running", "busy"), adapter}});
     await openPaired(page);
     if (page.viewportSize()!.width < 640) await page.getByRole("button", {name:"Members", exact:true}).click();
-    await cardEdit(page, name, "Change model"); // WU-4: the ✎ on the card
+    await cardEdit(page, name, "Change model"); // the ✎ on the card
     const dialog = page.getByRole("dialog", {name:`Change ${name}'s model`, exact:true});
     await expect(dialog).toContainText("Applies from its next turn.");
     await dialog.getByRole("combobox", {name:"Model", exact:true}).selectOption("model-no-levels");

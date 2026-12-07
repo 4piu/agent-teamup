@@ -11,7 +11,7 @@ const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 test.beforeEach(async ({request}) => {
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
-  await seedDemoRead(request); // the page opens at the latest; sending from a first-unread open reads the channel (R-2)
+  await seedDemoRead(request); // the page opens at the latest; sending from a first-unread open reads the channel
 });
 
 async function ready(page: Page) {

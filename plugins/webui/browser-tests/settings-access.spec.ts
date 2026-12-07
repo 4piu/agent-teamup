@@ -65,7 +65,7 @@ test("the pairing code is a selectable monospace chip, with an announced copy bu
   const code = panel.getByLabel("Current pairing code", {exact: true});
   const style = await code.evaluate((element) => { const css = getComputedStyle(element); return {family: css.fontFamily, size: parseFloat(css.fontSize), select: css.userSelect, base: parseFloat(getComputedStyle(document.documentElement).fontSize), background: css.backgroundColor}; });
   expect(style.family).toMatch(/mono|Consolas|Menlo/i);
-  expect(style.size).toBe(style.base); // ST-7: text-base chip
+  expect(style.size).toBe(style.base); // text-base chip
   expect(style.background).not.toBe("rgba(0, 0, 0, 0)");
   expect(style.select).toBe("all");
   // one label, then the code chip, Copy and time-left text on the row.

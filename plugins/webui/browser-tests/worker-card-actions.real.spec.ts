@@ -157,7 +157,7 @@ for(const value of [200000,"auto",null] as const)
 test(`card auto-compact fact for ${value}`,async({page})=>{
  const {name}=await worker(page,codex,{autocompact:value,...(value===null?{state:"stopped",sub_state:null}:{})});
  const card=await room.card(page,name),row=fact(page,card,"Auto-compact");
- if(value===null)await expect(row).toContainText("Not reported"); // WU-4: offered ✎ with no value shows Not reported
+ if(value===null)await expect(row).toContainText("Not reported"); // offered ✎ with no value shows Not reported
  else {
   await expect(row).toHaveText(`Auto-compact${value==="auto"?"default":"200k tokens"}`);
   await expect(fact(page,card,"Model").locator("xpath=following-sibling::*[1]")).toContainText("Auto-compact");

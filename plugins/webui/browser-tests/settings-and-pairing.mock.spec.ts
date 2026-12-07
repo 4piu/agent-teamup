@@ -52,7 +52,7 @@ test("stored milliseconds stay 90000", async ({page}) => {
 test("member and description byte counters and avatar validation", async ({page}) => {
   await openPaired(page); const toggle = page.getByRole("button", {name: "Members", exact: true});
   if (page.viewportSize()!.width < 600) await toggle.click();
-  await cardEdit(page, "Codex 01a0b89d", "Edit details"); // WU-4: the ✎ after the name
+  await cardEdit(page, "Codex 01a0b89d", "Edit details"); // the ✎ after the name
   const panel = page.getByRole("dialog").filter({has: page.getByRole("textbox", {name: "Name", exact: true})});
   await panel.evaluate(async element => { await Promise.all(element.getAnimations({subtree: true}).filter(a => a.effect?.getComputedTiming().iterations !== Infinity).map(a => a.finished.catch(() => undefined))); });
   for (const theme of ["light", "dark"]) {

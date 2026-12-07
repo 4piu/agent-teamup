@@ -71,8 +71,8 @@ test.describe("the card", () => {
     const order = await tops(card.locator(".member-card-name"), card.getByText(description.slice(0, 40)), fact(card, "Model").locator("dt"), fact(card, "Auto-compact").locator("dt"), card.getByRole("button", {name: "Conversation", exact: true}));
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     await expect(card.locator(".member-card-footer").getByRole("button")).toHaveCount(1);
-    await expect(fact(card, "Delivery")).toHaveCount(0); // WU-5: only while paused
-    await expect(fact(card, "Limits")).toContainText("not reported by"); // WU-3: no windows
+    await expect(fact(card, "Delivery")).toHaveCount(0); // only while paused
+    await expect(fact(card, "Limits")).toContainText("not reported by"); // no windows
   });
 
   test("the card is shorter than the base's (desktop)", async ({page}, testInfo) => {
@@ -116,7 +116,7 @@ test.describe("the card", () => {
     await expect(card.getByRole("button", {name: /^Model: /})).toBeFocused();
     await expect(card).toBeVisible();
     await page.keyboard.press("Tab"); await expect(card.getByRole("button", {name: /^Auto-compact: /})).toBeFocused();
-    await page.keyboard.press("Tab"); await expect(card.getByRole("button", {name: "Copy folder path"})).toBeFocused(); // every focusable element in the card is a control (WU-6a)
+    await page.keyboard.press("Tab"); await expect(card.getByRole("button", {name: "Copy folder path"})).toBeFocused(); // every focusable element in the card is a control
     await page.keyboard.press("Tab"); await expect(card.getByRole("button", {name: "Conversation", exact: true})).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(card).toHaveCount(0);
@@ -147,7 +147,7 @@ test.describe("the panel and its tabs", () => {
     let card = await openMemberCard(page, row(page));
     await card.getByRole("button", {name: "Conversation", exact: true}).click();
     await sidePanel(page).getByRole("tab", {name: "Actions", exact: true}).click();
-    await expect(memberCard(page)).toHaveCount(0); // WU-7: the card closes first
+    await expect(memberCard(page)).toHaveCount(0); // the card closes first
     const strip = tabs(page);
     await expect(strip.getByRole("tab", {name: "Actions"})).toHaveAttribute("aria-selected", "true");
     await expect(strip.getByRole("tab", {name: "Actions"})).toBeFocused();
@@ -161,7 +161,7 @@ test.describe("the panel and its tabs", () => {
     await sidePanel(page).getByRole("button", {name: "Close", exact: true}).click();
     await expect(sidePanel(page)).toHaveCount(0);
     await expect(avatar).toBeFocused();
-    await expect(memberCard(page)).toHaveCount(0); // WU-7: the return does not reopen the card
+    await expect(memberCard(page)).toHaveCount(0); // the return does not reopen the card
     // The card's Open conversation: Conversation tab; the menu's: same, and Close returns to the trigger.
     card = await openMemberCard(page, row(page));
     await card.getByRole("button", {name: "Conversation", exact: true}).click();

@@ -10,7 +10,7 @@ async function load(page: Page) {
   if (page.viewportSize()!.width < 640) await page.getByRole("button", {name:"Members", exact:true}).click();
 }
 async function changeModel(page: Page) {
-  await cardEdit(page, "opencode-worker a1b2c3", "Change model"); // WU-4: the ✎ on the card
+  await cardEdit(page, "opencode-worker a1b2c3", "Change model"); // the ✎ on the card
   return page.getByRole("dialog", {name:"Change opencode-worker a1b2c3's model", exact:true});
 }
 test.beforeEach(async ({request}) => {await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`);});
