@@ -1,4 +1,4 @@
-//go:build p4cown || p4eown || p4down
+//go:build codex_own_delivery || copilot_own_delivery || opencode_own_delivery
 
 package main
 

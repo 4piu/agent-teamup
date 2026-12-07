@@ -1,4 +1,4 @@
-//go:build linux && p4eown
+//go:build linux && copilot_own_delivery
 
 package main
 

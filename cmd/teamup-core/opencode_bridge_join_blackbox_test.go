@@ -253,10 +253,10 @@ func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 	}
 
 	// Own sessions deliver formatted mail directly. Delivery,
-	// Seen and replay are now the tagged P4dOwn cases. This case retains only
+	// Seen and replay are now the tagged OpenCode own-session tests. This case retains only
 	// explicit enrollment, startup resume and distinct-session isolation.
 	// Explicit read, Seen and agent-send properties remain independent
-	// of the retired summary-wake protocol; delivery is tested in P4dOwn.
+	// of the retired summary-wake protocol; delivery is tested in the tagged own-session suite.
 	channelID := blackboxChannelID(t, harness, projectPath, "global")
 	sent := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "send", "--channel", channelID,
 		"--to", memberID, "--text", "Run the OpenCode mailbox fixture.", "--priority", "normal", "--json"), memberID)

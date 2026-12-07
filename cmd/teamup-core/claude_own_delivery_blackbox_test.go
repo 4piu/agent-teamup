@@ -1,4 +1,4 @@
-//go:build p4bown
+//go:build claude_own_delivery
 
 package main
 
@@ -24,7 +24,7 @@ import (
 // A fake messaging socket and tmux pane capture deliveries to a person-run
 // Claude Code session. The test invokes the real UserPromptSubmit hook.
 //
-// Run: go test -tags p4bown -count=1 -timeout 30m -run '^TestClaudeOwnDelivery' -v ./cmd/teamup-core
+// Run: go test -tags claude_own_delivery -count=1 -timeout 30m -run '^TestClaudeOwnDelivery' -v ./cmd/teamup-core
 
 var p4bHeader = regexp.MustCompile(`(?m)^Teamup mail(: (1 message|\d+ messages))? · batch (bat_[0-9a-z]{26})$`)
 

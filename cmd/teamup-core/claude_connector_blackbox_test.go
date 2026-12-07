@@ -310,7 +310,7 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 // socket wake, no body in the prompt, and the unread summary as the prompt
 // hook's additionalContext. The current path skips both and
 // lands the formatted mail batch, accepted by the UserPromptSubmit hook. Its kept
-// properties are in cmd/teamup-core/claude_own_delivery_blackbox_test.go (tag p4bown):
+// properties are in cmd/teamup-core/claude_own_delivery_blackbox_test.go (tag claude_own_delivery):
 // the socket auth and user frames (TestClaudeOwnDeliverySocketAcceptedByHook), one
 // hand-over with no repeat, and no additionalContext.
 

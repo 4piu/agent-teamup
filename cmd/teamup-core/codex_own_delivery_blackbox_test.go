@@ -1,4 +1,4 @@
-//go:build p4cown
+//go:build codex_own_delivery
 
 package main
 
@@ -25,7 +25,7 @@ import (
 // A fake Codex executable records native queue calls and returns acceptance,
 // refusal or uncertainty without making model calls.
 //
-// Run: go test -tags p4cown -count=1 -timeout 30m -run '^TestCodexOwnDelivery' -v ./cmd/teamup-core
+// Run: go test -tags codex_own_delivery -count=1 -timeout 30m -run '^TestCodexOwnDelivery' -v ./cmd/teamup-core
 
 const p4cOwnSubject = "123e4567-e89b-12d3-a456-4266141740c4"
 

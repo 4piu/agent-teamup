@@ -15,7 +15,7 @@
       "pattern": "^svc_[0-9a-hjkmnp-tv-z]{26}$"
     },
     "AdapterID": {
-      "description": "The manifest adapter_id (R-3). P6-1 hosts declare only claude-stream-json.",
+      "description": "The adapter_id from the host manifest.",
       "type": "string",
       "enum": [
         "antigravity-acp",
@@ -75,7 +75,7 @@
             },
             "message": {
               "type": "string",
-              "description": "Exact texts. no_host `No worker host is connected.` \u00b7 host_not_connected `The host <name> isn't connected.` \u00b7 name_taken `A member called <name> already exists.` \u00b7 input_invalid: the D-R8 text for the failing input \u00b7 unknown_value `Unknown <host|template>: <value>.` \u00b7 member_removed `The worker was removed.` \u00b7 byoc_worker `This agent runs outside Teamup. Start or stop it in its own app.` \u00b7 host_offline `The worker's host is offline.` \u00b7 conversation_in_room `This conversation is already in the room as <name>.` \u00b7 adapter_unavailable `The host <name> can't run <App> workers.` \u00b7 input_invalid for a template/adapter mismatch `The template <template> is for <App>, not <App2>.` \u00b7 subject_conflict `Another agent is already on this conversation.` or `This agent moved to another conversation while the command ran.` \u00b7 rebind_invalid `That command can't change this worker's conversation.` \u00b7 result_conflict `This command already has a different result.` \u00b7 not_this_host `This command was sent to another host.`\n"
+              "description": "Exact texts. no_host `No worker host is connected.` · host_not_connected `The host <name> isn't connected.` · name_taken `A member called <name> already exists.` · input_invalid: the message for the failing input · unknown_value `Unknown <host|template>: <value>.` · member_removed `The worker was removed.` · byoc_worker `This agent runs outside Teamup. Start or stop it in its own app.` · host_offline `The worker's host is offline.` · conversation_in_room `This conversation is already in the room as <name>.` · adapter_unavailable `The host <name> can't run <App> workers.` · input_invalid for a template/adapter mismatch `The template <template> is for <App>, not <App2>.` · subject_conflict `Another agent is already on this conversation.` or `This agent moved to another conversation while the command ran.` · rebind_invalid `That command can't change this worker's conversation.` · result_conflict `This command already has a different result.` · not_this_host `This command was sent to another host.`"
             }
           }
         }
@@ -113,7 +113,7 @@
       }
     },
     "CreateArgs": {
-      "description": "kind create. The template supplies every profile field; model and effort are the person's explicit choice (R-27).",
+      "description": "kind create. The template supplies every profile field; model and effort are the person's explicit choice.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -157,7 +157,7 @@
         },
         "display_name": {
           "type": "string",
-          "description": "value rules are D-R8's (422 input_invalid), not schema bounds"
+          "description": "Value checks return 422 input_invalid after schema validation."
         },
         "description": {
           "type": "string",
@@ -200,7 +200,7 @@
         },
         "display_name": {
           "type": "string",
-          "description": "value rules are D-R8's (422 input_invalid), not schema bounds"
+          "description": "Value checks return 422 input_invalid after schema validation."
         },
         "description": {
           "type": "string",
@@ -318,7 +318,7 @@
       }
     },
     "WorkerCommand": {
-      "description": "A command as people see it (R-12).",
+      "description": "A command as people see it.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -435,7 +435,7 @@
       }
     },
     "OpenCommand": {
-      "description": "An open command with its member's display_name from the member row (R-47, D-R47).",
+      "description": "An open command with its member's display_name from the member row.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -510,12 +510,12 @@
             "failed",
             "unknown"
           ],
-          "description": "for create and add_existing, failed or refused dismisses the member (R-18); a conversation that can't be opened is failed (R-19)"
+          "description": "for create and add_existing, failed or refused dismisses the member; a conversation that can't be opened is failed"
         },
         "text": {
           "type": "string",
           "maxLength": 4096,
-          "description": "Shown verbatim (R-35). Empty string allowed only for done."
+          "description": "Shown verbatim. Empty string allowed only for done."
         },
         "result": {
           "oneOf": [
@@ -556,7 +556,7 @@
       }
     },
     "UndoResult": {
-      "description": "R-26 when an undo step could not complete.",
+      "description": "Undo failure details when an undo step could not complete.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -628,7 +628,7 @@
             "remove",
             "system"
           ],
-          "description": "dismiss: a person's own app removed with :dismiss; leave: the agent left; remove: a managed worker removed by a person (its remove command, also when admitted through :dismiss); system: removed by the room itself (a failed create, R-18/R-40)"
+          "description": "dismiss: a person's own app removed with :dismiss; leave: the agent left; remove: a managed worker removed by a person (its remove command, also when admitted through :dismiss); system: removed by the room itself (for example, a failed create)"
         },
         "created_at": {
           "$ref": "#/$defs/Time"
@@ -820,7 +820,7 @@
             "string",
             "null"
           ],
-          "description": "The R-23 text with needs_you; the R-25 warning text while recovering past recovery_warning_ms; otherwise null.",
+          "description": "The action prompt in needs_you or the warning after recovery_warning_ms while recovering. Otherwise null.",
           "maxLength": 1024
         },
         "model": {
@@ -882,7 +882,7 @@
           "description": "Background tasks the app tracks and will wake the agent for; 0 in every state but running. Part of the report's change key; not in the Worker projection."
         },
         "rebind": {
-          "description": "Present only to move the member to a new subject (D-R17).",
+          "description": "Present only to move the member to a new subject.",
           "type": "object",
           "additionalProperties": false,
           "required": [
@@ -925,7 +925,7 @@
       }
     },
     "Worker": {
-      "description": "The member document's and live.member's `worker` field (R-36); null until the first report.",
+      "description": "The member document's and live.member's `worker` field; null until the first report.",
       "type": [
         "object",
         "null"
@@ -995,7 +995,7 @@
           ]
         },
         "context": {
-          "description": "the latest report's context (R-36); the card's Context fact for a managed member",
+          "description": "the latest report's context; the card's Context fact for a managed member",
           "oneOf": [
             {
               "type": "object",
@@ -1291,7 +1291,7 @@
       }
     },
     "Events": {
-      "description": "Stream events (D-R34), all payload-free hints. worker.state {resource_type member, resource_id <member_id>}; worker.command {resource_type member, resource_id <member_id>, correlation_id <command_id>}; host.updated {resource_type host, resource_id <host_id>}.\n",
+      "description": "Stream events, all payload-free hints. worker.state {resource_type member, resource_id <member_id>}; worker.command {resource_type member, resource_id <member_id>, correlation_id <command_id>}; host.updated {resource_type host, resource_id <host_id>}.",
       "type": "object"
     },
     "Autocompact": {

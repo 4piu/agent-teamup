@@ -1,4 +1,4 @@
-//go:build p4down
+//go:build opencode_own_delivery
 
 package opencodebootstrap
 

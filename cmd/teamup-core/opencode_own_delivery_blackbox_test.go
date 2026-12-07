@@ -1,4 +1,4 @@
-//go:build linux && p4down
+//go:build linux && opencode_own_delivery
 
 package main
 
@@ -18,7 +18,7 @@ import (
 )
 
 // A fake plugin peer drives the real connector and room without an OpenCode
-// process. Run with go test -tags p4down -count=1 -timeout 15m
+// process. Run with go test -tags opencode_own_delivery -count=1 -timeout 15m
 // -run '^TestOpenCodeOwn(Delivery|Plugin)' -v ./cmd/teamup-core ./opencodebootstrap.
 
 type p4dOwnRoom struct {

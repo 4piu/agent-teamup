@@ -1,4 +1,4 @@
-//go:build p4cown
+//go:build codex_own_delivery
 
 package main
 

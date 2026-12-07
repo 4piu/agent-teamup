@@ -1,4 +1,4 @@
-//go:build p4bown
+//go:build claude_own_delivery
 
 package main
 
