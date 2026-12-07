@@ -39,7 +39,7 @@ func TestManifestDeclaresOnlyClaudeHost(t *testing.T) {
 		ok = document.Adapters[i].ID == want[i].id && document.Adapters[i].Version == "1" && document.Adapters[i].Namespace == want[i].namespace
 	}
 	if !ok {
-		t.Fatalf("P6-1 adapter declarations: %+v", document.Adapters)
+		t.Fatalf("managed adapter declarations: %+v", document.Adapters)
 	}
 	if document.Operations == nil || len(document.Operations) != 0 {
 		t.Fatal("legacy operation catalog remains")

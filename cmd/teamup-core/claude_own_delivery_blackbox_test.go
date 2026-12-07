@@ -282,7 +282,7 @@ func TestClaudeOwnDeliverySocketAcceptedByHook(t *testing.T) {
 	prompts := r.waitPrompts(1, 15*time.Second)
 	m := p4bHeader.FindStringSubmatch(prompts[0])
 	if m == nil || !strings.Contains(prompts[0], "p4b-socket-body") {
-		t.Fatalf("the socket user line carries the FMT-31 prompt with the body: %.300q", prompts[0])
+		t.Fatalf("the socket user line carries the formatted mail prompt with the body: %.300q", prompts[0])
 	}
 	time.Sleep(2 * time.Second)
 	if r.seen(id) {

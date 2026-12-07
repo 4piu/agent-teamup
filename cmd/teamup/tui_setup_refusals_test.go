@@ -4,7 +4,7 @@ import (
 	"testing"
 )
 
-func TestCLIFIXTUIBadgesAndEmptyGuidance(t *testing.T) {
+func TestMenuWorkerBadgesAndStoppedGuidance(t *testing.T) {
 	for _, tc := range []struct{ name, member, history, want string }{
 		{"busy BYOC", `{"id":"mem_w","kind":"agent","display_name":"Dev","presence":"online","activity":{"status":"busy"}}`, `[]`, "Working"},
 		{"idle BYOC", `{"id":"mem_w","kind":"agent","display_name":"Dev","presence":"online","activity":{"status":"idle"},"mail_paused":true}`, `[]`, "Idle · messages paused"},

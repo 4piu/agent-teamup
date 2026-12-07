@@ -311,7 +311,7 @@ func (r *p4cOwnRoom) checkHandOver(c p4cOwnCall) string {
 	}
 	m := p4cOwnHeader.FindStringSubmatch(c.message)
 	if m == nil {
-		r.t.Fatalf("call %d: the --message argument is not an FMT-31 prompt: %.300q", c.n, c.message)
+		r.t.Fatalf("call %d: the --message argument is not a formatted mail prompt: %.300q", c.n, c.message)
 	}
 	return m[3]
 }
@@ -724,7 +724,7 @@ func TestCodexOwnDeliveryCapacityBoundary(t *testing.T) {
 			continue
 		}
 		if len(msg) > 131071 || strings.Contains(msg, body) {
-			t.Errorf("a message whose prompt would be %d bytes is planned smaller (R-35): argument %d bytes, body shown whole %v", size, len(msg), strings.Contains(msg, body))
+			t.Errorf("a message whose prompt would be %d bytes is planned smaller: argument %d bytes, body shown whole %v", size, len(msg), strings.Contains(msg, body))
 		}
 		for _, l := range r.diagnostics() {
 			if strings.Contains(l, "accepts at most") {

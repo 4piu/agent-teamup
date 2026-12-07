@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func TestCLIFIXUnreportedWorkerBadge(t *testing.T) {
+func TestWorkerWithoutAReportUsesStoppedBadge(t *testing.T) {
 	for _, tc := range []struct{ history, want string }{
 		{`[]`, "Not reported yet"},
 		{`[{"kind":"create","state":"pending"}]`, "Creating…"},
@@ -36,7 +36,7 @@ func TestCLIFIXUnreportedWorkerBadge(t *testing.T) {
 	}
 }
 
-func TestCLIFIXDismissOutput(t *testing.T) {
+func TestDismissWorkerOutput(t *testing.T) {
 	for _, command := range []string{"null", `"cmd_remove"`} {
 		var value map[string]any
 		if err := json.Unmarshal([]byte(`{"result":"dismissed","member":{"id":"mem_w","membership":"dismissed"},"dismissal_id":"dsm_x","command_id":`+command+`,"replayed":true}`), &value); err != nil {
@@ -57,7 +57,7 @@ func TestCLIFIXDismissOutput(t *testing.T) {
 	}
 }
 
-func TestCLIFIXRemovedCommands(t *testing.T) {
+func TestRetiredCommandsAreRefused(t *testing.T) {
 	t.Chdir(t.TempDir())
 	for _, name := range []string{"amp", "cursor", "grok", "kimi", "qwen", "pi"} {
 		var out, errs bytes.Buffer

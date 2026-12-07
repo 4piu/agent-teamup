@@ -370,7 +370,7 @@ func TestDismissWorkerA1FetchedRemoveOwnsCleanup(t *testing.T) {
 				t.Errorf("native DeleteSession calls=%d, want %d", app.deletes, tc.nativeDeletes)
 			}
 			if len(logs) != 0 {
-				t.Errorf("D-1 acted despite known remove: %q", logs)
+				t.Errorf("dismiss acted despite known remove: %q", logs)
 			}
 			if _, err = s.loadWorker(ctx, w.MemberID); !errors.Is(err, sql.ErrNoRows) {
 				t.Errorf("worker row remains: %v", err)
@@ -450,7 +450,7 @@ func TestDismissWorkerA1FetchedRemoveDuringReport(t *testing.T) {
 		t.Errorf("result=%+v delete calls=%d", result, app.deletes)
 	}
 	if len(logs) != 0 {
-		t.Errorf("D-1 preempted a known remove: %q", logs)
+		t.Errorf("dismiss preempted a known remove: %q", logs)
 	}
 }
 

@@ -57,7 +57,7 @@ func TestExplicitStampBackupSurvivesLaterDefaultRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(explicit); err != nil {
-		t.Fatalf("R-12 explicit backup was pruned: %v", err)
+		t.Fatalf("explicit backup was pruned: %v", err)
 	}
 }
 

@@ -104,7 +104,7 @@ func TestCodexwaitI1ApprovalActivityBlackBox(t *testing.T) {
 					}
 					time.Sleep(10 * time.Millisecond)
 				}
-				t.Fatalf("CODEXWAIT I-1: want %s before deadline; last=%s", want, last)
+				t.Fatalf("approval wait: want %s before deadline; last=%s", want, last)
 			}
 			call := func(event string) time.Time {
 				t.Helper()
@@ -114,7 +114,7 @@ func TestCodexwaitI1ApprovalActivityBlackBox(t *testing.T) {
 				r, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "session_event", Meta: mcp.Meta{"threadId": thread}, Arguments: map[string]any{"native_subject": thread, "turn_id": "turn-1", "event": event}})
 				elapsed := time.Since(start)
 				if err != nil {
-					t.Fatalf("CODEXWAIT I-1 %s: %v (after %s)", event, err, elapsed)
+					t.Fatalf("approval wait %s: %v (after %s)", event, err, elapsed)
 				}
 				var texts []string
 				for _, c := range r.Content {
@@ -123,10 +123,10 @@ func TestCodexwaitI1ApprovalActivityBlackBox(t *testing.T) {
 					}
 				}
 				if r.IsError || strings.TrimSpace(strings.Join(texts, "")) != "{}" {
-					t.Fatalf("CODEXWAIT I-1 %s must answer exactly {}: %+v text=%q", event, r, texts)
+					t.Fatalf("approval wait %s must answer exactly {}: %+v text=%q", event, r, texts)
 				}
 				if elapsed > time.Second {
-					t.Fatalf("CODEXWAIT CW-10 %s took %s, bound 1s", event, elapsed)
+					t.Fatalf("resolution %s took %s, bound 1s", event, elapsed)
 				}
 				t.Logf("%s %s answered {} in %s", arm, event, elapsed)
 				return start

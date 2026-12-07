@@ -180,6 +180,6 @@ drain:
 	}
 	time.Sleep(15*time.Second + time.Duration(b.HeartbeatIntervalMS)*time.Millisecond*2)
 	if got := app.calls.Load(); got != 2 {
-		t.Fatalf("A-5 read count=%d want initial plus one coalesced follow-up", got)
+		t.Fatalf("candidate read count=%d want initial plus one coalesced follow-up", got)
 	}
 }

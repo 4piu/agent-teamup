@@ -55,7 +55,7 @@ func TestMailPauseCanonicalAndLiveProjection(t *testing.T) {
 				t.Fatalf("wire=%s", raw)
 			}
 			if _, legacy := d["delivery_paused"]; legacy {
-				t.Fatalf("R-1 predecessor pause field remains: %s", raw)
+				t.Fatalf("old pause field remains: %s", raw)
 			}
 		}
 	}

@@ -102,7 +102,7 @@ func (p *p4ePeer) read(d time.Duration) copilotBridgeFrame {
 	select {
 	case f, ok := <-p.frames:
 		if !ok {
-			p.t.Fatalf("P4e bridge closed; stderr=%s", p.stderr.snapshot())
+			p.t.Fatalf("Copilot bridge closed; stderr=%s", p.stderr.snapshot())
 		}
 		if f.Version != 2 {
 			p.t.Fatalf("frame version=%d want2", f.Version)
@@ -410,7 +410,7 @@ func TestCopilotOwnDeliveryCapacityAndRoute(t *testing.T) {
 	}
 	countLines := regexp.MustCompile(`(?m)^.*messages?(?: \([0-9]+ urgent\))? (?:is|are) waiting\. Read (?:it|them) with the inbox tool\.$`).FindAllString(l.Prompt, -1)
 	if len(countLines) != 1 || countLines[0] != wantCount {
-		t.Fatalf("R-29/DT-30 count line=%q want %q (shown=%d counted=%d)", countLines, wantCount, len(shown), k)
+		t.Fatalf("handover count line=%q want %q (shown=%d counted=%d)", countLines, wantCount, len(shown), k)
 	}
 	r.result(l, "accepted", "")
 	// Wait for the accepted handover before checking that counted IDs stay unread.

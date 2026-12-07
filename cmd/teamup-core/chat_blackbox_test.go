@@ -406,7 +406,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	}
 	expectDurables(replayFirst, replayLast)
 	if snapshots != 1 {
-		t.Fatalf("a valid-cursor stream must start with exactly one live.snapshot (LIVEFIRST L-2), got %d", snapshots)
+		t.Fatalf("a valid-cursor stream must start with exactly one live.snapshot, got %d", snapshots)
 	}
 	live := decodeCLISend(t, harness.mustRun(t, project, "send", "--channel", channel, "--to", human, "--text", "cursor live boundary", "--json"))
 	expectDurables(live)
@@ -428,7 +428,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	streams, sawDurable = 2, false
 	expectDurables(afterRestart, lastRestart)
 	if snapshots != 2 {
-		t.Fatalf("the resumed stream must start with exactly one live.snapshot (LIVEFIRST L-2), %d in all", snapshots)
+		t.Fatalf("the resumed stream must start with exactly one live.snapshot, %d in all", snapshots)
 	}
 	resumedLive := decodeCLISend(t, harness.mustRun(t, project, "send", "--channel", channel,
 		"--to", human, "--text", "live after reconnect", "--json"))

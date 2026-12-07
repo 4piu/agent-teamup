@@ -110,7 +110,7 @@ func TestMailHeadingIDsBlackBox(t *testing.T) {
 		return ""
 	}
 
-	t.Run("HD-1 channel item", func(t *testing.T) {
+	t.Run("channel item", func(t *testing.T) {
 		want := "— " + messageID + " · #global (" + channelID + ") · " + senderName + " (" + senderID + ") · "
 		if line := itemLine(requestLanding, messageID); !strings.HasPrefix(line, want) {
 			t.Fatalf("channel item heading = %q, want prefix %q\nlanding: %q", line, want, requestLanding)
@@ -128,7 +128,7 @@ func TestMailHeadingIDsBlackBox(t *testing.T) {
 		t.Fatalf("the second landing is not the room's reply reminder: %q", reminderLanding)
 	}
 
-	t.Run("HD-2 private item", func(t *testing.T) {
+	t.Run("private item", func(t *testing.T) {
 		line := itemLine(reminderLanding, reminderID)
 		if !strings.HasPrefix(line, "— "+reminderID+" · private · ") || strings.Contains(line, "#") {
 			t.Fatalf("private item heading = %q, want `— <id> · private · ` and no `#`", line)
@@ -137,7 +137,7 @@ func TestMailHeadingIDsBlackBox(t *testing.T) {
 
 	// The room's sender is named by its sender label and has no ID: it is not
 	// a reply target (the room refuses system members as recipients).
-	t.Run("HD-3 room mail", func(t *testing.T) {
+	t.Run("room mail", func(t *testing.T) {
 		want := "— " + reminderID + " · private · Teamup · "
 		line := itemLine(reminderLanding, reminderID)
 		if !strings.HasPrefix(line, want) || strings.Contains(line, mailHeadingTeamupSenderID) {

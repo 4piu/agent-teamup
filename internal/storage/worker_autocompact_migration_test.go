@@ -33,7 +33,7 @@ func TestWorkerAutocompactMigrationPreservesCommands(t *testing.T) {
 	middle := openTestStoreWithMigrations(t, path, migrationPrefixFS(t, 40))
 	assertSingleInt(t, middle.DB(), "SELECT count(*) FROM schema_migrations", 40)
 	if rows := p4fRows(t, middle.DB(), `SELECT * FROM worker_commands ORDER BY command_id`); rows != before {
-		t.Fatalf("P5-1 changed command rows: %s", rows)
+		t.Fatalf("the worker table rebuild changed command rows: %s", rows)
 	}
 	assertSingleInt(t, middle.DB(), "SELECT count(*) FROM pragma_foreign_key_check", 0)
 	if err := middle.Close(); err != nil {

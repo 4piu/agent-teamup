@@ -361,7 +361,7 @@ func TestLinkLostBusyBeforeJoinUsesExitBeforeJoin(t *testing.T) {
 			}
 			v = mustEvent(t, a, ActorEvent{LinkLost: &LinkLost{Nonce: nonce}})
 			if v.Worker.State != "recovering" || v.Worker.LaunchNonce != nil || linkLossStops(app) != stops+1 {
-				t.Fatalf("L-2 must stop without waiting for Idle: worker=%+v stops=%d", v.Worker, linkLossStops(app))
+				t.Fatalf("unjoined launch must stop without waiting for Idle: worker=%+v stops=%d", v.Worker, linkLossStops(app))
 			}
 			if !recovery {
 				outcome, err := s.loadOutcome(context.Background(), "prejoin-busy")

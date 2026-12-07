@@ -24,7 +24,7 @@ func TestReviewerDelivtraceAcceptanceWatermark(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("delivery advanced without its T-2 acceptance watermark: %q", *lines)
+		t.Fatalf("delivery advanced without its acceptance watermark: %q", *lines)
 	}
 }
 

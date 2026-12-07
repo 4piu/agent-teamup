@@ -65,7 +65,7 @@ func TestWindowsDeleteRetriesBlockedStagingRename(t *testing.T) {
 				}
 			} else {
 				if err == nil || err.Error() != refusal || elapsed < 2*time.Second {
-					t.Fatalf("delete = %v after %s, want the C-15 refusal after two seconds", err, elapsed)
+					t.Fatalf("delete = %v after %s, want the staging rename refusal after two seconds", err, elapsed)
 				}
 				after, err := Preview(ctx, root)
 				if err != nil || !sameInventory(plan, after) {

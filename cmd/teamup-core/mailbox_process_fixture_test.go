@@ -85,7 +85,7 @@ func (r *clifixMailboxRoom) land(within time.Duration) clifixLanding {
 				r.t.Fatal(err)
 			}
 			if f.Method == "mailbox.wake" {
-				r.t.Fatalf("P4d removed mailbox.wake, received %s", line)
+				r.t.Fatalf("the stream must omit mailbox.wake, received %s", line)
 			}
 			if f.Method != "mail.land" {
 				continue

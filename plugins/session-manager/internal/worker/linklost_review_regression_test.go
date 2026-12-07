@@ -18,7 +18,7 @@ func TestReviewLinkLostBusyBeforeJoin(t *testing.T) {
 	}
 	v = mustEvent(t, a, ActorEvent{LinkLost: &LinkLost{Nonce: nonce}})
 	if v.Worker.State != "recovering" || v.Worker.LaunchNonce != nil || linkLossStops(app) != 1 {
-		t.Fatalf("L-2 unjoined launch retained after link loss: state=%s sub=%s nonce=%s stops=%d", v.Worker.State, value(v.Worker.SubState), value(v.Worker.LaunchNonce), linkLossStops(app))
+		t.Fatalf("unjoined launch retained after link loss: state=%s sub=%s nonce=%s stops=%d", v.Worker.State, value(v.Worker.SubState), value(v.Worker.LaunchNonce), linkLossStops(app))
 	}
 }
 func TestReviewStableJoinedBusyCycleEnds(t *testing.T) {
