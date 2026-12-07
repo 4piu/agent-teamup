@@ -147,9 +147,9 @@ func TestAddressedMailCountZeroAndRange(t *testing.T) {
 	f.up()
 	c := newConnectorRoom(t, f)
 	c.setLanding(t, "land_message_count", "0", "normal_delay_ms", "1000")
-	c.send("c35-one")
+	c.send("notice-one")
 	c.waitLanding(t, 1, 15*time.Second)
-	if got := c.app.text(0); !strings.Contains(got, "1 new message is waiting. Read it with the inbox tool.") || strings.Contains(got, "c35-one") {
+	if got := c.app.text(0); !strings.Contains(got, "1 new message is waiting. Read it with the inbox tool.") || strings.Contains(got, "notice-one") {
 		t.Fatalf("want the count-only landing and no message body, got:\n%s", got)
 	}
 	if !strings.HasPrefix(c.app.text(0), "Teamup mail · batch ") {
@@ -173,27 +173,27 @@ func TestAddressedMailCountThreshold(t *testing.T) {
 	c := newConnectorRoom(t, f)
 	c.setLanding(t, "land_message_count", "10", "normal_delay_ms", "1000")
 	for i := 0; i < 10; i++ {
-		c.send(fmt.Sprintf("c31-a-%02d", i))
+		c.send(fmt.Sprintf("new-a-%02d", i))
 	}
 	c.waitLanding(t, 1, 15*time.Second)
 	first := c.app.text(0)
 	for i := 0; i < 10; i++ {
-		if !strings.Contains(first, fmt.Sprintf("c31-a-%02d", i)) {
-			t.Fatalf("ten messages must all be shown; c31-a-%02d is missing:\n%s", i, first)
+		if !strings.Contains(first, fmt.Sprintf("new-a-%02d", i)) {
+			t.Fatalf("ten messages must all be shown; new-a-%02d is missing:\n%s", i, first)
 		}
 	}
 	if strings.Contains(first, "earlier message") || strings.Contains(first, "new messages are waiting") {
 		t.Fatalf("ten messages carry no count line:\n%s", first)
 	}
 	for i := 0; i < 11; i++ {
-		c.send(fmt.Sprintf("c31-b-%02d", i))
+		c.send(fmt.Sprintf("old-b-%02d", i))
 	}
 	c.waitLanding(t, 2, 15*time.Second)
 	second := c.app.text(1)
 	if !strings.Contains(second, "1 earlier message is waiting. Read it with the inbox tool.") {
 		t.Fatalf("eleven messages: want the one-earlier count line:\n%s", second)
 	}
-	if strings.Contains(second, "c31-b-00") || !strings.Contains(second, "c31-b-10") {
+	if strings.Contains(second, "old-b-00") || !strings.Contains(second, "old-b-10") {
 		t.Fatalf("eleven messages: the newest ten are shown and the oldest is counted:\n%s", second)
 	}
 }
@@ -498,7 +498,7 @@ func TestAddressedMailSeenRouteDown(t *testing.T) {
 		c.app.setBusy(true, false)
 		c.room.DeliveryChanged()
 		for i := 0; i < 100; i++ {
-			c.send(fmt.Sprintf("c38-r%d-%03d", round, i))
+			c.send(fmt.Sprintf("all-r%d-%03d", round, i))
 		}
 		// Freshness barrier: a summary request that starts after the last send
 		// was admitted covers all 100; wait until one has been answered
@@ -510,8 +510,8 @@ func TestAddressedMailSeenRouteDown(t *testing.T) {
 		c.waitLanding(t, round, 60*time.Second)
 		got := c.app.text(round - 1)
 		for i := 0; i < 100; i++ {
-			if !strings.Contains(got, fmt.Sprintf("c38-r%d-%03d", round, i)) {
-				t.Fatalf("fixture precondition: landing %d must hold all 100 messages whole; c38-r%d-%03d is missing", round, round, i)
+			if !strings.Contains(got, fmt.Sprintf("all-r%d-%03d", round, i)) {
+				t.Fatalf("fixture precondition: landing %d must hold all 100 messages whole; all-r%d-%03d is missing", round, round, i)
 			}
 		}
 	}
@@ -645,7 +645,7 @@ func TestAddressedMailReadItself(t *testing.T) {
 	f.up()
 	c := newConnectorRoom(t, f)
 	c.setLanding(t, "normal_delay_ms", "5000")
-	m := c.f.post(c.person, c.chanID, c.member, "c10-read-itself", nil)
+	m := c.f.post(c.person, c.chanID, c.member, "self-read-itself", nil)
 	time.Sleep(time.Second)
 	if err := c.room.ReportWholeMessages(context.Background(), []connectorchat.ReadAheadItem{{ID: m.ID, Sequence: c.f.through(c.person)}}); err != nil {
 		t.Fatalf("ReportWholeMessages: %v", err)
@@ -747,14 +747,14 @@ func TestAddressedMailEventsDoNotWake(t *testing.T) {
 	f.up()
 	c := newConnectorRoom(t, f)
 	c.setLanding(t, "normal_delay_ms", "1000")
-	m := c.f.post(c.person, c.chanID, c.member, "c12-control", nil)
+	m := c.f.post(c.person, c.chanID, c.member, "control-control", nil)
 	c.waitLanding(t, 1, 15*time.Second)
 	// events alone
 	if r := c.f.do(http.MethodPost, "/v1/messages/"+m.ID+"/reactions", c.person, map[string]any{"emoji": "\U0001F44D"}); r.Status >= 300 {
 		t.Fatalf("fixture precondition: reaction: %d %s", r.Status, r.Body)
 	}
-	c.f.enroll("p4a2-c12-other", "Other worker")
-	c.f.connect("p4a2-c12-other", "Other worker", nil)
+	c.f.enroll("quiet-worker-other", "Other worker")
+	c.f.connect("quiet-worker-other", "Other worker", nil)
 	c.setLanding(t, "normal_delay_ms", "1500")
 	time.Sleep(30 * time.Second)
 	if n := c.app.count(); n != 1 {
@@ -770,7 +770,7 @@ func TestAddressedMailInstructionsRideAlong(t *testing.T) {
 	f.up()
 	c := newConnectorRoom(t, f)
 	c.setLanding(t, "normal_delay_ms", "1000")
-	c.send("c14-before") // so the connector has a baseline
+	c.send("window-before") // so the connector has a baseline
 	c.waitLanding(t, 1, 15*time.Second)
 	var room struct {
 		Revision int64 `json:"revision"`
@@ -790,7 +790,7 @@ func TestAddressedMailInstructionsRideAlong(t *testing.T) {
 	if n := c.app.count(); n != 1 {
 		t.Fatalf("an instruction change alone must start no landing; %d landings", n)
 	}
-	c.send("c14-after")
+	c.send("window-after")
 	c.waitLanding(t, 2, 15*time.Second)
 	got := c.app.text(1)
 	roomLine := regexp.MustCompile(`Instructions changed \(room revision \d+\)\. Read them with read_instructions\.`)
@@ -953,7 +953,7 @@ func TestAddressedMailSeenBy(t *testing.T) {
 	bName := a.displayName(t, b.member)
 	a.app.setBusy(true, false)
 	a.room.DeliveryChanged()
-	f.p4Send(a.person, a.chanID, []string{a.member, b.member}, "c20-one", "normal")
+	f.liveSend(a.person, a.chanID, []string{a.member, b.member}, "shared-one", "normal")
 	b.waitLanding(t, 1, 15*time.Second)
 	time.Sleep(3 * time.Second) // B's Seen reaches the room
 	a.app.setBusy(false, false)
@@ -964,7 +964,7 @@ func TestAddressedMailSeenBy(t *testing.T) {
 	}
 	b.app.setBusy(true, false)
 	b.room.DeliveryChanged()
-	f.p4Send(a.person, a.chanID, []string{a.member, b.member}, "c20-two", "normal")
+	f.liveSend(a.person, a.chanID, []string{a.member, b.member}, "shared-two", "normal")
 	a.waitLanding(t, 2, 15*time.Second)
 	b.app.setBusy(false, false)
 	b.room.DeliveryChanged()
@@ -985,7 +985,7 @@ func TestAddressedMailRefusedHandover(t *testing.T) {
 	c.setLanding(t, "normal_delay_ms", "1000", "fetch_interval_ms", "2000")
 	seen := "POST /v1/members/" + c.member + "/inbox:seen"
 	c.app.setOutcome(localroom.DeliveryRefused)
-	c.send("c21-refused")
+	c.send("refusal-refused")
 	c.waitLanding(t, 1, 15*time.Second)
 	time.Sleep(2 * time.Second)
 	if n := proxy.count(seen); n != 0 {
@@ -994,7 +994,7 @@ func TestAddressedMailRefusedHandover(t *testing.T) {
 	c.app.setOutcome(localroom.DeliveryAccepted)
 	c.f.waitFor(30*time.Second, func() bool { return len(c.app.accepted()) >= 1 }, "the message to land once the stand-in accepts")
 	time.Sleep(5 * time.Second)
-	if n := countIn(c.app.accepted(), "c21-refused"); n != 1 {
+	if n := countIn(c.app.accepted(), "refusal-refused"); n != 1 {
 		t.Errorf("the refused message must land exactly once after acceptance, landed %d times", n)
 	}
 	c.f.waitFor(10*time.Second, func() bool { return proxy.count(seen) > 0 }, "Seen after the accepted landing")
@@ -1008,10 +1008,10 @@ func TestAddressedMailRemovedWorker(t *testing.T) {
 	f.up()
 	c := newConnectorRoom(t, f)
 	c.setLanding(t, "normal_delay_ms", "1000")
-	c.send("c22-before")
+	c.send("late-before")
 	c.waitLanding(t, 1, 15*time.Second) // the record row now exists
 	c.setLanding(t, "normal_delay_ms", "5000")
-	c.send("c22-late")
+	c.send("late-late")
 	f.dismiss(f.operator(), c.member)
 	select {
 	case <-c.room.Fenced():
@@ -1025,7 +1025,7 @@ func TestAddressedMailRemovedWorker(t *testing.T) {
 	if n := c.app.count(); n != 1 {
 		t.Errorf("a late hint after dismissal must cause no landing; %d landings", n)
 	}
-	f.p4DismissalRows(c.member)
+	f.liveDismissalRows(c.member)
 }
 
 // The proxy forces cursor_reset by sending the stream cursor beyond W. A message
@@ -1037,7 +1037,7 @@ func TestAddressedMailCursorReset(t *testing.T) {
 	proxy := f.newFaultProxy(t)
 	c := newConnectorRoom(t, f)
 	c.setLanding(t, "normal_delay_ms", "1000", "fetch_interval_ms", "600000")
-	c.send("c29-m1")
+	c.send("hint-m1")
 	c.waitLanding(t, 1, 15*time.Second)
 	time.Sleep(2 * time.Second)
 	var reset bool
@@ -1058,21 +1058,21 @@ func TestAddressedMailCursorReset(t *testing.T) {
 		}
 	}
 	proxy.mu.Unlock()
-	c.send("c29-m2") // its hint is dropped
+	c.send("hint-m2") // its hint is dropped
 	time.Sleep(time.Second)
 	proxy.cut()
 	c.f.waitFor(15*time.Second, func() bool { proxy.mu.Lock(); defer proxy.mu.Unlock(); return reset }, "a cursor_reset snapshot on the reconnected stream")
 	proxy.mu.Lock()
 	proxy.rewrite = nil
 	proxy.mu.Unlock()
-	c.send("c29-m3")
+	c.send("hint-m3")
 	c.f.waitFor(20*time.Second, func() bool {
 		all := c.app.accepted()
-		return countIn(all, "c29-m2") > 0 && countIn(all, "c29-m3") > 0
+		return countIn(all, "hint-m2") > 0 && countIn(all, "hint-m3") > 0
 	}, "both messages after delivered_through to land")
 	time.Sleep(5 * time.Second)
 	all := c.app.accepted()
-	for _, id := range []string{"c29-m1", "c29-m2", "c29-m3"} {
+	for _, id := range []string{"hint-m1", "hint-m2", "hint-m3"} {
 		if n := countIn(all, id); n != 1 {
 			t.Errorf("%s must land exactly once across the reset, landed %d times", id, n)
 		}
@@ -1139,9 +1139,9 @@ func TestAddressedMailInstructionsInSeveralPlaces(t *testing.T) {
 	f.up()
 	c := newConnectorRoom(t, f)
 	c.setLanding(t, "normal_delay_ms", "1000")
-	second := f.p4Channel(f.operator(), "p4a2-c37")
-	f.p4Cohort(f.operator(), second, c.member) // a cohort lists agents only
-	c.send("c37-before")
+	second := f.liveChannel(f.operator(), "p4a2-c37")
+	f.liveCohort(f.operator(), second, c.member) // a cohort lists agents only
+	c.send("rules-before")
 	c.waitLanding(t, 1, 15*time.Second)
 	change := func(tag string) {
 		c.setInstructions(t, "/v1/room/instructions", "room "+tag)
@@ -1152,7 +1152,7 @@ func TestAddressedMailInstructionsInSeveralPlaces(t *testing.T) {
 	}
 	change("one")
 	time.Sleep(3 * time.Second)
-	c.send("c37-after")
+	c.send("rules-after")
 	c.waitLanding(t, 2, 15*time.Second)
 	got := c.app.text(1)
 	line := regexp.MustCompile(`Instructions changed \((room|#\S+) revision \d+\)\. Read them with read_instructions\.`)
@@ -1163,13 +1163,13 @@ func TestAddressedMailInstructionsInSeveralPlaces(t *testing.T) {
 	if got[found[0][2]:found[0][3]] != "room" || got[found[2][2]:found[2][3]] != "#p4a2-c37" || got[found[1][2]:found[1][3]] == "#p4a2-c37" {
 		t.Errorf("lines must be oldest change first: room, base channel, #p4a2-c37:\n%.800s", got)
 	}
-	if strings.Index(got, "c37-after") < found[2][1] {
+	if strings.Index(got, "rules-after") < found[2][1] {
 		t.Errorf("the message must follow the instruction lines:\n%.800s", got)
 	}
 	c.setLanding(t, "normal_delay_ms", "1000", "land_message_count", "2")
 	change("two")
 	time.Sleep(3 * time.Second)
-	c.send("c37-collapse")
+	c.send("rules-collapse")
 	c.waitLanding(t, 3, 15*time.Second)
 	got = c.app.text(2)
 	if !strings.Contains(got, "Instructions changed in 3 places. Read them with read_instructions.") || line.MatchString(got) {
@@ -1186,13 +1186,13 @@ func TestAddressedMailUnaddressedAndSeenDoNotFetch(t *testing.T) {
 	proxy := f.newFaultProxy(t)
 	c := newConnectorRoom(t, f)
 	c.setLanding(t, "normal_delay_ms", "1000", "fetch_interval_ms", "600000")
-	x := f.p4Actor("p4a2-q13-x")
+	x := f.liveActor("broadcast-other")
 	var unaddressed, seenEvent bool
 	proxy.mu.Lock()
 	proxy.dropFrame = func(frame string) bool {
 		proxy.mu.Lock()
 		defer proxy.mu.Unlock()
-		if strings.Contains(frame, "q13-other") || strings.Contains(frame, `"addressed":false`) {
+		if strings.Contains(frame, "target-other") || strings.Contains(frame, `"addressed":false`) {
 			unaddressed = true
 		}
 		if strings.Contains(frame, "message.read_state.updated") {
@@ -1201,7 +1201,7 @@ func TestAddressedMailUnaddressedAndSeenDoNotFetch(t *testing.T) {
 		return false
 	}
 	proxy.mu.Unlock()
-	control := f.p4Send(c.person, c.chanID, []string{c.member, x.id}, "q13-control", "normal")
+	control := f.liveSend(c.person, c.chanID, []string{c.member, x.id}, "target-control", "normal")
 	c.waitLanding(t, 1, 15*time.Second)
 	time.Sleep(3 * time.Second)
 	key := "GET /v1/members/" + c.member + "/messages:summary"
@@ -1209,8 +1209,8 @@ func TestAddressedMailUnaddressedAndSeenDoNotFetch(t *testing.T) {
 	unaddressed, seenEvent = false, false
 	proxy.mu.Unlock()
 	before := proxy.count(key)
-	f.p4Send(c.person, c.chanID, []string{x.id}, "q13-other", "normal")
-	p4SetupCheck(t, f.p4JSON("POST", "/v1/members/"+x.id+"/inbox:seen", x.handle, map[string]any{"ids": []string{control}}), 200, "")
+	f.liveSend(c.person, c.chanID, []string{x.id}, "target-other", "normal")
+	liveSetupCheck(t, f.liveJSON("POST", "/v1/members/"+x.id+"/inbox:seen", x.handle, map[string]any{"ids": []string{control}}), 200, "")
 	c.f.waitFor(10*time.Second, func() bool { proxy.mu.Lock(); defer proxy.mu.Unlock(); return unaddressed && seenEvent }, "the unaddressed message and the Seen event on the connector's stream")
 	time.Sleep(5 * time.Second)
 	if n := proxy.count(key) - before; n != 0 {
@@ -1231,15 +1231,15 @@ func TestAddressedMailHeader(t *testing.T) {
 	c := newConnectorRoom(t, f)
 	c.setLanding(t, "normal_delay_ms", "1000")
 	header := regexp.MustCompile(`^Teamup mail: (1 message|(\d+) messages) · batch (bat_[0-9a-z]{26})\n`)
-	c.send("q14-one")
+	c.send("group-one")
 	c.waitLanding(t, 1, 15*time.Second)
 	if m := header.FindStringSubmatch(c.app.text(0)); m == nil || m[1] != "1 message" {
 		t.Errorf("one shown item: want `Teamup mail: 1 message · batch bat_…`:\n%s", c.app.text(0))
 	}
 	c.app.setBusy(true, false)
 	c.room.DeliveryChanged()
-	c.send("q14-two-a")
-	c.send("q14-two-b")
+	c.send("group-two-a")
+	c.send("group-two-b")
 	time.Sleep(2 * time.Second)
 	c.app.setOutcome(localroom.DeliveryRefused)
 	c.app.setBusy(false, false)
@@ -1301,10 +1301,10 @@ func TestAddressedMailConflictAndReplaced(t *testing.T) {
 		return 0
 	}
 	proxy.mu.Unlock()
-	c.send("q11-conflict")
-	c.f.waitFor(20*time.Second, func() bool { return countIn(c.app.accepted(), "q11-conflict") > 0 }, "the landing after the 409")
+	c.send("conflict-conflict")
+	c.f.waitFor(20*time.Second, func() bool { return countIn(c.app.accepted(), "conflict-conflict") > 0 }, "the landing after the 409")
 	time.Sleep(5 * time.Second)
-	if n := countIn(c.app.accepted(), "q11-conflict"); n != 1 {
+	if n := countIn(c.app.accepted(), "conflict-conflict"); n != 1 {
 		t.Errorf("after a 409 the message must land exactly once, landed %d times", n)
 	}
 	if n := proxy.count("PUT " + path); n < 2 {
@@ -1321,9 +1321,9 @@ func TestAddressedMailConflictAndReplaced(t *testing.T) {
 		t.Errorf("the replaced connector must end with replaced, got %q (%v)", code, c.room.TerminalCause())
 	}
 	c2.setLanding(t, "normal_delay_ms", "1000")
-	c2.send("q11-after-replace")
+	c2.send("conflict-after-replace")
 	c2.waitLanding(t, 1, 15*time.Second)
-	if n := countIn(c.app.accepted(), "q11-after-replace"); n != 0 {
+	if n := countIn(c.app.accepted(), "conflict-after-replace"); n != 0 {
 		t.Errorf("the replaced connector must not land")
 	}
 }

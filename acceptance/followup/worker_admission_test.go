@@ -25,12 +25,12 @@ func TestWorkerHostAddExistingRealSubject(t *testing.T) {
 	const conv = "123e4567-e89b-12d3-a456-4266141740f1"
 	r.host.report(conv)
 	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "add-owner-run-worker", "args": map[string]any{
-		"host": r.host.serviceID, "template": "claude-worker", "adapter": "claude-stream-json", "conversation": conv, "display_name": "b4-worker", "description": "", "autocompact": "auto",
+		"host": r.host.serviceID, "template": "claude-worker", "adapter": "claude-stream-json", "conversation": conv, "display_name": "adopt-worker", "description": "", "autocompact": "auto",
 	}})
 	if res.Status != http.StatusCreated {
 		t.Fatalf("add_existing = %d %s, want 201", res.Status, res.Body)
 	}
-	var c p6Created
+	var c managedCreated
 	res.decode(t, &c)
 	var doc map[string]json.RawMessage
 	r.f.do(http.MethodGet, "/v1/members/"+c.MemberID, r.owner, nil).decode(t, &doc)
@@ -49,7 +49,7 @@ func TestWorkerHostAddExistingRealSubject(t *testing.T) {
 // `The conversation <id> can't be opened.`
 func TestWorkerHostFailedOrRefusedAdmissionDismisses(t *testing.T) {
 	r := newP6Room(t)
-	ends := func(t *testing.T, c p6Created, outcome, text string) {
+	ends := func(t *testing.T, c managedCreated, outcome, text string) {
 		t.Helper()
 		if !has(r.host, c.Command.CommandID) {
 			t.Fatalf("fixture precondition: the host fetches %s", c.Command.CommandID)
@@ -57,7 +57,7 @@ func TestWorkerHostFailedOrRefusedAdmissionDismisses(t *testing.T) {
 		if res := r.host.call(http.MethodPost, "/v1/hosts/self/commands/"+c.Command.CommandID+":result", map[string]any{"outcome": outcome, "text": text}); res.Status != http.StatusNoContent {
 			t.Fatalf("host %s result = %d %s", outcome, res.Status, res.Body)
 		}
-		var cmd p6Command
+		var cmd managedCommand
 		r.f.do(http.MethodGet, "/v1/workers/"+c.MemberID+"/commands/"+c.Command.CommandID, r.owner, nil).decode(t, &cmd)
 		if cmd.State != outcome || cmd.ResultText == nil || *cmd.ResultText != text {
 			t.Errorf("the command ends %s with %q: %s %v", outcome, text, cmd.State, cmd.ResultText)
@@ -80,19 +80,19 @@ func TestWorkerHostFailedOrRefusedAdmissionDismisses(t *testing.T) {
 		const conv = "123e4567-e89b-12d3-a456-4266141740b6"
 		r.host.report(conv)
 		res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "add-managed-worker", "args": map[string]any{
-			"host": r.host.serviceID, "template": "claude-worker", "adapter": "claude-stream-json", "conversation": conv, "display_name": "b6-added", "description": "", "autocompact": "auto",
+			"host": r.host.serviceID, "template": "claude-worker", "adapter": "claude-stream-json", "conversation": conv, "display_name": "reuse-added", "description": "", "autocompact": "auto",
 		}})
 		if res.Status != http.StatusCreated {
 			t.Fatalf("add_existing = %d %s, want 201", res.Status, res.Body)
 		}
-		var c p6Created
+		var c managedCreated
 		res.decode(t, &c)
 		ends(t, c, "failed", "The conversation "+conv+" can't be opened.")
 	})
 	t.Run("create refused", func(t *testing.T) {
-		c := r.create("b6-created")
+		c := r.create("reuse-created")
 		ends(t, c, "refused", "The worker can't be created here.")
-		if again := r.f.do(http.MethodPost, "/v1/workers", r.owner, createBody(r.host.serviceID, "claude-worker", "b6-created")); again.Status != http.StatusCreated {
+		if again := r.f.do(http.MethodPost, "/v1/workers", r.owner, createBody(r.host.serviceID, "claude-worker", "reuse-created")); again.Status != http.StatusCreated {
 			t.Errorf("the dismissed member's name is free again: %d %s", again.Status, again.Body)
 		}
 	})
@@ -105,14 +105,14 @@ func TestWorkerHostFailedOrRefusedAdmissionDismisses(t *testing.T) {
 // The host's later session stays pending and reaches the host.
 func TestWorkerHostHostSessionEndsBeforeFetch(t *testing.T) {
 	r := newP6Room(t)
-	c := r.create("b8-worker")
+	c := r.create("recreate-worker")
 	r.f.must("plugin", "disable", r.host.pluginID, "--json")
 	r.f.waitFor(actionTimeout, func() bool {
-		var cmd p6Command
+		var cmd managedCommand
 		r.f.do(http.MethodGet, "/v1/workers/"+c.MemberID+"/commands/"+c.Command.CommandID, r.owner, nil).decode(t, &cmd)
 		return cmd.State != "pending"
 	}, "the unfetched create to finish once the host's session ended")
-	var cmd p6Command
+	var cmd managedCommand
 	r.f.do(http.MethodGet, "/v1/workers/"+c.MemberID+"/commands/"+c.Command.CommandID, r.owner, nil).decode(t, &cmd)
 	if cmd.State != "failed" || cmd.ResultText == nil || *cmd.ResultText != "The host went offline before the worker was created." {
 		t.Errorf("want failed `The host went offline before the worker was created.`, got %s %v", cmd.State, cmd.ResultText)
@@ -124,7 +124,7 @@ func TestWorkerHostHostSessionEndsBeforeFetch(t *testing.T) {
 	}
 	r.f.must("plugin", "enable", r.host.pluginID, "--json")
 	r.f.waitFor(actionTimeout, func() bool { return r.host.report().Status == http.StatusNoContent }, "the host's later session to report")
-	again := r.create("b8-worker") // the name is free again
+	again := r.create("recreate-worker") // the name is free again
 	if again.Command.State != "pending" {
 		t.Errorf("a create under the later session stays pending: %+v", again.Command)
 	}
@@ -138,17 +138,17 @@ func TestWorkerHostHostSessionEndsBeforeFetch(t *testing.T) {
 // The host's result once it is back replaces unknown.
 func TestWorkerHostHostDropsMidCommand(t *testing.T) {
 	r := newP6Room(t)
-	c := r.create("c6m-worker")
+	c := r.create("temporary-worker")
 	r.completeCreate(c)
 	r.reportRunning(r.host, c.MemberID)
-	var change p6Command
-	r.command(c.MemberID, "change_model", map[string]any{"model": p6Model, "effort": "high"}).decode(t, &change)
+	var change managedCommand
+	r.command(c.MemberID, "change_model", map[string]any{"model": managedModel, "effort": "high"}).decode(t, &change)
 	if !has(r.host, change.CommandID) {
 		t.Fatalf("fixture precondition: the host fetches the change_model")
 	}
 	r.f.must("plugin", "disable", r.host.pluginID, "--json")
-	read := func() p6Command {
-		var cmd p6Command
+	read := func() managedCommand {
+		var cmd managedCommand
 		r.f.do(http.MethodGet, "/v1/workers/"+c.MemberID+"/commands/"+change.CommandID, r.owner, nil).decode(t, &cmd)
 		return cmd
 	}
@@ -168,15 +168,15 @@ func TestWorkerHostHostDropsMidCommand(t *testing.T) {
 // Not as failed and not omitted.
 func TestWorkerHostRefusalRecorded(t *testing.T) {
 	r := newP6Room(t)
-	c := r.create("h2-worker")
+	c := r.create("launch-worker")
 	r.reportRunning(r.host, c.MemberID)
-	var clear p6Command
+	var clear managedCommand
 	r.command(c.MemberID, "clear", nil).decode(t, &clear)
 	if res := r.host.call(http.MethodPost, "/v1/hosts/self/commands/"+clear.CommandID+":result", map[string]any{"outcome": "refused", "text": "The worker is busy."}); res.Status != http.StatusNoContent {
 		t.Fatalf("refused result = %d %s", res.Status, res.Body)
 	}
 	var page struct {
-		Items []p6Command `json:"items"`
+		Items []managedCommand `json:"items"`
 	}
 	r.f.do(http.MethodGet, "/v1/workers/"+c.MemberID+"/commands", r.owner, nil).decode(t, &page)
 	for _, cmd := range page.Items {

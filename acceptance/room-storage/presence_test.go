@@ -59,7 +59,7 @@ func TestSilentLoss(t *testing.T) {
 		t.Fatalf("last_online_at %v (%v) is not the loss time %v (within one heartbeat)", *m.LastOnline, err, lost)
 	}
 	var want []string
-	for _, text := range []string{"e2-missed-1", "e2-missed-2", "e2-missed-3"} {
+	for _, text := range []string{"reconnect-missed-1", "reconnect-missed-2", "reconnect-missed-3"} {
 		want = append(want, f.post(op, channel, memberID, text, nil).ID)
 	}
 	via.stop()

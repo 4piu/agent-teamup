@@ -48,6 +48,6 @@ func TestLinklostOpenCodeConnectorLost(t *testing.T) {
 	if got := r.session(m); got != ses {
 		t.Errorf("the conversation is %s after recovery, want the same %s", got, ses)
 	}
-	r.ocTurn(m, ses, "(LL7) Do nothing and end your turn.", "LL7", false, 240*time.Second)
+	r.ocTurn(m, ses, "(RECONNECT) Do nothing and end your turn.", "RECONNECT", false, 240*time.Second)
 	r.waitIdle(m, 60*time.Second)
 }

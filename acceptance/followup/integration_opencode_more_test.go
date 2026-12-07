@@ -111,10 +111,10 @@ func TestIntegrationOpenCodeOwnReconnect(t *testing.T) {
 	if len(generations) != 2 || generations[0] != 1 || generations[1] != 2 {
 		t.Fatalf("actual plugin replacement generations: %v", generations)
 	}
-	m := f.post(f.sender(), f.channelID(o.operator), o.member, "i4-after-native-bridge-reconnect", nil)
+	m := f.post(f.sender(), f.channelID(o.operator), o.member, "reconnect-after-native-bridge-reconnect", nil)
 	f.waitFor(10*time.Second, func() bool { return len(o.observations("mail.land_result")) == 1 }, "new child accepts subsequent real native mail")
 	lands := o.observations("mail.land")
-	if len(lands) != 1 || !strings.Contains(lands[0].Frame.Payload.Prompt, "i4-after-native-bridge-reconnect") {
+	if len(lands) != 1 || !strings.Contains(lands[0].Frame.Payload.Prompt, "reconnect-after-native-bridge-reconnect") {
 		t.Fatalf("reconnect native landing: %+v", lands)
 	}
 	o.assertItem(lands[0].Frame.Payload.BatchID, lands[0].Frame.Payload.Prompt)

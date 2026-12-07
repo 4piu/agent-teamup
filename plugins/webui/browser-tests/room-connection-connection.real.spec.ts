@@ -19,7 +19,7 @@ test.afterEach(async () => { if (room) await room.cleanup(); });
 type OpenEvidence = {origin_ms: number; event_url: string; cursor: number; snapshot_sequence: number; quiet_sequence: number; client_id: string};
 type StreamRecord = {at_ms: number; owner: string; tab: string; url: string; error?: string};
 type StreamLog = {requested: StreamRecord[]; finished: StreamRecord[]; failed: StreamRecord[]};
-const testWithTabLifecycle = process.env.TEAMUP_W6_S5_READY === "1" ? test : test.skip;
+const testWithTabLifecycle = process.env.TEAMUP_REAL_BROWSER_TAB_LIFECYCLE_READY === "1" ? test : test.skip;
 
 async function openQuiet(page: Page, testInfo: TestInfo, evidenceName = "real-room-open-preconditions.json", entry = room.launchURL, output = () => room.browserOutput): Promise<OpenEvidence> {
   let origin = 0;
@@ -309,7 +309,7 @@ test("an already-open page reaches the update banner after a protocol-refusing r
       await expect(page.getByText("Lost the live connection. Reconnecting…", {exact: true})).toHaveCount(0);
       await expect(page.getByText("Connecting…", {exact: true})).toHaveCount(0);
     } finally {
-      await testInfo.attach("room-connection-restart-protocol-refusal.json", {body: JSON.stringify({stage: "slice", restart_at_ms: restartAt, running_at_ms: runningAt,
+      await testInfo.attach("room-connection-restart-protocol-refusal.json", {body: JSON.stringify({stage: "room and page", restart_at_ms: restartAt, running_at_ms: runningAt,
         refused_at_ms: refusedAt, observed_at_ms: Date.now(), responses, fault: "real restart, next bootstrap connector_protocol 1 to 0"}, null, 2), contentType: "application/json"});
     }
   } finally { await fault.close(); }
@@ -338,7 +338,7 @@ test("room_too_old at the reconnect probe is terminal for 60 s", async ({page}, 
       await page.waitForTimeout(60_000);
       expect(requests, "terminal refusal makes no request for 60 s").toHaveLength(terminalCount);
     } finally {
-      await testInfo.attach("room-connection-room-too-old-probe.json", {body: JSON.stringify({stage:"slice", running_at_ms:runningAt,refused_at_ms:refusedAt,
+      await testInfo.attach("room-connection-room-too-old-probe.json", {body: JSON.stringify({stage:"room and page", running_at_ms:runningAt,refused_at_ms:refusedAt,
         probe_status:response.status(),refusal,requests,observed_at_ms:Date.now()},null,2),contentType:"application/json"});
     }
   } finally {await fault.close();}

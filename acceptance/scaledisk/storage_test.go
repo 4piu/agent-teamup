@@ -111,7 +111,7 @@ func TestAttachmentNoticeCLI(t *testing.T) {
 	f.down()
 	check("room stopped")
 	f.up()
-	wait := time.Duration(envInt("SD_A16_WAIT_S", 300)) * time.Second
+	wait := time.Duration(envInt("SD_MAINTENANCE_WAIT_S", 300)) * time.Second
 	time.Sleep(wait)
 	if after := countFiles(t, f.attachmentsDir()); after != before {
 		t.Errorf("attachments folder went from %d to %d files while the notice showed", before, after)

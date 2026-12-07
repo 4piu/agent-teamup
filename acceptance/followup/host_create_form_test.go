@@ -182,8 +182,8 @@ func TestHostCreateFormHeaderEmptyProject(t *testing.T) {
 // Reads 1, and always equals the number of agent members agent list shows.
 func TestHostCreateFormHeaderFollowsAgents(t *testing.T) {
 	r := newP6Room(t)
-	a := r.create("cf2-a")
-	b := r.create("cf2-b")
+	a := r.create("compact-a")
+	b := r.create("compact-b")
 	r.reportRunning(r.host, a.MemberID)
 	r.reportRunning(r.host, b.MemberID)
 	listed := func() int {
@@ -199,7 +199,7 @@ func TestHostCreateFormHeaderFollowsAgents(t *testing.T) {
 	if count != "2" || listed() != 2 {
 		t.Errorf("two agents: header Workers: %s, agent list %d, want 2 and 2\n%s", count, listed(), screen)
 	}
-	var remove p6Command
+	var remove managedCommand
 	r.command(b.MemberID, "remove", map[string]any{"conversation": "keep"}).decode(t, &remove)
 	if res := r.host.call(http.MethodPost, "/v1/hosts/self/commands/"+remove.CommandID+":result", map[string]any{
 		"outcome": "done", "text": "", "result": map[string]any{"type": "remove", "conversation": "kept"}}); res.Status != http.StatusNoContent {
@@ -227,10 +227,10 @@ func TestHostCreateFormCreateAutocompact(t *testing.T) {
 		h.waitState(member, "running", 60*time.Second)
 		return member
 	}
-	create("cf2-default")
-	create("cf2-200k", "--autocompact", "200000")
-	create("cf2-auto", "--autocompact", "auto")
-	for name, want := range map[string]string{"cf2-default": `"auto"`, "cf2-200k": "200000", "cf2-auto": `"auto"`} {
+	create("compact-default")
+	create("compact-200k", "--autocompact", "200000")
+	create("compact-auto", "--autocompact", "auto")
+	for name, want := range map[string]string{"compact-default": `"auto"`, "compact-200k": "200000", "compact-auto": `"auto"`} {
 		m := cf2ByName(t, h.f, name)
 		if m.Worker == nil || strings.TrimSpace(string(m.Worker.Autocompact)) != want {
 			t.Errorf("%s: worker.autocompact = %s, want %s", name, func() string {
@@ -254,7 +254,7 @@ func TestHostCreateFormAddAutocompact(t *testing.T) {
 		t.Helper()
 		conv := map[bool]string{true: convA, false: convB}[len(extra) == 0]
 		args := append([]string{"agent", "add", "--template", "claude-worker", "--adapter", "claude-stream-json",
-			"--conversation", conv, "--name", "cf2-add-" + conv[len(conv)-1:], "--json"}, extra...)
+			"--conversation", conv, "--name", "compact-add-" + conv[len(conv)-1:], "--json"}, extra...)
 		out, errOut, code := r.f.run(args...)
 		if code != 0 {
 			t.Fatalf("%v exited %d\n%s\n%s", args, code, out, errOut)
@@ -284,7 +284,7 @@ func TestHostCreateFormAddAutocompact(t *testing.T) {
 // Value and a repeated flag are usage errors (exit 2) and nothing is sent.
 func TestHostCreateFormUsage(t *testing.T) {
 	r := newP6Room(t)
-	base := []string{"agent", "create", "--template", "claude-worker", "--folder", r.f.project, "--model", p6Model, "--effort", "medium", "--name", "cf2-usage"}
+	base := []string{"agent", "create", "--template", "claude-worker", "--folder", r.f.project, "--model", managedModel, "--effort", "medium", "--name", "compact-usage"}
 	for _, tc := range []struct {
 		name  string
 		extra []string
@@ -316,18 +316,18 @@ func TestHostCreateFormUsage(t *testing.T) {
 func TestHostCreateFormHostRangeRefusal(t *testing.T) {
 	h := newP6RealHost(t)
 	out, errOut, code := h.f.run("agent", "create", "--template", "claude-worker", "--folder", h.f.project,
-		"--model", "sonnet", "--effort", "medium", "--autocompact", "50000", "--name", "cf2-range")
-	if code != 0 || !strings.Contains(out+errOut, "Creating cf2-range") {
-		t.Fatalf("--autocompact 50000: want exit 0 and Creating cf2-range…, got exit %d\n%s%s", code, out, errOut)
+		"--model", "sonnet", "--effort", "medium", "--autocompact", "50000", "--name", "compact-range")
+	if code != 0 || !strings.Contains(out+errOut, "Creating compact-range") {
+		t.Fatalf("--autocompact 50000: want exit 0 and Creating compact-range…, got exit %d\n%s%s", code, out, errOut)
 	}
 	member := ""
 	for _, m := range h.f.members(h.owner) {
-		if m.Name == "cf2-range" {
+		if m.Name == "compact-range" {
 			member = m.ID
 		}
 	}
 	if member == "" {
-		t.Fatalf("the admitted create made no member named cf2-range")
+		t.Fatalf("the admitted create made no member named compact-range")
 	}
 	want := regexp.MustCompile(`create\s+refused\s+The auto-compact limit for .+ must be between 100000 and 1000000 tokens\.`)
 	last := ""

@@ -27,7 +27,7 @@ type ctUpdate struct {
 
 // updatesBetween lists Copilot's session/update notifications for process pid
 // strictly between two instants.
-func (r *p62bRoom) updatesBetween(pid int, from, to time.Time) []ctUpdate {
+func (r *copilotRoom) updatesBetween(pid int, from, to time.Time) []ctUpdate {
 	var out []ctUpdate
 	for _, l := range r.records() {
 		if l.Ev != "from" || l.PID != pid {
@@ -49,7 +49,7 @@ func (r *p62bRoom) updatesBetween(pid int, from, to time.Time) []ctUpdate {
 var ctLandStarted = regexp.MustCompile(` land_started (bat_[0-9a-z]+), delivered through (\d+)$`)
 
 // traceHas reports whether the member's connector trace holds a line matching re.
-func (r *p62bRoom) traceHas(member string, re *regexp.Regexp) bool {
+func (r *copilotRoom) traceHas(member string, re *regexp.Regexp) bool {
 	raw, err := os.ReadFile(filepath.Join(r.f.teamup(), "logs", "connectors", member+".trace"))
 	if err != nil {
 		return false
@@ -80,7 +80,7 @@ func TestCopilottakeStopBeforeOutput(t *testing.T) {
 	}
 	m, id := r.createCP("ct-a4")
 	for attempt := 1; attempt <= 4; attempt++ {
-		marker := "(CT-A4-" + string(rune('0'+attempt)) + ")"
+		marker := "(TAKEOVER-" + string(rune('0'+attempt)) + ")"
 		msg := r.post(m, marker+" Write a long poem about the sea, then end your turn.")
 		sent := r.waitPrompt(id, marker, false, 120*time.Second)
 		if c := r.run(m, "stop_task", nil, 60*time.Second); c.State != "done" {
@@ -113,7 +113,7 @@ var ctBatchRE = regexp.MustCompile(`batch (bat_[0-9a-z]+)`)
 // newCopilotFakeRoom is the managed Copilot room whose recording wrapper runs
 // acceptance/followup/fake-copilot-acp instead of the owner's Copilot, and a
 // managed Copilot worker created against it.
-func newCopilotFakeRoom(t *testing.T, name string) (*p62bRoom, string, string) {
+func newCopilotFakeRoom(t *testing.T, name string) (*copilotRoom, string, string) {
 	t.Helper()
 	r := newP62bRoom(t)
 	fake := filepath.Join(r.wrapDir, "fake-copilot-acp")
@@ -126,7 +126,7 @@ func newCopilotFakeRoom(t *testing.T, name string) (*p62bRoom, string, string) {
 }
 
 // traceLines returns the lines of one delivery trace file that match re.
-func (r *p62bRoom) traceLines(rel string, re *regexp.Regexp) []string {
+func (r *copilotRoom) traceLines(rel string, re *regexp.Regexp) []string {
 	raw, err := os.ReadFile(filepath.Join(r.f.teamup(), "logs", filepath.FromSlash(rel)))
 	if err != nil {
 		return nil
@@ -150,7 +150,7 @@ func traceTime(t *testing.T, line string) time.Time {
 }
 
 // seenAt is the time the worker saw the message, zero while it hasn't.
-func (r *p62bRoom) seenAt(messageID, member string) time.Time {
+func (r *copilotRoom) seenAt(messageID, member string) time.Time {
 	res := r.f.do(http.MethodGet, "/v1/messages/"+messageID, r.owner, nil)
 	var doc struct {
 		ReadState []struct {

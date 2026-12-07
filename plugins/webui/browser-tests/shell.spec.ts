@@ -1,4 +1,4 @@
-import {p5Receipt} from "./receipt-fixture";
+import {replyReceipt} from "./receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type Page} from "./csp-test";
@@ -6,7 +6,7 @@ import {actionControl, messageAction} from "./message-actions";
 import {seedDemoRead, seedLongDemo} from "./readscroll-test-setup";
 import {expectWindowCount, firstVisibleArticle} from "./conversation-window";
 
-// Phase 1 of the Web UI polish plan: a fixed-height shell whose regions scroll
+// A fixed-height shell whose regions scroll
 // on their own, on the seeded demo room (80 messages, two long ones).
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 
@@ -85,7 +85,7 @@ test("a reconnect announces a missed arrival once and counts it as new", async (
   await expect(page.getByText("Lost the live connection. Reconnecting…", {exact: true})).toBeVisible();
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_while_down", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_global",
     recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "Sent while the stream was down"}, priority: "normal", reply_to_message_id: null,
-    created_at: "2026-10-12T10:32:00Z", read_state: [p5Receipt("human_self")]}});
+    created_at: "2026-10-12T10:32:00Z", read_state: [replyReceipt("human_self")]}});
   await request.post(`${mock}/test/core-up`);
   // Missed arrivals count after reconnect.
   await expect(page.locator("main .visually-hidden[role=status]").filter({hasText: /new message/})).toHaveText("1 new message in # global");
@@ -130,7 +130,7 @@ test("a new message while scrolled up neither moves the reader nor takes focus",
   await page.getByRole("button", {name: page.viewportSize()!.width <= 640 ? "More" : "Settings", exact: true}).focus();
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_new", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_global",
     recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "A late arrival"}, priority: "normal", reply_to_message_id: null,
-    created_at: "2026-10-12T10:30:00Z", read_state: [p5Receipt("human_self")]}});
+    created_at: "2026-10-12T10:30:00Z", read_state: [replyReceipt("human_self")]}});
   const jump = page.getByRole("button", {name: "Jump to latest: 1 new message"});
   await expect(jump).toBeVisible();
   await expect(page.locator("main .visually-hidden[role=status]").filter({hasText: /new message/})).toHaveText("1 new message in # global");
@@ -147,7 +147,7 @@ test("a new message while at the bottom stays in view", async ({page, request}) 
   await expect.poll(() => atBottom(page)).toBe(true);
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_new2", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_global",
     recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "Arrives at the bottom"}, priority: "normal", reply_to_message_id: null,
-    created_at: "2026-10-12T10:31:00Z", read_state: [p5Receipt("human_self")]}});
+    created_at: "2026-10-12T10:31:00Z", read_state: [replyReceipt("human_self")]}});
   await expect(page.getByText("Arrives at the bottom")).toBeInViewport();
   await expect(page.getByRole("button", {name: /new message/})).toHaveCount(0);
 });
@@ -202,7 +202,7 @@ test("after Load older, a live arrival keeps the older message being read, its p
   const before = await offset();
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_after_older", accepted_sequence: 201, sender_member_id: "mem_codex", channel_id: "chn_global",
     recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "Arrives after Load older"}, priority: "normal", reply_to_message_id: null,
-    created_at: "2026-10-12T10:33:00Z", read_state: [p5Receipt("human_self")]}});
+    created_at: "2026-10-12T10:33:00Z", read_state: [replyReceipt("human_self")]}});
   await expect(page.getByRole("button", {name: "Jump to latest: 1 new message"})).toBeVisible();
   await expectWindowCount(page, 201);
   await expect(row).toHaveCount(1);

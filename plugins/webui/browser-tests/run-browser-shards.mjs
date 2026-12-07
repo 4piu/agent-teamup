@@ -134,8 +134,8 @@ async function launch(shard, count, steps, extra, blobs, stopping) {
   const fonts = join(process.env.XDG_DATA_HOME ?? '', 'fonts');
   if (process.env.XDG_DATA_HOME && existsSync(fonts) && !existsSync(join(folders.XDG_DATA_HOME, 'fonts'))) symlinkSync(fonts, join(folders.XDG_DATA_HOME, 'fonts'));
   installSystemFontAlias(folders.XDG_CONFIG_HOME);
-  const real = {TEAMUP_W6_SCRATCH_ROOT: join(process.env.TEAMUP_W6_SCRATCH_ROOT, `${shard.phase ?? 'default'}-s${shard.index}`), TEAMUP_W6_EVIDENCE_ROOT: join(shard.output, 'real-evidence')};
-  for (const path of [real.TEAMUP_W6_SCRATCH_ROOT, real.TEAMUP_W6_EVIDENCE_ROOT].filter(Boolean)) mkdirSync(path, {recursive: true, mode: 0o700});
+  const real = {TEAMUP_REAL_BROWSER_SCRATCH_ROOT: join(process.env.TEAMUP_REAL_BROWSER_SCRATCH_ROOT, `${shard.phase ?? 'default'}-s${shard.index}`), TEAMUP_REAL_BROWSER_EVIDENCE_ROOT: join(shard.output, 'real-evidence')};
+  for (const path of [real.TEAMUP_REAL_BROWSER_SCRATCH_ROOT, real.TEAMUP_REAL_BROWSER_EVIDENCE_ROOT].filter(Boolean)) mkdirSync(path, {recursive: true, mode: 0o700});
   const baseEnv = {...process.env, ...folders, ...real, PLAYWRIGHT_BROWSERS_PATH: browserPath,
     TEAMUP_MOCK_PORT: String(shard.port), TEAMUP_BROWSER_SHARDS: String(count),
     TEAMUP_BROWSER_SHARD_INDEX: String(shard.index)};

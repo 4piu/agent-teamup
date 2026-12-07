@@ -1,6 +1,6 @@
 import {newestAttachments} from "./attachment-sort";
 import {openSettings as openRoomSettings} from "./phone-controls";
-import {p5Receipt} from "./receipt-fixture";
+import {replyReceipt} from "./receipt-fixture";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type Locator, type Page, type APIRequestContext} from "./csp-test";
@@ -171,7 +171,7 @@ async function seedList(request: APIRequestContext, count = 55) {
   await request.post(`${mock}/test/attachments`, {data: {entries}});
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_ops_files", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_ops",
     recipient_member_ids: ["human_self"], content: {format: "text/plain", text: "Files in operations"}, priority: "normal", reply_to_message_id: null,
-    created_at: "2026-10-13T20:00:00Z", read_state: [p5Receipt("human_self")], attachments: [entries.at(-1)]}});
+    created_at: "2026-10-13T20:00:00Z", read_state: [replyReceipt("human_self")], attachments: [entries.at(-1)]}});
   return entries;
 }
 

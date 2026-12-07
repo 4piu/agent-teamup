@@ -53,7 +53,7 @@ func scratchParent() string {
 	if root := os.Getenv("FU_SCRATCH"); root != "" {
 		return root
 	}
-	return "/home/foo/Documents/Project/teamup-work/scratch/P2P3-followup"
+	return "/home/foo/Documents/Project/teamup-work/scratch/followup-tests"
 }
 
 type fixture struct {

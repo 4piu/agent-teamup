@@ -3,7 +3,7 @@
 Drives the compiled `teamup` entry against a disposable HOME and clean scratch
 checkouts. No native app, model call or credential; never the live room.
 Run: `go test -tags acceptance ./acceptance/project-install -run 'TestFirstInstallFromSource'`
-(`P1_SCRATCH` = scratch parent, `P1_KEEP=1` keeps folders).
+(`INSTALL_FIXTURE_SCRATCH` = scratch parent, `INSTALL_FIXTURE_KEEP=1` keeps folders).
 
 The cases cover install, update and recovery. Release packaging has separate acceptance.
 

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "./csp-test";
-import { p6Fixture, p6Host, openP6Add, mock } from "./worker-fixture";
+import { workerFixture, fixtureHost, openAddWorker, mock } from "./worker-fixture";
 // at These are caller cases; real-server
 // acceptance requires the reviewed combined candidate and committed assets.
 test.afterEach(async ({ request }) => { await request.post(`${mock}/test/reset`); });
@@ -16,8 +16,8 @@ async function captureFirstFrame(page: Page) {
     await page.addInitScript(() => {
         const record = () => {
             const node = document.querySelector("[role=dialog][data-slot=dialog-content][data-open]");
-            if (!node || (window as unknown as {p6First?: FirstFrame}).p6First) return;
-            (window as unknown as {p6First: FirstFrame}).p6First = {
+            if (!node || (window as unknown as {firstWorker?: FirstFrame}).firstWorker) return;
+            (window as unknown as {firstWorker: FirstFrame}).firstWorker = {
                 html: node.outerHTML.slice(0, 400), height: (node as HTMLElement).offsetHeight, hasForm: !!node.querySelector("form"),
                 controls: [...node.querySelectorAll("input,select,textarea,button")].map(n => n.getAttribute("name") || n.tagName)
             };
@@ -48,11 +48,11 @@ for (const mode of ["create", "add_existing"] as const) {
                 test.skip(page.viewportSize()!.width < 640, "error-state geometry is specified at desktop width");
                 await page.setViewportSize({ width: 1280, height: 800 });
             }
-            const fixture = await p6Fixture(page);
+            const fixture = await workerFixture(page);
             if (state === "no_host")
                 fixture.hosts = [];
             if (state === "many_hosts")
-                fixture.hosts = [p6Host(), p6Host("svc_00000000000000000000000002")];
+                fixture.hosts = [fixtureHost(), fixtureHost("svc_00000000000000000000000002")];
             if (state === "no_template")
                 fixture.templates = { other: { adapter: "codex-app-server" } };
             let release!: () => void;
@@ -68,10 +68,10 @@ for (const mode of ["create", "add_existing"] as const) {
             });
             await captureFirstFrame(page);
             try {
-                const dialog = await openP6Add(page, mode);
+                const dialog = await openAddWorker(page, mode);
                 const first = await page.evaluate(() => (window as unknown as {
-                    p6First: FirstFrame;
-                }).p6First);
+                    firstWorker: FirstFrame;
+                }).firstWorker);
                 expect(first.hasForm, first.html).toBe(true);
                 expect(first.controls.length).toBeGreaterThan(0);
                 // Both reads must be sent even when neither has answered.
@@ -132,7 +132,7 @@ for (const mode of ["create", "add_existing"] as const) {
         });
     }
     test(`${mode} retries both reads after failed/no-host states and stops after closing`, async ({ page }) => {
-        const fixture = await p6Fixture(page);
+        const fixture = await workerFixture(page);
         fixture.hosts = [];
         let failed = true;
         const counts = { hosts: 0, config: 0 };
@@ -144,7 +144,7 @@ for (const mode of ["create", "add_existing"] as const) {
             else
                 await route.fallback();
         });
-        const dialog = await openP6Add(page, mode);
+        const dialog = await openAddWorker(page, mode);
         await expect(dialog.getByRole("status")).toHaveText(status.failed);
         await field(dialog, "Name").fill("Retained retry name");
         const before = { ...counts };
@@ -153,7 +153,7 @@ for (const mode of ["create", "add_existing"] as const) {
         expect(counts.hosts).toBeGreaterThan(before.hosts);
         expect(counts.config).toBeGreaterThan(before.config);
         const noHost = { ...counts };
-        fixture.hosts = [p6Host()];
+        fixture.hosts = [fixtureHost()];
         await expect(select(dialog, "Template")).toHaveValue("first", { timeout: 8000 });
         expect(counts.hosts).toBeGreaterThan(noHost.hosts);
         expect(counts.config).toBeGreaterThan(noHost.config);
@@ -167,15 +167,15 @@ for (const mode of ["create", "add_existing"] as const) {
 }
 for (const state of ["many_hosts", "no_template"] as const)
     test(`${state} does not poll`, async ({ page }) => {
-        const fixture = await p6Fixture(page);
+        const fixture = await workerFixture(page);
         if (state === "many_hosts")
-            fixture.hosts = [p6Host(), p6Host("svc_00000000000000000000000002")];
+            fixture.hosts = [fixtureHost(), fixtureHost("svc_00000000000000000000000002")];
         else
             fixture.templates = { other: { adapter: "codex-app-server" } };
         const reads: string[] = [];
         page.on("request", request => { if (/\/api\/v1\/(hosts|config)$/.test(new URL(request.url()).pathname))
             reads.push(request.url()); });
-        const dialog = await openP6Add(page);
+        const dialog = await openAddWorker(page);
         await expect(dialog.getByRole("status")).toHaveText(status[state]);
         const before = reads.length;
         await page.waitForTimeout(5500);
@@ -183,9 +183,9 @@ for (const state of ["many_hosts", "no_template"] as const)
         expect(fixture.posts).toHaveLength(0);
     });
 test("Add existing with no candidates keeps a disabled Conversation row", async ({ page }) => {
-    const fixture = await p6Fixture(page);
+    const fixture = await workerFixture(page);
     fixture.hosts[0].report.adapters[0].candidates = [];
-    const dialog = await openP6Add(page, "add_existing");
+    const dialog = await openAddWorker(page, "add_existing");
     await expect(select(dialog, "Template")).toHaveValue("first");
     await placeholder(dialog, ["Conversation"], "No conversations to add");
     await field(dialog, "Name").fill("No conversation");
@@ -193,9 +193,9 @@ test("Add existing with no candidates keeps a disabled Conversation row", async 
     expect(fixture.posts).toHaveLength(0);
 });
 test("a closed dialog's late choices cannot replace a reopened form", async ({ page }) => {
-    const fixture = await p6Fixture(page);
+    const fixture = await workerFixture(page);
     // Complete the page's initial reads before isolating this dialog read.
-    const initial = await openP6Add(page);
+    const initial = await openAddWorker(page);
     await initial.getByRole("button", { name: "Cancel", exact: true }).click();
     let release!: () => void, delivered!: () => void;
     const held = new Promise<void>(resolve => { release = resolve; }), delivery = new Promise<void>(resolve => { delivered = resolve; });
@@ -242,8 +242,8 @@ test("a closed dialog's late choices cannot replace a reopened form", async ({ p
 // Playwright actionability does not wait for the close to finish first.
 test("a Create dialog reopened mid-close starts fresh with open motion", async ({page}) => {
     await page.emulateMedia({reducedMotion: "no-preference"});
-    await p6Fixture(page);
-    const dialog = await openP6Add(page);
+    await workerFixture(page);
+    const dialog = await openAddWorker(page);
     await dialog.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished.catch(() => {}))));
     await field(dialog, "Name").fill("Discard this closing form");
     await field(dialog, "Description").fill("Discard this draft");

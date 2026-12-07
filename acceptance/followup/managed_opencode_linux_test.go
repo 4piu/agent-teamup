@@ -16,8 +16,8 @@ import (
 // Stop and Start resume the same session under a new nonce.
 func TestManagedOpenCodeStopStartResumes(t *testing.T) {
 	r := newP63Room(t)
-	m, ses := r.createOC("o5-worker")
-	r.ocTurn(m, ses, "(O5-BEFORE) Do nothing and end your turn.", "O5-BEFORE", false, 240*time.Second)
+	m, ses := r.createOC("startup-worker")
+	r.ocTurn(m, ses, "(BEFORE-RESTART) Do nothing and end your turn.", "BEFORE-RESTART", false, 240*time.Second)
 	_, before := r.mcpChildOf(ses)
 	if before == nil || before["TEAMUP_MANAGED_NONCE"] == "" {
 		t.Fatalf("the managed connector runs with its launch environment: %v", before)
@@ -51,7 +51,7 @@ func TestManagedOpenCodeStopStartResumes(t *testing.T) {
 	}
 	s := r.mustWorkerServer(ses)
 	code, body := s.do(http.MethodGet, "/api/session/"+ses+"/message", nil)
-	if code != http.StatusOK || !strings.Contains(string(body), "O5-BEFORE") {
+	if code != http.StatusOK || !strings.Contains(string(body), "BEFORE-RESTART") {
 		t.Errorf("the history is kept: %d %.200s", code, body)
 	}
 }

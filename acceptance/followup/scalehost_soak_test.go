@@ -19,11 +19,11 @@ import (
 // Real host + actual adapter/native transports. Only the native applications
 // are replaced with model-free wire peers; their executable launches and
 // list requests are recorded separately, so probes cannot masquerade as lists.
-func scaleHost(t *testing.T, history bool, failingCodex bool) *p6RealHost {
+func scaleHost(t *testing.T, history bool, failingCodex bool) *managedRealHost {
 	return scaleHostWithListCount(t, history, failingCodex, 0)
 }
 
-func scaleHostWithListCount(t *testing.T, history bool, failingCodex bool, listCount int) *p6RealHost {
+func scaleHostWithListCount(t *testing.T, history bool, failingCodex bool, listCount int) *managedRealHost {
 	t.Helper()
 	f := newFixture(t)
 	f.installSessionManager()
@@ -60,7 +60,7 @@ func scaleHostWithListCount(t *testing.T, history bool, failingCodex bool, listC
 	f.writeCfg("templates.json", `{"claude-worker":{"adapter":"claude-stream-json","model":"sonnet","reasoning_effort":"medium"}}`)
 	f.up()
 	f.must("plugin", "enable", sessionManagerID, "--json")
-	h := &p6RealHost{f: f, owner: f.operator(), records: filepath.Join(dir, "records")}
+	h := &managedRealHost{f: f, owner: f.operator(), records: filepath.Join(dir, "records")}
 	f.waitFor(60*time.Second, func() bool {
 		var d struct {
 			Hosts []struct {
@@ -164,7 +164,7 @@ func scaleTranscripts(t *testing.T, dir, project string) {
 	}
 	t.Logf("fixture: 2000 canonical transcripts, %d bytes, 20 x 64 MiB, first user/cwd in first 64 KiB", total)
 }
-func scaleReadRows(t *testing.T, h *p6RealHost) []map[string]any {
+func scaleReadRows(t *testing.T, h *managedRealHost) []map[string]any {
 	t.Helper()
 	raw, e := os.ReadFile(filepath.Join(h.f.root, "native", "native-reads.jsonl"))
 	if e != nil {

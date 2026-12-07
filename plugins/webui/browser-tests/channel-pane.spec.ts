@@ -1,6 +1,6 @@
 import {setChoiceByHit} from "./choice-hit";
 import {openSettings as openRoomSettings} from "./phone-controls";
-import {p5Receipt} from "./receipt-fixture";
+import {replyReceipt} from "./receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type Page} from "./csp-test";
@@ -120,7 +120,7 @@ test("a long channel label ends before the row\'s ⋯ and unread badge (⋯ show
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   const message = {id: "msg_long_channel", accepted_sequence: snapshot.through_sequence + 1,
     sender_member_id: "mem_codex", recipient_member_ids: ["human_self"], channel_id: "chn_webui", priority: "normal",
-    content: {format: "text/plain", text: "Unread in a channel with a long name"}, created_at: "2026-10-13T12:00:00Z", read_state: [p5Receipt("human_self")]};
+    content: {format: "text/plain", text: "Unread in a channel with a long name"}, created_at: "2026-10-13T12:00:00Z", read_state: [replyReceipt("human_self")]};
   await request.post(`${mock}/test/mailbox`, {data: {history: [message], inbox: {messages: [message], has_more: false,
     next_after_sequence: message.accepted_sequence, unseen_total: 1, unseen_urgent: 0}}});
   await request.post(`${mock}/test/snapshot`, {data: {...snapshot, through_sequence: message.accepted_sequence,

@@ -2,7 +2,7 @@
 // stay mounted when empty. Error oracles target nonempty alerts and retain strict uniqueness.
 import {expect, test, type Page} from "./csp-test";
 import {openPaired} from "./auth-helpers";
-import {mock, openP6Add, p6Command, p6Fixture} from "./worker-fixture";
+import {mock, openAddWorker, workerCommand, workerFixture} from "./worker-fixture";
 import {cardEdit, personRow} from "./member-card-helpers";
 
 // Caller-boundary evidence only; room/host admission is independently tested.
@@ -13,12 +13,12 @@ async function people(page: Page) {
   if (page.viewportSize()!.width < 640) await page.getByRole("button", {name:"Members", exact:true}).click();
 }
 async function entry(page: Page, mode: "create"|"add_existing") {
-  const dialog = await openP6Add(page, mode);
+  const dialog = await openAddWorker(page, mode);
   return dialog;
 }
 
 test("Add agent menu opens two separate, correctly titled dialogs", async ({page}) => {
-  const fixture = await p6Fixture(page); await people(page);
+  const fixture = await workerFixture(page); await people(page);
   for (const title of ["Create agent", "Add existing conversation"]) {
     await page.getByRole("button", {name:"Add agent", exact:true}).click();
     const menu = page.getByRole("menu");
@@ -50,10 +50,10 @@ test("Add agent menu opens two separate, correctly titled dialogs", async ({page
 
 for (const pending of [null, "create", "add_existing", "change_model"] as const)
 test(`unreported worker with ${pending ?? "no pending command"}`, async ({page}) => {
-  const fixture = await p6Fixture(page);
+  const fixture = await workerFixture(page);
   await fixture.member({control_mode:"managed", worker:null, mail_paused:false});
   await page.route(url => url.pathname.endsWith("/api/v1/workers/open-commands"), route => route.fulfill({json:{
-    items:pending ? [{command:{...p6Command(pending, {}), member_id:"mem_worker1"}, member_name:"opencode-worker a1b2c3"}] : [], has_more:false
+    items:pending ? [{command:{...workerCommand(pending, {}), member_id:"mem_worker1"}, member_name:"opencode-worker a1b2c3"}] : [], has_more:false
   }}));
   await people(page);
   const badge = personRow(page, "opencode-worker a1b2c3").locator(".person-badge");
@@ -61,7 +61,7 @@ test(`unreported worker with ${pending ?? "no pending command"}`, async ({page})
 });
 
 test("a BYOC badge includes mail paused and drops it after resume", async ({page}) => {
-  const fixture = await p6Fixture(page);
+  const fixture = await workerFixture(page);
   await fixture.member({control_mode:"byoc", worker:null, presence:"online", mail_paused:true, activity:null});
   await people(page);
   const badge = personRow(page, "opencode-worker a1b2c3").locator(".person-badge");
@@ -73,7 +73,7 @@ test("a BYOC badge includes mail paused and drops it after resume", async ({page
 const descriptionRefusal = "Descriptions can be at most 4096 characters.";
 for (const mode of ["create", "add_existing"] as const)
 test(`${mode} Description counts code points, disables at 4097 and admits 4096`, async ({page}) => {
-  const fixture = await p6Fixture(page), dialog = await entry(page, mode);
+  const fixture = await workerFixture(page), dialog = await entry(page, mode);
   if (mode === "add_existing") await dialog.getByRole("combobox", {name:"Conversation", exact:true}).selectOption("existing-1");
   await dialog.getByRole("textbox", {name:"Name", exact:true}).fill("Description boundary");
   const description = dialog.getByRole("textbox", {name:"Description", exact:true});
@@ -104,7 +104,7 @@ test(`${mode} Description counts code points, disables at 4097 and admits 4096`,
 
 for (const mode of ["create", "add_existing"] as const)
 test(`${mode} unknown is verbatim result_text`, async ({page}) => {
-  const fixture = await p6Fixture(page), dialog = await entry(page, mode);
+  const fixture = await workerFixture(page), dialog = await entry(page, mode);
   if (mode === "add_existing") await dialog.getByRole("combobox", {name:"Conversation", exact:true}).selectOption("existing-1");
   await dialog.getByRole("textbox", {name:"Name", exact:true}).fill("Unknown receipt");
   await dialog.getByRole("button", {name:mode === "create" ? "Create" : "Add", exact:true}).click();

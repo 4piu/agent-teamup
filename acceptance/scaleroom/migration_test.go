@@ -20,8 +20,8 @@ import (
 )
 
 // Rehearse the delivery migration on a fresh room snapshot
-// inside the bubblewrap sandbox like TestRoomScaleMigration (same SR_A16_* inputs,
-// from a compiled test binary). A live-data run; skipped unless SR_A16_PRE is
+// inside the bubblewrap sandbox like TestRoomScaleMigration (same SR_MIGRATION_* inputs,
+// from a compiled test binary). A live-data run; skipped unless SR_MIGRATION_PRE is
 // set. No instruction changes after the copy.
 //
 // Oracle: the room migrates and starts; for each of the owner's existing
@@ -33,23 +33,23 @@ import (
 // changed_sequence values are read from the migrated database and checked
 // Against the migration rule (newest retained update event, else the floor).
 func TestStoredClaudeSessionMigration(t *testing.T) {
-	pre := os.Getenv("SR_A16_PRE")
+	pre := os.Getenv("SR_MIGRATION_PRE")
 	if pre == "" {
-		t.Skip("SR_A16_PRE not set: the live snapshot is required for the room migration rehearsal")
+		t.Skip("SR_MIGRATION_PRE not set: the live snapshot is required for the room migration rehearsal")
 	}
 	f := newFixture(t)
 	root := f.teamup()
 	dbPath := filepath.Join(root, "data", "room.sqlite3")
-	copyFile(t, os.Getenv("SR_A16_PROJECT"), filepath.Join(root, "project.json"))
+	copyFile(t, os.Getenv("SR_MIGRATION_PROJECT"), filepath.Join(root, "project.json"))
 	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
 		_ = os.Remove(p)
 	}
 	copyFile(t, pre, dbPath)
-	if out, err := exec.Command("cp", "-rf", os.Getenv("SR_A16_CONFIG")+"/.", filepath.Join(root, "config")).CombinedOutput(); err != nil {
+	if out, err := exec.Command("cp", "-rf", os.Getenv("SR_MIGRATION_CONFIG")+"/.", filepath.Join(root, "config")).CombinedOutput(); err != nil {
 		t.Fatalf("RESTART_DELIVERY_SETUP_FAILURE: copy config: %v %s", err, out)
 	}
 	_ = os.RemoveAll(filepath.Join(root, "data", "attachments"))
-	if out, err := exec.Command("cp", "-r", os.Getenv("SR_A16_ATT"), filepath.Join(root, "data", "attachments")).CombinedOutput(); err != nil {
+	if out, err := exec.Command("cp", "-r", os.Getenv("SR_MIGRATION_ATT"), filepath.Join(root, "data", "attachments")).CombinedOutput(); err != nil {
 		t.Fatalf("RESTART_DELIVERY_SETUP_FAILURE: copy attachments: %v %s", err, out)
 	}
 	var projectDoc struct {
@@ -88,7 +88,7 @@ func TestStoredClaudeSessionMigration(t *testing.T) {
 	t.Logf("snapshot: %d migrations applied, %d saved client records, floor %d", applied, len(cursors), floor)
 
 	started := time.Now()
-	out, err := exec.Command(os.Getenv("SR_A16_MIGRATE"), projectDoc.ProjectID, dbPath).CombinedOutput()
+	out, err := exec.Command(os.Getenv("SR_MIGRATION_MIGRATE"), projectDoc.ProjectID, dbPath).CombinedOutput()
 	t.Logf("MIGRATION %s: %s", time.Since(started).Round(time.Millisecond), strings.TrimSpace(string(out)))
 	if err != nil {
 		t.Fatalf("hand migration failed: %v\n%s", err, out)

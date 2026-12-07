@@ -8,7 +8,7 @@ for room in ("run1", "run10"):
     for f in sorted(glob.glob(f"{logs}/{room}/page-{label}-*.json")):
         d = json.load(open(f)); res = d["results"] if isinstance(d, dict) else d
         for r in res:
-            if r["action"].startswith("A0") or r.get("error") and "not applicable" in r["error"]: continue
+            if r["action"] == "Page load" or r.get("error") and "not applicable" in r["error"]: continue
             rows.setdefault((r["viewport"], r["action"]), {}).setdefault(room, []).append(r)
 def med(rs, k):
     v = [r[k] for r in rs if r.get(k) is not None and not r.get("error")]

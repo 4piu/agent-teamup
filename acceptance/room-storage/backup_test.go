@@ -110,7 +110,7 @@ func TestBackupAndRestore(t *testing.T) {
 	g.up()
 	gop := g.sender()
 	gotList, gotRaw, gotPages := g.listMessages(gop, 2)
-	_ = os.WriteFile(filepath.Join(g.root, "b1-restored-list.txt"), []byte(gotRaw), 0o600)
+	_ = os.WriteFile(filepath.Join(g.root, "selected-restored-list.txt"), []byte(gotRaw), 0o600)
 	if gotPages < 2 {
 		t.Fatalf("restored list came in %d non-empty page(s) of 2, want at least 2 non-empty", gotPages)
 	}
@@ -156,7 +156,7 @@ func TestMissingAttachmentIsNeverSilent(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.sender()
-	memberID, _ := f.connectOrFatal("b1m", "B1M Agent")
+	memberID, _ := f.connectOrFatal("restored-agent", "Restored Agent")
 	sent := f.post(op, f.channelID(op), memberID, "b1m file", []byte("soon gone\n"))
 	if len(sent.Attachments) != 1 {
 		t.Fatalf("fixture precondition: attachment was not admitted: %+v", sent)
@@ -251,7 +251,7 @@ func TestBackupUnderTraffic(t *testing.T) {
 		defer tick.Stop()
 		for i := 0; i < total; i++ {
 			<-tick.C
-			r := result{text: sprintf("b2-%03d", i+1)}
+			r := result{text: sprintf("renamed-%03d", i+1)}
 			if i%5 == 0 {
 				r.file = []byte(sprintf("b2 file %d\n", i+1))
 			}
@@ -312,7 +312,7 @@ func TestBackupUnderTraffic(t *testing.T) {
 	g.up()
 	gop := g.sender()
 	listedAll, rawPages, restoredPages := g.listMessages(gop, 3)
-	listFile := filepath.Join(g.root, "b2-restored-list.txt")
+	listFile := filepath.Join(g.root, "renamed-restored-list.txt")
 	_ = os.WriteFile(listFile, []byte("every page of GET /v1/messages (limit 3, paged by after_sequence, has_more) as the restored room's human operator\n\n"+rawPages), 0o600)
 	// Correlate with the restored database: its message IDs against the list.
 	dbIDs := restoredMessageIDs(t, filepath.Join(g.teamup(), "data", "room.sqlite3"))
@@ -340,9 +340,9 @@ func TestBackupUnderTraffic(t *testing.T) {
 	}
 	k := 0
 	for _, text := range got {
-		if strings.HasPrefix(text, "b2-") {
+		if strings.HasPrefix(text, "renamed-") {
 			k++
-			if text != sprintf("b2-%03d", k) {
+			if text != sprintf("renamed-%03d", k) {
 				t.Fatalf("restored list is not a gap-free prefix: %v", got)
 			}
 		}
@@ -356,8 +356,8 @@ func TestBackupUnderTraffic(t *testing.T) {
 		idOf[m.Text] = m.ID
 	}
 	for i := 0; i < k; i++ {
-		if want := results[i].id.ID; idOf[sprintf("b2-%03d", i+1)] != want {
-			t.Fatalf("restored message b2-%03d has ID %q, the send returned %q; see %s", i+1, idOf[sprintf("b2-%03d", i+1)], want, listFile)
+		if want := results[i].id.ID; idOf[sprintf("renamed-%03d", i+1)] != want {
+			t.Fatalf("restored message renamed-%03d has ID %q, the send returned %q; see %s", i+1, idOf[sprintf("renamed-%03d", i+1)], want, listFile)
 		}
 	}
 	for i := 0; i < k; i++ {
@@ -399,7 +399,7 @@ func TestSecondBackupWhileOneRuns(t *testing.T) {
 	memberID, _ := f.connectOrFatal("s1", "Storage accounting agent")
 	channel := f.channelID(op)
 	megabytes := 1024
-	if v := os.Getenv("P3_S1_MB"); v != "" {
+	if v := os.Getenv("STORAGE_FIXTURE_BACKUP_MB"); v != "" {
 		fmt.Sscanf(v, "%d", &megabytes)
 	}
 	// The seeder honours the room's per-actor send limit: a 429 waits for the
@@ -450,7 +450,7 @@ func TestSecondBackupWhileOneRuns(t *testing.T) {
 	}
 	t.Logf("first backup alive at the second's refusal: %v (started %s ago); second exit %d: %s", aliveAtRefusal, time.Since(started), code, strings.TrimSpace(out))
 	if !aliveAtRefusal {
-		t.Fatalf("precondition not met: the first backup had already finished (%s). Enlarge P3_S1_MB (now %d). first:\n%s\nsecond:\n%s", time.Since(started), megabytes, firstOut.String(), out)
+		t.Fatalf("precondition not met: the first backup had already finished (%s). Enlarge STORAGE_FIXTURE_BACKUP_MB (now %d). first:\n%s\nsecond:\n%s", time.Since(started), megabytes, firstOut.String(), out)
 	}
 	if code == 0 || !strings.Contains(out, "A backup is already running.") {
 		t.Fatalf("second backup while one runs: want `A backup is already running.` and a non-zero exit, got %d:\n%s", code, out)

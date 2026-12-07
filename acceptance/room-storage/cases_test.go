@@ -112,7 +112,7 @@ func TestWrongSchemaRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A migration the executable has never heard of: another schema version.
-	if _, err := conn.Exec(`INSERT INTO schema_migrations(migration_number, migration_name, checksum_sha256, applied_at_us) VALUES(9999, 'p3_other_version', zeroblob(32), 1)`); err != nil {
+	if _, err := conn.Exec(`INSERT INTO schema_migrations(migration_number, migration_name, checksum_sha256, applied_at_us) VALUES(9999, 'future_migration', zeroblob(32), 1)`); err != nil {
 		t.Fatalf("fixture precondition: mark other schema version: %v", err)
 	}
 	if _, err := conn.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {

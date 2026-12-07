@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "plugin_id": "fixture.service",
   "component_kind": "service",
-  "display_name": "Teamup C3 Fixture Service",
+  "display_name": "Teamup Lifecycle Fixture Service",
   "plugin_version": "1.0.0",
   "protocol": {
     "min": 2,

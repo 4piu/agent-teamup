@@ -36,7 +36,7 @@ type usageWindowsDoc struct {
 	} `json:"worker"`
 }
 
-func usageWindowsModels(h *p6RealHost, adapter string) []string {
+func usageWindowsModels(h *managedRealHost, adapter string) []string {
 	var hosts struct {
 		Hosts []struct {
 			Report struct {
@@ -158,7 +158,7 @@ d=sqlite3.connect(p/'opencode.db');s.backup(d);s.close();d.close()
 	f.writeCfg("settings.json", settingsJSON("normal_delay_ms", "0", "fetch_interval_ms", "2000"))
 	f.up()
 	f.must("plugin", "enable", sessionManagerID, "--json")
-	h := &p6RealHost{f: f, owner: f.operator()}
+	h := &managedRealHost{f: f, owner: f.operator()}
 	var oc, cp, cl []string
 	f.waitFor(90*time.Second, func() bool {
 		var hosts struct {
@@ -221,7 +221,7 @@ d=sqlite3.connect(p/'opencode.db');s.backup(d);s.close();d.close()
 	for _, s := range []spec{{"oc", "usage-windows-oc", "opencode-go/", oc}, {"cp", "usage-windows-cp", "", cp}, {"cl", "usage-windows-cl", "haiku", cl}} {
 		model, effort := pick(s.models, s.prefer)
 		res := f.do("POST", "/v1/workers", h.owner, map[string]any{"kind": "create", "idempotency_key": "usage-windows-" + s.name, "args": map[string]any{"host": h.hostID, "template": s.template, "folder": f.project, "model": model, "effort": effort, "display_name": "usage-windows-" + s.name, "description": "", "autocompact": "auto"}})
-		var c p6Created
+		var c managedCreated
 		res.decode(t, &c)
 		if res.Status != 201 || c.MemberID == "" {
 			t.Fatalf("fixture create %s: %d %s", s.name, res.Status, res.Body)

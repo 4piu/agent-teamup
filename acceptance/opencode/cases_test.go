@@ -57,7 +57,7 @@ func TestPauseAndResume(t *testing.T) {
 // worker's removal, then the member's dismissal, as the Web UI does in one
 // click) clears both. The connector is made to fail: the
 // project's core refuses to run the OpenCode bridge for the length of the
-// start (a broken connector install, which K4 tells the owner to reinstall).
+// start (a broken connector install, which tells the owner to reinstall the connector).
 // On the old build the start fails on its own, at the same step.
 func TestStartThatCannotConnect(t *testing.T) {
 	r := newRoom(t, builds.candidate)
@@ -259,7 +259,7 @@ func (r *room) expectNothingLeftBehind(before map[string]bool, label string) {
 // whileBridgeBroken runs start (a spawn request) and, once this room's
 // OpenCode for it is running, swaps the project's core for a wrapper that
 // refuses `connector opencode bridge`: the plugin's connector can't start, a
-// broken connector install (K4 tells the owner to reinstall it). The CLI
+// broken connector install (the refusal tells the owner to reinstall it). The CLI
 // request and the server already run from the real executable. The core is
 // restored when the request returns.
 func (r *room) whileBridgeBroken(start func() map[string]any) map[string]any {

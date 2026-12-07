@@ -34,11 +34,11 @@ import (
 
 // ---- the fake apps' answers --------------------------------------------------
 
-func (r *p62Room) uwRecords() string { return filepath.Join(r.claudeDir, "records") }
+func (r *codexRoom) uwRecords() string { return filepath.Join(r.claudeDir, "records") }
 
 // uwAnswer sets what the fake Claude answers to get_usage: the 5-hour and weekly
 // utilization (percent) and their resets.
-func (r *p62Room) uwAnswer(five, seven float64, reset5, reset7 time.Time) {
+func (r *codexRoom) uwAnswer(five, seven float64, reset5, reset7 time.Time) {
 	r.f.t.Helper()
 	body := map[string]any{"rate_limits": map[string]any{
 		"five_hour": map[string]any{"utilization": five, "resets_at": reset5.UTC().Format("2006-01-02T15:04:05.000000+00:00")},
@@ -54,18 +54,18 @@ func (r *p62Room) uwAnswer(five, seven float64, reset5, reset7 time.Time) {
 }
 
 // uwRequests counts the get_usage requests the fake Claude has received.
-func (r *p62Room) uwRequests() int {
+func (r *codexRoom) uwRequests() int {
 	files, _ := filepath.Glob(filepath.Join(r.uwRecords(), "get-usage-req-*.json"))
 	return len(files)
 }
 
 // uwUserFrames counts the user frames (turns) any fake Claude took.
-func (r *p62Room) uwUserFrames() int {
+func (r *codexRoom) uwUserFrames() int {
 	files, _ := filepath.Glob(filepath.Join(r.uwRecords(), "user-*.json"))
 	return len(files)
 }
 
-func (r *p62Room) uwCreateClaude(name string) string {
+func (r *codexRoom) uwCreateClaude(name string) string {
 	r.f.t.Helper()
 	out, errOut, code := r.f.run("agent", "create", "--template", "claude-worker", "--folder", r.f.project,
 		"--model", "sonnet", "--effort", "medium", "--name", name, "--json")
@@ -84,7 +84,7 @@ func (r *p62Room) uwCreateClaude(name string) string {
 }
 
 // uwTurn makes a managed Claude take one (fake) turn, which is a point where a reading is due.
-func (r *p62Room) uwTurn(member, marker string) {
+func (r *codexRoom) uwTurn(member, marker string) {
 	r.f.t.Helper()
 	r.a2Mail(member, marker)
 	r.f.waitFor(60*time.Second, func() bool {
@@ -112,7 +112,7 @@ type uwWindow struct {
 	Historical bool   `json:"historical"`
 }
 
-func (r *p62Room) uwLimits(member string) []uwWindow {
+func (r *codexRoom) uwLimits(member string) []uwWindow {
 	r.f.t.Helper()
 	var doc struct {
 		Worker *struct {
@@ -173,7 +173,7 @@ type uwPage struct {
 }
 
 // uwOpenPage starts the scratch Web UI and a paired headless browser on it.
-func uwOpenPage(t *testing.T, r *p62Room) *uwPage {
+func uwOpenPage(t *testing.T, r *codexRoom) *uwPage {
 	t.Helper()
 	playwright := os.Getenv("UW_PLAYWRIGHT")
 	if playwright == "" {
@@ -304,7 +304,7 @@ func (p *uwPage) waitLine(within time.Duration, prefix string, ok func(uwLine, u
 	return s
 }
 
-func (r *p62Room) uwSetWarn(t *testing.T, percent int) {
+func (r *codexRoom) uwSetWarn(t *testing.T, percent int) {
 	t.Helper()
 	var doc struct {
 		Revision string `json:"revision"`
@@ -335,22 +335,22 @@ func TestUsagewarnJourney(t *testing.T) {
 	if _, n := s.line("Claude · weekly"); n != 1 {
 		t.Errorf("want one Claude weekly line, got %s", s)
 	}
-	page.snap("a1-desktop-42")
+	page.snap("desktop-usage-42")
 
 	// 85 %: an agent's next turn takes the reading.
 	r.uwAnswer(85, 18, reset5, reset7)
-	r.uwTurn(a, "(UW85)")
+	r.uwTurn(a, "(warning-threshold)")
 	s = page.waitLine(60*time.Second, "Claude · 5-hour", func(l uwLine, s uwSnap) bool { return l.Warn && len(s.Notices) == 1 }, "the warning at 85 percent")
 	if want := "Claude's 5-hour limit is 85% used."; !strings.Contains(s.Notices[0].Text, want) || !strings.Contains(s.Notices[0].Text, "It resets at") {
 		t.Errorf("the notice reads %q, want %q and \"It resets at <time>\"", s.Notices[0].Text, want)
 	}
-	page.snap("a1-desktop-85")
+	page.snap("desktop-usage-85")
 
 	// Dismiss: it stays away while the reading holds.
 	if after := page.do(map[string]any{"op": "dismiss"}); after.Error != "" {
 		t.Fatalf("Dismiss usage warning: %s", after.Error)
 	}
-	r.uwTurn(b, "(UW85B)")
+	r.uwTurn(b, "(warning-thresholdB)")
 	time.Sleep(3 * time.Second)
 	if s = page.snap(""); len(s.Notices) != 0 {
 		t.Errorf("the dismissed notice came back with an unchanged reset: %s", s)
@@ -365,7 +365,7 @@ func TestUsagewarnJourney(t *testing.T) {
 
 	// 60 %.
 	r.uwAnswer(60, 18, reset5, reset7)
-	r.uwTurn(a, "(UW60)")
+	r.uwTurn(a, "(below-warning)")
 	page.waitLine(60*time.Second, "Claude · 5-hour", func(l uwLine, _ uwSnap) bool {
 		return strings.HasPrefix(l.Text, "Claude · 5-hour 60%, resets ") && !l.Warn
 	}, "60 percent shown")
@@ -374,11 +374,11 @@ func TestUsagewarnJourney(t *testing.T) {
 	// Phone: the block is in the Members drawer, the notice in the main notice stack.
 	// The 85% dismissal lasts through the old 5-hour window. A new window shows a fresh notice.
 	r.uwAnswer(95, 18, reset5.Add(time.Hour), reset7)
-	r.uwTurn(b, "(UW95)")
+	r.uwTurn(b, "(critical-threshold)")
 	page.do(map[string]any{"op": "phone"})
 	d := page.do(map[string]any{"op": "drawer"})
 	_ = d
-	phone := page.snap("a1-phone-95")
+	phone := page.snap("phone-usage-95")
 	if !phone.Block {
 		t.Errorf("on a phone the Usage block is not in the page (the Members drawer): %s", phone)
 	}
@@ -492,8 +492,8 @@ func TestUsagewarnRealApps(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fixture precondition: the owner's installed claude: %v", err)
 	}
-	old := p62RoomHook
-	p62RoomHook = func(f *fixture, r *p62Room, section, templates map[string]any) {
+	old := codexRoomHook
+	codexRoomHook = func(f *fixture, r *codexRoom, section, templates map[string]any) {
 		section["claude_binary"] = realClaude
 		// The room runs with a disposable HOME, so the owner's Claude sign-in is copied into it
 		// (standing permission, AGENTS §7); the scratch root, and the copy, is removed with the
@@ -513,7 +513,7 @@ func TestUsagewarnRealApps(t *testing.T) {
 			t.Fatalf("USAGEWARN_SETUP_FAILURE: %v", err)
 		}
 	}
-	t.Cleanup(func() { p62RoomHook = old })
+	t.Cleanup(func() { codexRoomHook = old })
 	r := newP62Room(t)
 	claude := r.uwCreateClaude("uw-real-claude")
 	codex := r.createCodex("uw-real-codex", "auto")

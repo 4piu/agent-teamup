@@ -110,17 +110,17 @@ func TestWorkerHostResourcesResetAndRuntimeEvents(t *testing.T) {
 	}
 }
 
-type p6SvcCommand struct {
+type managedSvcCommand struct {
 	CommandID       string  `json:"command_id"`
 	State           string  `json:"state"`
 	TerminalCode    *string `json:"terminal_code"`
 	TerminalSummary *string `json:"terminal_summary"`
 }
 
-func decodeSvcCommand(t *testing.T, body string) p6SvcCommand {
+func decodeSvcCommand(t *testing.T, body string) managedSvcCommand {
 	t.Helper()
 	var doc struct {
-		Command p6SvcCommand `json:"command"`
+		Command managedSvcCommand `json:"command"`
 	}
 	if err := json.Unmarshal([]byte(body), &doc); err != nil {
 		t.Fatalf("service command document: %v %s", err, body)
@@ -138,7 +138,7 @@ func TestWorkerHostGenericServiceCommands(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	h := f.installFakeHost("fu.plain", "Plain Service")
-	submit := func(handle, resource string) p6SvcCommand {
+	submit := func(handle, resource string) managedSvcCommand {
 		t.Helper()
 		res := f.do(http.MethodPost, "/v1/services/"+h.serviceID+"/commands", handle, map[string]any{
 			"operation_id": "fixture.resource.read", "operation_version": 1, "arguments": map[string]any{"resource_id": resource}})
@@ -147,7 +147,7 @@ func TestWorkerHostGenericServiceCommands(t *testing.T) {
 		}
 		return decodeSvcCommand(t, string(res.Body))
 	}
-	read := func(id string) (p6SvcCommand, string) {
+	read := func(id string) (managedSvcCommand, string) {
 		t.Helper()
 		res := f.do(http.MethodGet, "/v1/service-commands/"+id, f.operator(), nil)
 		return decodeSvcCommand(t, string(res.Body)), string(res.Body)
@@ -312,7 +312,7 @@ func TestWorkerHostIdleGate(t *testing.T) {
 		deadline := time.Now().Add(20 * time.Second)
 		for serverRunning(f) {
 			if time.Now().After(deadline) {
-				t.Fatalf("requests marked Teamup-Intent: passive must not keep the room up (room.md §5 activityOf): still running 20 s later")
+				t.Fatalf("requests marked Teamup-Intent: passive must not keep the room up: still running 20 s later")
 			}
 			code, _ := passiveRequest(f.socket(), owner)
 			if code == 0 {

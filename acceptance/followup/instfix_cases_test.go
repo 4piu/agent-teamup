@@ -18,8 +18,7 @@ import (
 	"time"
 )
 
-// eight slice-level CLI/server cases. Every
-// installation, HOME, source fixture and signal target belongs to this test.
+// Each CLI and server case owns its installation, HOME, source fixture and signal target.
 func ifWrite(t *testing.T, path string, data []byte, mode os.FileMode) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -106,7 +105,7 @@ func TestBrokenSelfUpdateKeepsLauncher(t *testing.T) {
 		t.Fatal(err)
 	}
 	if code == 0 || !strings.Contains(out, "self-update: the built launcher doesn't run.") || !bytes.Equal(old, after) {
-		t.Fatalf("install.md §4.3: exit=%d old_sha=%x new_sha=%x output=%s", code, sha256.Sum256(old), sha256.Sum256(after), out)
+		t.Fatalf("exit=%d old_sha=%x new_sha=%x output=%s", code, sha256.Sum256(old), sha256.Sum256(after), out)
 	}
 }
 
@@ -223,7 +222,7 @@ func TestConcurrentCopiesKeepFirstFolder(t *testing.T) {
 	ifFinish(t, first)
 	ifFinish(t, second)
 	if !survives {
-		t.Fatalf("install.md §5.3: second install deleted first run's folder %s while its copy was active", stage)
+		t.Fatalf("second install deleted first run's folder %s while its copy was active", stage)
 	}
 }
 func TestSIGTERMCopyRemovesRunFolder(t *testing.T) {
@@ -238,7 +237,7 @@ func TestSIGTERMCopyRemovesRunFolder(t *testing.T) {
 	keeper.Close()
 	ifFinish(t, p)
 	if _, err := os.Stat(stage); !os.IsNotExist(err) {
-		t.Fatalf("install.md §5.3.5: run folder survives SIGTERM during copy: %s (%v)", stage, err)
+		t.Fatalf("run folder survives SIGTERM during copy: %s (%v)", stage, err)
 	}
 }
 func TestSourceCoreInstallRefreshesOwnedPlugin(t *testing.T) {
@@ -267,7 +266,7 @@ func TestSourceCoreInstallRefreshesOwnedPlugin(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(after, current) {
-		t.Fatal("install.md §9.5: source core install did not refresh owned plugin to new core rendering")
+		t.Fatal("source core install did not refresh owned plugin to new core rendering")
 	}
 }
 func TestVersionOriginsAndOrder(t *testing.T) {
@@ -304,7 +303,7 @@ func TestVersionOriginsAndOrder(t *testing.T) {
 	for _, line := range want {
 		i := strings.Index(out, line+"\n")
 		if code != 0 || i < 0 || i <= previous {
-			t.Fatalf("install.md §8.2: missing/wrong/unsorted origin line %q; exit=%d output=%s", line, code, out)
+			t.Fatalf("missing/wrong/unsorted origin line %q; exit=%d output=%s", line, code, out)
 		}
 		previous = i
 	}
@@ -328,7 +327,7 @@ func TestMissingAttachmentBackupExitOne(t *testing.T) {
 	text := out + errOut
 	want := fmt.Sprintf("Backed up to %s, but 1 attachment(s) were already missing from the room: %s.", target, id)
 	if code != 1 || !strings.Contains(text, want) {
-		t.Fatalf("install.md §10.7: want exit1 and %q; got exit%d %s", want, code, text)
+		t.Fatalf("want exit1 and %q; got exit%d %s", want, code, text)
 	}
 }
 func TestDestroyRecognizesAttachmentAndHostStores(t *testing.T) {
@@ -360,7 +359,7 @@ func TestDestroyRecognizesAttachmentAndHostStores(t *testing.T) {
 	}
 	for _, path := range []string{attachment, host} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
-			t.Errorf("install.md §13.1: recognized data remains: %s (%v); output=%s%s", path, err, out, errOut)
+			t.Errorf("recognized data remains: %s (%v); output=%s%s", path, err, out, errOut)
 		}
 	}
 	if strings.Contains(out+errOut, "unrecognised") || strings.Contains(out+errOut, "unrecognized") {

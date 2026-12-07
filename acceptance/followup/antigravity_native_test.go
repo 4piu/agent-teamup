@@ -95,7 +95,7 @@ func runAntigravityNativeLifecycle(t *testing.T, onlyStop bool) {
 	f.up()
 	f.must("plugin", "enable", sessionManagerID, "--json")
 	owner := f.operator()
-	h := &p6RealHost{f: f, owner: owner}
+	h := &managedRealHost{f: f, owner: owner}
 	f.waitFor(45*time.Second, func() bool {
 		var d struct {
 			Hosts []struct {
@@ -130,7 +130,7 @@ func runAntigravityNativeLifecycle(t *testing.T, onlyStop bool) {
 	if r.Status != 201 {
 		t.Fatalf("create: %d %s", r.Status, r.Body)
 	}
-	var c p6Created
+	var c managedCreated
 	r.decode(t, &c)
 	readSession := func() string {
 		db, e := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: filepath.Join(f.teamup(), "data/room.sqlite3"), RawQuery: "mode=ro"}).String())
@@ -174,12 +174,12 @@ func runAntigravityNativeLifecycle(t *testing.T, onlyStop bool) {
 	idle := func() {
 		f.waitFor(45*time.Second, func() bool { a, b := state(); return a == "running" && b == "idle" }, "native worker running idle")
 	}
-	command := func(kind string, args map[string]any) p6Command {
+	command := func(kind string, args map[string]any) managedCommand {
 		r := f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", owner, map[string]any{"kind": kind, "args": args, "idempotency_key": fmt.Sprintf("antigravity-%s-%d", kind, time.Now().UnixNano())})
 		if r.Status != 201 && r.Status != 202 {
 			t.Fatalf("%s admission: %d %s", kind, r.Status, r.Body)
 		}
-		var d p6Command
+		var d managedCommand
 		r.decode(t, &d)
 		d = h.waitCommand(c.MemberID, d.CommandID, 150*time.Second)
 		if d.State != "done" {
@@ -231,12 +231,12 @@ func runAntigravityNativeLifecycle(t *testing.T, onlyStop bool) {
 		}
 	}
 	if !onlyStop {
-		t.Run("A2-reply-context-quota", func(t *testing.T) {
-			turn("ANTIGRAVITY_NATIVE_A2")
+		t.Run("reply-context-quota", func(t *testing.T) {
+			turn("ANTIGRAVITY_NATIVE_REPLY")
 			f.waitFor(30*time.Second, func() bool {
 				w := worker()
 				b, _ := json.Marshal(w)
-				_ = os.WriteFile(filepath.Join(evidence, "a2-worker.json"), b, 0600)
+				_ = os.WriteFile(filepath.Join(evidence, "agent-record.json"), b, 0600)
 				var limits []struct {
 					Label string `json:"bucket_label"`
 				}
@@ -248,13 +248,13 @@ func runAntigravityNativeLifecycle(t *testing.T, onlyStop bool) {
 				return string(w["context"]) != "null" && len(w["context"]) > 0 && labelled
 			}, "native context and labelled usage windows")
 			b, _ := json.Marshal(worker())
-			_ = os.WriteFile(filepath.Join(evidence, "a2-worker.json"), b, 0600)
+			_ = os.WriteFile(filepath.Join(evidence, "agent-record.json"), b, 0600)
 		})
 		if t.Failed() {
 			return
 		}
 	}
-	t.Run("A3-stop-current-task", func(t *testing.T) {
+	t.Run("stop-current-task", func(t *testing.T) {
 		before, _ := os.ReadFile(filepath.Join(dir, "native-events.jsonl"))
 		mail := f.post(f.sender(), channel, c.MemberID, "ANTIGRAVITY_CANCELLABLE: Use your terminal tool to run sleep 90. Do not send any message. Wait for it before ending the turn.", nil)
 		f.waitFor(30*time.Second, func() bool {
@@ -273,7 +273,7 @@ func runAntigravityNativeLifecycle(t *testing.T, onlyStop bool) {
 		if proof.Status != 200 {
 			t.Fatalf("receipt read: %d %s", proof.Status, proof.Body)
 		}
-		if err := os.WriteFile(filepath.Join(evidence, "a3-native-delivered-receipt.json"), proof.Body, 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(evidence, "native-delivered-receipt.json"), proof.Body, 0600); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -283,7 +283,7 @@ func runAntigravityNativeLifecycle(t *testing.T, onlyStop bool) {
 	if onlyStop {
 		return
 	}
-	t.Run("A4-change-model", func(t *testing.T) {
+	t.Run("change-model", func(t *testing.T) {
 		command("change_model", map[string]any{"model": "gemini-3.8-flash-medium", "effort": nil})
 		idle()
 		var model string
@@ -291,14 +291,14 @@ func runAntigravityNativeLifecycle(t *testing.T, onlyStop bool) {
 		if model != "gemini-3.8-flash-medium" {
 			t.Fatal(model)
 		}
-		turn("ANTIGRAVITY_NATIVE_A4")
+		turn("ANTIGRAVITY_NATIVE_MODEL_CHANGE")
 		command("change_model", map[string]any{"model": "gemini-3.8-flash-low", "effort": nil})
 		idle()
 	})
 	if t.Failed() {
 		return
 	}
-	t.Run("A5-host-restart", func(t *testing.T) {
+	t.Run("host-restart", func(t *testing.T) {
 		procs := antigravityProcesses(f.root, "teamup-session-manager")
 		if len(procs) != 1 {
 			t.Fatalf("owned manager processes: %v", procs)
@@ -319,23 +319,23 @@ func runAntigravityNativeLifecycle(t *testing.T, onlyStop bool) {
 		if got := readSession(); got != id {
 			t.Fatalf("session changed %s -> %s", id, got)
 		}
-		turn("ANTIGRAVITY_NATIVE_A5")
+		turn("ANTIGRAVITY_NATIVE_HOST_RESTART")
 	})
 	if t.Failed() {
 		return
 	}
 	// has a separate zero-prompt session/new setup, executed independently.
-	t.Run("A7-signed-out-start", func(t *testing.T) {
+	t.Run("signed-out-start", func(t *testing.T) {
 		command("stop", map[string]any{})
 		_ = os.WriteFile(filepath.Join(dir, "signed-out"), []byte("owned credential-free environment"), 0600)
 		defer os.Remove(filepath.Join(dir, "signed-out"))
 		r := f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", owner, map[string]any{"kind": "start", "args": map[string]any{}, "idempotency_key": "antigravity-empty-start"})
-		var start p6Command
+		var start managedCommand
 		r.decode(t, &start)
 		_ = h.waitCommand(c.MemberID, start.CommandID, 90*time.Second)
 		w := worker()
 		b, _ := json.Marshal(w)
-		_ = os.WriteFile(filepath.Join(evidence, "a7-worker.json"), b, 0600)
+		_ = os.WriteFile(filepath.Join(evidence, "conflicting-worker.json"), b, 0600)
 		if !strings.Contains(string(b), "needs_you") || !strings.Contains(string(b), "Sign in to Antigravity on this machine, then press Start.") {
 			t.Fatalf("signed-out state/text: %s", b)
 		}
@@ -350,7 +350,7 @@ func runAntigravityNativeLifecycle(t *testing.T, onlyStop bool) {
 		return
 	}
 	// Remove does not need a successful restart; signed-out mode is now cleared.
-	t.Run("A8-remove-delete", func(t *testing.T) {
+	t.Run("remove-delete", func(t *testing.T) {
 		command("remove", map[string]any{"conversation": "delete"})
 		delete(owned, id)
 		p := exec.Command("/home/foo/.local/bin/agy", "conversations", "list", "--limit", "0")
@@ -400,7 +400,7 @@ func TestAddExistingMethodPreflight(t *testing.T) { runAntigravityAddExisting(t,
 
 func runAntigravityAddExisting(t *testing.T, modelFree bool) {
 	if !modelFree && os.Getenv("ANTIGRAVITY_NATIVE_AUTHORIZED") != "one-a6-task" {
-		t.Fatal("explicit one-task A6 native grant required")
+		t.Fatal("explicit one-task native adoption grant required")
 	}
 	f := newFixture(t)
 	var env []string
@@ -491,7 +491,7 @@ func runAntigravityAddExisting(t *testing.T, modelFree bool) {
 		t.Fatalf("native ACP ended before %s: %v", method, scan.Err())
 		return nil
 	}
-	call(1, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}, "clientInfo": map[string]any{"name": "antigravity A6 tester", "version": "1"}})
+	call(1, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}, "clientInfo": map[string]any{"name": "Antigravity session adoption fixture", "version": "1"}})
 	result := call(2, "session/new", map[string]any{"cwd": f.project, "mcpServers": []any{}})
 	id, _ := result["sessionId"].(string)
 	if id == "" {
@@ -503,7 +503,7 @@ func runAntigravityAddExisting(t *testing.T, modelFree bool) {
 		c.Dir = f.project
 		c.Env = f.env
 		b, e := c.CombinedOutput()
-		t.Logf("A6 owned session cleanup %s: %v %s", id, e, b)
+		t.Logf("Adoption fixture owned session cleanup %s: %v %s", id, e, b)
 	})
 	models, _ := result["models"].(map[string]any)
 	model, _ := models["currentModelId"].(string)
@@ -515,7 +515,7 @@ func runAntigravityAddExisting(t *testing.T, modelFree bool) {
 	if !modelFree {
 		call(4, "session/prompt", map[string]any{"sessionId": id, "prompt": []map[string]string{{"type": "text", "text": "Reply with exactly the one word READY. Do not use any tools."}}})
 		proof, _ := json.Marshal(map[string]any{"session": id, "model": model, "deliberate_tasks": 1, "answer": answer.String(), "folder": f.project})
-		_ = os.WriteFile(filepath.Join(os.Getenv("ANTIGRAVITY_EVIDENCE"), "a6-native-setup.json"), proof, 0600)
+		_ = os.WriteFile(filepath.Join(os.Getenv("ANTIGRAVITY_EVIDENCE"), "native-adoption-setup.json"), proof, 0600)
 		if strings.TrimSpace(answer.String()) != "READY" {
 			t.Fatalf("native one-word setup answer %q", answer.String())
 		}
@@ -548,7 +548,7 @@ func runAntigravityAddExisting(t *testing.T, modelFree bool) {
 		t.Fatal("native load current model missing")
 	}
 	loadProof, _ := json.Marshal(map[string]any{"session": id, "folder": f.project, "models": loadedModels})
-	_ = os.WriteFile(filepath.Join(os.Getenv("ANTIGRAVITY_EVIDENCE"), "a6-native-load.json"), loadProof, 0600)
+	_ = os.WriteFile(filepath.Join(os.Getenv("ANTIGRAVITY_EVIDENCE"), "native-adoption-load.json"), loadProof, 0600)
 	_ = in.Close()
 	_ = p.Wait()
 	p.Process = nil
@@ -559,7 +559,7 @@ func runAntigravityAddExisting(t *testing.T, modelFree bool) {
 	f.up()
 	f.must("plugin", "enable", sessionManagerID, "--json")
 	owner := f.operator()
-	h := &p6RealHost{f: f, owner: owner}
+	h := &managedRealHost{f: f, owner: owner}
 	f.waitFor(60*time.Second, func() bool {
 		var d struct {
 			Hosts []struct {
@@ -571,17 +571,17 @@ func runAntigravityAddExisting(t *testing.T, modelFree bool) {
 		for _, x := range d.Hosts {
 			if strings.Contains(string(x.Report), id) {
 				h.hostID = x.ID
-				_ = os.WriteFile(filepath.Join(os.Getenv("ANTIGRAVITY_EVIDENCE"), "a6-host-report.json"), x.Report, 0600)
+				_ = os.WriteFile(filepath.Join(os.Getenv("ANTIGRAVITY_EVIDENCE"), "adoption-host-report.json"), x.Report, 0600)
 				return true
 			}
 		}
 		return false
 	}, "own prompted native session offered in Add existing candidates")
-	r := f.do(http.MethodPost, "/v1/workers", owner, map[string]any{"kind": "add_existing", "idempotency_key": "antigravity-a6-adopt", "args": map[string]any{"host": h.hostID, "template": "antigravity", "adapter": "antigravity-acp", "conversation": id, "display_name": "antigravity own adopted conversation", "description": "A6", "autocompact": "auto"}})
+	r := f.do(http.MethodPost, "/v1/workers", owner, map[string]any{"kind": "add_existing", "idempotency_key": "antigravity-native-adopt", "args": map[string]any{"host": h.hostID, "template": "antigravity", "adapter": "antigravity-acp", "conversation": id, "display_name": "antigravity own adopted conversation", "description": "Native session adoption", "autocompact": "auto"}})
 	if r.Status != 201 {
 		t.Fatalf("adopt: %d %s", r.Status, r.Body)
 	}
-	var created p6Created
+	var created managedCreated
 	r.decode(t, &created)
 	cmd := h.waitCommand(created.MemberID, created.Command.CommandID, 150*time.Second)
 	if cmd.State != "done" {
@@ -590,7 +590,7 @@ func runAntigravityAddExisting(t *testing.T, modelFree bool) {
 	h.waitState(created.MemberID, "running", 30*time.Second)
 	w := h.worker(created.MemberID)
 	workerProof, _ := json.Marshal(w)
-	_ = os.WriteFile(filepath.Join(os.Getenv("ANTIGRAVITY_EVIDENCE"), "a6-adopted-worker.json"), workerProof, 0600)
+	_ = os.WriteFile(filepath.Join(os.Getenv("ANTIGRAVITY_EVIDENCE"), "adopted-worker.json"), workerProof, 0600)
 	if w.Model == nil || *w.Model != model {
 		t.Fatalf("adopted model %v expected %s", func() any {
 			if w.Model == nil {
@@ -611,5 +611,5 @@ func runAntigravityAddExisting(t *testing.T, modelFree bool) {
 	if got != id {
 		t.Fatalf("adopted ID changed %s -> %s", id, got)
 	}
-	t.Logf("A6 preserved native session=%s model=%s folder=%s", id, model, f.project)
+	t.Logf("Adoption preserved native session=%s model=%s folder=%s", id, model, f.project)
 }

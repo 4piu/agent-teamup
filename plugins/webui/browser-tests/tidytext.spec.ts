@@ -1,7 +1,7 @@
 import {openSettings as openRoomSettings} from "./phone-controls";
 import {expect, test, type Page} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
-import {mock, p6Fixture, p6Worker} from "./worker-fixture";
+import {mock, workerFixture, fixtureWorker} from "./worker-fixture";
 import {openMemberCard, personRow} from "./member-card-helpers";
 
 // frozen 2026-11-18. Wire fixtures, no product formatters.
@@ -25,7 +25,7 @@ async function settings(page: Page) {
   return page.getByRole("dialog", {name: "Settings", exact: true});
 }
 
-test.beforeEach(async ({page}) => {await p6Fixture(page);});
+test.beforeEach(async ({page}) => {await workerFixture(page);});
 test.afterAll(async ({request}) => {await request.post(`${mock}/test/reset`);});
 
 for (const [name, explanation] of [
@@ -68,7 +68,7 @@ for (const presence of ["online", "offline"] as const) test(`busy person ${prese
 
 for (const lastSeen of [seen, null]) test(`offline managed worker ${lastSeen ? "with last seen" : "without timestamp"}: one session note`, async ({page}) => {
   await patchMember(page, "mem_worker1", {display_name: "Tidy offline worker", presence: "offline", last_online_at: lastSeen,
-    control_mode: "managed", runtime: null, activity: null, worker: {...p6Worker("stopped"), model: "last-session-model", effort: "high"}});
+    control_mode: "managed", runtime: null, activity: null, worker: {...fixtureWorker("stopped"), model: "last-session-model", effort: "high"}});
   await members(page);
   const row = personRow(page, "Tidy offline worker"), card = await openMemberCard(page, row);
   await expect(card).toContainText("last-session-model");

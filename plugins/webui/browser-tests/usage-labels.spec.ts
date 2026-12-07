@@ -1,6 +1,6 @@
 import {expect, test, type Locator, type Page} from "./csp-test";
 import {openPaired} from "./auth-helpers";
-import {mock, p6Fixture, p6Worker} from "./worker-fixture";
+import {mock, workerFixture, fixtureWorker} from "./worker-fixture";
 import {openMemberCard, personRow} from "./member-card-helpers";
 
 const workerName = "Antigravity usage worker";
@@ -13,9 +13,9 @@ const limit = (bucket: string, label: string, slot: string, kind: string, minute
 const fact = (card: Locator, label: string) => card.locator(".fact").filter({has: card.page().locator("dt", {hasText: new RegExp(`^${label}$`)})});
 
 async function load(page: Page) {
-  const fixture = await p6Fixture(page);
+  const fixture = await workerFixture(page);
   await fixture.member({display_name: workerName, control_mode: "managed", profile: "worker", worker: {
-    ...p6Worker("running", "idle"), adapter: "antigravity-acp", limits: [
+    ...fixtureWorker("running", "idle"), adapter: "antigravity-acp", limits: [
       limit("antigravity.claude-gpt", "Claude and GPT models", "primary", "five_hour", 300, 31),
       limit("antigravity.claude-gpt", "Claude and GPT models", "weekly", "weekly", 10080, 42),
       limit("antigravity.atlas-nova-orion", "Atlas and Nova and Orion MODELS", "monthly", "other", 43200, 53),

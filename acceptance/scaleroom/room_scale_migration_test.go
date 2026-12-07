@@ -5,13 +5,13 @@ package scaleroom
 // the migration rehearsal on a copy of the owner's live room, then start
 // and use it. A live-data run: it runs only inside the bubblewrap sandbox of
 // the card's run folder (acceptance/sandbox/ns.sh), from a compiled test binary.
-// It is skipped unless SR_A16_PRE names the VACUUM INTO snapshot.
+// It is skipped unless SR_MIGRATION_PRE names the VACUUM INTO snapshot.
 //
-//	SR_A16_PRE      snapshot of the live room database
-//	SR_A16_PROJECT  the live project.json
-//	SR_A16_CONFIG   a copy of the live .teamup/config folder
-//	SR_A16_ATT      a copy of the live .teamup/data/attachments folder
-//	SR_A16_MIGRATE  the hand-migration tool (applies the compiled-in migrations to a copy)
+//	SR_MIGRATION_PRE      snapshot of the live room database
+//	SR_MIGRATION_PROJECT  the live project.json
+//	SR_MIGRATION_CONFIG   a copy of the live .teamup/config folder
+//	SR_MIGRATION_ATT      a copy of the live .teamup/data/attachments folder
+//	SR_MIGRATION_MIGRATE  the hand-migration tool (applies the compiled-in migrations to a copy)
 
 import (
 	"database/sql"
@@ -78,24 +78,24 @@ func tableCounts(t *testing.T, db *sql.DB) map[string]int64 {
 }
 
 func TestMigrationRehearsal(t *testing.T) {
-	pre := os.Getenv("SR_A16_PRE")
+	pre := os.Getenv("SR_MIGRATION_PRE")
 	if pre == "" {
-		t.Skip("SR_A16_PRE not set: the queued rehearsal needs its live-data input")
+		t.Skip("SR_MIGRATION_PRE not set: the queued rehearsal needs its live-data input")
 	}
 	f := newFixture(t)
 	root := filepath.Join(f.teamup())
 	dbPath := filepath.Join(root, "data", "room.sqlite3")
 	// the live project: its ID, config, snapshot and attachments
-	copyFile(t, os.Getenv("SR_A16_PROJECT"), filepath.Join(root, "project.json"))
+	copyFile(t, os.Getenv("SR_MIGRATION_PROJECT"), filepath.Join(root, "project.json"))
 	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
 		_ = os.Remove(p)
 	}
 	copyFile(t, pre, dbPath)
-	if out, err := exec.Command("cp", "-rf", os.Getenv("SR_A16_CONFIG")+"/.", filepath.Join(root, "config")).CombinedOutput(); err != nil {
+	if out, err := exec.Command("cp", "-rf", os.Getenv("SR_MIGRATION_CONFIG")+"/.", filepath.Join(root, "config")).CombinedOutput(); err != nil {
 		t.Fatalf("copy config: %v %s", err, out)
 	}
 	_ = os.RemoveAll(filepath.Join(root, "data", "attachments"))
-	if out, err := exec.Command("cp", "-r", os.Getenv("SR_A16_ATT"), filepath.Join(root, "data", "attachments")).CombinedOutput(); err != nil {
+	if out, err := exec.Command("cp", "-r", os.Getenv("SR_MIGRATION_ATT"), filepath.Join(root, "data", "attachments")).CombinedOutput(); err != nil {
 		t.Fatalf("copy attachments: %v %s", err, out)
 	}
 	var projectDoc struct {
@@ -130,7 +130,7 @@ func TestMigrationRehearsal(t *testing.T) {
 
 	// the hand migration
 	started := time.Now()
-	out, err := exec.Command(os.Getenv("SR_A16_MIGRATE"), projectDoc.ProjectID, dbPath).CombinedOutput()
+	out, err := exec.Command(os.Getenv("SR_MIGRATION_MIGRATE"), projectDoc.ProjectID, dbPath).CombinedOutput()
 	migrateDur := time.Since(started)
 	if err != nil {
 		t.Fatalf("hand migration: %v\n%s", err, out)
@@ -221,7 +221,7 @@ func TestMigrationRehearsal(t *testing.T) {
 	chn := f.channelID(op)
 	due := time.Now().Add(3 * time.Second).UTC().Format(time.RFC3339Nano)
 	r := f.do(http.MethodPost, "/v1/messages", person, map[string]any{"channel_id": chn, "recipient_member_ids": []string{agent},
-		"content": map[string]any{"format": "text/plain", "text": "A16 deadline probe"}, "reply_by": due})
+		"content": map[string]any{"format": "text/plain", "text": "Migrated deadline probe"}, "reply_by": due})
 	var sent struct {
 		Message struct {
 			ID string `json:"id"`
@@ -235,10 +235,10 @@ func TestMigrationRehearsal(t *testing.T) {
 		t.Errorf("the new request's receipt has no open deadline (%d)", n)
 	}
 	f.waitFor(time.Minute, func() bool {
-		return f.dbQueryInt(`SELECT count(*) FROM messages WHERE (content_text LIKE 'Reply owed to %' OR content_text LIKE 'No reply from %') AND content_text LIKE '%A16 deadline probe'`) >= 1
+		return f.dbQueryInt(`SELECT count(*) FROM messages WHERE (content_text LIKE 'Reply owed to %' OR content_text LIKE 'No reply from %') AND content_text LIKE '%Migrated deadline probe'`) >= 1
 	}, "the reminder (or the sender's notice) for the request due in 3 s")
 	time.Sleep(6 * time.Second)
-	if n := f.dbQueryInt(`SELECT count(*) FROM messages WHERE (content_text LIKE 'Reply owed to %' OR content_text LIKE 'No reply from %') AND content_text LIKE '%A16 deadline probe'`); n != 1 {
+	if n := f.dbQueryInt(`SELECT count(*) FROM messages WHERE (content_text LIKE 'Reply owed to %' OR content_text LIKE 'No reply from %') AND content_text LIKE '%Migrated deadline probe'`); n != 1 {
 		t.Errorf("the deadline produced %d reminders, want 1", n)
 	}
 	// history and search
@@ -283,5 +283,5 @@ func TestMigrationRehearsal(t *testing.T) {
 	if g := f.do(http.MethodGet, "/v1/messages/"+sent.Message.ID, op, nil); g.Status != http.StatusOK {
 		t.Errorf("the new request after the first pass: %d", g.Status)
 	}
-	t.Logf("A16 summary: migration %s, schema %d migrations before", migrateDur, applied)
+	t.Logf("Migration summary: migration %s, schema %d migrations before", migrateDur, applied)
 }

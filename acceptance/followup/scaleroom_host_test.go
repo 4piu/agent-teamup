@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-func (r *p6Room) eventCount(eventType string) int64 {
+func (r *managedRoom) eventCount(eventType string) int64 {
 	r.f.t.Helper()
 	path := filepath.Join(r.f.teamup(), "data", "room.sqlite3")
 	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(5000)"}).String())
@@ -33,7 +33,7 @@ func (r *p6Room) eventCount(eventType string) int64 {
 	return n
 }
 
-func (r *p6Room) workerReport(member string, state string, model string, context any, quotaAsOf string, effort string) hostReply {
+func (r *managedRoom) workerReport(member string, state string, model string, context any, quotaAsOf string, effort string) hostReply {
 	r.f.t.Helper()
 	sub := any(nil)
 	if state == "running" {
@@ -49,10 +49,10 @@ func (r *p6Room) workerReport(member string, state string, model string, context
 // 30 workers report on a fast cycle; the log gets 30 first reports plus
 // the 20 reports that changed the state, model or effort, not one per report.
 // The 10-minute length is the spec's soak; the count does not depend on the
-// Time, so the rounds are set by SR_A1_ROUNDS (default 20 per worker).
+// Time, so the rounds are set by SR_STREAM_ROUNDS (default 20 per worker).
 func TestScaleroomWorkerReports(t *testing.T) {
 	rounds := 20
-	if v, err := strconv.Atoi(os.Getenv("SR_A1_ROUNDS")); err == nil && v > 0 {
+	if v, err := strconv.Atoi(os.Getenv("SR_STREAM_ROUNDS")); err == nil && v > 0 {
 		rounds = v
 	}
 	r := newP6Room(t)
@@ -67,7 +67,7 @@ func TestScaleroomWorkerReports(t *testing.T) {
 	asOf := func(i int) string { return time.Date(2026, 11, 4, 0, 0, i%60, 0, time.UTC).Format(time.RFC3339) }
 	// first report of each worker
 	for i, m := range members {
-		if rep := r.workerReport(m, "running", p6Model, map[string]any{"used_tokens": 1000, "window_tokens": 200000}, asOf(0), "medium"); rep.Status != http.StatusNoContent {
+		if rep := r.workerReport(m, "running", managedModel, map[string]any{"used_tokens": 1000, "window_tokens": 200000}, asOf(0), "medium"); rep.Status != http.StatusNoContent {
 			t.Fatalf("first report of %s: %d %s", m, rep.Status, rep.Body)
 		}
 		_ = i
@@ -76,7 +76,7 @@ func TestScaleroomWorkerReports(t *testing.T) {
 	// repeated reports: only the context grows and only the quota's as_of moves
 	for round := 1; round <= rounds; round++ {
 		for _, m := range members {
-			rep := r.workerReport(m, "running", p6Model, map[string]any{"used_tokens": 1000 + round*37, "window_tokens": 200000}, asOf(round), "medium")
+			rep := r.workerReport(m, "running", managedModel, map[string]any{"used_tokens": 1000 + round*37, "window_tokens": 200000}, asOf(round), "medium")
 			if rep.Status != http.StatusNoContent {
 				t.Fatalf("report %d of %s: %d %s", round, m, rep.Status, rep.Body)
 			}
@@ -88,13 +88,13 @@ func TestScaleroomWorkerReports(t *testing.T) {
 		var rep hostReply
 		switch i % 4 {
 		case 0:
-			rep = r.workerReport(members[i], "recovering", p6Model, nil, asOf(99), "medium")
+			rep = r.workerReport(members[i], "recovering", managedModel, nil, asOf(99), "medium")
 		case 1:
 			rep = r.workerReport(members[i], "running", "claude-haiku-5-5", nil, asOf(99), "medium")
 		case 2:
-			rep = r.workerReport(members[i], "running", p6Model, nil, asOf(99), "high")
+			rep = r.workerReport(members[i], "running", managedModel, nil, asOf(99), "high")
 		default:
-			rep = r.workerReport(members[i], "stopped", p6Model, nil, asOf(99), "medium")
+			rep = r.workerReport(members[i], "stopped", managedModel, nil, asOf(99), "medium")
 		}
 		if rep.Status != http.StatusNoContent {
 			t.Fatalf("changing report %d: %d %s", i, rep.Status, rep.Body)

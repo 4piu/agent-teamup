@@ -12,7 +12,7 @@ import (
 
 // Command admission on existing workers.
 
-func (r *p6Room) command(member, kind string, args map[string]any) apiResult {
+func (r *managedRoom) command(member, kind string, args map[string]any) apiResult {
 	r.f.t.Helper()
 	if args == nil {
 		args = map[string]any{}
@@ -31,7 +31,7 @@ func TestWorkerHostPauseResumeRoomKinds(t *testing.T) {
 		paused bool
 	}{{"pause", true}, {"resume", false}} {
 		res := r.command(c.MemberID, step.kind, nil)
-		var cmd p6Command
+		var cmd managedCommand
 		res.decode(t, &cmd)
 		if res.Status != http.StatusCreated || cmd.State != "done" {
 			t.Errorf("%s is a room kind, admitted done at once: %d %s", step.kind, res.Status, res.Body)
@@ -62,14 +62,14 @@ func TestWorkerHostHostCommandOnOwnApp(t *testing.T) {
 	for _, kind := range []string{"start", "stop", "clear", "compact", "stop_task"} {
 		expectRefusal(t, kind+" on an own-app agent", r.command(id, kind, nil), http.StatusConflict, "byoc_worker", "This agent runs outside Teamup. Start or stop it in its own app.")
 	}
-	expectRefusal(t, "change_model on an own-app agent", r.command(id, "change_model", map[string]any{"model": p6Model, "effort": "medium"}), http.StatusConflict, "byoc_worker", "This agent runs outside Teamup. Start or stop it in its own app.")
+	expectRefusal(t, "change_model on an own-app agent", r.command(id, "change_model", map[string]any{"model": managedModel, "effort": "medium"}), http.StatusConflict, "byoc_worker", "This agent runs outside Teamup. Start or stop it in its own app.")
 }
 
 // Every kind on a removed worker is refused `The worker was
 // Removed.`
 func TestWorkerHostCommandToRemovedWorker(t *testing.T) {
 	r := newP6Room(t)
-	c := r.create("f16-worker")
+	c := r.create("cancel-worker")
 	if res := r.command(c.MemberID, "remove", map[string]any{"conversation": "keep"}); res.Status != http.StatusCreated {
 		t.Fatalf("remove = %d %s", res.Status, res.Body)
 	}
@@ -84,10 +84,10 @@ func TestWorkerHostCommandToRemovedWorker(t *testing.T) {
 // Dismissed at once and the command stays pending.
 func TestWorkerHostHostOffline(t *testing.T) {
 	r := newP6Room(t)
-	c := r.create("f9-worker")
+	c := r.create("state-worker")
 	r.completeCreate(c)
 	rep := r.host.call(http.MethodPut, "/v1/hosts/self/workers/"+c.MemberID, map[string]any{
-		"adapter": "claude-stream-json", "state": "running", "sub_state": "idle", "reason": nil, "model": p6Model, "effort": "medium",
+		"adapter": "claude-stream-json", "state": "running", "sub_state": "idle", "reason": nil, "model": managedModel, "effort": "medium",
 		"context": nil, "quota": []any{}, "recovering_since": nil, "autocompact": "auto",
 	})
 	if rep.Status != http.StatusNoContent {
@@ -99,7 +99,7 @@ func TestWorkerHostHostOffline(t *testing.T) {
 	}, "the host to go offline")
 	expectRefusal(t, "stop with the host offline", r.command(c.MemberID, "stop", nil), http.StatusConflict, "host_offline", "The worker's host is offline.")
 	res := r.command(c.MemberID, "remove", map[string]any{"conversation": "keep"})
-	var cmd p6Command
+	var cmd managedCommand
 	res.decode(t, &cmd)
 	if res.Status != http.StatusCreated || cmd.State != "pending" {
 		t.Errorf("remove with the host offline is admitted and stays pending: %d %s", res.Status, res.Body)
@@ -117,16 +117,16 @@ func TestWorkerHostHostOffline(t *testing.T) {
 // Before cursor continues without repeats.
 func TestWorkerHostHistoryOrderAndPaging(t *testing.T) {
 	r := newP6Room(t)
-	c := r.create("h1-worker")
+	c := r.create("host-worker")
 	ids := []string{c.Command.CommandID}
 	for i := 0; i < 4; i++ {
 		kind := []string{"pause", "resume"}[i%2]
-		var cmd p6Command
+		var cmd managedCommand
 		r.command(c.MemberID, kind, nil).decode(t, &cmd)
 		ids = append(ids, cmd.CommandID)
 	}
 	type page struct {
-		Items   []p6Command `json:"items"`
+		Items   []managedCommand `json:"items"`
 		HasMore bool        `json:"has_more"`
 	}
 	var first, second page
@@ -140,10 +140,10 @@ func TestWorkerHostHistoryOrderAndPaging(t *testing.T) {
 	}
 }
 
-func (r *p6Room) reportRunning(h *fakeHost, member string) {
+func (r *managedRoom) reportRunning(h *fakeHost, member string) {
 	r.f.t.Helper()
 	rep := h.call(http.MethodPut, "/v1/hosts/self/workers/"+member, map[string]any{
-		"adapter": "claude-stream-json", "state": "running", "sub_state": "idle", "reason": nil, "model": p6Model, "effort": "medium",
+		"adapter": "claude-stream-json", "state": "running", "sub_state": "idle", "reason": nil, "model": managedModel, "effort": "medium",
 		"context": nil, "quota": []any{}, "recovering_since": nil, "autocompact": "auto",
 	})
 	if rep.Status != http.StatusNoContent {
@@ -153,7 +153,7 @@ func (r *p6Room) reportRunning(h *fakeHost, member string) {
 
 // completeCreate has the host take the create and report it done, so a
 // later loss of the host's session doesn't fail an unfetched create.
-func (r *p6Room) completeCreate(c p6Created) {
+func (r *managedRoom) completeCreate(c managedCreated) {
 	r.f.t.Helper()
 	if !has(r.host, c.Command.CommandID) {
 		r.f.t.Fatalf("fixture precondition: the host fetches the create")
@@ -188,10 +188,10 @@ func TestWorkerHostWorkerMovedToAnotherHost(t *testing.T) {
 	if len(hosts.Hosts) != 2 {
 		t.Errorf("both connected hosts are listed, got %+v", hosts)
 	}
-	c := r.create("c22-worker")
+	c := r.create("compact-worker")
 	r.reportRunning(r.host, c.MemberID)
 	r.reportRunning(other, c.MemberID)
-	var stop p6Command
+	var stop managedCommand
 	r.command(c.MemberID, "stop", nil).decode(t, &stop)
 	if !has(other, stop.CommandID) || has(r.host, stop.CommandID) {
 		t.Errorf("the next command goes to the host of the latest report (Second Host) only")
@@ -209,7 +209,7 @@ func TestWorkerHostRemoveResultAndRetry(t *testing.T) {
 	r := newP6Room(t)
 	c := r.create("delivery-history-worker")
 	r.reportRunning(r.host, c.MemberID)
-	var remove p6Command
+	var remove managedCommand
 	r.command(c.MemberID, "remove", map[string]any{"conversation": "keep"}).decode(t, &remove)
 	failed := r.host.call(http.MethodPost, "/v1/hosts/self/commands/"+remove.CommandID+":result", map[string]any{
 		"outcome": "failed", "text": "Removing delivery-history-worker: the folder is busy", "result": map[string]any{"type": "remove", "conversation": "unchanged", "reason": "the folder is busy"}})
@@ -221,12 +221,12 @@ func TestWorkerHostRemoveResultAndRetry(t *testing.T) {
 	if done.Status != http.StatusNoContent {
 		t.Errorf("for remove only, failed may be replaced by done under the same command: %d %s", done.Status, done.Body)
 	}
-	var cmd p6Command
+	var cmd managedCommand
 	r.f.do(http.MethodGet, "/v1/workers/"+c.MemberID+"/commands/"+remove.CommandID, r.owner, nil).decode(t, &cmd)
 	if cmd.State != "done" {
 		t.Errorf("the remove ends done: %+v", cmd)
 	}
-	// D-SM2 : every removal
+	// Every removal
 	// ends with a dismissed member, never an active byoc remnant: dismissal
 	// kind remove with the remove's command ID, absent from member lists.
 	var dismissal struct {
@@ -252,7 +252,7 @@ func TestWorkerHostRemoveResultAndRetry(t *testing.T) {
 	}
 	d := r.create("other-history-worker")
 	r.reportRunning(r.host, d.MemberID)
-	var stop p6Command
+	var stop managedCommand
 	r.command(d.MemberID, "stop", nil).decode(t, &stop)
 	r.host.call(http.MethodPost, "/v1/hosts/self/commands/"+stop.CommandID+":result", map[string]any{"outcome": "failed", "text": "could not stop"})
 	again := r.host.call(http.MethodPost, "/v1/hosts/self/commands/"+stop.CommandID+":result", map[string]any{"outcome": "done", "text": ""})
@@ -265,7 +265,7 @@ func TestWorkerHostRemoveResultAndRetry(t *testing.T) {
 // `You can't control this worker.`, before every other check.
 func TestWorkerHostCommandFromSomeoneNotAllowed(t *testing.T) {
 	r := newP6Room(t)
-	c := r.create("c14-worker")
+	c := r.create("model-worker")
 	r.f.enroll("owner-run-stop-target", "owner-run-stop-target")
 	conn := r.f.connect("owner-run-stop-target", "owner-run-stop-target", nil)
 	res := r.f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", conn.Handle, map[string]any{"kind": "stop", "args": map[string]any{}, "idempotency_key": "stop-owner-run-worker"})
@@ -282,7 +282,7 @@ func TestWorkerHostCommandFromSomeoneNotAllowed(t *testing.T) {
 
 func TestWorkerHostWorkerObject(t *testing.T) {
 	r := newP6Room(t)
-	c := r.create("i1-worker")
+	c := r.create("empty-worker")
 	var before map[string]json.RawMessage
 	r.f.do(http.MethodGet, "/v1/members/"+c.MemberID, r.owner, nil).decode(t, &before)
 	if raw, ok := before["worker"]; !ok || string(raw) != "null" {
@@ -308,7 +308,7 @@ func TestWorkerHostWorkerObject(t *testing.T) {
 	}
 	for _, ctx := range []map[string]any{{"used_tokens": 12000, "window_tokens": 200000}, {"used_tokens": 500, "window_tokens": nil}} {
 		rep := r.host.call(http.MethodPut, "/v1/hosts/self/workers/"+c.MemberID, map[string]any{
-			"adapter": "claude-stream-json", "state": "running", "sub_state": "idle", "reason": nil, "model": p6Model, "effort": "medium",
+			"adapter": "claude-stream-json", "state": "running", "sub_state": "idle", "reason": nil, "model": managedModel, "effort": "medium",
 			"context": ctx, "quota": []any{}, "recovering_since": nil, "autocompact": "auto",
 		})
 		if rep.Status != http.StatusNoContent {

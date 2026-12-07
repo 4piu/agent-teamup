@@ -17,12 +17,12 @@ func TestLiveFirstSnapshotFrames(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.operator()
-	a := f.enroll("lf-a5", "LF A5")
-	c := f.connect("lf-a5", "LF A5", nil)
+	a := f.enroll("catch-up", "Catch-up")
+	c := f.connect("catch-up", "Catch-up", nil)
 	if c.Handle == "" {
 		t.Fatalf("fixture precondition: agent cannot connect: %d", c.Result.Status)
 	}
-	f.post(f.sender(), f.channelID(op), a, "lf-a5: some history", nil)
+	f.post(f.sender(), f.channelID(op), a, "catch-up: some history", nil)
 	cursor := f.through(c.Handle)
 
 	first := func(label string, l *ledger) frame {

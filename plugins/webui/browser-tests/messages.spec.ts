@@ -1,11 +1,11 @@
-import {p5Receipt} from "./receipt-fixture";
+import {replyReceipt} from "./receipt-fixture";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type Page} from "./csp-test";
 import {actionControl} from "./message-actions";
 import {demoRoom} from "./demo-room.mjs";
 
-// Phase 2 of the Web UI polish plan: compact message rows, formatting,
+// Compact message rows, formatting,
 // folding, the per-message actions disclosure and composer keys.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 
@@ -83,7 +83,7 @@ test("tabbing to a link below the fold expands the message and shows the link", 
   }})).toBeOK();
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_folded_link", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_global",
     recipient_member_ids: ["human_self"], content: {format: "text/markdown", text}, priority: "normal", reply_to_message_id: null,
-    created_at: "2026-10-12T10:40:00Z", read_state: [p5Receipt("human_self")]}});
+    created_at: "2026-10-12T10:40:00Z", read_state: [replyReceipt("human_self")]}});
   await loadDemo(page);
   const message = row(page, "msg_folded_link");
   await message.evaluate((element) => element.scrollIntoView({block: "start"}));

@@ -25,7 +25,7 @@ import (
 func TestIntegrationManagedCodexPlannerCeiling(t *testing.T) {
 	var mu sync.Mutex
 	var requests [][]byte
-	p62RoomHook = func(f *fixture, r *p62Room, section, templates map[string]any) {
+	codexRoomHook = func(f *fixture, r *codexRoom, section, templates map[string]any) {
 		provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			body, err := io.ReadAll(io.LimitReader(req.Body, 4<<20))
 			if err != nil {
@@ -86,7 +86,7 @@ func TestIntegrationManagedCodexPlannerCeiling(t *testing.T) {
 			}
 		}
 	}
-	defer func() { p62RoomHook = nil }()
+	defer func() { codexRoomHook = nil }()
 	r := newP62Room(t)
 	m := r.createCodex("planner-ceiling", "auto")
 	thread := r.thread(m)

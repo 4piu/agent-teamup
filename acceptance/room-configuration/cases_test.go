@@ -697,7 +697,7 @@ func TestCommandLineWithRoomStopped(t *testing.T) {
 	}
 	shown := f.must("config", "show")
 	if !strings.HasPrefix(shown, "The room isn't running. Showing saved values.") || !strings.Contains(shown, "normal_delay_ms") || !strings.Contains(shown, "—") {
-		t.Fatalf("stopped show (A4 item 3):\n%s", shown)
+		t.Fatalf("stopped configuration output:\n%s", shown)
 	}
 	f.refused("config", "set", "no_such_key", "1")
 	f.refused("config", "set", "excerpt_bytes", "1")
@@ -815,7 +815,7 @@ func TestHostReceivesTemplateChanges(t *testing.T) {
 // it names the key. nil means a proper refusal.
 func refusalError(args []string, out, errOut string, code int) error {
 	if code != 1 {
-		return fmt.Errorf("%v: exit %d, want 1 (A7)\nstdout:\n%s\nstderr:\n%s", args, code, out, errOut)
+		return fmt.Errorf("%v: exit %d, want 1\nstdout:\n%s\nstderr:\n%s", args, code, out, errOut)
 	}
 	switch {
 	case len(args) >= 2 && args[0] == "config" && args[1] == "reload":

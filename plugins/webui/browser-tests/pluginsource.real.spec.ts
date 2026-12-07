@@ -241,7 +241,7 @@ test(ownerInstallJourneyTitle, async ({page}) => {
   // while retaining the base source-installed Managed agents and its workers.
   await room.stopClient(); room.stopRoom();
   applyCandidateMigration50();
-  copyFileSync(required("TEAMUP_W6_MANAGER_BIN"), room.manager);
+  copyFileSync(required("TEAMUP_REAL_BROWSER_MANAGER_BIN"), room.manager);
   room.teamup("install", room.core); room.teamup("install", room.bundle); room.startRoom();
   const op = await room.operator(); await room.expectWorkersRunning(op, actors.memberIDs);
   expect(room.nativeConversations()).toEqual(before);

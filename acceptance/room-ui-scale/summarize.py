@@ -8,7 +8,7 @@ for room in ("run1", "run10"):
     for f in sorted(glob.glob(f"{logs}/{room}/page-{label}-*.json")):
         d = json.load(open(f)); rows = d["results"] if isinstance(d, dict) else d
         for r in rows:
-            if r["action"].startswith("A0") and not f.endswith("-open_channel-desktop.json"):
+            if r["action"] == "Page load" and not f.endswith("-open_channel-desktop.json"):
                 pass
             data.setdefault((r.get("viewport"), r["action"].split(" ")[0], r["action"]), {})[room] = r
 def g(r, k):

@@ -210,11 +210,11 @@ const actions = {
     await page.evaluate(() => { window.__timers.setTimeout = 0; window.__timers.raf = 0; window.__timers.setInterval.length = 0; });
     const refused = {vis: undefined, hid: undefined};
     const watch = (key) => async () => { for (let m = 1; m <= mins; m++) { await sleep(60_000); if (refused[key] === undefined && await page.getByRole("button", {name: "Reload", exact: true}).first().isVisible().catch(() => false)) refused[key] = m; } };
-    const vis = await measure(`A13a idle visible ${mins} min`, watch("vis"), {settle: 200}); vis.refused_at_minute = refused.vis;
+    const vis = await measure(`Visible idle ${mins} min`, watch("vis"), {settle: 200}); vis.refused_at_minute = refused.vis;
     vis.timers_created = await timers(); vis.timers_per_minute = {setTimeout: +(vis.timers_created.setTimeout / mins).toFixed(1), raf: +(vis.timers_created.raf / mins).toFixed(1)}; rows.push(vis);
     await page.evaluate(() => { window.__timers.setTimeout = 0; window.__timers.raf = 0; window.__timers.setInterval.length = 0; });
     await setHidden(page, true);
-    const hid = await measure(`A13b idle hidden ${mins} min`, watch("hid"), {settle: 200}); hid.refused_at_minute = refused.hid;
+    const hid = await measure(`Hidden idle ${mins} min`, watch("hid"), {settle: 200}); hid.refused_at_minute = refused.hid;
     hid.timers_created = await timers(); hid.timers_per_minute = {setTimeout: +(hid.timers_created.setTimeout / mins).toFixed(1), raf: +(hid.timers_created.raf / mins).toFixed(1)}; rows.push(hid);
     await setHidden(page, false);
     return rows;
@@ -232,7 +232,7 @@ const ensureLive = async (before) => { // the room can refuse the tab ("replaced
   return false;
 };
 const want = actionArg === "all" ? Object.keys(actions).filter((k) => k !== "idle") : actionArg.split(",");
-const loadRow = await (async () => { requests = []; bytes = 0; const t0 = Date.now(); await page.reload(); await page.locator("#message-scroller article").first().waitFor({timeout: 30000}); await sleep(1500); await gc(); const m = await metrics(); return {action: "A0 page load", viewport, wall_ms: Date.now() - t0, requests: requests.length, response_kb: Math.round(bytes / 1024), by_route: group(requests), heap_mb: +(m.JSHeapUsedSize / 1048576).toFixed(1), cpu_ms: Math.round(m.TaskDuration * 1000), script_ms: Math.round(m.ScriptDuration * 1000)}; })();
+const loadRow = await (async () => { requests = []; bytes = 0; const t0 = Date.now(); await page.reload(); await page.locator("#message-scroller article").first().waitFor({timeout: 30000}); await sleep(1500); await gc(); const m = await metrics(); return {action: "Page load", viewport, wall_ms: Date.now() - t0, requests: requests.length, response_kb: Math.round(bytes / 1024), by_route: group(requests), heap_mb: +(m.JSHeapUsedSize / 1048576).toFixed(1), cpu_ms: Math.round(m.TaskDuration * 1000), script_ms: Math.round(m.ScriptDuration * 1000)}; })();
 console.log(JSON.stringify({a: loadRow.action, wall: loadRow.wall_ms, req: loadRow.requests, kb: loadRow.response_kb, heap: loadRow.heap_mb}));
 results.push(loadRow);
 for (const name of want) {

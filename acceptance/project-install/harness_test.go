@@ -80,7 +80,7 @@ func shared(t *testing.T) {
 }
 
 func scratchParent() string {
-	if dir := os.Getenv("P1_SCRATCH"); dir != "" {
+	if dir := os.Getenv("INSTALL_FIXTURE_SCRATCH"); dir != "" {
 		return dir
 	}
 	return os.TempDir()
@@ -90,7 +90,7 @@ func scratchParent() string {
 func TestMain(m *testing.M) {
 	testenv.ScrubHostHarness()
 	code := m.Run()
-	if sharedRoot != "" && os.Getenv("P1_KEEP") == "" {
+	if sharedRoot != "" && os.Getenv("INSTALL_FIXTURE_KEEP") == "" {
 		_ = os.RemoveAll(sharedRoot)
 	}
 	os.Exit(code)
@@ -127,7 +127,7 @@ func newSandbox(t *testing.T) *sandbox {
 		if _, err := os.Stat(s.teamup()); err == nil {
 			_, _, _ = s.run(s.project, "stop", "--force")
 		}
-		if !t.Failed() && os.Getenv("P1_KEEP") == "" {
+		if !t.Failed() && os.Getenv("INSTALL_FIXTURE_KEEP") == "" {
 			_ = os.RemoveAll(root)
 		} else {
 			t.Logf("retained scratch evidence: %s", root)
@@ -233,13 +233,13 @@ func gitHead(t *testing.T, dir string) string {
 // so the core executable changes while the checkout stays at the same commit.
 func editCore(t *testing.T, checkout, marker string) {
 	t.Helper()
-	appendTo(t, filepath.Join(checkout, "cmd", "teamup-core", "main.go"), "\nconst p1Edit"+marker+" = \""+marker+"\"\n")
+	appendTo(t, filepath.Join(checkout, "cmd", "teamup-core", "main.go"), "\nconst editInstall"+marker+" = \""+marker+"\"\n")
 }
 
 // breakBuild makes a package in the checkout fail to compile.
 func breakBuild(t *testing.T, checkout, relative string) {
 	t.Helper()
-	appendTo(t, filepath.Join(checkout, relative), "\nvar p1BrokenBuild int = \"not an int\"\n")
+	appendTo(t, filepath.Join(checkout, relative), "\nvar brokenBuild int = \"not an int\"\n")
 }
 
 func appendTo(t *testing.T, path, text string) {

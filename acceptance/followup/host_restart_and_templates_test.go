@@ -109,7 +109,7 @@ func TestRoomCarriesNoRestartPolicy(t *testing.T) {
 	}
 }
 
-// Run plugin section configuration with FU_STAGE=S4.
+// Run plugin section configuration with TEST_INVALID_MEMBER_SETTINGS=1.
 // (The test itself is TestStatePathKeyIsRefused in multi_member_and_database_settings_test.go.)
 
 var templateBaseline = `{
@@ -329,7 +329,7 @@ func TestBrokenBundleAtReloadIsIsolated(t *testing.T) {
 	out, code := f.reload()
 	problem := regexp.MustCompile(`fu\.changes: config_schemas \S+: .+; the host is not loaded\.`)
 	if code != 0 {
-		t.Fatalf("a broken bundle must not refuse the reload (A32): exit %d\n%s", code, out)
+		t.Fatalf("a broken bundle must not refuse the reload: exit %d\n%s", code, out)
 	}
 	if !problem.MatchString(out + f.diagnostics()) {
 		t.Errorf("no problem line for the broken bundle in the reload output or diagnostics:\n%s", out)

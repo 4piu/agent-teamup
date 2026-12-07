@@ -32,7 +32,7 @@ func TestIntegrationOpenCodeOwnRejection(t *testing.T) {
 			t.Errorf("restore owned native limit: %v", err)
 		}
 	})
-	m := o.f.post(o.f.sender(), o.f.channelID(o.operator), o.member, "i5-real-native-storage-refusal", nil)
+	m := o.f.post(o.f.sender(), o.f.channelID(o.operator), o.member, "storage-refusal-real-native-storage-refusal", nil)
 	o.f.waitFor(35*time.Second, func() bool { return len(o.observations("mail.land_result")) >= 12 }, "twelve actual native storage refusals return")
 	var results []struct {
 		Frame struct {
@@ -91,7 +91,7 @@ func TestIntegrationOpenCodeOwnRejection(t *testing.T) {
 	}
 	// Read status on the same real connected Go bridge. This is explicitly a
 	// test-client request, not a claimed native model/tool execution.
-	request, _ := json.Marshal(map[string]any{"version": 1, "kind": "request", "id": "integration-i5-status", "method": "chat.status", "payload": map[string]any{}})
+	request, _ := json.Marshal(map[string]any{"version": 1, "kind": "request", "id": "integration-storage-refusal-status", "method": "chat.status", "payload": map[string]any{}})
 	if err := os.WriteFile(filepath.Join(o.f.root, "read-status.tmp"), request, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestIntegrationOpenCodeOwnRejection(t *testing.T) {
 					Error   json.RawMessage
 				}
 			}
-			if json.Unmarshal([]byte(line), &v) == nil && v.Frame.ID == "integration-i5-status" && !strings.Contains(line, "chat.status") {
+			if json.Unmarshal([]byte(line), &v) == nil && v.Frame.ID == "integration-storage-refusal-status" && !strings.Contains(line, "chat.status") {
 				_ = json.Unmarshal(v.Frame.Payload, &status)
 				return status != ""
 			}

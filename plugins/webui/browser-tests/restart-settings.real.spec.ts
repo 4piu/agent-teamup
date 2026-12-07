@@ -13,7 +13,7 @@ test.beforeEach(async({page},info)=>{
  room=new RealBrowserRoom(`${info.project.name}-${info.testId.replace(/[^a-zA-Z0-9_-]/g,"_")}`,pluginRoot);await room.start(pluginRoot);
  reads=[];page.on("response",r=>{const path=new URL(r.url()).pathname;if(path.includes("/api/v1/"))reads.push({path,status:r.status()});});
 });
-test.afterEach(async({},info)=>{await info.attach("attachment-settings-restart-reads.json",{body:JSON.stringify({stage:"slice",reads},null,2),contentType:"application/json"});if(room)await room.cleanup();});
+test.afterEach(async({},info)=>{await info.attach("attachment-settings-restart-reads.json",{body:JSON.stringify({stage:"room and page",reads},null,2),contentType:"application/json"});if(room)await room.cleanup();});
 async function setPolicy(value:string|undefined,info:TestInfo){
  const directory=join(room.project,".teamup","config","plugins");mkdirSync(directory,{recursive:true,mode:0o700});
  writeFileSync(join(directory,"teamup.session-manager.json"),JSON.stringify(value===undefined?{}:{restart_policy:{default:value}}),{mode:0o600});
@@ -33,18 +33,18 @@ async function settings(page:Page){
  const panel=page.getByRole("dialog",{name:"Settings",exact:true});await expect(panel).toBeVisible();await panel.getByRole("tab",{name:"Room",exact:true}).click();return panel;
 }
 for(const [value,label] of [["off","Leave all agents stopped"],["last_state","Restart agents that were running"],["on","Start all agents"]] as const){
- test(`attachment-settings-02 slice: restart policy ${value} is shown in the select`,async({page},info)=>{
-  info.annotations.push({type:"rerun",description:"Required again when S4 lands (P7 A21)."});
+ test(`Restart policy ${value} is shown in the select`,async({page},info)=>{
+  info.annotations.push({type:"rerun",description:"Rerun when restart-policy settings change."});
   await setPolicy(value,info);const panel=await settings(page);
   await expect(restartSelect(panel)).toHaveValue(value,{timeout:5000});
   await expect(restartSelect(panel).locator("option:checked")).toHaveText(label);
  });
 }
-test("attachment-settings-03 slice: absent restart policy shows the room's default, Restart agents that were running",async({page},info)=>{
+test("Absent restart policy shows the room's default, Restart agents that were running",async({page},info)=>{
  await setPolicy(undefined,info);const panel=await settings(page);
  await expect(restartSelect(panel)).toHaveValue("last_state",{timeout:5000});
 });
-test("attachment-settings-04 slice: config 500 keeps restart read-error and recovers on Retry",async({page},info)=>{
+test("Config 500 keeps restart read-error and recovers on Retry",async({page},info)=>{
  await setPolicy(undefined,info);let fail=true,hits=0;
  await page.route(url => url.pathname.endsWith("/api/v1/config"),async route=>{if(fail){hits++;await route.fulfill({status:500,contentType:"application/json",body:JSON.stringify({error:{code:"internal",message:"Injected config read failure",details:{}}})});}else await route.continue();});
  const panel=await settings(page);

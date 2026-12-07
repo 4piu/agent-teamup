@@ -296,7 +296,7 @@ func TestBigDeleteDoesNotStopTheRoom(t *testing.T) {
 			case <-tick.C:
 			}
 			s := time.Now()
-			_, status, _, _, err := f.postAttempt(r.sender, r.other, r.info.Agents[0], fmt.Sprintf("bd-a1-send-%03d", n), nil, "")
+			_, status, _, _, err := f.postAttempt(r.sender, r.other, r.info.Agents[0], fmt.Sprintf("delete-overlap-send-%03d", n), nil, "")
 			took := time.Since(s)
 			code := status
 			if err != nil {
@@ -449,7 +449,7 @@ func (r *bdRoom) observe(t *testing.T) bdAnswers {
 	get("inbox", "/v1/members/"+r.info.Person+"/inbox?limit=20")
 	del := f.do(http.MethodPost, "/v1/channels/"+r.big+":delete", r.operator, map[string]any{"expected_revision": 1})
 	out["second delete"] = fmt.Sprintf("%d %s", del.Status, errCode(del))
-	_, status, _, raw, _ := f.postAttempt(r.sender, r.big, r.info.Agents[0], "bd-a3-send-into", nil, "")
+	_, status, _, raw, _ := f.postAttempt(r.sender, r.big, r.info.Agents[0], "deleted-channel-send-into", nil, "")
 	out["send"] = fmt.Sprintf("%d %s", status, raw)
 	return out
 }

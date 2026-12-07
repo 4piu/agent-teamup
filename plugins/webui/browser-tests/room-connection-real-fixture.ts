@@ -33,13 +33,13 @@ export class RealBrowserRoom {
   browserProcess?: ChildProcess;
 
   constructor(projectName: string, pluginRoot: string) {
-    this.productPluginRoot = process.env.TEAMUP_W6_PRODUCT_PLUGIN_ROOT ? required("TEAMUP_W6_PRODUCT_PLUGIN_ROOT") : pluginRoot;
-    const scratch = required("TEAMUP_W6_SCRATCH_ROOT");
+    this.productPluginRoot = process.env.TEAMUP_REAL_BROWSER_PRODUCT_PLUGIN_ROOT ? required("TEAMUP_REAL_BROWSER_PRODUCT_PLUGIN_ROOT") : pluginRoot;
+    const scratch = required("TEAMUP_REAL_BROWSER_SCRATCH_ROOT");
     this.root = join(scratch, projectName);
     if (existsSync(this.root)) throw new Error(`scratch already exists: ${this.root}`);
     this.project = join(this.root, "project");
     this.profile = join(this.root, "profile");
-    this.evidence = process.env.TEAMUP_W6_EVIDENCE_ROOT ? join(required("TEAMUP_W6_EVIDENCE_ROOT"), projectName) : join(this.root, "evidence");
+    this.evidence = process.env.TEAMUP_REAL_BROWSER_EVIDENCE_ROOT ? join(required("TEAMUP_REAL_BROWSER_EVIDENCE_ROOT"), projectName) : join(this.root, "evidence");
     const binaries = join(this.root, "bin");
     this.bundle = join(this.root, "webui-bundle");
     for (const path of [this.root, this.project, this.profile, this.evidence, binaries, this.bundle,
@@ -47,9 +47,9 @@ export class RealBrowserRoom {
     this.manager = join(binaries, "teamup");
     this.core = join(binaries, "teamup-core");
     this.webui = join(this.bundle, "teamup-webui");
-    copyFileSync(required("TEAMUP_W6_MANAGER_BIN"), this.manager, 0);
-    copyFileSync(required("TEAMUP_W6_CORE_BIN"), this.core, 0);
-    copyFileSync(required("TEAMUP_W6_WEBUI_BIN"), this.webui, 0);
+    copyFileSync(required("TEAMUP_REAL_BROWSER_MANAGER_BIN"), this.manager, 0);
+    copyFileSync(required("TEAMUP_REAL_BROWSER_CORE_BIN"), this.core, 0);
+    copyFileSync(required("TEAMUP_REAL_BROWSER_WEBUI_BIN"), this.webui, 0);
     for (const name of ["manifest.json", "THIRD_PARTY_NOTICES.txt"]) copyFileSync(join(this.productPluginRoot, name), join(this.bundle, name));
     for (const path of [this.manager, this.core, this.webui]) execFileSync("chmod", ["0700", path]);
   }
@@ -91,7 +91,7 @@ export class RealBrowserRoom {
 
     const assetHashes = Object.fromEntries(["app.css", "app.js", "index.html"].map(name => [name, digest(join(this.productPluginRoot, "assets", name))]));
     writeFileSync(join(this.evidence, "setup.json"), JSON.stringify({
-      product_base: process.env.TEAMUP_W6_PRODUCT_HEAD ?? "unspecified", room_id: this.roomID,
+      product_base: process.env.TEAMUP_REAL_BROWSER_PRODUCT_HEAD ?? "unspecified", room_id: this.roomID,
       protocol_1_positive: {status: protocol.status, snapshot_status: snapshot.status, through_sequence: snapshot.body.through_sequence, close_status: closed.status},
       binaries: {teamup: digest(this.manager), teamup_core: digest(this.core), teamup_webui: digest(this.webui)},
       shipping_files: {...assetHashes, manifest: digest(join(this.productPluginRoot, "manifest.json")), notices: digest(join(this.productPluginRoot, "THIRD_PARTY_NOTICES.txt"))}

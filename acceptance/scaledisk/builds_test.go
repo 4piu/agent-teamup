@@ -63,10 +63,10 @@ func (f *fixture) installPlugins(src string) {
 }
 
 // a19Plugins is the plugin set the install cases change: session-manager by
-// default; SD_A19_PLUGINS="session-manager,webui" adds the Web UI plugin, whose
+// default; SD_BUILD_PLUGINS="session-manager,webui" adds the Web UI plugin, whose
 // install runs npm ci and npm run build.
 func a19Plugins() []string {
-	if v := os.Getenv("SD_A19_PLUGINS"); v != "" {
+	if v := os.Getenv("SD_BUILD_PLUGINS"); v != "" {
 		return strings.Split(v, ",")
 	}
 	return []string{"session-manager"}

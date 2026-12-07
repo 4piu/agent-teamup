@@ -91,13 +91,13 @@ for (const arm of ["snapshot", "history"] as const) {
         const id = `msg_a26_${arm}_${index}`;
         const response = await page.request.post(`${mock}/test/append-message`, {data: {id, accepted_sequence: snapshot.through_sequence + index,
           sender_member_id: "mem_codex", channel_id: "chn_global", recipient_member_ids: ["human_self"], priority: "normal",
-          content: {format: "text/plain", text: `A26 ${arm} new ${index}`}, created_at: new Date().toISOString(), read_state: [], attachments: []}});
+          content: {format: "text/plain", text: `Retry ${arm} new ${index}`}, created_at: new Date().toISOString(), read_state: [], attachments: []}});
         expect(response.ok()).toBe(true);
       }
       release(); await recovered(page);
       for (let index = 1; index <= 2; index++) {
         const row = page.locator(`[data-message-id="msg_a26_${arm}_${index}"]`);
-        await expect(row).toHaveCount(1); await expect(row).toContainText(`A26 ${arm} new ${index}`);
+        await expect(row).toHaveCount(1); await expect(row).toContainText(`Retry ${arm} new ${index}`);
       }
       await expectWindowCount(page, beforeCount + 2);
       for (const row of old) {const item=page.locator(`[data-message-id="${row.id}"]`);await expect(item).toHaveCount(1);await expect(item.locator(".message-content")).toHaveText(row.text);}

@@ -18,7 +18,7 @@ import (
 
 const dwKeptText = "Claude Code can't delete a conversation from Teamup; it was kept."
 
-func (h *p6RealHost) dwStore(t *testing.T) *sql.DB {
+func (h *managedRealHost) dwStore(t *testing.T) *sql.DB {
 	t.Helper()
 	path := filepath.Join(h.f.teamup(), "data", "host", h.hostID+".sqlite3")
 	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)")
@@ -40,7 +40,7 @@ func dwRows(t *testing.T, db *sql.DB, member string) int {
 
 func dwAlive(pid int) bool { return pid > 0 && syscall.Kill(pid, 0) == nil }
 
-func (h *p6RealHost) dwCreate(t *testing.T, name string) (string, int) {
+func (h *managedRealHost) dwCreate(t *testing.T, name string) (string, int) {
 	t.Helper()
 	out, errOut, code := h.f.run("agent", "create", "--template", "claude-worker", "--folder", h.f.project,
 		"--model", "sonnet", "--effort", "medium", "--name", name, "--json")
@@ -115,7 +115,7 @@ const dwBaseCommit = "0fbbf3bc"
 
 // dwBaseBundle builds the session-manager host of dwBaseCommit from git and
 // returns a plugin bundle folder around it (the candidate's bundle layout).
-func (h *p6RealHost) dwBaseBundle(t *testing.T) string {
+func (h *managedRealHost) dwBaseBundle(t *testing.T) string {
 	t.Helper()
 	f := h.f
 	src := filepath.Join(f.root, "base-src")
@@ -143,7 +143,7 @@ func (h *p6RealHost) dwBaseBundle(t *testing.T) string {
 	return bundle
 }
 
-func (h *p6RealHost) dwSelectHost(t *testing.T, bundle string) {
+func (h *managedRealHost) dwSelectHost(t *testing.T, bundle string) {
 	t.Helper()
 	h.f.must("plugin", "disable", sessionManagerID, "--yes", "--json")
 	if err := execIn(h.f, filepath.Join(h.f.root, "teamup-entry"), "install", bundle); err != nil {
@@ -165,7 +165,7 @@ func TestDismissworkerOrphanCarriedAcrossInstall(t *testing.T) {
 	}, "the base host's store")
 	db := h.dwStore(t)
 	member, _ := h.dwCreate(t, "dw-a5")
-	other, _ := h.dwCreate(t, "dw-a5-other")
+	other, _ := h.dwCreate(t, "dismissal-other")
 	out, errOut, code := h.f.run("agent", "remove", member, "--yes", "--conversation", "delete", "--json")
 	if code != 0 {
 		t.Fatalf("fixture precondition: remove admitted: exit %d\n%s%s", code, out, errOut)

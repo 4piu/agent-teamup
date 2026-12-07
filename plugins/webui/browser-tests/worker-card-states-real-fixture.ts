@@ -36,7 +36,7 @@ export class WorkerBrowserRoom extends RealBrowserRoom {
     expect(op.status).toBe(201); this.operator = op.body.session_handle;
     const bundle = join(this.root,"host-bundle"); this.hostState = join(this.root,"host-state");
     for (const dir of [bundle,this.hostState,join(bundle,"schemas"),join(bundle,"config-defaults")]) mkdirSync(dir,{recursive:true,mode:0o700});
-    copyFileSync(process.env.TEAMUP_W3_HOST_BIN!,join(bundle,"teamup-fu-fixture-service"));
+    copyFileSync(process.env.TEAMUP_BROWSER_HOST_BIN!,join(bundle,"teamup-fu-fixture-service"));
     const repo = resolve(plugin,"../..");
     const manifest = JSON.parse(readFileSync(join(repo,"acceptance/followup/fixture-service/manifest.json"),"utf8"));
     Object.assign(manifest,{plugin_id:"fu.host",display_name:"protocol host",managed_adapters:[{adapter_id:"claude-stream-json",adapter_version:"1",subject_namespace:"claude-code-session-v1"},{adapter_id:"codex-app-server",adapter_version:"1",subject_namespace:"codex-thread-v1"}],config_schemas:{"templates.json":"schemas/templates.schema.json"}});

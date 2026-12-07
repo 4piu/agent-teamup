@@ -30,7 +30,7 @@ func TestClearKeepsOtherAppsConversations(t *testing.T) {
 		if configDir == "" {
 			configDir = filepath.Join(home, ".claude")
 		}
-		p62RoomHook = func(f *fixture, r *p62Room, section, templates map[string]any) {
+		codexRoomHook = func(f *fixture, r *codexRoom, section, templates map[string]any) {
 			var env []string
 			for _, kv := range f.env {
 				if !strings.HasPrefix(kv, "HOME=") && !strings.HasPrefix(kv, "XDG_") && !strings.HasPrefix(kv, "CLAUDE_CONFIG_DIR=") {
@@ -48,7 +48,7 @@ func TestClearKeepsOtherAppsConversations(t *testing.T) {
 			section["copilot_binary"] = "/nonexistent/scale-copilot"
 			section["opencode_binary"] = "/nonexistent/scale-opencode"
 		}
-		defer func() { p62RoomHook = nil }()
+		defer func() { codexRoomHook = nil }()
 		r := newP62Room(t)
 		db := integrationS4DB(t, r.f)
 		subject := func(member string) string {
@@ -64,12 +64,12 @@ func TestClearKeepsOtherAppsConversations(t *testing.T) {
 			r.f.down()
 			if member != "" {
 				var current string
-				if db.QueryRow("SELECT connector_subject_value FROM agent_members WHERE member_id=?", member).Scan(&current) == nil && p62bSubjectRE.MatchString(current) {
+				if db.QueryRow("SELECT connector_subject_value FROM agent_members WHERE member_id=?", member).Scan(&current) == nil && copilotSubjectRE.MatchString(current) {
 					owned[current] = true
 				}
 			}
 			for id := range owned {
-				if !p62bSubjectRE.MatchString(id) {
+				if !copilotSubjectRE.MatchString(id) {
 					t.Errorf("refuse cleanup noncanonical owned id %s", id)
 					continue
 				}
@@ -100,7 +100,7 @@ func TestClearKeepsOtherAppsConversations(t *testing.T) {
 		res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "scale-keep-claude", "args": map[string]any{"host": r.hostID, "template": "claude-worker", "folder": r.work, "model": model, "effort": effort, "display_name": "scale-keep-claude", "description": "", "autocompact": "auto"}})
 		var c struct {
 			MemberID string `json:"member_id"`
-			Command  p62Cmd `json:"command"`
+			Command  codexCmd `json:"command"`
 		}
 		res.decode(t, &c)
 		member = c.MemberID

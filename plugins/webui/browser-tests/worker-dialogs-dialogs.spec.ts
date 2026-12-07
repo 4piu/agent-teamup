@@ -1,5 +1,5 @@
 import {expect, test, type Locator, type Page} from "./csp-test";
-import {mock, openP6Add, p6Command, p6Fixture} from "./worker-fixture";
+import {mock, openAddWorker, workerCommand, workerFixture} from "./worker-fixture";
 import {openPaired} from "./auth-helpers";
 import {personRow} from "./member-card-helpers";
 
@@ -23,8 +23,8 @@ for (const mode of ["create", "add_existing"] as const) {
   for (const exit of ["Escape", "Close"] as const) {
     test(`${mode} starts on header Close and returns focus after ${exit}`, async ({page}) => {
       await viewport(page);
-      const fixture = await p6Fixture(page);
-      const dialog = await openP6Add(page, mode);
+      const fixture = await workerFixture(page);
+      const dialog = await openAddWorker(page, mode);
       const close = dialog.locator(".ui-dialog-header").getByRole("button", {name:"Close", exact:true});
       await expect(close).toBeVisible();
       await expect(close).toBeFocused();
@@ -39,10 +39,10 @@ for (const mode of ["create", "add_existing"] as const) {
 
   test(`${mode} pins header, result and actions around Agent choices`, async ({page}) => {
     await viewport(page);
-    const fixture = await p6Fixture(page);
+    const fixture = await workerFixture(page);
     fixture.readState = "failed";
     fixture.readText = "The configured app is temporarily unavailable; try the existing action again.";
-    const dialog = await openP6Add(page, mode);
+    const dialog = await openAddWorker(page, mode);
     await expect(dialog.getByRole("combobox", {name:"Template", exact:true})).toHaveValue("first");
     if (mode === "add_existing") await dialog.getByRole("combobox", {name:"Conversation", exact:true}).selectOption("existing-1");
     await dialog.getByRole("textbox", {name:"Name", exact:true}).fill("Layout worker");
@@ -93,7 +93,7 @@ for (const state of ["pending", "failed", "refused", "unknown"] as const) {
     for (const list of [room.members, room.live.members]) Object.assign(list.find((member:{id:string}) => member.id === workerID), {membership:"dismissed", dismissed_at:new Date().toISOString(), presence:"offline"});
     room.through_sequence++;
     expect((await request.post(`${mock}/test/snapshot`, {data:room})).ok()).toBe(true);
-    const command = {...p6Command("remove", {conversation:"keep"}), member_id:workerID, state,
+    const command = {...workerCommand("remove", {conversation:"keep"}), member_id:workerID, state,
       result_text:state === "pending" ? null : state === "unknown" ? "The worker host stopped answering." : "The worker host refused this.",
       finished_at:state === "pending" ? null : new Date().toISOString()};
     let items = [{command, member_name:workerName}];
@@ -126,7 +126,7 @@ for (const state of ["pending", "failed", "refused", "unknown"] as const) {
     // done leaves the open list; prove the line disappears on its hint.
     const before = interceptions;
     items = [];
-    expect((await request.post(`${mock}/test/p6-event`, {data:{event_type:"worker.command", resource_type:"member", resource_id:workerID, correlation_id:command.command_id}})).ok()).toBe(true);
+    expect((await request.post(`${mock}/test/live-event`, {data:{event_type:"worker.command", resource_type:"member", resource_id:workerID, correlation_id:command.command_id}})).ok()).toBe(true);
     await expect.poll(() => interceptions).toBeGreaterThan(before);
     await expect(area).toHaveCount(0);
   });

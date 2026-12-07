@@ -169,7 +169,7 @@ func (p *ssProvider) release() {
 }
 
 type ssRoom struct {
-	*p62Room
+	*codexRoom
 	provider *ssProvider
 	dir      string
 	log      string
@@ -186,7 +186,7 @@ func newSSRoom(t *testing.T) *ssRoom {
 	}
 	provider := newSSProvider(t)
 	s := &ssRoom{provider: provider}
-	p62RoomHook = func(f *fixture, r *p62Room, section, templates map[string]any) {
+	codexRoomHook = func(f *fixture, r *codexRoom, section, templates map[string]any) {
 		s.dir = filepath.Join(f.root, "ss-claude")
 		if err := os.MkdirAll(s.dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -205,8 +205,8 @@ func newSSRoom(t *testing.T) *ssRoom {
 			}
 		}
 	}
-	defer func() { p62RoomHook = nil }()
-	s.p62Room = newP62Room(t)
+	defer func() { codexRoomHook = nil }()
+	s.codexRoom = newP62Room(t)
 	t.Cleanup(func() { provider.release() })
 	return s
 }
@@ -230,7 +230,7 @@ func (s *ssRoom) createClaude(name string) string {
 	}
 	var c struct {
 		MemberID string `json:"member_id"`
-		Command  p62Cmd `json:"command"`
+		Command  codexCmd `json:"command"`
 	}
 	res.decode(s.f.t, &c)
 	if cmd := s.waitCmd(c.MemberID, c.Command.CommandID, 200*time.Second); cmd.State != "done" {
@@ -412,18 +412,18 @@ func TestSeenstartClaudeIdle(t *testing.T) {
 	if err := os.WriteFile(s.hold, []byte(ssHoldMS()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m := s.f.post(s.person, s.channel, s.member, "(SS-A1) hello", nil)
-	uuids := s.landed("SS-A1", 1, 60*time.Second, "the message landed in the app")
+	m := s.f.post(s.person, s.channel, s.member, "(TURN-START) hello", nil)
+	uuids := s.landed("TURN-START", 1, 60*time.Second, "the message landed in the app")
 	var started time.Time
 	s.f.waitFor(60*time.Second, func() bool { var ok bool; started, ok = s.lifecycle(uuids[0], "started"); return ok }, "the app's started receipt reached the host")
 	seen := s.seenWithin(m.ID, 30*time.Second, "the room shows Seen")
 	if seen.Truncate(time.Millisecond).Before(started.Truncate(time.Millisecond)) {
 		t.Fatalf("SEENSTART_PRODUCT_FAILURE: Seen at %s is earlier than the app's take-in receipt at %s (held back %d ms)", seen.Format(time.RFC3339Nano), started.Format(time.RFC3339Nano), 1500)
 	}
-	if n := s.transcript("SS-A1"); n != 1 {
+	if n := s.transcript("TURN-START"); n != 1 {
 		t.Errorf("the message appears %d times in the conversation, want once", n)
 	}
-	if n := len(s.landings("SS-A1")); n != 1 {
+	if n := len(s.landings("TURN-START")); n != 1 {
 		t.Errorf("the host landed the message %d times, want once", n)
 	}
 }
@@ -437,8 +437,8 @@ func TestSeenstartClaudeKilled(t *testing.T) {
 	if err := os.WriteFile(s.hold, []byte("60000"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m := s.postSecond("(SS-A3) message")
-	s.landed("SS-A3) message", 1, 60*time.Second, "the message landed in the app")
+	m := s.postSecond("(REPLAY-AFTER-RECOVERY) message")
+	s.landed("REPLAY-AFTER-RECOVERY) message", 1, 60*time.Second, "the message landed in the app")
 	pid := s.appPID()
 	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
 		t.Fatalf("fixture: kill the app %d: %v", pid, err)
@@ -452,11 +452,11 @@ func TestSeenstartClaudeKilled(t *testing.T) {
 			t.Fatalf("SEENSTART_PRODUCT_FAILURE: the message shows Seen while the worker is down, before any app took it into a turn")
 		}
 		state, sub, _ := s.worker(s.member)
-		return state == "running" && sub == "idle" && len(s.landings("SS-A3) message")) >= 2
+		return state == "running" && sub == "idle" && len(s.landings("REPLAY-AFTER-RECOVERY) message")) >= 2
 	}, "SEENSTART_PRODUCT_FAILURE: the worker recovered to running idle and the message lands again")
 	s.seenWithin(m.ID, 120*time.Second, "after recovery the message is Seen")
 	// the app writes its transcript a moment after the turn starts
-	s.f.waitFor(30*time.Second, func() bool { return s.transcript("SS-A3) message") >= 1 }, "after recovery the message appears in the conversation at least once")
+	s.f.waitFor(30*time.Second, func() bool { return s.transcript("REPLAY-AFTER-RECOVERY) message") >= 1 }, "after recovery the message appears in the conversation at least once")
 }
 
 // The person stops the worker with a landing queued and not started.
@@ -468,8 +468,8 @@ func TestSeenstartClaudeStopped(t *testing.T) {
 	if err := os.WriteFile(s.hold, []byte("20000"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m2 := s.postSecond("(SS-A4) second message")
-	uuids := s.landed("SS-A4) second", 1, 60*time.Second, "the message landed in the app")
+	m2 := s.postSecond("(REPLAY-AFTER-KILL) second message")
+	uuids := s.landed("REPLAY-AFTER-KILL) second", 1, 60*time.Second, "the message landed in the app")
 	_ = uuids
 	s.f.waitFor(30*time.Second, func() bool { _, ok := s.lifecycle(uuids[0], "queued"); return ok }, "the app queued the second message")
 	if c := s.run(s.member, "stop", nil, 90*time.Second); c.State != "done" {
@@ -484,7 +484,7 @@ func TestSeenstartClaudeStopped(t *testing.T) {
 	s.waitIdle(s.member, 120*time.Second)
 	seen := s.seenWithin(m2.ID, 120*time.Second, "after Start the message is Seen")
 	var started time.Time
-	for _, u := range s.landings("SS-A4) second") {
+	for _, u := range s.landings("REPLAY-AFTER-KILL) second") {
 		if at, ok := s.lifecycle(u, "started"); ok && at.After(started) {
 			started = at
 		}
@@ -492,7 +492,7 @@ func TestSeenstartClaudeStopped(t *testing.T) {
 	if started.IsZero() || seen.Truncate(time.Millisecond).Before(started.Truncate(time.Millisecond)) {
 		t.Fatalf("SEENSTART_PRODUCT_FAILURE: Seen at %s is not after a start of the message (latest start %v)", seen.Format(time.RFC3339Nano), started)
 	}
-	if n := s.transcript("SS-A4) second"); n < 1 {
+	if n := s.transcript("REPLAY-AFTER-KILL) second"); n < 1 {
 		t.Errorf("the message never reached the conversation after Start")
 	}
 }
@@ -506,12 +506,12 @@ func TestSeenstartClaudeHostRestart(t *testing.T) {
 	if err := os.WriteFile(s.hold, []byte("20000"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m2 := s.postSecond("(SS-A5) second message")
-	uuids := s.landed("SS-A5) second", 1, 60*time.Second, "the message landed in the app")
+	m2 := s.postSecond("(REPLAY-AFTER-RESTART) second message")
+	uuids := s.landed("REPLAY-AFTER-RESTART) second", 1, 60*time.Second, "the message landed in the app")
 	_ = uuids
 	s.f.waitFor(30*time.Second, func() bool { _, ok := s.lifecycle(uuids[0], "queued"); return ok }, "the app queued the second message")
 	s.notSeenFor(m2.ID, 2*time.Second, "before the host restarts (the app has not reported taking it in)")
-	hosts := p62Processes(s.f.root, "teamup-session-manager")
+	hosts := codexProcesses(s.f.root, "teamup-session-manager")
 	if len(hosts) == 0 {
 		t.Fatalf("fixture precondition: find the session-manager process under %s", s.f.root)
 	}
@@ -524,11 +524,11 @@ func TestSeenstartClaudeHostRestart(t *testing.T) {
 	s.provider.release()
 	s.f.waitFor(240*time.Second, func() bool {
 		state, sub, _ := s.worker(s.member)
-		return state == "running" && sub == "idle" && len(p62Processes(s.f.root, "teamup-session-manager")) > 0
+		return state == "running" && sub == "idle" && len(codexProcesses(s.f.root, "teamup-session-manager")) > 0
 	}, "the worker back running idle after the host restarted, with no action")
-	s.landed("SS-A5) second", 2, 120*time.Second, "SEENSTART_PRODUCT_FAILURE: after the restart the message lands again")
+	s.landed("REPLAY-AFTER-RESTART) second", 2, 120*time.Second, "SEENSTART_PRODUCT_FAILURE: after the restart the message lands again")
 	s.seenWithin(m2.ID, 120*time.Second, "the message shows Seen")
-	if n := s.transcript("SS-A5) second"); n < 1 {
+	if n := s.transcript("REPLAY-AFTER-RESTART) second"); n < 1 {
 		t.Errorf("the message never reached the conversation after the restart")
 	}
 }

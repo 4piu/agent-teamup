@@ -155,7 +155,7 @@ func TestScaleconnClaudeTmuxDroppedAndUnsubmitted(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.root, "shim", "tmux"), []byte(shim), 0700); err != nil {
 		t.Fatal(err)
 	}
-	a := f.post(person, channel, c.member, "scale-a8-first", nil)
+	a := f.post(person, channel, c.member, "tmux-replay-first", nil)
 	posted := time.Now()
 	f.waitFor(20*time.Second, func() bool { return c.pastes() >= 1 }, "setup: the first hand-over happens")
 	time.Sleep(time.Until(posted.Add(150 * time.Second)))

@@ -33,7 +33,7 @@ const (
 
 // ihRoom is an on-demand room (no manual hold) with the real host and the fake app.
 type ihRoom struct {
-	*p6RealHost
+	*managedRealHost
 }
 
 func newIhRoom(t *testing.T) *ihRoom {
@@ -50,7 +50,7 @@ func newIhRoom(t *testing.T) *ihRoom {
 	f.writeCfg("settings.json", settingsJSON("normal_delay_ms", "5000", "fetch_interval_ms", "2000"))
 	f.must("server", "ensure")
 	f.must("plugin", "enable", sessionManagerID, "--json")
-	h := &p6RealHost{f: f, owner: f.operator(), records: filepath.Join(dir, "records")}
+	h := &managedRealHost{f: f, owner: f.operator(), records: filepath.Join(dir, "records")}
 	var hosts struct {
 		Hosts []struct {
 			HostID string          `json:"host_id"`
@@ -66,7 +66,7 @@ func newIhRoom(t *testing.T) *ihRoom {
 }
 
 // worker creates a managed worker and waits until it is running and idle.
-func (r *ihRoom) worker(name string) p6Created {
+func (r *ihRoom) worker(name string) managedCreated {
 	r.f.t.Helper()
 	c := r.create(name, "sonnet", "medium")
 	if cmd := r.waitCommand(c.MemberID, c.Command.CommandID, 40*time.Second); cmd.State != "done" {
@@ -262,9 +262,9 @@ func TestIdleholdByocDoesNotHold(t *testing.T) {
 	f.must("server", "ensure")
 	f.must("connector", "claude", "install")
 	host := f.startClaude("1d1e401d-0006-4000-8000-000000000006")
-	host.join("ih-a6-join")
+	host.join("reminder-join")
 	last := time.Now()
-	r := &ihRoom{&p6RealHost{f: f}}
+	r := &ihRoom{&managedRealHost{f: f}}
 	// Only the connector's heartbeats and status reports reach the room now.
 	took := r.stopsWithin(last, ihStopWithin, "after the BYOC connector’s last active request")
 	t.Logf("the room stopped %s after the BYOC connector's last active request", took.Round(100*time.Millisecond))

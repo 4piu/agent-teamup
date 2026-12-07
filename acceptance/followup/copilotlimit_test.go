@@ -128,12 +128,12 @@ func (p *clProvider) serve(w http.ResponseWriter, r *http.Request) {
 // the owner's HOME so the room reads the Copilot home the host itself reads) with
 // limit_retry_interval_ms = 60000 in the host's section, and the offline route set
 // in the wrapper's real.sh. The section is read when the host starts, so it is
-// written through p62bSectionHook before the room's server is up.
-func clRetryRoom(t *testing.T) (*p62bRoom, *clProvider) {
+// written through copilotSectionHook before the room's server is up.
+func clRetryRoom(t *testing.T) (*copilotRoom, *clProvider) {
 	t.Helper()
 	provider := newCLProvider(t)
-	p62bSectionHook = func(section map[string]any) { section["limit_retry_interval_ms"] = 60000 }
-	defer func() { p62bSectionHook = nil }()
+	copilotSectionHook = func(section map[string]any) { section["limit_retry_interval_ms"] = 60000 }
+	defer func() { copilotSectionHook = nil }()
 	r := newP62bRoom(t)
 	script := fmt.Sprintf(`#!/bin/bash
 export COPILOT_OFFLINE=true COPILOT_PROVIDER_BASE_URL=%s/v1 COPILOT_PROVIDER_TYPE=openai COPILOT_PROVIDER_WIRE_API=completions COPILOT_PROVIDER_TRANSPORT=http COPILOT_MODEL=gpt-4.1 COPILOT_PROVIDER_API_KEY=COPILOTLIMIT-fake-only
@@ -143,14 +143,14 @@ exec %s "$@"
 	if err := os.WriteFile(filepath.Join(r.wrapDir, "real.sh"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	a2Beat(t, r.p62Room)
+	a2Beat(t, r.codexRoom)
 	return r, provider
 }
 
 // ---- reading the turns ---------------------------------------------------------
 
 // clPrompt is the one prompt of session whose text holds marker, once it has ended.
-func (r *p62bRoom) clEnded(session, marker string) p62bPrompt {
+func (r *copilotRoom) clEnded(session, marker string) copilotPrompt {
 	r.f.t.Helper()
 	got := r.waitPrompt(session, marker, true, 120*time.Second)
 	if len(got) != 1 {
@@ -162,7 +162,7 @@ func (r *p62bRoom) clEnded(session, marker string) p62bPrompt {
 const clTrace = "plugins/teamup.session-manager.trace"
 
 // clTraceLines are the session-manager trace lines of member whose record holds kind.
-func (r *p62bRoom) clTraceLines(member, kind string) []string {
+func (r *copilotRoom) clTraceLines(member, kind string) []string {
 	return r.traceLines(clTrace, regexp.MustCompile(` `+regexp.QuoteMeta(member)+` `+regexp.QuoteMeta(kind)+` `))
 }
 
@@ -175,8 +175,8 @@ func TestCopilotlimitRefusedTurnWaitsAndResumes(t *testing.T) {
 	m, id := r.createCP("cl-a1")
 	stop := r.a2Watch(m)
 	provider.refuse("rate", "")
-	r.post(m, "(CL-A1-TRIGGER) the trigger message")
-	trigger := r.clEnded(id, "(CL-A1-TRIGGER)")
+	r.post(m, "(REPLAY-TRIGGER) the trigger message")
+	trigger := r.clEnded(id, "(REPLAY-TRIGGER)")
 	if provider.refusedCount() == 0 {
 		t.Fatalf("COPILOTLIMIT_SETUP_FAILURE: the fake refused no request of the trigger turn")
 	}
@@ -234,7 +234,7 @@ func TestCopilotlimitRefusedTurnWaitsAndResumes(t *testing.T) {
 	during := len(provider.requests())
 	prompts := len(r.prompts())
 	for i := 1; i <= 3; i++ {
-		r.post(m, fmt.Sprintf("(CL-A1-MAIL%d) held while limited", i))
+		r.post(m, fmt.Sprintf("(REPLAY-MAIL%d) held while limited", i))
 	}
 	time.Sleep(20 * time.Second) // well past the 5 s mail delay of a normal message
 	if n := len(provider.requests()) - during; n != 0 || len(r.prompts()) != prompts {
@@ -245,7 +245,7 @@ func TestCopilotlimitRefusedTurnWaitsAndResumes(t *testing.T) {
 	}
 	r.f.waitFor(time.Until(resumeAt)+90*time.Second, func() bool {
 		for _, p := range r.prompts()[prompts:] {
-			if strings.Contains(p.Text, "(CL-A1-MAIL3)") {
+			if strings.Contains(p.Text, "(REPLAY-MAIL3)") {
 				return true
 			}
 		}
@@ -264,7 +264,7 @@ func TestCopilotlimitRefusedTurnWaitsAndResumes(t *testing.T) {
 		t.Errorf("COPILOTLIMIT_PRODUCT_FAILURE: the first prompt after resumes_at does not carry the note %q: %q", clNote, after[0].Text)
 	}
 	for i := 1; i <= 3; i++ {
-		mk := fmt.Sprintf("(CL-A1-MAIL%d)", i)
+		mk := fmt.Sprintf("(REPLAY-MAIL%d)", i)
 		if strings.Contains(after[0].Text, mk) {
 			t.Errorf("COPILOTLIMIT_PRODUCT_FAILURE: the message %s is in the note's prompt, want it in the batch after", mk)
 		}
@@ -293,16 +293,16 @@ func TestCopilotlimitOtherErrorIsNotALimit(t *testing.T) {
 	m, id := r.createCP("cl-a2")
 	stop := r.a2Watch(m)
 	provider.refuse("invalid", "")
-	r.post(m, "(CL-A2-TRIGGER) the trigger message")
-	r.clEnded(id, "(CL-A2-TRIGGER)")
+	r.post(m, "(RESET-TRIGGER) the trigger message")
+	r.clEnded(id, "(RESET-TRIGGER)")
 	if provider.refusedCount() == 0 {
 		t.Fatalf("COPILOTLIMIT_SETUP_FAILURE: the fake refused no request of the trigger turn")
 	}
 	r.waitIdle(m, 60*time.Second)
 	provider.refuse("", "")
 	next := time.Now()
-	r.post(m, "(CL-A2-NEXT) the next message")
-	sent := r.waitPrompt(id, "(CL-A2-NEXT)", true, 60*time.Second)
+	r.post(m, "(RESET-NEXT) the next message")
+	sent := r.waitPrompt(id, "(RESET-NEXT)", true, 60*time.Second)
 	if d := sent[0].Sent.Sub(next); d > 5*time.Second {
 		t.Errorf("COPILOTLIMIT_PRODUCT_FAILURE: the next message reached Copilot %s after it was sent, want at once", d)
 	}
@@ -335,16 +335,16 @@ func TestCopilotlimitOtherErrorIsNotALimit(t *testing.T) {
 // Ends a turn the fake answers normally, and the limited one's note lands within 1 s.
 func TestCopilotlimitOtherWorkersIdleResumes(t *testing.T) {
 	r, provider := clRetryRoom(t)
-	limited, limitedID := r.createCP("cl-a3-limited")
-	other, otherID := r.createCP("cl-a3-other")
-	provider.refuse("rate", "(CL-A3-TRIGGER)")
-	r.post(limited, "(CL-A3-TRIGGER) the trigger message")
-	r.clEnded(limitedID, "(CL-A3-TRIGGER)")
+	limited, limitedID := r.createCP("copilot-profile-limited")
+	other, otherID := r.createCP("copilot-profile-other")
+	provider.refuse("rate", "(ISOLATION-TRIGGER)")
+	r.post(limited, "(ISOLATION-TRIGGER) the trigger message")
+	r.clEnded(limitedID, "(ISOLATION-TRIGGER)")
 	r.a2WaitLimited(limited, 30*time.Second)
 	provider.refuse("", "")
 	prompts := len(r.promptsOf(limitedID))
-	r.post(other, "(CL-A3-OTHER) a turn on the other worker")
-	ended := r.clEnded(otherID, "(CL-A3-OTHER)")
+	r.post(other, "(ISOLATION-OTHER) a turn on the other worker")
+	ended := r.clEnded(otherID, "(ISOLATION-OTHER)")
 	r.f.waitFor(30*time.Second, func() bool { return len(r.promptsOf(limitedID)) > prompts }, "the limited worker's note reaching Copilot")
 	note := r.promptsOf(limitedID)[prompts]
 	if !strings.Contains(note.Text, clNote) {
@@ -357,8 +357,8 @@ func TestCopilotlimitOtherWorkersIdleResumes(t *testing.T) {
 }
 
 // promptsOf lists the prompts of one session.
-func (r *p62bRoom) promptsOf(session string) []p62bPrompt {
-	var out []p62bPrompt
+func (r *copilotRoom) promptsOf(session string) []copilotPrompt {
+	var out []copilotPrompt
 	for _, p := range r.prompts() {
 		if p.Session == session {
 			out = append(out, p)

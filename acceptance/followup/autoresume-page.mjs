@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-const {chromium,expect}=await import(process.env.A8_PLAYWRIGHT);
+const {chromium,expect}=await import(process.env.USAGE_PAGE_PLAYWRIGHT);
 const request=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
 const browser=await chromium.launch({headless:true});const failures=[];let storage;
 try{
@@ -7,7 +7,7 @@ try{
   const context=await browser.newContext({viewport:{width,height},isMobile:project==='phone',hasTouch:project==='phone',storageState:storage});const page=await context.newPage();
   page.setDefaultTimeout(5000);console.log(JSON.stringify({phase:"page setup",project}));
   try{
-   await page.goto(request.url);if(!storage){await page.getByRole('textbox',{name:'Enter code',exact:true}).fill(process.env.A8_CODE);await page.getByRole('button',{name:'Pair browser',exact:true}).click();await page.getByRole('textbox',{name:'Browser name',exact:true}).fill('AUTORESUME A8 '+project);await page.getByRole('button',{name:'Save and continue',exact:true}).click();}await page.locator('.connection[data-state="connected"]').waitFor();storage=await context.storageState();
+   await page.goto(request.url);if(!storage){await page.getByRole('textbox',{name:'Enter code',exact:true}).fill(process.env.USAGE_PAGE_PAIRING_CODE);await page.getByRole('button',{name:'Pair browser',exact:true}).click();await page.getByRole('textbox',{name:'Browser name',exact:true}).fill('Usage-window '+project);await page.getByRole('button',{name:'Save and continue',exact:true}).click();}await page.locator('.connection[data-state="connected"]').waitFor();storage=await context.storageState();
    const channels=page.getByRole('button',{name:'Members',exact:true});if(await channels.isVisible()&&await channels.getAttribute('aria-expanded')!=='true')await channels.click();
    for(const name of ['A8Frames','A8Unreported']){
     try{
@@ -22,4 +22,4 @@ try{
   }finally{await context.close();}
  }
 }finally{await browser.close();}
-console.log(JSON.stringify({case:'AUTORESUME A8 page',failures}));if(failures.length)process.exitCode=1;
+console.log(JSON.stringify({case:'Usage-window page',failures}));if(failures.length)process.exitCode=1;

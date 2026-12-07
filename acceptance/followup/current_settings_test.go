@@ -61,9 +61,9 @@ func currentSettingsStrings(t *testing.T, db *sql.DB, query string, args ...any)
 func (f *fixture) currentSettingsSend(from, to, text string) {
 	f.t.Helper()
 	ch := f.channelID(from)
-	r := f.p4JSON("POST", "/v1/messages", from, map[string]any{"channel_id": ch, "recipient_member_ids": []string{to}, "priority": "normal",
+	r := f.liveJSON("POST", "/v1/messages", from, map[string]any{"channel_id": ch, "recipient_member_ids": []string{to}, "priority": "normal",
 		"content": map[string]any{"format": "text/plain", "text": text}})
-	p4SetupCheck(f.t, r, 201, "")
+	liveSetupCheck(f.t, r, 201, "")
 }
 
 func (f *fixture) currentSettingsMember(handle, id string) memberView {
@@ -82,7 +82,7 @@ func TestCurrentSettingsNothingStored(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	human := f.sender()
-	a := f.p4Actor("t1-agent")
+	a := f.liveActor("initial-agent")
 	f.currentSettingsSend(human, a.id, "t1 message")
 	if r := f.do(http.MethodDelete, "/v1/session", a.handle, nil); r.Status >= 300 {
 		t.Fatalf("CURRENT_SETTINGS_SETUP_FAILURE: sign-out: %d %s", r.Status, r.Body)
@@ -112,11 +112,11 @@ func TestCurrentSettingsNewestWinsOneCurrent(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	human := f.sender()
-	cur := f.p4Actor("t2-agent")
+	cur := f.liveActor("reconnect-agent")
 	var old []string
 	for i := 2; i <= 3; i++ {
 		stream := f.openLedger(cur.handle, f.through(human))
-		next := f.connect("t2-agent", "t2-agent", nil)
+		next := f.connect("reconnect-agent", "reconnect-agent", nil)
 		if next.Result.Status != http.StatusCreated {
 			t.Fatalf("CURRENT_SETTINGS_PRODUCT_FAILURE: sign-in %d: want 201, got %d %s", i, next.Result.Status, next.Result.Body)
 		}
@@ -147,12 +147,12 @@ func TestCurrentSettingsPresence(t *testing.T) {
 	obs := f.operator()
 	stop := f.keepAlive(obs)
 	defer stop()
-	id := f.enroll("t4-agent", "t4-agent")
+	id := f.enroll("parallel-agent", "parallel-agent")
 	presence := func() string { return f.currentSettingsMember(obs, id).Presence }
 	if got := presence(); got != "offline" {
 		t.Fatalf("an enrolled agent without a session reads offline, got %q", got)
 	}
-	c1 := f.connect("t4-agent", "t4-agent", nil)
+	c1 := f.connect("parallel-agent", "parallel-agent", nil)
 	if got := presence(); got != "online" {
 		t.Errorf("CURRENT_SETTINGS_PRODUCT_FAILURE: after sign-in: want online, got %q", got)
 	}
@@ -174,7 +174,7 @@ func TestCurrentSettingsPresence(t *testing.T) {
 			}
 		}
 	}()
-	c2 := f.connect("t4-agent", "t4-agent", nil)
+	c2 := f.connect("parallel-agent", "parallel-agent", nil)
 	time.Sleep(time.Second)
 	close(done)
 	<-finished
@@ -278,7 +278,7 @@ func TestCurrentSettingsLastSeenAfterACrash(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	human := f.sender()
-	a := f.p4Actor("t6-agent")
+	a := f.liveActor("invalid-agent")
 	stop := f.keepAlive(a.handle)
 	time.Sleep(2 * time.Minute)
 	stop()
@@ -312,15 +312,15 @@ func TestCurrentSettingsDismissal(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	human := f.sender()
-	a := f.p4Actor("t7-agent")
+	a := f.liveActor("removed-agent")
 	stream := f.openLedger(a.handle, f.through(human))
 	m := f.currentSettingsMember(human, a.id)
-	r := f.p4JSON("POST", "/v1/members/"+a.id+":dismiss", f.operator(), map[string]any{"expected_revision": m.Revision, "confirm": true, "options": map[string]any{"delete_native_session": false}, "idempotency_key": "t7-dismiss"})
+	r := f.liveJSON("POST", "/v1/members/"+a.id+":dismiss", f.operator(), map[string]any{"expected_revision": m.Revision, "confirm": true, "options": map[string]any{"delete_native_session": false}, "idempotency_key": "removed-dismiss"})
 	if r.status != 200 && r.status != 202 {
 		t.Fatalf("CURRENT_SETTINGS_SETUP_FAILURE: the dismissal: %d %s", r.status, r.body)
 	}
 	f.waitFor(3*time.Second, func() bool { _, ended := stream.ended(); return ended }, "the dismissed agent's stream closing")
-	next := f.p4Request(http.MethodGet, "/v1/members", a.handle, nil, "")
+	next := f.liveRequest(http.MethodGet, "/v1/members", a.handle, nil, "")
 	// Recorded at the base (6add2d78) before the change: authentication refuses a dismissed handle before routing.
 	if next.status != http.StatusUnauthorized || !strings.Contains(string(next.body), `"code":"session_unknown"`) {
 		t.Errorf("CURRENT_SETTINGS_PRODUCT_FAILURE: the dismissed handle's next request: want 401 session_unknown (the base's refusal), got %d %s", next.status, next.body)

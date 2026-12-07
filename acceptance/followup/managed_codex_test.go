@@ -24,8 +24,8 @@ func TestManagedCodexCreateCodexWorker(t *testing.T) {
 	if n := userTurns(lines); n != 1 {
 		t.Errorf("the thread holds exactly one user turn (the onboarding turn), got %d", n)
 	}
-	if countLines(lines, p62Onboarding) == 0 {
-		t.Errorf("the one user turn is %q", p62Onboarding)
+	if countLines(lines, codexOnboarding) == 0 {
+		t.Errorf("the one user turn is %q", codexOnboarding)
 	}
 	if got := r.autocompact(m); got != `"auto"` {
 		t.Errorf("worker.autocompact = %s, want \"auto\"", got)
@@ -66,7 +66,7 @@ func TestManagedCodexHostRestartRecovers(t *testing.T) {
 	r := newP62Room(t)
 	m := r.createCodex("restart-recovery-worker", "auto")
 	thread := r.thread(m)
-	hosts := p62Processes(r.f.root, "teamup-session-manager")
+	hosts := codexProcesses(r.f.root, "teamup-session-manager")
 	if len(hosts) == 0 {
 		t.Fatalf("fixture precondition: find the session-manager process under %s", r.f.root)
 	}
@@ -80,7 +80,7 @@ func TestManagedCodexHostRestartRecovers(t *testing.T) {
 	}
 	r.f.waitFor(180*time.Second, func() bool {
 		s, b, _ := r.worker(m)
-		return s == "running" && b == "idle" && len(p62Processes(r.f.root, "teamup-session-manager")) > 0
+		return s == "running" && b == "idle" && len(codexProcesses(r.f.root, "teamup-session-manager")) > 0
 	}, "the worker back running · idle after the host restarted, with no action")
 	if got := r.thread(m); got != thread {
 		t.Errorf("recovered on the same thread: %s then %s", thread, got)
@@ -135,7 +135,7 @@ func TestManagedCodexStopTask(t *testing.T) {
 	m := r.createCodex("stop-task-worker", "auto")
 	// Create runs the worker's own onboarding turn, which completed: count it.
 	completedBefore := countLines(r.rolloutNow(r.thread(m)), `"type":"task_complete"`)
-	r.say(m, "(K6-NEVER) Run the shell command `sleep 90`, then end your turn.")
+	r.say(m, "(CANCELLED) Run the shell command `sleep 90`, then end your turn.")
 	r.waitSub(m, "running", "busy", 60*time.Second)
 	if c := r.run(m, "stop_task", nil, 60*time.Second); c.State != "done" {
 		t.Fatalf("stop_task: %+v", c)
@@ -249,14 +249,14 @@ func TestManagedCodexAddExisting(t *testing.T) {
 		}
 		return false
 	}, "the thread in the Codex adapter's candidates")
-	res2 := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "p62-k10", "args": map[string]any{
-		"host": r.hostID, "template": "codex-worker", "adapter": "codex-app-server", "conversation": thread, "display_name": "k10-worker", "description": "", "autocompact": "auto"}})
+	res2 := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "codex-adopt", "args": map[string]any{
+		"host": r.hostID, "template": "codex-worker", "adapter": "codex-app-server", "conversation": thread, "display_name": "adopt-worker", "description": "", "autocompact": "auto"}})
 	if res2.Status != http.StatusCreated {
 		t.Fatalf("add_existing = %d %s", res2.Status, res2.Body)
 	}
 	var c struct {
 		MemberID string `json:"member_id"`
-		Command  p62Cmd `json:"command"`
+		Command  codexCmd `json:"command"`
 	}
 	res2.decode(t, &c)
 	if cmd := r.waitCmd(c.MemberID, c.Command.CommandID, 120*time.Second); cmd.State != "done" {
@@ -266,7 +266,7 @@ func TestManagedCodexAddExisting(t *testing.T) {
 	if got := r.thread(c.MemberID); got != thread {
 		t.Errorf("the worker runs the existing thread: %s vs %s", got, thread)
 	}
-	if got := userTurns(r.rollout(thread)); got != 1 || countLines(r.rollout(thread), p62Onboarding) != 0 {
+	if got := userTurns(r.rollout(thread)); got != 1 || countLines(r.rollout(thread), codexOnboarding) != 0 {
 		t.Errorf("no onboarding turn is added to an existing thread: %d user turns", got)
 	}
 }
@@ -299,14 +299,14 @@ func TestManagedCodexOpenInAnotherWindow(t *testing.T) {
 		}
 		return false
 	}, "the thread in the Codex adapter's candidates")
-	res2 := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "p62-k10b", "args": map[string]any{
-		"host": r.hostID, "template": "codex-worker", "adapter": "codex-app-server", "conversation": thread, "display_name": "k10b-worker", "description": "", "autocompact": "auto"}})
+	res2 := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "codex-adopt-named", "args": map[string]any{
+		"host": r.hostID, "template": "codex-worker", "adapter": "codex-app-server", "conversation": thread, "display_name": "adopt-named-worker", "description": "", "autocompact": "auto"}})
 	if res2.Status != http.StatusCreated {
 		t.Fatalf("add_existing = %d %s", res2.Status, res2.Body)
 	}
 	var c struct {
 		MemberID string `json:"member_id"`
-		Command  p62Cmd `json:"command"`
+		Command  codexCmd `json:"command"`
 	}
 	res2.decode(t, &c)
 	cmd := r.waitCmd(c.MemberID, c.Command.CommandID, 120*time.Second)
@@ -323,16 +323,16 @@ func TestManagedCodexOpenInAnotherWindow(t *testing.T) {
 // The auto-compact limit, Codex (real) and Claude Code (fake-claude argv).
 func TestManagedCodexAutocompact(t *testing.T) {
 	r := newP62Room(t)
-	m := r.createCodex("k11-worker", 151337)
-	if len(p62Processes("app-server", "model_auto_compact_token_limit=151337")) == 0 {
+	m := r.createCodex("compact-worker", 151337)
+	if len(codexProcesses("app-server", "model_auto_compact_token_limit=151337")) == 0 {
 		t.Errorf("the app-server argv holds -c model_auto_compact_token_limit=151337")
 	}
 	if got := r.autocompact(m); got != "151337" {
 		t.Errorf("the report says 151337, got %s", got)
 	}
 	c := r.run(m, "change_autocompact", map[string]any{"autocompact": 203337}, 60*time.Second)
-	if c.State != "done" || c.text() != p62Applies {
-		t.Errorf("change_autocompact while running is done with %q: %+v", p62Applies, c)
+	if c.State != "done" || c.text() != codexApplies {
+		t.Errorf("change_autocompact while running is done with %q: %+v", codexApplies, c)
 	}
 	if got := r.autocompact(m); got != "151337" {
 		t.Errorf("the report still says 151337 until the next start, got %s", got)
@@ -350,18 +350,18 @@ func TestManagedCodexAutocompact(t *testing.T) {
 	if got := r.autocompact(m); got != "203337" {
 		t.Errorf("after Stop and Start the report says 203337, got %s", got)
 	}
-	if len(p62Processes("app-server", "model_auto_compact_token_limit=203337")) == 0 {
+	if len(codexProcesses("app-server", "model_auto_compact_token_limit=203337")) == 0 {
 		t.Errorf("the new app-server argv holds model_auto_compact_token_limit=203337")
 	}
 	// Claude Code: the same, by argv (fake-claude, no model).
-	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "p62-k11-claude", "args": map[string]any{
-		"host": r.hostID, "template": "claude-worker", "folder": r.f.project, "model": "sonnet", "effort": "medium", "display_name": "k11-claude", "description": "", "autocompact": 120000}})
+	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "codex-compact-claude", "args": map[string]any{
+		"host": r.hostID, "template": "claude-worker", "folder": r.f.project, "model": "sonnet", "effort": "medium", "display_name": "compact-claude", "description": "", "autocompact": 120000}})
 	if res.Status != http.StatusCreated {
 		t.Fatalf("Claude create with autocompact = %d %s", res.Status, res.Body)
 	}
 	var cc struct {
 		MemberID string `json:"member_id"`
-		Command  p62Cmd `json:"command"`
+		Command  codexCmd `json:"command"`
 	}
 	res.decode(t, &cc)
 	r.waitCmd(cc.MemberID, cc.Command.CommandID, 60*time.Second)
@@ -378,7 +378,7 @@ func TestManagedCodexAutocompact(t *testing.T) {
 			continue
 		}
 		found = true
-		if v, ok := p62ArgValue(l.Args, "--autocompact"); !ok || v != "120000" {
+		if v, ok := codexArgValue(l.Args, "--autocompact"); !ok || v != "120000" {
 			t.Errorf("Claude's argv holds --autocompact 120000: %q", l.Args)
 		}
 		ai, mi := -1, -1
@@ -403,7 +403,7 @@ func TestManagedCodexAutocompact(t *testing.T) {
 	// The room's own store : the command kind is
 	// admitted, never a 507 from the worker_commands kind CHECK, and the list
 	// returns it with that kind.
-	adm := r.f.do(http.MethodPost, "/v1/workers/"+cc.MemberID+"/commands", r.owner, map[string]any{"kind": "change_autocompact", "args": map[string]any{"autocompact": 200000}, "idempotency_key": "p62-k11-admit-" + randomHex32()[:10]})
+	adm := r.f.do(http.MethodPost, "/v1/workers/"+cc.MemberID+"/commands", r.owner, map[string]any{"kind": "change_autocompact", "args": map[string]any{"autocompact": 200000}, "idempotency_key": "codex-compact-admit-" + randomHex32()[:10]})
 	if adm.Status != http.StatusCreated {
 		t.Errorf("change_autocompact {autocompact: 200000} is admitted (201), got %d %s", adm.Status, adm.Body)
 	}
@@ -459,7 +459,7 @@ func TestManagedCodexCapabilityReport(t *testing.T) {
 // A thread deleted natively while the worker is stopped needs you.
 func TestManagedCodexConversationLost(t *testing.T) {
 	r := newP62Room(t)
-	m := r.createCodex("k13-worker", "auto")
+	m := r.createCodex("restore-worker", "auto")
 	thread := r.thread(m)
 	r.run(m, "stop", nil, 60*time.Second)
 	r.f.waitFor(30*time.Second, func() bool { s, _, _ := r.worker(m); return s == "stopped" }, "worker stopped")
@@ -483,14 +483,14 @@ func TestManagedCodexCreateFailureRollsBack(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Remove(filepath.Join(r.wrapper, "gate-on")) })
 	model, effort := r.cheapModel()
-	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "p62-k14", "args": map[string]any{
-		"host": r.hostID, "template": "codex-worker", "folder": r.work, "model": model, "effort": effort, "display_name": "k14-worker", "description": "", "autocompact": "auto"}})
+	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "codex-explicit-model", "args": map[string]any{
+		"host": r.hostID, "template": "codex-worker", "folder": r.work, "model": model, "effort": effort, "display_name": "explicit-model-worker", "description": "", "autocompact": "auto"}})
 	if res.Status != http.StatusCreated {
 		t.Fatalf("create = %d %s", res.Status, res.Body)
 	}
 	var c struct {
 		MemberID string `json:"member_id"`
-		Command  p62Cmd `json:"command"`
+		Command  codexCmd `json:"command"`
 	}
 	res.decode(t, &c)
 	// Timing starts only when the fault is really in place :
@@ -511,7 +511,7 @@ func TestManagedCodexCreateFailureRollsBack(t *testing.T) {
 	_ = os.Remove(filepath.Join(r.wrapper, "gate-on"))
 	n := r.native(r.work)
 	for _, archived := range []bool{false, true} {
-		if got := n.call("thread/list", map[string]any{"cwd": r.work, "archived": archived, "limit": 100}); regexp.MustCompile(p62UUID).MatchString(got) {
+		if got := n.call("thread/list", map[string]any{"cwd": r.work, "archived": archived, "limit": 100}); regexp.MustCompile(codexUUID).MatchString(got) {
 			t.Errorf("no thread is left in %s (archived=%v): %s", r.work, archived, got)
 		}
 	}

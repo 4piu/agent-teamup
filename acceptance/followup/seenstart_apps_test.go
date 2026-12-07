@@ -19,7 +19,7 @@ import (
 )
 
 // seenAtFor is when the room recorded member as having Seen the message.
-func (r *p62Room) seenAtFor(id, member string) (time.Time, bool) {
+func (r *codexRoom) seenAtFor(id, member string) (time.Time, bool) {
 	r.f.t.Helper()
 	var shown struct {
 		ReadState []struct {
@@ -43,7 +43,7 @@ func (r *p62Room) seenAtFor(id, member string) (time.Time, bool) {
 // Codex: the rollout's user line for the message carries the time Codex
 // Took it into a turn.
 func TestSeenstartCodex(t *testing.T) {
-	var r *p62Room
+	var r *codexRoom
 	var thread string
 	// registered first, so it runs after the room's own cleanup
 	t.Cleanup(func() {
@@ -58,16 +58,16 @@ func TestSeenstartCodex(t *testing.T) {
 	})
 	r = newP62Room(t)
 	model, effort := r.cheapModel()
-	m := r.createCodex("ss-a1-codex", "auto")
+	m := r.createCodex("seen-on-start-codex", "auto")
 	thread = r.thread(m)
 	t.Logf("scratch model: codex %s effort %s; native thread created: %s", model, effort, thread)
-	sent := r.f.post(r.person, r.channel, m, "(SS-A1-CODEX) Do nothing and end your turn.", nil)
+	sent := r.f.post(r.person, r.channel, m, "(TURN-START-CODEX) Do nothing and end your turn.", nil)
 	var seen time.Time
 	r.f.waitFor(150*time.Second, func() bool { var ok bool; seen, ok = r.seenAtFor(sent.ID, m); return ok }, "the room shows Seen")
 	var took time.Time
 	r.f.waitFor(60*time.Second, func() bool {
 		for _, line := range r.rolloutNow(thread) {
-			if !strings.Contains(line, "SS-A1-CODEX") || !strings.Contains(line, `"role":"user"`) {
+			if !strings.Contains(line, "TURN-START-CODEX") || !strings.Contains(line, `"role":"user"`) {
 				continue
 			}
 			var rec struct {
@@ -85,7 +85,7 @@ func TestSeenstartCodex(t *testing.T) {
 	if seen.Truncate(time.Millisecond).Before(took.Truncate(time.Millisecond)) {
 		t.Fatalf("SEENSTART_PRODUCT_FAILURE: Seen at %s is earlier than Codex taking the message in at %s", seen.Format(time.RFC3339Nano), took.Format(time.RFC3339Nano))
 	}
-	if n := countLines(r.rolloutNow(thread), "SS-A1-CODEX"); n < 1 {
+	if n := countLines(r.rolloutNow(thread), "TURN-START-CODEX"); n < 1 {
 		t.Errorf("the message never reached the conversation")
 	}
 }
@@ -95,16 +95,16 @@ func TestSeenstartCodex(t *testing.T) {
 func TestSeenstartOpenCode(t *testing.T) {
 	r := newP63Room(t)
 	_, withoutLevels := r.defaultEffortModels()
-	m, ses := r.createOCModel("ss-a1-opencode", withoutLevels)
+	m, ses := r.createOCModel("seen-on-start-opencode", withoutLevels)
 	t.Logf("scratch model: opencode %s (free route); native session created: %s (removed by the room's session cleanup)", withoutLevels, ses)
 	s := r.mustWorkerServer(ses)
-	sent := r.f.post(r.person, r.channel, m, "(SS-A1-OPENCODE) Do nothing and end your turn.", nil)
+	sent := r.f.post(r.person, r.channel, m, "(TURN-START-OPENCODE) Do nothing and end your turn.", nil)
 	var seen time.Time
 	r.f.waitFor(240*time.Second, func() bool { _ = r.f.heartbeat(r.owner); var ok bool; seen, ok = r.seenAtFor(sent.ID, m); return ok }, "the room shows Seen")
 	var took time.Time
 	r.f.waitFor(120*time.Second, func() bool {
 		for _, msg := range nativeMessages(t, s, ses) {
-			if msg["type"] != "user" || !strings.Contains(fmt.Sprint(msg["text"]), "SS-A1-OPENCODE") {
+			if msg["type"] != "user" || !strings.Contains(fmt.Sprint(msg["text"]), "TURN-START-OPENCODE") {
 				continue
 			}
 			t.Logf("native user message: %v", msg)
@@ -143,7 +143,7 @@ func ocMessageTime(msg map[string]any) (time.Time, bool) {
 // prompt into a turn with its first session/update after the host's
 // Session/prompt; the room must show Seen no earlier.
 func TestSeenstartCopilot(t *testing.T) {
-	var r *p62bRoom
+	var r *copilotRoom
 	var id string
 	t.Cleanup(func() {
 		if id == "" {
@@ -156,13 +156,13 @@ func TestSeenstartCopilot(t *testing.T) {
 		}
 	})
 	r = newP62bRoom(t)
-	m, sid := r.createCP("ss-a1-copilot")
+	m, sid := r.createCP("seen-on-start-copilot")
 	id = sid
 	t.Logf("scratch model: copilot auto; native session created: %s", id)
-	sent := r.f.post(r.person, r.channel, m, "(SS-A1-COPILOT) Do nothing and end your turn.", nil)
-	var prompt p62bPrompt
+	sent := r.f.post(r.person, r.channel, m, "(TURN-START-COPILOT) Do nothing and end your turn.", nil)
+	var prompt copilotPrompt
 	r.f.waitFor(240*time.Second, func() bool {
-		got := r.promptWith(id, "SS-A1-COPILOT")
+		got := r.promptWith(id, "TURN-START-COPILOT")
 		if len(got) == 0 {
 			return false
 		}

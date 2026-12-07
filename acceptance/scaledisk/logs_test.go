@@ -81,7 +81,7 @@ func TestTwoProcessesOneMember(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	f.setConfig("log_max_bytes", "65536")
-	lines := envInt("SD_A2_LINES", 3000)
+	lines := envInt("SD_LOG_LINES", 3000)
 	// Both processes start writing at the same instant, so their lines interleave.
 	at := fmt.Sprint(time.Now().Add(8 * time.Second).UnixMilli())
 	a := f.startDriver("attached", "a", "logging-shared-room", "-lines", fmt.Sprint(lines), "-line", "1024", "-stay", "1s", "-at", at)
@@ -121,11 +121,11 @@ func TestPanicTraceSurvivesRotation(t *testing.T) {
 	lp := f.installLogPlugin("sd.logplugin")
 	lp.enable()
 	lp.send(time.Minute, map[string]any{"op": "lines", "n": 200, "bytes": 1024, "tag": "p"})
-	lp.send(10*time.Second, map[string]any{"op": "panic", "tag": "A3"})
+	lp.send(10*time.Second, map[string]any{"op": "panic", "tag": "rotation"})
 	f.waitFor(30*time.Second, func() bool {
 		for _, name := range rotated(t, lp.stderrLog()) {
 			data, _ := os.ReadFile(name)
-			if bytes.Contains(data, []byte("scaledisk-test-panic A3")) && bytes.Contains(data, []byte("goroutine ")) {
+			if bytes.Contains(data, []byte("scaledisk-test-panic rotation")) && bytes.Contains(data, []byte("goroutine ")) {
 				return true
 			}
 		}
@@ -134,7 +134,7 @@ func TestPanicTraceSurvivesRotation(t *testing.T) {
 	for _, name := range rotated(t, lp.stderrLog()) {
 		if strings.HasSuffix(name, ".stderr.log.2") || strings.HasSuffix(name, ".stderr.log.3") {
 			data, _ := os.ReadFile(name)
-			if bytes.Contains(data, []byte("scaledisk-test-panic A3")) {
+			if bytes.Contains(data, []byte("scaledisk-test-panic rotation")) {
 				t.Errorf("the trace is in %s, not in the current or the just-rotated file", name)
 			}
 		}
@@ -149,7 +149,7 @@ func TestRoomLogDumpAfterRotation(t *testing.T) {
 	f.up()
 	f.setConfig("log_max_bytes", "65536")
 	serverLog := filepath.Join(f.logs(), "server.log")
-	cycles := envInt("SD_A3B_CYCLES", 6)
+	cycles := envInt("SD_LOG_ROTATION_CYCLES", 6)
 	for i := 0; i < cycles; i++ {
 		pid := f.roomPID()
 		if err := syscall.Kill(pid, syscall.SIGQUIT); err != nil {
@@ -437,7 +437,7 @@ func TestUnattachedProcessesShareOneLog(t *testing.T) {
 	// Before its first attach a connector knows no settings and uses the
 	// defaults (10 MiB, keep 3): 50 processes write 5 MiB each, well over 20
 	// times the limit.
-	procs := envInt("SD_A21_PROCS", 50)
+	procs := envInt("SD_ROTATION_PROCS", 50)
 	var all []*driver
 	for i := 0; i < procs; i++ {
 		all = append(all, f.startDriver("unattached", fmt.Sprintf("u%02d", i), "", "-bytes", fmt.Sprint(5*mib), "-line", "1024"))
@@ -469,8 +469,8 @@ func TestDismissRemovesMemberLogs(t *testing.T) {
 	f.up()
 	op := f.sender()
 	f.setConfig("log_max_bytes", "65536")
-	one := f.startDriver("attached", "m1", "sd-a22-1", "-lines", "400", "-line", "1024")
-	two := f.startDriver("attached", "m2", "sd-a22-2", "-lines", "400", "-line", "1024")
+	one := f.startDriver("attached", "m1", "scaled-disk-1", "-lines", "400", "-line", "1024")
+	two := f.startDriver("attached", "m2", "scaled-disk-2", "-lines", "400", "-line", "1024")
 	one.wait(t, time.Minute)
 	two.wait(t, time.Minute)
 	f.startDriver("unattached", "u", "", "-lines", "50", "-line", "512").wait(t, time.Minute)

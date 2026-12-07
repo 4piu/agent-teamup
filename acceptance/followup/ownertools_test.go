@@ -188,7 +188,7 @@ func otClaudeList(t *testing.T, folder string) []string {
 	return names
 }
 
-func (r *p62Room) createClaudeIn(name, folder string) string {
+func (r *codexRoom) createClaudeIn(name, folder string) string {
 	r.f.t.Helper()
 	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "ot-c-" + name, "args": map[string]any{
 		"host": r.hostID, "template": "claude-worker", "folder": folder, "model": "sonnet", "effort": "medium",
@@ -198,7 +198,7 @@ func (r *p62Room) createClaudeIn(name, folder string) string {
 	}
 	var c struct {
 		MemberID string `json:"member_id"`
-		Command  p62Cmd `json:"command"`
+		Command  codexCmd `json:"command"`
 	}
 	res.decode(r.f.t, &c)
 	if cmd := r.waitCmd(c.MemberID, c.Command.CommandID, 60*time.Second); cmd.State != "done" {
@@ -208,7 +208,7 @@ func (r *p62Room) createClaudeIn(name, folder string) string {
 }
 
 // claudeLaunchFor is the managed launch the fake Claude recorded for member.
-func (r *p62Room) claudeLaunchFor(member string) []string {
+func (r *codexRoom) claudeLaunchFor(member string) []string {
 	r.f.t.Helper()
 	files, _ := filepath.Glob(filepath.Join(r.claudeDir, "records", "launch-*.json"))
 	sort.Strings(files)
@@ -340,17 +340,17 @@ func TestOwnertoolsClaudeShadowsProjectConnector(t *testing.T) {
 // project's person-side [mcp_servers.teamup] block in a trusted folder; only the
 // Managed command runs. The control omits the override: the project block runs.
 func TestOwnertoolsCodexShadowsProjectConnector(t *testing.T) {
-	var r *p62Room
-	p62RoomHook = func(f *fixture, room *p62Room, section, templates map[string]any) {
+	var r *codexRoom
+	codexRoomHook = func(f *fixture, room *codexRoom, section, templates map[string]any) {
 		for _, name := range []string{"gate-on", "observe-only"} { // relay and record every frame, withhold none
 			if err := os.WriteFile(filepath.Join(room.wrapper, name), []byte("1"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
-	defer func() { p62RoomHook = nil }()
+	defer func() { codexRoomHook = nil }()
 	r = newP62Room(t)
-	r.createCodex("ot-a2-codex", "auto")
+	r.createCodex("owner-tools-codex", "auto")
 	data, _ := os.ReadFile(filepath.Join(r.wrapper, "gate-record.jsonl"))
 	var override map[string]any
 	for _, line := range strings.Split(string(data), "\n") {
@@ -440,7 +440,7 @@ func TestOwnertoolsCopilotCreateAndMessage(t *testing.T) {
 	r := newP62bRoom(t)
 	m, id := r.createCP("ot-a3")
 	var started []string
-	for _, line := range p62Processes(r.f.root, "--acp") {
+	for _, line := range codexProcesses(r.f.root, "--acp") {
 		started = append(started, line)
 	}
 	if len(started) == 0 {
@@ -454,11 +454,11 @@ func TestOwnertoolsCopilotCreateAndMessage(t *testing.T) {
 			t.Errorf("the managed Copilot line lost --allow-all: %s", line)
 		}
 	}
-	msg := r.post(m, "(OT-A3-MAIL) Do nothing and end your turn.")
+	msg := r.post(m, "(SINGLE-LANDING-MAIL) Do nothing and end your turn.")
 	r.waitSeen(msg, m, 120*time.Second)
-	got := r.waitPrompt(id, "OT-A3-MAIL", true, 240*time.Second)
+	got := r.waitPrompt(id, "SINGLE-LANDING-MAIL", true, 240*time.Second)
 	if len(got) != 1 {
-		t.Errorf("one landing: the host sent %d prompts holding OT-A3-MAIL", len(got))
+		t.Errorf("one landing: the host sent %d prompts holding SINGLE-LANDING-MAIL", len(got))
 	}
 	r.waitIdle(m, 60*time.Second)
 }

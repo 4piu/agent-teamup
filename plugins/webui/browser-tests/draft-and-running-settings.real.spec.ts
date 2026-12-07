@@ -23,7 +23,7 @@ async function open(page:Page,entry=room.launchURL,output=()=>room.browserOutput
 }
 async function target(){
  const joined=await room.coreCall<{outcome:string;member:{id:string;revision:number;display_name:string;avatar_family:string|null;avatar_seed:string|null}}>("POST","/v1/sessions/agent:join",{
-  adapter_id:"next-slice-scripted",adapter_version:"1",subject_namespace:"next-slice",subject_value:"avatar-target",display_name:"Avatar target",idempotency_key:"next-slice-avatar-target",connector_protocol:1});
+  adapter_id:"draft-and-running-settings-scripted",adapter_version:"1",subject_namespace:"draft-and-running-settings",subject_value:"avatar-target",display_name:"Avatar target",idempotency_key:"draft-and-running-settings-avatar-target",connector_protocol:1});
  expect(joined.status,"setup: model-free enrollment").toBe(200);expect(joined.body.outcome).toBe("enrolled");return joined.body.member;
 }
 async function edit(page:Page,name="Avatar target"){
@@ -36,7 +36,7 @@ function writes(page:Page,id:string){const result:unknown[]=[];page.on("request"
 async function member(id:string){const r=await room.coreCall<any>("GET",`/v1/members/${id}`,undefined,operator);expect(r.status,"setup/readback: member").toBe(200);return r.body;}
 async function seedReply(){
  const m=await target();const snapshot=await room.coreCall<{channels:Array<{id:string}>}>("GET","/v1/snapshot",undefined,operator);expect(snapshot.status).toBe(200);
- const sent=await room.coreCall<any>("POST","/v1/messages",{channel_id:snapshot.body.channels[0].id,recipient_member_ids:[m.id],priority:"normal",content:{format:"text/plain",text:"Reply target kept across loss"}},operator,{"Idempotency-Key":"next-slice-reply-target"});expect(sent.status,"setup: real reply target").toBe(201);return m;
+ const sent=await room.coreCall<any>("POST","/v1/messages",{channel_id:snapshot.body.channels[0].id,recipient_member_ids:[m.id],priority:"normal",content:{format:"text/plain",text:"Reply target kept across loss"}},operator,{"Idempotency-Key":"draft-and-running-settings-reply-target"});expect(sent.status,"setup: real reply target").toBe(201);return m;
 }
 async function draft(page:Page){
  const row=page.locator('[data-message-id]').filter({hasText:"Reply target kept across loss"});await expect(row,"setup: real reply target visible").toHaveCount(1);await messageAction(page,row,"Reply");
@@ -48,7 +48,7 @@ async function draft(page:Page){
  return {text,form};
 }
 async function retained(form:Locator){await expect(form).toContainText("kept.txt");await expect(form.locator(".composer-reply")).toContainText("Reply target kept across loss");await expect(form.locator(".recipient-chips")).toContainText("Avatar target");await expect(form.getByRole("combobox",{name:"Priority",exact:true})).toHaveValue("urgent");}
-test("slice: loss keeps editable draft and blocks click, Enter and submit until recovery",async({page},info)=>{
+test("Connection loss keeps editable draft and blocks click, Enter and submit until recovery",async({page},info)=>{
  await seedReply();const fault=await room.protocolMismatchLauncher(false);
  try{
   await open(page,fault.launchURL,fault.output);const {text,form}=await draft(page);const before=await form.innerText();
@@ -61,11 +61,11 @@ test("slice: loss keeps editable draft and blocks click, Enter and submit until 
   expect(sends).toEqual([]);await expect(text).toHaveValue("Kept draft edited during loss");await retained(form);
   fault.restoreEvents();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected",{timeout:11000});
   await expect(text).toHaveValue("Kept draft edited during loss");await retained(form);await expect(page.getByRole("button",{name:"Send message",exact:true})).toBeEnabled();expect(sends).toEqual([]);
-  await info.attach("draft-retention.json",{body:JSON.stringify({stage:"slice",before,sends}),contentType:"application/json"});
+  await info.attach("draft-retention.json",{body:JSON.stringify({stage:"room and page",before,sends}),contentType:"application/json"});
  }finally{await fault.close();}
 });
 for(const code of ["teamup_updated","replaced","room_too_old"] as const){
- test(`slice: ${code} keeps the room draft read-only and only Reload acts`,async({page})=>{
+ test(`${code} keeps the room draft read-only and only Reload acts`,async({page})=>{
   await seedReply();const fault=await room.protocolMismatchLauncher(false);
   try{
    await open(page,fault.launchURL,fault.output);const {text,form}=await draft(page);
@@ -88,13 +88,13 @@ for(const code of ["teamup_updated","replaced","room_too_old"] as const){
  });
 }
 test("running room name appears in the header and not in General",async({page})=>{
- room.teamup("config","set","display_name","Next slice running name");room.stopRoom();room.startRoom();
+ room.teamup("config","set","display_name","Running settings fixture name");room.stopRoom();room.startRoom();
  // Restart invalidates handles, so read the operator control with a fresh handle.
  const op=await room.coreCall<{session_handle:string}>("POST","/v1/sessions/operator",{attach_human:false,connector_protocol:1});expect(op.status).toBe(201);operator=op.body.session_handle;
- const current=await room.coreCall<{entries:Array<{key:string;running:unknown}>}>("GET","/v1/config",undefined,operator);expect(current.status,"setup: running display name").toBe(200);expect(current.body.entries.find(e=>e.key==="display_name")?.running).toBe("Next slice running name");
+ const current=await room.coreCall<{entries:Array<{key:string;running:unknown}>}>("GET","/v1/config",undefined,operator);expect(current.status,"setup: running display name").toBe(200);expect(current.body.entries.find(e=>e.key==="display_name")?.running).toBe("Running settings fixture name");
  await open(page);await openRoomSettings(page);const panel=page.getByRole("dialog",{name:"Settings",exact:true});
  await expect(panel.getByText(changes,{exact:true})).toHaveCount(0);await expect(panel.getByRole("group",{name:"Room name",exact:true})).toHaveCount(0);
- await expect(page.getByRole("heading",{level:1,includeHidden:true})).toHaveText("Next slice running name");
+ await expect(page.getByRole("heading",{level:1,includeHidden:true})).toHaveText("Running settings fixture name");
 });
 test("avatar uses one revision PATCH, persists and reloads on a second tab",async({page,context})=>{
  const m=await target();await open(page);const dialog=await edit(page);const src=await choose(dialog);const sent=writes(page,m.id);

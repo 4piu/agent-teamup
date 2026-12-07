@@ -220,12 +220,12 @@ func TestBelowFloorAnnouncesOnlyTheChangedInstruction(t *testing.T) {
 	op := f.operator()
 	var channels []string
 	for i := 0; i < 8; i++ {
-		ch := f.p4Channel(op, fmt.Sprintf("restart-delivery-c%d", i))
-		f.p4Cohort(op, ch, c.member)
+		ch := f.liveChannel(op, fmt.Sprintf("restart-delivery-c%d", i))
+		f.liveCohort(op, ch, c.member)
 		channels = append(channels, ch)
 		c.setInstructions(t, "/v1/channels/"+ch+"/instructions", fmt.Sprintf("restart-delivery instruction %d", i))
 	}
-	c.send("a3-first")
+	c.send("resume-first")
 	c.waitLanding(t, 1, 20*time.Second)
 	first := c.app.text(0)
 	if !strings.Contains(first, "Instructions changed") {
@@ -269,7 +269,7 @@ func TestBelowFloorAnnouncesOnlyTheChangedInstruction(t *testing.T) {
 		t.Fatalf("RESTART_DELIVERY_SETUP_FAILURE: the reattached connector is another member")
 	}
 	c2.setInstructions(t, "/v1/channels/"+channels[3]+"/instructions", "restart-delivery instruction 3, changed")
-	c2.send("a3-second")
+	c2.send("resume-second")
 	c2.waitLanding(t, 1, 20*time.Second)
 	got := c2.app.text(0)
 	all := regexp.MustCompile(`Instructions changed`).FindAllStringIndex(got, -1)

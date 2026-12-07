@@ -357,7 +357,7 @@ func TestScaleconnSessionRecords(t *testing.T) {
 func removeMember(t *testing.T, f *fixture, id string) {
 	t.Helper()
 	m := f.member(f.operator(), id)
-	r := f.p4JSON("POST", "/v1/members/"+id+":dismiss", f.operator(), map[string]any{"expected_revision": m.Revision, "confirm": true,
+	r := f.liveJSON("POST", "/v1/members/"+id+":dismiss", f.operator(), map[string]any{"expected_revision": m.Revision, "confirm": true,
 		"options": map[string]any{"delete_native_session": false}, "idempotency_key": "scaleconn-dismiss-" + id})
 	if r.status != 200 && r.status != 202 {
 		t.Fatalf("fixture precondition: remove the member: %d %s", r.status, r.body)

@@ -24,7 +24,7 @@ func TestAutoresumePageAndCLILimits(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(r.records, "ratelimit-events.json"), []byte(fmt.Sprintf(`{"five_hour":0.06,"seven_day":0.17,"resets_5h":%d,"resets_7d":%d}`, reset, reset+86400)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	r.mail(framed, "A8 free turn with usage windows")
+	r.mail(framed, "Observe free turn with usage windows")
 	f.waitFor(60*time.Second, func() bool {
 		files, _ := filepath.Glob(filepath.Join(r.records, "result-"+framed+"-*.json"))
 		return len(files) > 0
@@ -34,14 +34,14 @@ func TestAutoresumePageAndCLILimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	plain := r.worker("A8Unreported")
-	r.mail(plain, "A8 free turn without usage windows")
+	r.mail(plain, "Observe free turn without usage windows")
 	f.waitFor(60*time.Second, func() bool {
 		files, _ := filepath.Glob(filepath.Join(r.records, "result-"+plain+"-*.json"))
 		return len(files) > 0
 	}, "fake Claude completed the unreported free turn")
 	r.waitIdle(plain, 30*time.Second)
 	// Preserve projection and native frame records alongside independent UI/CLI results.
-	t.Logf("A8 framed=%s unreported=%s reset=%d", framed, plain, reset)
+	t.Logf("Usage fixture framed=%s unreported=%s reset=%d", framed, plain, reset)
 	t.Run("CLI", func(t *testing.T) {
 		table := f.must("members")
 		t.Log(table)
@@ -64,7 +64,7 @@ func TestAutoresumePageAndCLILimits(t *testing.T) {
 					cell := strings.TrimSpace(line[start:end])
 					if name == "A8Frames" {
 						if !strings.Contains(cell, "5h 6% resets in ") || !strings.Contains(cell, "17% resets in ") {
-							t.Errorf("A8 CLI limits missing reported windows: %q", cell)
+							t.Errorf("CLI limits missing reported windows: %q", cell)
 						}
 					} else if cell != "" {
 						t.Errorf("unreported CLI limits must be empty, got %q", cell)
@@ -116,15 +116,15 @@ func TestAutoresumePageAndCLILimits(t *testing.T) {
 		return err == nil && len(raw) > 0 && pairingPattern.MatchString(terminal.String())
 	}, "owned page launch and pairing code")
 	url, _ := os.ReadFile(urlFile)
-	request := filepath.Join(f.root, "a8-browser.json")
+	request := filepath.Join(f.root, "resume-browser.json")
 	raw, _ := json.Marshal(map[string]any{"url": strings.TrimSpace(string(url)), "reset": reset, "weeklyReset": reset + 86400})
 	os.WriteFile(request, raw, 0600)
 	node := exec.Command("node", filepath.Join(f.repoRoot(), "acceptance/followup/autoresume-page.mjs"), request)
 	node.Dir = f.project
-	node.Env = append(append([]string{}, f.env...), "A8_PLAYWRIGHT="+os.Getenv("A8_PLAYWRIGHT"), "A8_CODE="+pairingPattern.FindString(terminal.String()), "PLAYWRIGHT_BROWSERS_PATH="+os.Getenv("PLAYWRIGHT_BROWSERS_PATH"))
+	node.Env = append(append([]string{}, f.env...), "USAGE_PAGE_PLAYWRIGHT="+os.Getenv("USAGE_PAGE_PLAYWRIGHT"), "USAGE_PAGE_PAIRING_CODE="+pairingPattern.FindString(terminal.String()), "PLAYWRIGHT_BROWSERS_PATH="+os.Getenv("PLAYWRIGHT_BROWSERS_PATH"))
 	out, err := node.CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
-		t.Errorf("A8 page: %v", err)
+		t.Errorf("Usage-window page: %v", err)
 	}
 }

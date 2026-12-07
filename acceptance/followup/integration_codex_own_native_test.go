@@ -324,7 +324,7 @@ func (c *ownCodexNative) killMCP() {
 func TestIntegrationCodexOwnNativeUrgentFlushesWaitingMail(t *testing.T) {
 	c := newOwnCodexNative(t, "60000")
 	f := c.f
-	a := f.post(f.sender(), f.channelID(c.operator), c.member, "codex-c3-waiting", nil)
+	a := f.post(f.sender(), f.channelID(c.operator), c.member, "codex-stopped-waiting", nil)
 	time.Sleep(100 * time.Millisecond)
 	if len(c.queue()) != 0 {
 		t.Fatal("normal mail landed before urgent")
@@ -360,8 +360,8 @@ func TestIntegrationCodexOwnNativeUrgentFlushesWaitingMail(t *testing.T) {
 func TestIntegrationCodexOwnNativeRecoversAfterConnectorLoss(t *testing.T) {
 	c := newOwnCodexNative(t, "4000")
 	f := c.f
-	a := f.post(f.sender(), f.channelID(c.operator), c.member, "codex-c7-first", nil)
-	b := f.post(f.sender(), f.channelID(c.operator), c.member, "codex-c7-second", nil)
+	a := f.post(f.sender(), f.channelID(c.operator), c.member, "codex-queue-first", nil)
+	b := f.post(f.sender(), f.channelID(c.operator), c.member, "codex-queue-second", nil)
 	if len(c.queue()) != 0 {
 		t.Fatal("handover before the owner-run process was killed")
 	}
@@ -385,7 +385,7 @@ func TestIntegrationCodexOwnNativeRefusedHandoverDoesNotMarkSeen(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.root, "hold-queue-result"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	a := f.post(f.sender(), f.channelID(c.operator), c.member, "codex-c8-uncertain", nil)
+	a := f.post(f.sender(), f.channelID(c.operator), c.member, "codex-recover-uncertain", nil)
 	var first string
 	f.waitFor(5*time.Second, func() bool {
 		q := c.queueText()

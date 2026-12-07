@@ -2,7 +2,7 @@ import {openPhoneSearch} from "./phone-controls";
 import {openSettings as openRoomSettings} from "./phone-controls";
 import {expect, test, type Page, type Locator} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
-import {p5Receipt} from "./receipt-fixture";
+import {replyReceipt} from "./receipt-fixture";
 import {attachmentRowAction} from "./attachment-row-actions";
 import {conversationList, expectWindowCount, windowCount} from "./conversation-window";
 
@@ -14,7 +14,7 @@ const message = (n: number, channel: string, id: string) => ({
   id, accepted_sequence: n, channel_id: channel, sender_member_id: "mem_codex", recipient_member_ids: ["human_self"],
   content: {format: "text/plain", text: id === targetID ? `${needle} target in operations` : `Origin history ${id}`},
   priority: "normal", reply_to_message_id: null as string | null, regarding_message_id: null as string | null,
-  attachments: [] as object[], created_at: "2026-11-05T04:00:00Z", read_state: [p5Receipt("human_self", "2026-11-05T04:01:00Z")]
+  attachments: [] as object[], created_at: "2026-11-05T04:00:00Z", read_state: [replyReceipt("human_self", "2026-11-05T04:01:00Z")]
 });
 async function openChannels(page: Page) {
   const button = page.getByRole("button", {name: "Channels", exact: true});

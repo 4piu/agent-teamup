@@ -396,7 +396,7 @@ func TestEnableDisableEventSnapshotAndLiveFence(t *testing.T) {
 func TestExternalCredentialBoundary(t *testing.T) {
 	harness := newConformanceHarness(t)
 	const ambientSecret = "ambient-secret-must-not-cross-host-boundary"
-	harness.env = append(harness.env, "TEAMUP_C3_AMBIENT_SECRET="+ambientSecret)
+	harness.env = append(harness.env, "TEAMUP_FIXTURE_AMBIENT_SECRET="+ambientSecret)
 	pluginDirectory := filepath.Join(harness.root, "boundary-fixture")
 	if err := os.Mkdir(pluginDirectory, 0o700); err != nil {
 		t.Fatal(err)

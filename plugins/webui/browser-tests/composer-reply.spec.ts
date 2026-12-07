@@ -1,4 +1,4 @@
-import {p5Receipt} from "./receipt-fixture";
+import {replyReceipt} from "./receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type Page} from "./csp-test";
@@ -143,7 +143,7 @@ test("a long unbroken reply excerpt stays within the composer and leaves Cancel 
   const room = await (await request.get(`${mock}/test/snapshot`)).json();
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_long_draft_quote", accepted_sequence: room.through_sequence + 1,
     sender_member_id: "mem_codex", channel_id: "chn_global", recipient_member_ids: ["human_self"], priority: "normal", reply_to_message_id: null,
-    content: {format: "text/plain", text: "Unbroken".repeat(100)}, created_at: "2026-10-13T16:00:00Z", read_state: [p5Receipt("human_self")]}});
+    content: {format: "text/plain", text: "Unbroken".repeat(100)}, created_at: "2026-10-13T16:00:00Z", read_state: [replyReceipt("human_self")]}});
   await load(page);
   await reply(page, "msg_long_draft_quote");
   const box = (await quote(page).boundingBox())!;

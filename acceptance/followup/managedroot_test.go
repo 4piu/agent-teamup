@@ -67,7 +67,7 @@ func TestSelectedEntrypointFromUnboundSibling(t *testing.T) {
 			owner := f.operator()
 			host := f.installFakeHost("fu.host", "Managed root fixture", app.adapter)
 			effort := any("medium")
-			model := p6Model
+			model := managedModel
 			if app.app == "copilot" {
 				effort = nil
 				model = "auto"
@@ -86,7 +86,7 @@ func TestSelectedEntrypointFromUnboundSibling(t *testing.T) {
 			if res.Status != 201 {
 				t.Fatalf("create precondition: %d %s", res.Status, res.Body)
 			}
-			var c p6Created
+			var c managedCreated
 			res.decode(t, &c)
 			subject := "123e4567-e89b-42d3-a456-426614174000"
 			if app.app == "opencode" {
@@ -362,7 +362,7 @@ func testMANAGEDROOTA4HostLaunchCarriesProject(t *testing.T) {
 			if res.Status != 201 {
 				t.Fatalf("host create: %d %s", res.Status, res.Body)
 			}
-			var c p6Created
+			var c managedCreated
 			res.decode(t, &c)
 			var command []string
 			deadline := time.Now().Add(30 * time.Second)
@@ -371,7 +371,7 @@ func testMANAGEDROOTA4HostLaunchCarriesProject(t *testing.T) {
 				case "claude":
 					files, _ := filepath.Glob(filepath.Join(f.root, "fakeclaude", "records", "launch-*.json"))
 					for _, file := range files {
-						var l p6Launch
+						var l managedLaunch
 						b, _ := os.ReadFile(file)
 						if json.Unmarshal(b, &l) == nil && l.Env["TEAMUP_MANAGED_MEMBER"] == c.MemberID {
 							v, ok := argValue(l.Args, "--mcp-config")

@@ -5,7 +5,6 @@ import {openPaired, expectPageConnected} from "./auth-helpers";
 import {receiptList, touchDevice} from "./message-actions";
 import {batchReadsMessage} from "./message-batch-route";
 
-// and interfaces/p5.yaml.
 // These are fail-first presentation tests, not real-server acceptance.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const now = "2026-10-30T12:00:00Z";
@@ -172,7 +171,7 @@ test("presenting Teamup mail writes Seen without retired calls", async ({page, r
 test("a refused stale send displays the exact Teamup refusal", async ({page, request}) => {
   await seed(request, [message("msg_receipt_send_context", null)]);
   // Fault injection at the send boundary represents a draft invalidated by the room.
-  // The actual 409/teamup_mail response and its exact text come from interfaces/p5.yaml.
+  // A refused send returns HTTP 409 with code teamup_mail and the room’s exact refusal text.
   let intercepted = 0;
   await page.route(url => url.pathname.endsWith("/api/v1/messages"), async route => {
     if (route.request().method() !== "POST") return route.continue();

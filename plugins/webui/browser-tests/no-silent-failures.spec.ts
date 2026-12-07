@@ -4,7 +4,7 @@ const sidebarOrderURL = (url: URL) => url.pathname.endsWith("/sidebar-order");
 const unreadURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/unread");
 // migrate presentation callers to Seen; intent/assertions retained.
 import {expect, test, type APIRequestContext, type Page} from "./csp-test";
-import {p5Receipt} from "./receipt-fixture";
+import {replyReceipt} from "./receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {reachMessage} from "./conversation-window";
 import {batchReadsMessage} from "./message-batch-route";
@@ -51,7 +51,7 @@ const message = (id: string, unread = false) => ({
   id, accepted_sequence: 1, sender_member_id: "human_peer", channel_id: "chn_global", recipient_member_ids: ["human_self"],
   content: {format: "text/plain", text: "A message whose state must stay trustworthy."}, priority: "normal", reply_to_message_id: null,
   created_at: "2026-10-22T12:00:00Z", attachments: [], reactions: {sequence: 1, items: [], more_emoji: 0, next_cursor: null},
-  read_state: [p5Receipt("human_self", unread ? null : "2026-10-22T12:00:00Z")], question_batch: null
+  read_state: [replyReceipt("human_self", unread ? null : "2026-10-22T12:00:00Z")], question_batch: null
 });
 
 test.beforeEach(async ({request}) => reset(request));

@@ -1,7 +1,7 @@
 # Fake Codex App Server
 
 This is an independent, standard-library-only fixture for the Codex `0.153.4`
-App Server surface used by the R7A session manager. It imports no Teamup package
+App Server surface used by the session manager. It imports no Teamup package
 and never invokes a provider or reads a real Codex home.
 
 The fixture implements newline-delimited JSON-RPC 2.0 over stdin/stdout:

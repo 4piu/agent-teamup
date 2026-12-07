@@ -19,19 +19,19 @@ import (
 // claude_binary .
 // No model is called.
 
-type p6RealHost struct {
+type managedRealHost struct {
 	f       *fixture
 	owner   string
 	hostID  string
 	records string
 }
 
-func newP6RealHost(t *testing.T) *p6RealHost {
+func newP6RealHost(t *testing.T) *managedRealHost {
 	t.Helper()
 	return newP6RealHostConfigured(t, nil)
 }
 
-func newP6RealHostConfigured(t *testing.T, sectionValues map[string]any) *p6RealHost {
+func newP6RealHostConfigured(t *testing.T, sectionValues map[string]any) *managedRealHost {
 	t.Helper()
 	f := newFixture(t)
 	f.installSessionManager()
@@ -47,7 +47,7 @@ func newP6RealHostConfigured(t *testing.T, sectionValues map[string]any) *p6Real
 	f.writeCfg("templates.json", string(tpl))
 	f.up()
 	f.must("plugin", "enable", sessionManagerID, "--json")
-	h := &p6RealHost{f: f, owner: f.operator(), records: filepath.Join(dir, "records")}
+	h := &managedRealHost{f: f, owner: f.operator(), records: filepath.Join(dir, "records")}
 	var hosts struct {
 		Hosts []struct {
 			HostID string          `json:"host_id"`
@@ -65,9 +65,9 @@ func newP6RealHostConfigured(t *testing.T, sectionValues map[string]any) *p6Real
 	return h
 }
 
-func (h *p6RealHost) waitCommand(member, id string, within time.Duration) p6Command {
+func (h *managedRealHost) waitCommand(member, id string, within time.Duration) managedCommand {
 	h.f.t.Helper()
-	var cmd p6Command
+	var cmd managedCommand
 	h.f.waitFor(within, func() bool {
 		h.f.do(http.MethodGet, "/v1/workers/"+member+"/commands/"+id, h.owner, nil).decode(h.f.t, &cmd)
 		return cmd.State != "pending"
@@ -75,42 +75,42 @@ func (h *p6RealHost) waitCommand(member, id string, within time.Duration) p6Comm
 	return cmd
 }
 
-type p6Worker struct {
+type managedWorker struct {
 	State  string  `json:"state"`
 	Model  *string `json:"model"`
 	Effort *string `json:"effort"`
 	HostID string  `json:"host_id"`
 }
 
-func (h *p6RealHost) worker(member string) *p6Worker {
+func (h *managedRealHost) worker(member string) *managedWorker {
 	h.f.t.Helper()
 	var doc struct {
-		Worker *p6Worker `json:"worker"`
+		Worker *managedWorker `json:"worker"`
 	}
 	h.f.do(http.MethodGet, "/v1/members/"+member, h.owner, nil).decode(h.f.t, &doc)
 	return doc.Worker
 }
 
-func (h *p6RealHost) waitState(member, state string, within time.Duration) {
+func (h *managedRealHost) waitState(member, state string, within time.Duration) {
 	h.f.t.Helper()
 	h.f.waitFor(within, func() bool { w := h.worker(member); return w != nil && w.State == state }, "worker state "+state)
 }
 
-type p6Launch struct {
+type managedLaunch struct {
 	Args []string          `json:"args"`
 	Env  map[string]string `json:"env"`
 	PID  int               `json:"pid"`
 }
 
 // launches returns the managed launches (not the model-free probes), oldest first.
-func (h *p6RealHost) launches() []p6Launch {
+func (h *managedRealHost) launches() []managedLaunch {
 	h.f.t.Helper()
 	files, _ := filepath.Glob(filepath.Join(h.records, "launch-*.json"))
 	sort.Strings(files)
-	var out []p6Launch
+	var out []managedLaunch
 	for _, file := range files {
 		data, _ := os.ReadFile(file)
-		var l p6Launch
+		var l managedLaunch
 		if json.Unmarshal(data, &l) == nil && l.Env["TEAMUP_MANAGED_MEMBER"] != "" {
 			out = append(out, l)
 		}
@@ -127,7 +127,7 @@ func argValue(args []string, name string) (string, bool) {
 	return "", false
 }
 
-func (h *p6RealHost) create(name, model string, effort any) p6Created {
+func (h *managedRealHost) create(name, model string, effort any) managedCreated {
 	h.f.t.Helper()
 	body := map[string]any{"kind": "create", "idempotency_key": "p6h-" + name, "args": map[string]any{
 		"host": h.hostID, "template": "claude-worker", "folder": h.f.project, "model": model, "effort": effort, "display_name": name, "description": "", "autocompact": "auto"}}
@@ -135,7 +135,7 @@ func (h *p6RealHost) create(name, model string, effort any) p6Created {
 	if res.Status != http.StatusCreated {
 		h.f.t.Fatalf("create = %d %s", res.Status, res.Body)
 	}
-	var c p6Created
+	var c managedCreated
 	res.decode(h.f.t, &c)
 	return c
 }
@@ -208,9 +208,9 @@ func TestWorkerHostHostStopStartResumes(t *testing.T) {
 	h.waitState(c.MemberID, "running", 30*time.Second)
 	first := h.launches()[0]
 	session, _ := argValue(first.Args, "--session-id")
-	cmd := func(kind string) p6Command {
+	cmd := func(kind string) managedCommand {
 		res := h.f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", h.owner, map[string]any{"kind": kind, "args": map[string]any{}, "idempotency_key": "p6h-" + kind})
-		var admitted p6Command
+		var admitted managedCommand
 		res.decode(t, &admitted)
 		return h.waitCommand(c.MemberID, admitted.CommandID, 40*time.Second)
 	}
@@ -247,9 +247,9 @@ func TestWorkerHostHostMailLandsAfterStart(t *testing.T) {
 	c := h.create("hm-worker", "sonnet", "medium")
 	h.waitCommand(c.MemberID, c.Command.CommandID, 40*time.Second)
 	h.waitState(c.MemberID, "running", 30*time.Second)
-	cmd := func(kind string) p6Command {
+	cmd := func(kind string) managedCommand {
 		res := h.f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", h.owner, map[string]any{"kind": kind, "args": map[string]any{}, "idempotency_key": "p6hm-" + kind})
-		var admitted p6Command
+		var admitted managedCommand
 		res.decode(t, &admitted)
 		return h.waitCommand(c.MemberID, admitted.CommandID, 40*time.Second)
 	}
@@ -320,9 +320,9 @@ func TestWorkerHostHostModelChoices(t *testing.T) {
 	c := h.create("hm-worker", "sonnet", "medium")
 	h.waitCommand(c.MemberID, c.Command.CommandID, 40*time.Second)
 	h.waitState(c.MemberID, "running", 30*time.Second)
-	change := func(model string, effort any) p6Command {
+	change := func(model string, effort any) managedCommand {
 		res := h.f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", h.owner, map[string]any{"kind": "change_model", "args": map[string]any{"model": model, "effort": effort}, "idempotency_key": "managed-claude-" + model})
-		var admitted p6Command
+		var admitted managedCommand
 		res.decode(t, &admitted)
 		return h.waitCommand(c.MemberID, admitted.CommandID, 40*time.Second)
 	}

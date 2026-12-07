@@ -78,7 +78,7 @@ func TestManagedAntigravityToolReply(t *testing.T) {
 		}
 		return false
 	}, "ANTIGRAVITY_PRODUCT_FAILURE: main must offer the managed Antigravity adapter")
-	h := &p6RealHost{f: f, owner: owner, hostID: host}
+	h := &managedRealHost{f: f, owner: owner, hostID: host}
 	var cfg struct {
 		Revision string `json:"revision"`
 	}
@@ -91,7 +91,7 @@ func TestManagedAntigravityToolReply(t *testing.T) {
 	if response.Status != http.StatusCreated {
 		t.Fatalf("ANTIGRAVITY_PRODUCT_FAILURE: create = %d %s", response.Status, response.Body)
 	}
-	var created p6Created
+	var created managedCreated
 	response.decode(t, &created)
 	command := h.waitCommand(created.MemberID, created.Command.CommandID, 60*time.Second)
 	if command.State != "done" {
@@ -189,11 +189,11 @@ func TestManagedAntigravityToolReply(t *testing.T) {
 		return strings.Count(string(raw), `"event": "prompt_started"`) == 2
 	}, "second fake native task started")
 	h.waitState(created.MemberID, "running", 10*time.Second)
-	stop := f.do(http.MethodPost, "/v1/workers/"+created.MemberID+"/commands", owner, map[string]any{"kind": "stop_task", "args": map[string]any{}, "idempotency_key": "antigravity-a3-receipt-stop"})
+	stop := f.do(http.MethodPost, "/v1/workers/"+created.MemberID+"/commands", owner, map[string]any{"kind": "stop_task", "args": map[string]any{}, "idempotency_key": "antigravity-receipt-stop"})
 	if stop.Status != 201 {
 		t.Fatalf("Stop task: %d %s", stop.Status, stop.Body)
 	}
-	var admitted p6Command
+	var admitted managedCommand
 	stop.decode(t, &admitted)
 	settled := h.waitCommand(created.MemberID, admitted.CommandID, 15*time.Second)
 	if settled.State != "done" {
@@ -202,6 +202,6 @@ func TestManagedAntigravityToolReply(t *testing.T) {
 	f.waitFor(15*time.Second, idle, "cancelled fake task returns idle")
 	f.waitFor(10*time.Second, func() bool { return landSeen(f, mail.ID, created.MemberID) }, "cancelled task mail remains delivered and Seen")
 	proof := f.do(http.MethodGet, "/v1/messages/"+mail.ID, owner, nil)
-	_ = os.WriteFile(filepath.Join(evidence, "a3-delivered-receipt.json"), proof.Body, 0600)
+	_ = os.WriteFile(filepath.Join(evidence, "delivered-receipt.json"), proof.Body, 0600)
 
 }

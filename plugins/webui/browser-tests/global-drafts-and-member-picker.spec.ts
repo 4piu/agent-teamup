@@ -1,7 +1,7 @@
 import {setChoiceByHit} from "./choice-hit";
 import {togglePreference} from "./preference-controls";
 import {openSettings as openRoomSettings} from "./phone-controls";
-import {p5Receipt} from "./receipt-fixture";
+import {replyReceipt} from "./receipt-fixture";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type Page, type APIRequestContext} from "./csp-test";
@@ -35,7 +35,7 @@ async function rename(page: Page) {
 async function setName(request:APIRequestContext,display_name:string|null){const r=await request.post(`${mock}/test/project-config`,{data:{display_name}});expect(r.ok()).toBe(true);}
 async function configReload(page: Page, request: APIRequestContext) {
   const reply = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/api/v1/config") && response.request().method() === "GET");
-  const event = await request.post(`${mock}/test/p6-event`, {data: {event_type: "config.changed", resource_type: "config", resource_id: "settings"}});
+  const event = await request.post(`${mock}/test/live-event`, {data: {event_type: "config.changed", resource_type: "config", resource_id: "settings"}});
   expect(event.ok()).toBe(true);
   await reply;
 }
@@ -217,7 +217,7 @@ test("external name refresh has no editable draft or Cancel and writes nothing",
 
 test("delayed older config read cannot roll back a newer running-name read",async({page,request})=>{
  await load(page);let release!:()=>void;const gate=new Promise<void>(r=>release=r);let start!:()=>void;const pending=new Promise<void>(r=>start=r);await page.route(url => /\/api\/v1\/config$/.test(url.pathname),async route=>{const response=await route.fetch();start();await gate;await route.fulfill({response});},{times:1});
- try{const first=configReload(page,request);await pending;await setName(request,"Newest");const queued=request.post(`${mock}/test/p6-event`,{data:{event_type:"config.changed",resource_type:"config",resource_id:"settings"}});release();await first;expect((await queued).ok()).toBe(true);await expect(page.getByRole("heading",{level:1})).toHaveText("Newest");await page.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));await expect(page.getByRole("heading",{level:1})).toHaveText("Newest");await expect(page).toHaveTitle("Newest · Teamup");}finally{release();}
+ try{const first=configReload(page,request);await pending;await setName(request,"Newest");const queued=request.post(`${mock}/test/live-event`,{data:{event_type:"config.changed",resource_type:"config",resource_id:"settings"}});release();await first;expect((await queued).ok()).toBe(true);await expect(page.getByRole("heading",{level:1})).toHaveText("Newest");await page.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));await expect(page.getByRole("heading",{level:1})).toHaveText("Newest");await expect(page).toHaveTitle("Newest · Teamup");}finally{release();}
 });
 
 test("a failed config name read is logged, keeps the last header name and retries on focus",async({page,request})=>{
@@ -252,7 +252,7 @@ test("same-sender messages to different people show a fresh header; reordered id
     await request.post(`${mock}/test/append-message`, {data: {id: `msg_address_group_${index}`, accepted_sequence: 201 + index,
       sender_member_id: "human_self", channel_id: "chn_global", recipient_member_ids, priority: "normal", reply_to_message_id: null,
       content: {format: "text/markdown", text: `Header grouping ${index}`}, created_at: `2026-10-13T16:00:0${index}Z`,
-      read_state: recipient_member_ids.map((member_id: string) => p5Receipt(member_id))}});
+      read_state: recipient_member_ids.map((member_id: string) => replyReceipt(member_id))}});
   }
   await load(page);
   await reachMessage(page, "msg_address_group_2");
@@ -301,7 +301,7 @@ test("Add agent stays unavailable during later host capability refreshes", async
   const before = polls;
   for (let refresh = 1; refresh <= 3; refresh++) {
     await page.clock.runFor(30_000);
-    expect((await request.post(`${mock}/test/p6-event`, {data:{event_type:"host.updated", resource_type:"host", resource_id:"svc_00000000000000000000000001"}})).ok()).toBe(true);
+    expect((await request.post(`${mock}/test/live-event`, {data:{event_type:"host.updated", resource_type:"host", resource_id:"svc_00000000000000000000000001"}})).ok()).toBe(true);
     await expect.poll(() => polls).toBeGreaterThanOrEqual(before + refresh);
     await page.waitForTimeout(300);
   }

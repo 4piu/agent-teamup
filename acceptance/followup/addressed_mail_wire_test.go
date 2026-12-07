@@ -15,7 +15,7 @@ import (
 
 // on a member stream every event with
 // resource_type "message" carries addressed:bool, true exactly when the viewer
-// Is a recipient of that message. Wire slice case (room only; no connector).
+// Is a recipient of that message. The room envelope is read without starting a connector.
 func TestAddressedMailAddressedFieldOnMemberStream(t *testing.T) {
 	f := newFixture(t)
 	f.up()

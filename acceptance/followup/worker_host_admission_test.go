@@ -21,7 +21,7 @@ import (
 //
 // Run: go test -tags 'acceptance workerhost' -count=1 -timeout 30m -run '^TestWorkerHost' -v ./acceptance/followup
 
-const p6Model = "claude-sonnet-5-5"
+const managedModel = "claude-sonnet-5-5"
 
 // fakeHost is one installed fake worker host.
 type fakeHost struct {
@@ -171,8 +171,8 @@ func (h *fakeHost) report(candidates ...string) hostReply {
 	return h.call(http.MethodPut, "/v1/hosts/self", map[string]any{
 		"default_folder": h.f.project,
 		"adapters": []map[string]any{{
-			"adapter": "claude-stream-json", "available": true, "default_model": p6Model, "default_effort": "medium",
-			"models":         []map[string]any{{"model": p6Model, "efforts": []string{"low", "medium", "high"}}},
+			"adapter": "claude-stream-json", "available": true, "default_model": managedModel, "default_effort": "medium",
+			"models":         []map[string]any{{"model": managedModel, "efforts": []string{"low", "medium", "high"}}},
 			"remove_options": []string{"keep"}, "candidates": cands,
 			"capabilities": map[string]any{"compact": false, "stop_task": false, "change_model": true},
 			"autocompact":  map[string]any{"min": 100000, "max": 1000000},
@@ -180,7 +180,7 @@ func (h *fakeHost) report(candidates ...string) hostReply {
 	})
 }
 
-type p6Command struct {
+type managedCommand struct {
 	CommandID  string          `json:"command_id"`
 	MemberID   string          `json:"member_id"`
 	Kind       string          `json:"kind"`
@@ -190,14 +190,14 @@ type p6Command struct {
 }
 
 // pending returns the commands the host fetches.
-func (h *fakeHost) pending() []p6Command {
+func (h *fakeHost) pending() []managedCommand {
 	h.f.t.Helper()
 	r := h.call(http.MethodGet, "/v1/hosts/self/commands?state=pending", nil)
 	if r.Status != http.StatusOK {
 		h.f.t.Fatalf("host GET /v1/hosts/self/commands: %d %s", r.Status, r.Body)
 	}
 	var page struct {
-		Items []p6Command `json:"items"`
+		Items []managedCommand `json:"items"`
 	}
 	if err := json.Unmarshal([]byte(r.Body), &page); err != nil {
 		h.f.t.Fatalf("host commands page: %v %s", err, r.Body)
@@ -205,27 +205,27 @@ func (h *fakeHost) pending() []p6Command {
 	return page.Items
 }
 
-// p6Room is a room with one connected, reporting fake host and a template.
-type p6Room struct {
+// managedRoom is a room with one connected, reporting fake host and a template.
+type managedRoom struct {
 	f     *fixture
 	owner string
 	host  *fakeHost
 }
 
-func newP6Room(t *testing.T) *p6Room {
+func newP6Room(t *testing.T) *managedRoom {
 	t.Helper()
 	f := newFixture(t)
 	f.up()
-	r := &p6Room{f: f, owner: f.operator()}
+	r := &managedRoom{f: f, owner: f.operator()}
 	r.host = f.installFakeHost("fu.host", "Fixture Host", "claude-stream-json")
-	r.templates(map[string]any{"claude-worker": map[string]any{"adapter": "claude-stream-json", "model": p6Model, "reasoning_effort": "medium"}})
+	r.templates(map[string]any{"claude-worker": map[string]any{"adapter": "claude-stream-json", "model": managedModel, "reasoning_effort": "medium"}})
 	if rep := r.host.report(); rep.Status != http.StatusNoContent {
 		t.Fatalf("PUT /v1/hosts/self (capability report) = %d %s, want 204", rep.Status, rep.Body)
 	}
 	return r
 }
 
-func (r *p6Room) templates(doc map[string]any) {
+func (r *managedRoom) templates(doc map[string]any) {
 	r.f.t.Helper()
 	raw, _ := json.Marshal(doc)
 	r.f.writeCfg("templates.json", string(raw))
@@ -236,7 +236,7 @@ func (r *p6Room) templates(doc map[string]any) {
 
 func createBody(host, template, name string) map[string]any {
 	return map[string]any{"kind": "create", "idempotency_key": "p6-" + name + "-" + randomHex32()[:8], "args": map[string]any{
-		"host": host, "template": template, "folder": "/tmp", "model": p6Model, "effort": "medium",
+		"host": host, "template": template, "folder": "/tmp", "model": managedModel, "effort": "medium",
 		"display_name": name, "description": "", "autocompact": "auto",
 	}}
 }
@@ -260,24 +260,24 @@ func expectRefusal(t *testing.T, what string, r apiResult, status int, code, mes
 	}
 }
 
-type p6Created struct {
+type managedCreated struct {
 	MemberID string    `json:"member_id"`
-	Command  p6Command `json:"command"`
+	Command  managedCommand `json:"command"`
 }
 
 // create admits a create command and returns the member and command.
-func (r *p6Room) create(name string) p6Created {
+func (r *managedRoom) create(name string) managedCreated {
 	r.f.t.Helper()
 	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, createBody(r.host.serviceID, "claude-worker", name))
 	if res.Status != http.StatusCreated {
 		r.f.t.Fatalf("POST /v1/workers create %s = %d %s, want 201", name, res.Status, res.Body)
 	}
-	var c p6Created
+	var c managedCreated
 	res.decode(r.f.t, &c)
 	return c
 }
 
-func (r *p6Room) countAgents() int {
+func (r *managedRoom) countAgents() int {
 	n := 0
 	for _, m := range r.f.members(r.owner) {
 		if m.Kind == "agent" {
@@ -346,7 +346,7 @@ func TestWorkerHostNoEligibleHost(t *testing.T) {
 	f.up()
 	owner := f.operator()
 	before := len(f.members(owner))
-	res := f.do(http.MethodPost, "/v1/workers", owner, createBody("svc_00000000000000000000000000", "claude-worker", "a5-none"))
+	res := f.do(http.MethodPost, "/v1/workers", owner, createBody("svc_00000000000000000000000000", "claude-worker", "missing-host-none"))
 	expectRefusal(t, "create with no host", res, http.StatusConflict, "no_host", "No worker host is connected.")
 	h := f.installFakeHost("fu.host", "Fixture Host", "claude-stream-json")
 	h.report()
@@ -354,7 +354,7 @@ func TestWorkerHostNoEligibleHost(t *testing.T) {
 	f.waitFor(actionTimeout, func() bool {
 		return !strings.Contains(string(f.do(http.MethodGet, "/v1/hosts", owner, nil).Body), h.serviceID)
 	}, "the disabled host to leave GET /v1/hosts")
-	res = f.do(http.MethodPost, "/v1/workers", owner, createBody(h.serviceID, "claude-worker", "a5-gone"))
+	res = f.do(http.MethodPost, "/v1/workers", owner, createBody(h.serviceID, "claude-worker", "missing-host-gone"))
 	if res.Status != http.StatusConflict {
 		t.Errorf("create on a host that isn't connected: want 409, got %d %s", res.Status, res.Body)
 	}
@@ -375,12 +375,12 @@ func TestWorkerHostNoEligibleHost(t *testing.T) {
 // the command; its result is recorded and the exact command read shows it.
 func TestWorkerHostCreateAdmittedAndDone(t *testing.T) {
 	r := newP6Room(t)
-	body := createBody(r.host.serviceID, "claude-worker", "b1-worker")
+	body := createBody(r.host.serviceID, "claude-worker", "new-agent-worker")
 	first := r.f.do(http.MethodPost, "/v1/workers", r.owner, body)
 	if first.Status != http.StatusCreated {
 		t.Fatalf("POST /v1/workers create = %d %s, want 201", first.Status, first.Body)
 	}
-	var c p6Created
+	var c managedCreated
 	first.decode(t, &c)
 	if !regexp.MustCompile(`^mem_[0-9a-z]{26}$`).MatchString(c.MemberID) || c.Command.Kind != "create" || c.Command.State != "pending" || c.Command.ResultText != nil {
 		t.Errorf("want a member ID and a pending create command with null result_text: %s", first.Body)
@@ -400,7 +400,7 @@ func TestWorkerHostCreateAdmittedAndDone(t *testing.T) {
 	if res := r.host.call(http.MethodPost, "/v1/hosts/self/commands/"+c.Command.CommandID+":result", map[string]any{"outcome": "done", "text": ""}); res.Status != http.StatusNoContent {
 		t.Fatalf("host result = %d %s, want 204", res.Status, res.Body)
 	}
-	var cmd p6Command
+	var cmd managedCommand
 	read := r.f.do(http.MethodGet, "/v1/workers/"+c.MemberID+"/commands/"+c.Command.CommandID, r.owner, nil)
 	if read.Status != http.StatusOK {
 		t.Fatalf("GET one command = %d %s", read.Status, read.Body)
@@ -411,7 +411,7 @@ func TestWorkerHostCreateAdmittedAndDone(t *testing.T) {
 	}
 	unknown := r.f.do(http.MethodGet, "/v1/workers/"+c.MemberID+"/commands/cmd_00000000000000000000000000", r.owner, nil)
 	expectRefusal(t, "an unknown command ID", unknown, http.StatusNotFound, "not_found", "No such command.")
-	other := r.create("b1-other")
+	other := r.create("new-agent-other")
 	cross := r.f.do(http.MethodGet, "/v1/workers/"+other.MemberID+"/commands/"+c.Command.CommandID, r.owner, nil)
 	expectRefusal(t, "another member's command ID", cross, http.StatusNotFound, "not_found", "No such command.")
 	again := r.host.call(http.MethodPost, "/v1/hosts/self/commands/"+c.Command.CommandID+":result", map[string]any{"outcome": "failed", "text": "changed"})
@@ -424,10 +424,10 @@ func TestWorkerHostCreateAdmittedAndDone(t *testing.T) {
 // get their specific refusal text and create no worker.
 func TestWorkerHostNameRules(t *testing.T) {
 	r := newP6Room(t)
-	r.create("b3-taken")
+	r.create("duplicate-taken")
 	before := r.countAgents()
-	expectRefusal(t, "duplicate name", r.f.do(http.MethodPost, "/v1/workers", r.owner, createBody(r.host.serviceID, "claude-worker", "b3-taken")),
-		http.StatusConflict, "name_taken", "A member called b3-taken already exists.")
+	expectRefusal(t, "duplicate name", r.f.do(http.MethodPost, "/v1/workers", r.owner, createBody(r.host.serviceID, "claude-worker", "duplicate-taken")),
+		http.StatusConflict, "name_taken", "A member called duplicate-taken already exists.")
 	for _, name := range []string{"", strings.Repeat("n", 65), "bad\x07name"} {
 		// The key must be valid on its own, so the name rule is what refuses.
 		body := createBody(r.host.serviceID, "claude-worker", name)
@@ -451,12 +451,12 @@ func TestWorkerHostDuplicateAddExisting(t *testing.T) {
 			"host": r.host.serviceID, "template": "claude-worker", "adapter": "claude-stream-json", "conversation": conv, "display_name": name, "description": "", "autocompact": "auto",
 		}})
 	}
-	if res := add("b5-first"); res.Status != http.StatusCreated {
+	if res := add("occupied-first"); res.Status != http.StatusCreated {
 		t.Fatalf("first add_existing = %d %s, want 201", res.Status, res.Body)
 	}
 	before := r.countAgents()
 	pendingBefore := len(r.host.pending())
-	expectRefusal(t, "the same conversation again", add("b5-second"), http.StatusConflict, "conversation_in_room", "This conversation is already in the room as b5-first.")
+	expectRefusal(t, "the same conversation again", add("occupied-second"), http.StatusConflict, "conversation_in_room", "This conversation is already in the room as occupied-first.")
 	if after := r.countAgents(); after != before {
 		t.Errorf("a refused add_existing made a member (%d -> %d)", before, after)
 	}
@@ -470,25 +470,25 @@ func TestWorkerHostDuplicateAddExisting(t *testing.T) {
 func TestWorkerHostAdmissionRefusals(t *testing.T) {
 	r := newP6Room(t)
 	r.templates(map[string]any{
-		"claude-worker": map[string]any{"adapter": "claude-stream-json", "model": p6Model, "reasoning_effort": "medium"},
+		"claude-worker": map[string]any{"adapter": "claude-stream-json", "model": managedModel, "reasoning_effort": "medium"},
 		"codex-worker":  map[string]any{"adapter": "codex-app-server", "model": "gpt-5.5"},
 	})
-	r.create("b10-taken")
+	r.create("validation-taken")
 	before := r.countAgents()
-	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, createBody(r.host.serviceID, "codex-worker", "b10-codex"))
+	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, createBody(r.host.serviceID, "codex-worker", "validation-codex"))
 	if code, msg := errorOf(res); res.Status != http.StatusConflict || code != "adapter_unavailable" || !regexp.MustCompile(`^The host Fixture Host can't run .+ workers\.$`).MatchString(msg) {
 		t.Errorf("a template whose adapter the host doesn't run: want 409 adapter_unavailable `The host Fixture Host can't run <App> workers.`, got %d %s %q", res.Status, code, msg)
 	}
 	res = r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "candidate-adapter-mismatch", "args": map[string]any{
-		"host": r.host.serviceID, "template": "claude-worker", "adapter": "codex-app-server", "conversation": "conv-b10", "display_name": "b10-mismatch", "description": "", "autocompact": "auto",
+		"host": r.host.serviceID, "template": "claude-worker", "adapter": "codex-app-server", "conversation": "conv-wrong-template", "display_name": "validation-mismatch", "description": "", "autocompact": "auto",
 	}})
 	if code, msg := errorOf(res); res.Status != http.StatusUnprocessableEntity || code != "input_invalid" || !regexp.MustCompile(`^The template claude-worker is for .+, not .+\.$`).MatchString(msg) {
 		t.Errorf("add_existing adapter unlike its template's: want 422 input_invalid `The template claude-worker is for <App>, not <App2>.`, got %d %s %q", res.Status, code, msg)
 	}
-	shape := createBody(r.host.serviceID, "claude-worker", "b10-taken") // also a duplicate name
+	shape := createBody(r.host.serviceID, "claude-worker", "validation-taken") // also a duplicate name
 	delete(shape["args"].(map[string]any), "model")
 	expectRefusal(t, "a body missing a field (and a duplicate name)", r.f.do(http.MethodPost, "/v1/workers", r.owner, shape), http.StatusBadRequest, "invalid_request", "")
-	wrongType := createBody(r.host.serviceID, "claude-worker", "b10-type")
+	wrongType := createBody(r.host.serviceID, "claude-worker", "validation-type")
 	wrongType["args"].(map[string]any)["description"] = 7
 	expectRefusal(t, "a field of the wrong type", r.f.do(http.MethodPost, "/v1/workers", r.owner, wrongType), http.StatusBadRequest, "invalid_request", "")
 	if after := r.countAgents(); after != before {
@@ -504,12 +504,12 @@ func TestWorkerHostTargetHostBeforeFirstReport(t *testing.T) {
 	if rep := other.report(); rep.Status != http.StatusNoContent {
 		t.Fatalf("second host report = %d %s", rep.Status, rep.Body)
 	}
-	c := r.create("b11-worker")
+	c := r.create("settings-worker")
 	res := r.f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", r.owner, map[string]any{"kind": "stop", "args": map[string]any{}, "idempotency_key": "stop-managed-worker"})
 	if res.Status != http.StatusCreated {
 		t.Fatalf("stop before the first report = %d %s, want 201", res.Status, res.Body)
 	}
-	var stop p6Command
+	var stop managedCommand
 	res.decode(t, &stop)
 	has := func(h *fakeHost, id string) bool {
 		for _, cmd := range h.pending() {
@@ -535,7 +535,7 @@ func TestWorkerHostTargetHostBeforeFirstReport(t *testing.T) {
 // Fields, kind remove .
 func TestWorkerHostDismissManagedWorker(t *testing.T) {
 	r := newP6Room(t)
-	c := r.create("c16-worker")
+	c := r.create("connection-worker")
 	var member struct {
 		Revision int `json:"revision"`
 	}
@@ -555,7 +555,7 @@ func TestWorkerHostDismissManagedWorker(t *testing.T) {
 	if result.Result != "dismissed" || result.Replayed || !strings.HasPrefix(result.DismissalID, "dsm_") || result.CommandID == nil {
 		t.Fatalf("want {result: dismissed, replayed: false, dismissal_id: dsm_…, command_id: cmd_…}: %s", res.Body)
 	}
-	var cmd p6Command
+	var cmd managedCommand
 	r.f.do(http.MethodGet, "/v1/workers/"+c.MemberID+"/commands/"+*result.CommandID, r.owner, nil).decode(t, &cmd)
 	var args map[string]any
 	_ = json.Unmarshal(cmd.Args, &args)
@@ -596,38 +596,38 @@ func TestWorkerHostDismissManagedWorker(t *testing.T) {
 func TestWorkerHostWorkerCommandLine(t *testing.T) {
 	r := newP6Room(t)
 	out, _, code := r.f.run("agent", "hosts")
-	if code != 0 || !strings.Contains(out, "Fixture Host ("+r.host.serviceID+")\n") || !strings.Contains(out, "  claude-stream-json: "+p6Model) {
-		t.Errorf("`teamup agent hosts`: want `Fixture Host (%s)` then `  claude-stream-json: %s`, exit 0; got %d:\n%s", r.host.serviceID, p6Model, code, out)
+	if code != 0 || !strings.Contains(out, "Fixture Host ("+r.host.serviceID+")\n") || !strings.Contains(out, "  claude-stream-json: "+managedModel) {
+		t.Errorf("`teamup agent hosts`: want `Fixture Host (%s)` then `  claude-stream-json: %s`, exit 0; got %d:\n%s", r.host.serviceID, managedModel, code, out)
 	}
-	r.create("g7-worker")
-	stdout, stderr, code := r.f.run("agent", "remove", "g7-worker")
-	if code != 2 || !strings.Contains(stdout+stderr, "Add --yes to remove g7-worker.") {
-		t.Errorf("remove without --yes: want exit 2 and `Add --yes to remove g7-worker.`, got %d:\n%s%s", code, stdout, stderr)
+	r.create("remove-worker")
+	stdout, stderr, code := r.f.run("agent", "remove", "remove-worker")
+	if code != 2 || !strings.Contains(stdout+stderr, "Add --yes to remove remove-worker.") {
+		t.Errorf("remove without --yes: want exit 2 and `Add --yes to remove remove-worker.`, got %d:\n%s%s", code, stdout, stderr)
 	}
-	stdout, stderr, code = r.f.run("agent", "stop", "g7-nobody")
-	if code != 2 || !strings.Contains(stdout+stderr, "No single agent is called g7-nobody.") {
-		t.Errorf("an unknown agent: want exit 2 and `No single agent is called g7-nobody.`, got %d:\n%s%s", code, stdout, stderr)
+	stdout, stderr, code = r.f.run("agent", "stop", "remove-nobody")
+	if code != 2 || !strings.Contains(stdout+stderr, "No single agent is called remove-nobody.") {
+		t.Errorf("an unknown agent: want exit 2 and `No single agent is called remove-nobody.`, got %d:\n%s%s", code, stdout, stderr)
 	}
-	stdout, stderr, code = r.f.run("agent", "remove", "g7-worker", "--yes")
-	if code != 0 || !regexp.MustCompile(`Removing g7-worker… \(cmd_[0-9a-z]{26}\)`).MatchString(stdout) {
-		t.Errorf("remove --yes: want exit 0 and `Removing g7-worker… (<command_id>)`, got %d:\n%s%s", code, stdout, stderr)
+	stdout, stderr, code = r.f.run("agent", "remove", "remove-worker", "--yes")
+	if code != 0 || !regexp.MustCompile(`Removing remove-worker… \(cmd_[0-9a-z]{26}\)`).MatchString(stdout) {
+		t.Errorf("remove --yes: want exit 0 and `Removing remove-worker… (<command_id>)`, got %d:\n%s%s", code, stdout, stderr)
 	}
 	for _, gone := range []string{"spawn", "enroll", "options", "show"} {
 		if _, _, code := r.f.run("agent", gone); code == 0 {
-			t.Errorf("`teamup agent %s` is removed (cli.md §1) but exits 0", gone)
+			t.Errorf("`teamup agent %s` is removed but exits 0", gone)
 		}
 	}
 }
 
 // ---- I. wire fields -----------------------------------------------------------
 
-// I8 (interface file): a worker report's adapter reaches the member's worker
+// A worker report's adapter reaches the member's worker
 // Object with the reporting host's ID.
 func TestWorkerHostWorkerAdapterField(t *testing.T) {
 	r := newP6Room(t)
-	c := r.create("i8-worker")
+	c := r.create("handoff-worker")
 	rep := r.host.call(http.MethodPut, "/v1/hosts/self/workers/"+c.MemberID, map[string]any{
-		"adapter": "claude-stream-json", "state": "running", "sub_state": "idle", "reason": nil, "model": p6Model, "effort": "medium",
+		"adapter": "claude-stream-json", "state": "running", "sub_state": "idle", "reason": nil, "model": managedModel, "effort": "medium",
 		"context": nil, "quota": []any{}, "recovering_since": nil, "autocompact": "auto",
 	})
 	if rep.Status != http.StatusNoContent {

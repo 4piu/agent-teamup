@@ -39,7 +39,7 @@ func TestTidytextNewClaudeAgentHasNoDescription(t *testing.T) {
 	f.up()
 	op := f.sender()
 	host := f.startClaude("7d17e7e0-0325-4000-8000-000000000001")
-	host.join("tt-a1-join")
+	host.join("tidy-text-join")
 
 	var list struct {
 		Members []ttMember `json:"members"`
@@ -129,7 +129,7 @@ func ttCardDescriptionLines(t *testing.T, f *fixture, name string) ([]string, st
 	if err := os.MkdirAll(shotDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	shot := filepath.Join(shotDir, "tidytext-a1-card.png")
+	shot := filepath.Join(shotDir, "tidy-text-card.png")
 	out := filepath.Join(f.root, "tt-card.json")
 	request, _ := json.Marshal(map[string]any{"url": strings.TrimSpace(string(rawURL)), "name": name, "shot": shot, "out": out})
 	requestPath := filepath.Join(f.root, "tt-card-request.json")

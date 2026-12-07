@@ -29,7 +29,7 @@ type llWorker struct {
 	RecoveringSince *string `json:"recovering_since"`
 }
 
-func (h *p6RealHost) llWorker(member string) llWorker {
+func (h *managedRealHost) llWorker(member string) llWorker {
 	h.f.t.Helper()
 	var doc struct {
 		Worker *llWorker `json:"worker"`
@@ -66,7 +66,7 @@ func llConnectorPID(t *testing.T, member string) int {
 	return 0
 }
 
-func (h *p6RealHost) llKillConnector(member string) time.Time {
+func (h *managedRealHost) llKillConnector(member string) time.Time {
 	h.f.t.Helper()
 	pid := llConnectorPID(h.f.t, member)
 	if pid == 0 {
@@ -80,13 +80,13 @@ func (h *p6RealHost) llKillConnector(member string) time.Time {
 }
 
 // llLogCount counts the Interfaces log lines for member in the host's stderr log.
-func (h *p6RealHost) llLogCount(member string) int {
+func (h *managedRealHost) llLogCount(member string) int {
 	raw, _ := os.ReadFile(filepath.Join(h.f.project, ".teamup", "logs", "plugins", "teamup.session-manager.stderr.log"))
 	return strings.Count(string(raw), "Managed link lost for "+member+"; restarting Claude Code.")
 }
 
 // llStart creates a running worker with mail delivered quickly.
-func (h *p6RealHost) llStart(name string) p6Created {
+func (h *managedRealHost) llStart(name string) managedCreated {
 	h.f.t.Helper()
 	c := h.create(name, "sonnet", "medium")
 	if cmd := h.waitCommand(c.MemberID, c.Command.CommandID, 40*time.Second); cmd.State != "done" {
@@ -103,7 +103,7 @@ func (h *p6RealHost) llStart(name string) p6Created {
 
 // llWatch polls the worker document until stop returns true, returning the
 // states in order of first appearance with the time each appeared.
-func (h *p6RealHost) llWatch(member string, within time.Duration, stop func(llWorker, []string) bool) (seen []string, at map[string]time.Time, last llWorker) {
+func (h *managedRealHost) llWatch(member string, within time.Duration, stop func(llWorker, []string) bool) (seen []string, at map[string]time.Time, last llWorker) {
 	h.f.t.Helper()
 	at = map[string]time.Time{}
 	deadline := time.Now().Add(within)
@@ -137,7 +137,7 @@ func hasState(seen []string, want string) bool {
 
 // llRecovered watches until the worker has been recovering and is running and
 // idle again on a second launch, within the bound.
-func (h *p6RealHost) llRecovered(member string, within time.Duration) (seen []string, at map[string]time.Time) {
+func (h *managedRealHost) llRecovered(member string, within time.Duration) (seen []string, at map[string]time.Time) {
 	h.f.t.Helper()
 	seen, at, _ = h.llWatch(member, within, func(w llWorker, seen []string) bool {
 		return hasState(seen, "recovering") && w.idle() && len(h.launches()) >= 2
@@ -145,7 +145,7 @@ func (h *p6RealHost) llRecovered(member string, within time.Duration) (seen []st
 	return seen, at
 }
 
-func (h *p6RealHost) llSameConversation(before []p6Launch) {
+func (h *managedRealHost) llSameConversation(before []managedLaunch) {
 	h.f.t.Helper()
 	after := h.launches()
 	if len(after) < 2 {
@@ -252,7 +252,7 @@ func TestLinklostAppKilledOneCycle(t *testing.T) {
 }
 
 // llLaunchTimes are the managed launches' start times, oldest first.
-func (h *p6RealHost) llLaunchTimes() []time.Time {
+func (h *managedRealHost) llLaunchTimes() []time.Time {
 	files, _ := filepath.Glob(filepath.Join(h.records, "launch-*.json"))
 	sort.Strings(files)
 	var out []time.Time
@@ -277,7 +277,7 @@ func (h *p6RealHost) llLaunchTimes() []time.Time {
 // shows whenever the worker is recovering after 5 s from the first loss, the
 // backoff grows and never returns to its first delay, and the cycle ends only
 // after the worker stayed joined for recovery_warning_ms.
-func llCrashLoop(t *testing.T, ttlFile string, start func(h *p6RealHost, c p6Created)) {
+func llCrashLoop(t *testing.T, ttlFile string, start func(h *managedRealHost, c managedCreated)) {
 	h := newP6RealHostConfigured(t, map[string]any{"recovery_warning_ms": 5000})
 	c := h.llStart("ll-a5")
 	ttl := filepath.Join(h.records, ttlFile)
@@ -351,13 +351,13 @@ func llCrashLoop(t *testing.T, ttlFile string, start func(h *p6RealHost, c p6Cre
 
 // The connector is killed, then ends itself 1 s after every join for 15 s.
 func TestLinklostConnectorLossLoop(t *testing.T) {
-	llCrashLoop(t, "connector-ttl-ms", func(h *p6RealHost, c p6Created) { h.llKillConnector(c.MemberID) })
+	llCrashLoop(t, "connector-ttl-ms", func(h *managedRealHost, c managedCreated) { h.llKillConnector(c.MemberID) })
 }
 
 // the app is killed, then ends
 // Itself 1 s after every join for 15 s.
 func TestLinklostAppExitLoop(t *testing.T) {
-	llCrashLoop(t, "app-ttl-ms", func(h *p6RealHost, c p6Created) {
+	llCrashLoop(t, "app-ttl-ms", func(h *managedRealHost, c managedCreated) {
 		if err := syscall.Kill(h.launches()[0].PID, syscall.SIGKILL); err != nil {
 			t.Fatalf("kill the app: %v", err)
 		}

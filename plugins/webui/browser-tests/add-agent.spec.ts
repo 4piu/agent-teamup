@@ -1,12 +1,12 @@
 import {expect, test} from "./csp-test";
-import {mock, openP6Add, p6Fixture} from "./worker-fixture";
+import {mock, openAddWorker, workerFixture} from "./worker-fixture";
 
 // These browser cases intentionally fail against
 // cd6e0887. Mock runs are caller evidence; integrated acceptance is separate.
 test.afterEach(async ({request}) => {await request.post(`${mock}/test/reset`);});
 
 test("Create takes templates, model, effort and folder from config and host", async ({page}) => {
-  const fixture = await p6Fixture(page), dialog = await openP6Add(page);
+  const fixture = await workerFixture(page), dialog = await openAddWorker(page);
   const template = dialog.getByRole("combobox", {name:"Template", exact:true});
   await expect(template.locator("option")).toHaveText(["first", "second"]);
   await expect(template).toHaveValue("first");
@@ -26,9 +26,9 @@ test("Create takes templates, model, effort and folder from config and host", as
 });
 
 for (const invalid of ["model", "effort"] as const) test(`unlisted template ${invalid} requires an explicit supported choice`, async ({page}) => {
-  const fixture = await p6Fixture(page);
+  const fixture = await workerFixture(page);
   fixture.templates.first[invalid === "model" ? "model" : "reasoning_effort"] = "not-reported";
-  const dialog = await openP6Add(page);
+  const dialog = await openAddWorker(page);
   await dialog.getByRole("textbox", {name:"Name", exact:true}).fill("Explicit choice");
   const create = dialog.getByRole("button", {name:"Create", exact:true});
   await expect(create).toBeDisabled();
@@ -39,7 +39,7 @@ for (const invalid of ["model", "effort"] as const) test(`unlisted template ${in
 });
 
 test("model without effort keeps a disabled Effort row and sends null", async ({page}) => {
-  const fixture = await p6Fixture(page), dialog = await openP6Add(page);
+  const fixture = await workerFixture(page), dialog = await openAddWorker(page);
   await dialog.getByRole("combobox", {name:"Template", exact:true}).selectOption("second");
   await expect(dialog.getByRole("combobox", {name:"Effort", exact:true})).toBeVisible();
   await expect(dialog.getByRole("combobox", {name:"Effort", exact:true})).toBeDisabled();
@@ -51,7 +51,7 @@ test("model without effort keeps a disabled Effort row and sends null", async ({
 });
 
 test("Add existing requires a candidate and sends its template adapter", async ({page}) => {
-  const fixture = await p6Fixture(page), dialog = await openP6Add(page, "add_existing");
+  const fixture = await workerFixture(page), dialog = await openAddWorker(page, "add_existing");
   const conversation = dialog.getByRole("combobox", {name:"Conversation", exact:true});
   await expect(conversation).toHaveValue("");
   await expect(conversation.locator('option[value="existing-1"]')).toHaveText("Previous work · /project/previous");
@@ -69,7 +69,7 @@ test("Add existing requires a candidate and sends its template adapter", async (
 
 
 for (const state of ["done", "refused", "failed"]) test(`follows its exact command through ${state}, even with a newer unrelated command`, async ({page}) => {
-  const fixture = await p6Fixture(page), dialog = await openP6Add(page);
+  const fixture = await workerFixture(page), dialog = await openAddWorker(page);
   await dialog.getByRole("textbox", {name:"Name", exact:true}).fill("Own command");
   await dialog.getByRole("button", {name:"Create", exact:true}).click();
   await expect.poll(() => fixture.reads).toContain("/workers/mem_00000000000000000000000001/commands/cmd_00000000000000000000000001");

@@ -20,14 +20,14 @@ import (
 
 func TestScalediskWorkerRemove(t *testing.T) {
 	r := newP62Room(t)
-	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "sd-a22-worker", "args": map[string]any{
-		"host": r.hostID, "template": "claude-worker", "folder": r.f.project, "model": "sonnet", "effort": "medium", "display_name": "sd-a22-worker", "description": "", "autocompact": "auto"}})
+	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "scaled-disk-worker", "args": map[string]any{
+		"host": r.hostID, "template": "claude-worker", "folder": r.f.project, "model": "sonnet", "effort": "medium", "display_name": "scaled-disk-worker", "description": "", "autocompact": "auto"}})
 	if res.Status != http.StatusCreated {
 		t.Fatalf("create worker = %d %s", res.Status, res.Body)
 	}
 	var c struct {
 		MemberID string `json:"member_id"`
-		Command  p62Cmd `json:"command"`
+		Command  codexCmd `json:"command"`
 	}
 	res.decode(t, &c)
 	r.waitCmd(c.MemberID, c.Command.CommandID, 60*time.Second)

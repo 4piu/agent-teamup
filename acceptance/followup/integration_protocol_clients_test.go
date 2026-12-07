@@ -251,7 +251,7 @@ func protocolClientJoin(t *testing.T, f *fixture, app string, after ...protocolA
 
 // retain the original connector process across the supported normal
 // stop, entry install --from, and server start. Claude's unchanged oracle is
-// TestUpgradedRoomRefusesRunningConnector in acceptance/p3-storage.
+// TestUpgradedRoomRefusesRunningConnector in acceptance/room-storage.
 func TestIntegrationProtocolUpgradeRunningClients(t *testing.T) {
 	if err := os.MkdirAll(scratchParent(), 0700); err != nil {
 		t.Fatal(err)

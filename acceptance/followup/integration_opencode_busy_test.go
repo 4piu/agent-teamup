@@ -100,7 +100,7 @@ func TestIntegrationOpenCodeOwnBusy(t *testing.T) {
 		return false
 	}, "native execution emits working, without a fabricated busy signal")
 	person, channel := f.sender(), f.channelID(o.operator)
-	for index, c := range []struct{ marker, priority, delivery string }{{"i3-normal-busy", "normal", "queue"}, {"i3-urgent-busy", "urgent", "steer"}} {
+	for index, c := range []struct{ marker, priority, delivery string }{{"steer-normal-busy", "normal", "queue"}, {"steer-urgent-busy", "urgent", "steer"}} {
 		start := time.Now()
 		m, err := f.postPriority(person, channel, o.member, c.marker, nil, c.priority)
 		if err != nil {

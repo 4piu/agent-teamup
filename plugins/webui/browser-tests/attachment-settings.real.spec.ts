@@ -17,7 +17,7 @@ test.beforeEach(async ({}, info) => {
 });
 test.afterEach(async () => {if (room) await room.cleanup();});
 
-test("attachment-settings-01 slice: attachment hints show the room's current file size and count settings", async ({page}, info) => {
+test("Attachment hints show the room's current file size and count settings", async ({page}, info) => {
   const session = await room.coreCall<{session_handle: string}>("POST", "/v1/sessions/operator", {attach_human: false, connector_protocol: 1});
   expect(session.status, "setup: real operator bootstrap").toBe(201);
   const settings = await room.coreCall<{revision: string; entries: Array<{key: string; running: unknown}>}>("GET", "/v1/config", undefined, session.body.session_handle);
@@ -51,7 +51,7 @@ test("attachment-settings-01 slice: attachment hints show the room's current fil
     await expect(page.locator(".tooltip-layer")).toContainText("4 KB each · up to 3");
   } finally {
     await Promise.all(readBodies);
-    await info.attach("attachment-settings-settings-and-page.json", {body: JSON.stringify({stage: "slice", settings_revision: settings.body.revision,
+    await info.attach("attachment-settings-settings-and-page.json", {body: JSON.stringify({stage: "room and page", settings_revision: settings.body.revision,
       expected: {max_attachment_bytes: 4096, max_message_attachments: 3}, current: values,
       observed_hint: await attach.getAttribute("data-tooltip"), reads, retired_route_responses: failures}, null, 2), contentType: "application/json"});
   }

@@ -33,7 +33,7 @@ func landSeen(f *fixture, id, member string) bool {
 }
 
 // landedFrames are the user frames the stand-in app received, oldest first.
-func (h *p6RealHost) landedFrames() []string {
+func (h *managedRealHost) landedFrames() []string {
 	names, _ := filepath.Glob(filepath.Join(h.records, "user-*.json"))
 	var out []string
 	for _, name := range names {
@@ -43,7 +43,7 @@ func (h *p6RealHost) landedFrames() []string {
 	return out
 }
 
-func (h *p6RealHost) waitFrames(n int, within time.Duration) []string {
+func (h *managedRealHost) waitFrames(n int, within time.Duration) []string {
 	h.f.t.Helper()
 	var got []string
 	h.f.waitFor(within, func() bool { got = h.landedFrames(); return len(got) >= n }, fmt.Sprintf("the app to receive %d landings", n))

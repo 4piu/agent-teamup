@@ -78,16 +78,16 @@ func TestCurrentSettingsEveryRefusalAsToday(t *testing.T) {
 	ch := f.channelID(human)
 	to := f.humanID(human)
 
-	coordinator := func(name string) p4Actor {
-		a := f.p4Actor(name)
+	coordinator := func(name string) liveActor {
+		a := f.liveActor(name)
 		m := f.currentSettingsMember(op, a.id)
-		r := f.p4JSON("PUT", "/v1/members/"+a.id+"/profile", op, map[string]any{"expected_revision": m.Revision, "profile": "coordinator"})
-		p4SetupCheck(t, r, 200, "")
+		r := f.liveJSON("PUT", "/v1/members/"+a.id+"/profile", op, map[string]any{"expected_revision": m.Revision, "profile": "coordinator"})
+		liveSetupCheck(t, r, 200, "")
 		return a
 	}
-	agents := map[string]p4Actor{}
+	agents := map[string]liveActor{}
 	for _, st := range []string{"expired", "closed", "replaced", "dismissed", "other"} {
-		agents[st] = coordinator("t3-" + st)
+		agents[st] = coordinator("replaced-settings-" + st)
 	}
 	tab := func() tabSession {
 		s := f.tabBootstrap(randomHex32(), randomHex32())
@@ -98,11 +98,11 @@ func TestCurrentSettingsEveryRefusalAsToday(t *testing.T) {
 	}
 	agentOps := []currentSettingsOp{
 		{"send", func(h string) (int, []byte) {
-			r := f.p4JSON("POST", "/v1/messages", h, map[string]any{"channel_id": ch, "recipient_member_ids": []string{to}, "priority": "normal", "content": map[string]any{"format": "text/plain", "text": "t3"}})
+			r := f.liveJSON("POST", "/v1/messages", h, map[string]any{"channel_id": ch, "recipient_member_ids": []string{to}, "priority": "normal", "content": map[string]any{"format": "text/plain", "text": "t3"}})
 			return r.status, r.body
 		}},
 		{"channel", func(h string) (int, []byte) {
-			r := f.p4JSON("POST", "/v1/channels", h, map[string]any{"name": "t3-" + randomHex32()[:8]})
+			r := f.liveJSON("POST", "/v1/channels", h, map[string]any{"name": "replaced-settings-" + randomHex32()[:8]})
 			return r.status, r.body
 		}},
 	}
@@ -140,7 +140,7 @@ func TestCurrentSettingsEveryRefusalAsToday(t *testing.T) {
 	run("person", "closed", personOps, closedTab.Handle)
 	// replaced
 	oldAgent := agents["replaced"].handle
-	f.connect("t3-replaced", "t3-replaced", nil)
+	f.connect("replaced-settings-replaced", "replaced-settings-replaced", nil)
 	run("agent", "replaced", agentOps, oldAgent)
 	client, tabID := randomHex32(), randomHex32()
 	rep := f.tabBootstrap(client, tabID)
@@ -150,7 +150,7 @@ func TestCurrentSettingsEveryRefusalAsToday(t *testing.T) {
 	run("person", "replaced", personOps, rep.Handle)
 	// dismissed
 	dm := f.currentSettingsMember(op, agents["dismissed"].id)
-	dr := f.p4JSON("POST", "/v1/members/"+dm.ID+":dismiss", op, map[string]any{"expected_revision": dm.Revision, "confirm": true, "options": map[string]any{"delete_native_session": false}, "idempotency_key": "t3-dismiss"})
+	dr := f.liveJSON("POST", "/v1/members/"+dm.ID+":dismiss", op, map[string]any{"expected_revision": dm.Revision, "confirm": true, "options": map[string]any{"delete_native_session": false}, "idempotency_key": "replaced-settings-dismiss"})
 	if dr.status != 200 && dr.status != 202 {
 		t.Fatalf("CURRENT_SETTINGS_SETUP_FAILURE: dismissal: %d %s", dr.status, dr.body)
 	}

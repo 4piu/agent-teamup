@@ -40,9 +40,9 @@ func TestCommandAdmittedBeforeTheStreamOpensIsActedOn(t *testing.T) {
 	h.waitState(c.MemberID, "running", 30*time.Second)
 }
 
-func (h *p6RealHost) waitCommandState(member, id string) string {
+func (h *managedRealHost) waitCommandState(member, id string) string {
 	h.f.t.Helper()
-	var cmd p6Command
+	var cmd managedCommand
 	h.f.do("GET", "/v1/workers/"+member+"/commands/"+id, h.owner, nil).decode(h.f.t, &cmd)
 	return cmd.State
 }
@@ -52,7 +52,7 @@ const hgBaseCommit = "5f6bd719"
 
 // hgBaseBundle builds the session-manager host of hgBaseCommit from git and
 // returns a plugin bundle folder around it (the candidate's bundle layout).
-func (h *p6RealHost) hgBaseBundle(t *testing.T) string {
+func (h *managedRealHost) hgBaseBundle(t *testing.T) string {
 	t.Helper()
 	f := h.f
 	src := filepath.Join(f.root, "base-src")

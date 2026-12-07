@@ -70,7 +70,7 @@ func TestModelRepairAppUpdate(t *testing.T) {
 // modelRepairOpenCode makes a private app home because this scenario changes settings.
 // Credentials are copied by SQLite backup, never printed; no model turn is sent.
 // The source app and every live room are untouched.
-func modelRepairOpenCode(t *testing.T) (*p6RealHost, string, *string) {
+func modelRepairOpenCode(t *testing.T) (*managedRealHost, string, *string) {
 	t.Helper()
 	f := newFixture(t)
 	nativeHome := filepath.Join(f.root, "native-home")
@@ -115,7 +115,7 @@ d.commit();d.close()
 	f.writeCfg("templates.json", `{"model-repair-oc":{"adapter":"opencode-service","sandbox":"danger-full-access"}}`)
 	f.up()
 	f.must("plugin", "enable", sessionManagerID, "--json")
-	h := &p6RealHost{f: f, owner: f.operator()}
+	h := &managedRealHost{f: f, owner: f.operator()}
 	var chosen string
 	var chosenEffort *string
 	f.waitFor(60*time.Second, func() bool {
@@ -162,7 +162,7 @@ d.commit();d.close()
 func TestModelRepairMissingModel(t *testing.T) {
 	h, listed, initialEffort := modelRepairOpenCode(t)
 	res := h.f.do("POST", "/v1/workers", h.owner, map[string]any{"kind": "create", "idempotency_key": "model-repair-create", "args": map[string]any{"host": h.hostID, "template": "model-repair-oc", "folder": h.f.project, "model": listed, "effort": initialEffort, "display_name": "model-repair-opencode", "description": "", "autocompact": "auto"}})
-	var c p6Created
+	var c managedCreated
 	res.decode(t, &c)
 	if res.Status != 201 || c.MemberID == "" {
 		t.Fatalf("fixture create: %d %s", res.Status, res.Body)

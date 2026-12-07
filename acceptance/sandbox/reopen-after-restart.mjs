@@ -16,14 +16,14 @@ const posts = (file, t0) => readLog(file).filter((e) => e.kind === "request" && 
 const interactive = async (page) => page.getByRole("textbox", {name: /^Message/}).first().isVisible().catch(() => false);
 
 async function variant(label, setup, act) {
-  const {context, logFile} = await newContext(browser, {name: `S3-${label}`, viewport});
+  const {context, logFile} = await newContext(browser, {name: `restart-${label}`, viewport});
   const page = await context.newPage(); page.__accName = label;
   await setup?.(page, context);
   const t0 = Date.now();
   await page.goto(url);
   await sleep(6000);
   await act?.(page, context);
-  await page.screenshot({path: join(evidence, `S3-${viewport}-${label}.png`)});
+  await page.screenshot({path: join(evidence, `restart-${viewport}-${label}.png`)});
   note(`${label}: overlay/inert entries ${JSON.stringify(overlayEntries(logFile, label))}; activation POSTs ${posts(logFile, t0)}; composer visible ${await interactive(page)}`);
   await context.close();
 }
@@ -45,7 +45,7 @@ await variant("unreachable", (page) => page.route(activate, (route) => route.abo
   await sleep(4000);
   const overlay = page.locator(".auth-overlay");
   note(`unreachable: overlay text ${JSON.stringify(await overlay.innerText().catch(() => null))}; Try again ${await overlay.getByRole("button", {name: "Try again"}).count()}; link ${await overlay.getByRole("link").count()}`);
-  await page.screenshot({path: join(evidence, `S3-${viewport}-unreachable-overlay.png`)});
+  await page.screenshot({path: join(evidence, `restart-${viewport}-unreachable-overlay.png`)});
   const before = Date.now();
   await overlay.getByRole("button", {name: "Try again"}).click();
   await sleep(4000);

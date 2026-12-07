@@ -30,13 +30,13 @@ import (
 // Run: go test -tags 'acceptance managedagents' -count=1 -timeout 60m -run '^TestManagedCodex' -v ./acceptance/followup
 
 const (
-	p62Onboarding = "Teamup created this conversation. Reply with OK."
-	p62Applies    = "Applies when the worker next starts."
+	codexOnboarding = "Teamup created this conversation. Reply with OK."
+	codexApplies    = "Applies when the worker next starts."
 )
 
-var p62UUID = `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`
+var codexUUID = `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`
 
-type p62Room struct {
+type codexRoom struct {
 	f         *fixture
 	owner     string // operator session, not acting as a member: commands
 	person    string // operator session attached as the person: sends
@@ -49,7 +49,7 @@ type p62Room struct {
 	threads   map[string]bool // native threads this run created
 }
 
-func p62Env(base []string, codexHome string) []string {
+func codexEnv(base []string, codexHome string) []string {
 	var out []string
 	for _, kv := range base {
 		if strings.HasPrefix(kv, "TEAMUP_") || strings.HasPrefix(kv, "OPENCODE") || strings.HasPrefix(kv, "CLAUDE_CODE_") || strings.HasPrefix(kv, "CODEX_HOME=") {
@@ -60,11 +60,11 @@ func p62Env(base []string, codexHome string) []string {
 	return append(out, "CODEX_HOME="+codexHome)
 }
 
-// p62RoomHook lets another slice's cases add to the room's host section and
+// codexRoomHook lets callers add to the room's host section and
 // templates before the room starts (the OpenCode cases add their own binary and template).
-var p62RoomHook func(f *fixture, r *p62Room, section, templates map[string]any)
+var codexRoomHook func(f *fixture, r *codexRoom, section, templates map[string]any)
 
-func newP62Room(t *testing.T) *p62Room {
+func newP62Room(t *testing.T) *codexRoom {
 	t.Helper()
 	realCodex, err := exec.LookPath("codex")
 	if err != nil {
@@ -79,8 +79,8 @@ func newP62Room(t *testing.T) *p62Room {
 		t.Fatalf("fixture precondition: Codex is signed in at %s: %v", codexHome, err)
 	}
 	f := newFixture(t)
-	f.env = p62Env(f.env, codexHome)
-	r := &p62Room{f: f, codexHome: codexHome, threads: map[string]bool{}}
+	f.env = codexEnv(f.env, codexHome)
+	r := &codexRoom{f: f, codexHome: codexHome, threads: map[string]bool{}}
 	r.work = filepath.Join(f.root, "codex-work")
 	r.wrapper = filepath.Join(f.root, "codexwrap")
 	r.claudeDir = filepath.Join(f.root, "fakeclaude")
@@ -101,8 +101,8 @@ func newP62Room(t *testing.T) *p62Room {
 		"codex-worker": map[string]any{"adapter": "codex-app-server", "sandbox": "read-only", "approval_policy": "never",
 			"base_instructions": "You are a Teamup test worker. Answer exactly what a message asks and nothing more."},
 	}
-	if p62RoomHook != nil {
-		p62RoomHook(f, r, sectionDoc, templateDoc)
+	if codexRoomHook != nil {
+		codexRoomHook(f, r, sectionDoc, templateDoc)
 	}
 	section, _ := json.Marshal(sectionDoc)
 	f.writeCfg("plugins/"+sessionManagerID+".json", string(section))
@@ -146,7 +146,7 @@ func newP62Room(t *testing.T) *p62Room {
 
 // ---- host report -----------------------------------------------------------
 
-type p62Adapter struct {
+type codexAdapter struct {
 	Adapter      string `json:"adapter"`
 	Capabilities *struct {
 		Compact     bool `json:"compact"`
@@ -170,18 +170,18 @@ type p62Adapter struct {
 	DefaultEffort string   `json:"default_effort"`
 }
 
-func (r *p62Room) adapters() map[string]p62Adapter {
+func (r *codexRoom) adapters() map[string]codexAdapter {
 	r.f.t.Helper()
 	var hosts struct {
 		Hosts []struct {
 			Report struct {
-				Adapters []p62Adapter `json:"adapters"`
+				Adapters []codexAdapter `json:"adapters"`
 			} `json:"report"`
 		} `json:"hosts"`
 	}
 	res := r.f.do(http.MethodGet, "/v1/hosts", r.owner, nil)
 	res.decode(r.f.t, &hosts)
-	out := map[string]p62Adapter{}
+	out := map[string]codexAdapter{}
 	if len(hosts.Hosts) == 1 {
 		for _, a := range hosts.Hosts[0].Report.Adapters {
 			out[a.Adapter] = a
@@ -192,7 +192,7 @@ func (r *p62Room) adapters() map[string]p62Adapter {
 
 // cheapModel picks the listed Codex model that looks cheapest (a "mini" or
 // "luna" name, else the last listed) and an effort it offers.
-func (r *p62Room) cheapModel() (model, effort string) {
+func (r *codexRoom) cheapModel() (model, effort string) {
 	r.f.t.Helper()
 	a := r.adapters()["codex-app-server"]
 	if len(a.Models) == 0 {
@@ -216,13 +216,13 @@ func (r *p62Room) cheapModel() (model, effort string) {
 
 // ---- commands and workers --------------------------------------------------
 
-type p62Cmd struct {
+type codexCmd struct {
 	CommandID  string  `json:"command_id"`
 	State      string  `json:"state"`
 	ResultText *string `json:"result_text"`
 }
 
-func (c p62Cmd) text() string {
+func (c codexCmd) text() string {
 	if c.ResultText == nil {
 		return ""
 	}
@@ -231,13 +231,13 @@ func (c p62Cmd) text() string {
 
 // String prints the result text, not its pointer, wherever a case prints a
 // command with %v or %+v.
-func (c p62Cmd) String() string {
+func (c codexCmd) String() string {
 	return fmt.Sprintf("{CommandID:%s State:%s ResultText:%q}", c.CommandID, c.State, c.text())
 }
 
-func (r *p62Room) waitCmd(member, id string, within time.Duration) p62Cmd {
+func (r *codexRoom) waitCmd(member, id string, within time.Duration) codexCmd {
 	r.f.t.Helper()
-	var cmd p62Cmd
+	var cmd codexCmd
 	r.f.waitFor(within, func() bool {
 		r.f.do(http.MethodGet, "/v1/workers/"+member+"/commands/"+id, r.owner, nil).decode(r.f.t, &cmd)
 		return cmd.State != "pending"
@@ -245,13 +245,13 @@ func (r *p62Room) waitCmd(member, id string, within time.Duration) p62Cmd {
 	return cmd
 }
 
-func (r *p62Room) run(member, kind string, args map[string]any, within time.Duration) p62Cmd {
+func (r *codexRoom) run(member, kind string, args map[string]any, within time.Duration) codexCmd {
 	r.f.t.Helper()
 	if args == nil {
 		args = map[string]any{}
 	}
 	res := r.f.do(http.MethodPost, "/v1/workers/"+member+"/commands", r.owner, map[string]any{"kind": kind, "args": args, "idempotency_key": "p62-" + kind + "-" + randomHex32()[:10]})
-	var cmd p62Cmd
+	var cmd codexCmd
 	res.decode(r.f.t, &cmd)
 	if res.Status != http.StatusCreated {
 		r.f.t.Fatalf("%s = %d %s", kind, res.Status, res.Body)
@@ -262,10 +262,10 @@ func (r *p62Room) run(member, kind string, args map[string]any, within time.Dura
 	return cmd
 }
 
-func (r *p62Room) createCodex(name string, autocompact any) string {
+func (r *codexRoom) createCodex(name string, autocompact any) string {
 	r.f.t.Helper()
 	model, effort := r.cheapModel()
-	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "p62-c-" + name, "args": map[string]any{
+	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "codex-create-" + name, "args": map[string]any{
 		"host": r.hostID, "template": "codex-worker", "folder": r.work, "model": model, "effort": effort,
 		"display_name": name, "description": "", "autocompact": autocompact}})
 	if res.Status != http.StatusCreated {
@@ -273,7 +273,7 @@ func (r *p62Room) createCodex(name string, autocompact any) string {
 	}
 	var c struct {
 		MemberID string `json:"member_id"`
-		Command  p62Cmd `json:"command"`
+		Command  codexCmd `json:"command"`
 	}
 	res.decode(r.f.t, &c)
 	r.f.t.Cleanup(func() { r.noteThread(c.MemberID) })
@@ -285,11 +285,11 @@ func (r *p62Room) createCodex(name string, autocompact any) string {
 	return c.MemberID
 }
 
-func (r *p62Room) memberDoc(member string) string {
+func (r *codexRoom) memberDoc(member string) string {
 	return string(r.f.do(http.MethodGet, "/v1/members/"+member, r.owner, nil).Body)
 }
 
-func (r *p62Room) worker(member string) (state, sub string, doc map[string]json.RawMessage) {
+func (r *codexRoom) worker(member string) (state, sub string, doc map[string]json.RawMessage) {
 	r.f.t.Helper()
 	var m struct {
 		Worker map[string]json.RawMessage `json:"worker"`
@@ -300,29 +300,29 @@ func (r *p62Room) worker(member string) (state, sub string, doc map[string]json.
 	return state, sub, m.Worker
 }
 
-func (r *p62Room) waitIdle(member string, within time.Duration) {
+func (r *codexRoom) waitIdle(member string, within time.Duration) {
 	r.f.t.Helper()
 	r.waitSub(member, "running", "idle", within)
 }
 
-func (r *p62Room) waitSub(member, state, sub string, within time.Duration) {
+func (r *codexRoom) waitSub(member, state, sub string, within time.Duration) {
 	r.f.t.Helper()
 	r.f.waitFor(within, func() bool { s, b, _ := r.worker(member); return s == state && b == sub }, "worker "+state+" · "+sub)
 }
 
-func (r *p62Room) autocompact(member string) string {
+func (r *codexRoom) autocompact(member string) string {
 	_, _, w := r.worker(member)
 	return strings.TrimSpace(string(w["autocompact"]))
 }
 
-var p62ThreadRE = regexp.MustCompile(`codex[^0-9a-f]{1,24}(` + p62UUID + `)`)
+var codexThreadRE = regexp.MustCompile(`codex[^0-9a-f]{1,24}(` + codexUUID + `)`)
 
 // threadOf is the native thread a member joined under (codex:<thread>). The
 // member document no longer carries the connector subject, so the
 // room's own record is read from a consistent VACUUM INTO copy: agent_members
 // holds the namespace and the subject value.
-func (r *p62Room) threadOf(member string) (string, bool) {
-	if m := p62ThreadRE.FindStringSubmatch(r.memberDoc(member)); m != nil {
+func (r *codexRoom) threadOf(member string) (string, bool) {
+	if m := codexThreadRE.FindStringSubmatch(r.memberDoc(member)); m != nil {
 		return m[1], true
 	}
 	live, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: filepath.Join(r.f.teamup(), "data", "room.sqlite3"), RawQuery: "mode=ro"}).String())
@@ -330,7 +330,7 @@ func (r *p62Room) threadOf(member string) (string, bool) {
 		return "", false
 	}
 	defer live.Close()
-	copyPath := filepath.Join(r.f.root, fmt.Sprintf("p62-copy-%d.sqlite3", time.Now().UnixNano()))
+	copyPath := filepath.Join(r.f.root, fmt.Sprintf("codex-copy-%d.sqlite3", time.Now().UnixNano()))
 	if _, err := live.Exec("VACUUM INTO ?", copyPath); err != nil {
 		return "", false
 	}
@@ -344,13 +344,13 @@ func (r *p62Room) threadOf(member string) (string, bool) {
 	if db.QueryRow("SELECT connector_namespace, connector_subject_value FROM agent_members WHERE member_id = ?", member).Scan(&namespace, &subject) != nil {
 		return "", false
 	}
-	if namespace != "codex" || !regexp.MustCompile("^"+p62UUID+"$").MatchString(subject) {
+	if namespace != "codex" || !regexp.MustCompile("^"+codexUUID+"$").MatchString(subject) {
 		return "", false
 	}
 	return subject, true
 }
 
-func (r *p62Room) thread(member string) string {
+func (r *codexRoom) thread(member string) string {
 	r.f.t.Helper()
 	thread, ok := r.threadOf(member)
 	if !ok {
@@ -359,14 +359,14 @@ func (r *p62Room) thread(member string) string {
 	return thread
 }
 
-func (r *p62Room) noteThread(member string) {
+func (r *codexRoom) noteThread(member string) {
 	if thread, ok := r.threadOf(member); ok {
 		r.threads[thread] = true
 	}
 }
 
 // say sends one message to the worker as the owner.
-func (r *p62Room) say(member, text string) {
+func (r *codexRoom) say(member, text string) {
 	r.f.t.Helper()
 	r.f.post(r.person, r.channel, member, text, nil)
 }
@@ -375,7 +375,7 @@ func (r *p62Room) say(member, text string) {
 // that Codex ran it: the message is in the native rollout as a user message
 // (it landed) and a task_complete follows (the turn ended). It never reads what
 // the model chose to say or send. marker is a string the text carries.
-func (r *p62Room) turn(member, text, marker string, within time.Duration) {
+func (r *codexRoom) turn(member, text, marker string, within time.Duration) {
 	r.f.t.Helper()
 	thread := r.thread(member)
 	before := countLines(r.rolloutNow(thread), `"type":"task_complete"`)
@@ -398,7 +398,7 @@ func userLinesWith(lines []string, marker string) int {
 }
 
 // rolloutNow is the thread's native rollout, or nil while it does not exist.
-func (r *p62Room) rolloutNow(thread string) []string {
+func (r *codexRoom) rolloutNow(thread string) []string {
 	files, _ := filepath.Glob(filepath.Join(r.codexHome, "sessions", "*", "*", "*", "rollout-*-"+thread+".jsonl"))
 	if len(files) != 1 {
 		return nil
@@ -419,7 +419,7 @@ func (r *p62Room) rolloutNow(thread string) []string {
 
 // ---- native evidence -------------------------------------------------------
 
-func (r *p62Room) rollout(thread string) []string {
+func (r *codexRoom) rollout(thread string) []string {
 	r.f.t.Helper()
 	files, _ := filepath.Glob(filepath.Join(r.codexHome, "sessions", "*", "*", "*", "rollout-*-"+thread+".jsonl"))
 	if len(files) != 1 {
@@ -482,7 +482,7 @@ func countLines(lines []string, sub string) int {
 }
 
 // processes returns the command lines of processes whose command line holds all of parts.
-func p62Processes(parts ...string) []string {
+func codexProcesses(parts ...string) []string {
 	entries, _ := os.ReadDir("/proc")
 	var out []string
 	for _, e := range entries {
@@ -503,7 +503,7 @@ func p62Processes(parts ...string) []string {
 	return out
 }
 
-func p62Environ(pid string) map[string]string {
+func codexEnviron(pid string) map[string]string {
 	raw, _ := os.ReadFile(filepath.Join("/proc", pid, "environ"))
 	env := map[string]string{}
 	for _, kv := range strings.Split(string(raw), "\x00") {
@@ -516,11 +516,11 @@ func p62Environ(pid string) map[string]string {
 
 // mcpChild returns the pid and managed environment of the member's managed
 // Codex connector (the MCP child the app-server spawns).
-func (r *p62Room) mcpChild(member string) (pid string, env map[string]string) {
+func (r *codexRoom) mcpChild(member string) (pid string, env map[string]string) {
 	r.f.t.Helper()
-	for _, line := range p62Processes("connector", "codex", "mcp", "--managed") {
+	for _, line := range codexProcesses("connector", "codex", "mcp", "--managed") {
 		p, _, _ := strings.Cut(line, " ")
-		if e := p62Environ(p); e["TEAMUP_MANAGED_MEMBER"] == member {
+		if e := codexEnviron(p); e["TEAMUP_MANAGED_MEMBER"] == member {
 			return p, e
 		}
 	}
@@ -529,7 +529,7 @@ func (r *p62Room) mcpChild(member string) (pid string, env map[string]string) {
 
 // ---- a stdio client for the owner's Codex app-server ----------------------
 
-type p62Native struct {
+type codexNative struct {
 	t     *testing.T
 	cmd   *exec.Cmd
 	in    *json.Encoder
@@ -537,7 +537,7 @@ type p62Native struct {
 	n     int
 }
 
-func (r *p62Room) native(cwd string) *p62Native {
+func (r *codexRoom) native(cwd string) *codexNative {
 	r.f.t.Helper()
 	cmd := exec.Command("codex", "app-server", "--listen", "stdio://")
 	cmd.Dir, cmd.Env = cwd, r.f.env
@@ -547,7 +547,7 @@ func (r *p62Room) native(cwd string) *p62Native {
 	if err := cmd.Start(); err != nil {
 		r.f.t.Fatalf("fixture precondition: start codex app-server: %v", err)
 	}
-	n := &p62Native{t: r.f.t, cmd: cmd, in: json.NewEncoder(stdin), lines: make(chan map[string]json.RawMessage, 1024)}
+	n := &codexNative{t: r.f.t, cmd: cmd, in: json.NewEncoder(stdin), lines: make(chan map[string]json.RawMessage, 1024)}
 	go func() {
 		sc := bufio.NewScanner(stdout)
 		sc.Buffer(make([]byte, 1<<20), 1<<26)
@@ -565,7 +565,7 @@ func (r *p62Room) native(cwd string) *p62Native {
 	return n
 }
 
-func (n *p62Native) close() {
+func (n *codexNative) close() {
 	if n.cmd.Process != nil {
 		_ = syscall.Kill(-n.cmd.Process.Pid, syscall.SIGKILL)
 		_ = n.cmd.Wait()
@@ -573,7 +573,7 @@ func (n *p62Native) close() {
 }
 
 // call returns the result, or the error object as a string prefixed "error:".
-func (n *p62Native) call(method string, params map[string]any) string {
+func (n *codexNative) call(method string, params map[string]any) string {
 	n.t.Helper()
 	n.n++
 	id := n.n
@@ -597,7 +597,7 @@ func (n *p62Native) call(method string, params map[string]any) string {
 	}
 }
 
-func (n *p62Native) waitMethod(method string, within time.Duration) {
+func (n *codexNative) waitMethod(method string, within time.Duration) {
 	n.t.Helper()
 	deadline := time.After(within)
 	for {
@@ -619,7 +619,7 @@ func (n *p62Native) waitMethod(method string, within time.Duration) {
 // room is taken down first (a worker's app-server holds its thread open), each
 // thread/delete reply is read, and the rollout file must be gone. A thread that
 // is still there after three tries is a cleanup failure and fails the
-func (r *p62Room) deleteNativeThreads() {
+func (r *codexRoom) deleteNativeThreads() {
 	if len(r.threads) == 0 {
 		return
 	}
@@ -696,7 +696,7 @@ type discard struct{}
 
 func (discard) Write(p []byte) (int, error) { return len(p), nil }
 
-func p62ArgValue(args []string, name string) (string, bool) {
+func codexArgValue(args []string, name string) (string, bool) {
 	for i, a := range args {
 		if a == name && i+1 < len(args) {
 			return args[i+1], true
@@ -707,7 +707,7 @@ func p62ArgValue(args []string, name string) (string, bool) {
 
 // gateTurn reads the gate wrapper's record: the native turn ID of the
 // onboarding turn it is withholding the completion of, and when it saw it.
-func (r *p62Room) gateTurn() (string, time.Time) {
+func (r *codexRoom) gateTurn() (string, time.Time) {
 	raw, err := os.ReadFile(filepath.Join(r.wrapper, "gate-record.jsonl"))
 	if err != nil {
 		return "", time.Time{}
@@ -728,7 +728,7 @@ func (r *p62Room) gateTurn() (string, time.Time) {
 
 // hostOperation reports whether the host store holds an operation record for
 // the command (the host's durable record that it is running it).
-func (r *p62Room) hostOperation(commandID string) bool {
+func (r *codexRoom) hostOperation(commandID string) bool {
 	files, _ := filepath.Glob(filepath.Join(r.f.teamup(), "data", "host", "svc_*.sqlite3"))
 	for _, file := range files {
 		db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: file, RawQuery: "mode=ro"}).String())

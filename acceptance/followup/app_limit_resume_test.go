@@ -161,10 +161,10 @@ func (p *a2Provider) serve(w http.ResponseWriter, r *http.Request) {
 
 // a2CodexRoom is a Codex room whose app talks only to the provider; the host's
 // limit retry interval is retryMs (the setting's minimum is 60000), when above zero.
-func a2CodexRoom(t *testing.T, retryMs int) (*p62Room, *a2Provider) {
+func a2CodexRoom(t *testing.T, retryMs int) (*codexRoom, *a2Provider) {
 	t.Helper()
 	provider := newA2Provider(t)
-	p62RoomHook = func(f *fixture, r *p62Room, section, templates map[string]any) {
+	codexRoomHook = func(f *fixture, r *codexRoom, section, templates map[string]any) {
 		var cfg struct {
 			MCP map[string]any `toml:"mcp_servers"`
 		}
@@ -200,7 +200,7 @@ func a2CodexRoom(t *testing.T, retryMs int) (*p62Room, *a2Provider) {
 			section["limit_retry_interval_ms"] = retryMs
 		}
 	}
-	defer func() { p62RoomHook = nil }()
+	defer func() { codexRoomHook = nil }()
 	r := newP62Room(t)
 	a2QuickMail(t, r)
 	a2Beat(t, r)
@@ -208,8 +208,8 @@ func a2CodexRoom(t *testing.T, retryMs int) (*p62Room, *a2Provider) {
 }
 
 const (
-	a2OCModelA = "claude-a2-a"
-	a2OCModelB = "claude-a2-b"
+	a2OCModelA = "claude-steady"
+	a2OCModelB = "claude-alternate"
 )
 
 // a2OpenCodeRoom is an OpenCode room whose app talks only to the provider.
@@ -231,7 +231,7 @@ func a2OpenCodeRoom(t *testing.T, retryMs int) (*hostfixOC, *a2Provider) {
 		"models":   map[string]any{"fixture": model("Owned fixture", a2OCModelA), "fixture2": model("Owned fixture two", a2OCModelB)},
 	}}})
 	var wrapper string
-	p62RoomHook = func(f *fixture, room *p62Room, section, templates map[string]any) {
+	codexRoomHook = func(f *fixture, room *codexRoom, section, templates map[string]any) {
 		wrapper = filepath.Join(f.root, "ocwrap")
 		if err := os.MkdirAll(wrapper, 0o700); err != nil {
 			t.Fatal(err)
@@ -261,15 +261,15 @@ func a2OpenCodeRoom(t *testing.T, retryMs int) (*hostfixOC, *a2Provider) {
 			section["limit_retry_interval_ms"] = retryMs
 		}
 	}
-	defer func() { p62RoomHook = nil }()
+	defer func() { codexRoomHook = nil }()
 	base := newP62Room(t)
 	a2QuickMail(t, base)
 	a2Beat(t, base)
-	return &hostfixOC{p62Room: base, wrapper: wrapper}, provider
+	return &hostfixOC{codexRoom: base, wrapper: wrapper}, provider
 }
 
 // a2Beat renews the owner's and the sender's sessions (90 s lease) while a long wait runs.
-func a2Beat(t *testing.T, r *p62Room) {
+func a2Beat(t *testing.T, r *codexRoom) {
 	done := make(chan struct{})
 	stopped := make(chan struct{})
 	go func() {
@@ -288,7 +288,7 @@ func a2Beat(t *testing.T, r *p62Room) {
 }
 
 // a2QuickMail sets the normal mail delay short, as the other real-app cases do.
-func a2QuickMail(t *testing.T, r *p62Room) {
+func a2QuickMail(t *testing.T, r *codexRoom) {
 	t.Helper()
 	var current struct {
 		Revision string `json:"revision"`
@@ -329,7 +329,7 @@ func (w a2Worker) resumes() time.Time {
 	return at
 }
 
-func (r *p62Room) a2Worker(member string) a2Worker {
+func (r *codexRoom) a2Worker(member string) a2Worker {
 	r.f.t.Helper()
 	var doc struct {
 		Worker *a2Worker `json:"worker"`
@@ -341,13 +341,13 @@ func (r *p62Room) a2Worker(member string) a2Worker {
 	return *doc.Worker
 }
 
-func (r *p62Room) a2Mail(member, text string) string {
+func (r *codexRoom) a2Mail(member, text string) string {
 	r.f.t.Helper()
 	return r.f.post(r.person, r.channel, member, text, nil).ID
 }
 
 // a2Watch records every state the worker shows until stop is called.
-func (r *p62Room) a2Watch(member string) (stop func() []string) {
+func (r *codexRoom) a2Watch(member string) (stop func() []string) {
 	var mu sync.Mutex
 	var seen []string
 	done, finished := make(chan struct{}), make(chan struct{})
@@ -388,7 +388,7 @@ func (r *p62Room) a2Watch(member string) (stop func() []string) {
 }
 
 // a2Notifications are the server notifications of a method the Codex gate recorded.
-func (r *p62Room) a2Notifications(method string) []string {
+func (r *codexRoom) a2Notifications(method string) []string {
 	var out []string
 	for _, rec := range gateRecords(r.wrapper) {
 		if rec.str("event") == "server_notification" && rec.str("method") == method {
@@ -399,7 +399,7 @@ func (r *p62Room) a2Notifications(method string) []string {
 }
 
 // a2WaitLimited waits for the limited state and returns the record and the time it was first seen.
-func (r *p62Room) a2WaitLimited(member string, within time.Duration) (a2Worker, time.Time) {
+func (r *codexRoom) a2WaitLimited(member string, within time.Duration) (a2Worker, time.Time) {
 	r.f.t.Helper()
 	var w a2Worker
 	deadline := time.Now().Add(within)
@@ -421,7 +421,7 @@ func (r *p62Room) a2WaitLimited(member string, within time.Duration) (a2Worker, 
 	return w, time.Time{}
 }
 
-func (r *p62Room) a2Write(dir, name string, v any) {
+func (r *codexRoom) a2Write(dir, name string, v any) {
 	r.f.t.Helper()
 	raw, err := json.Marshal(v)
 	if err != nil {
@@ -511,12 +511,12 @@ func a2CheckNoteAndMail(t *testing.T, p *a2Provider, reset time.Time, marks ...s
 // The wait; the app is free from the reset on.
 func TestAppLimitResumeCodexLimitWaitAndResume(t *testing.T) {
 	r, provider := a2CodexRoom(t, 0)
-	m := r.createCodex("a2-a1", "auto")
+	m := r.createCodex("buffered-mail", "auto")
 	reset := time.Now().Add(100 * time.Second).Truncate(time.Second)
 	r.a2Write(r.wrapper, "rate-limits-read.json", a2CodexRead(100, reset.Unix()))
 	provider.refuse("codex", reset, "")
 	stop := r.a2Watch(m)
-	r.a2Mail(m, "a2-a1 the trigger mail")
+	r.a2Mail(m, "buffered-mail the trigger mail")
 	r.f.waitFor(60*time.Second, func() bool { return !provider.firstRefused().IsZero() }, "the app refusing the trigger turn")
 	refused := provider.firstRefused()
 	r.f.waitFor(20*time.Second, func() bool {
@@ -539,7 +539,7 @@ func TestAppLimitResumeCodexLimitWaitAndResume(t *testing.T) {
 	}
 	during := len(provider.requests())
 	for i := 1; i <= 3; i++ {
-		_ = r.a2Mail(m, fmt.Sprintf("a2-a1 (MAIL%d) held while limited", i))
+		_ = r.a2Mail(m, fmt.Sprintf("buffered-mail (MAIL%d) held while limited", i))
 	}
 	time.Sleep(20 * time.Second) // well past the 5 s mail delay
 	if n := len(provider.requests()); n != during {
@@ -563,10 +563,10 @@ func TestAppLimitResumeCodexLimitWaitAndResume(t *testing.T) {
 // (60 s, the setting's minimum); the host trace carries a note about the failed read.
 func TestAppLimitResumeCodexReadFails(t *testing.T) {
 	r, provider := a2CodexRoom(t, 60000)
-	m := r.createCodex("a2-a2", "auto")
+	m := r.createCodex("limited-run", "auto")
 	touch(t, r.wrapper, "rate-limits-read-fail")
 	provider.refuse("codex", time.Now().Add(50*time.Second), "")
-	r.a2Mail(m, "a2-a2 the trigger mail")
+	r.a2Mail(m, "limited-run the trigger mail")
 	r.f.waitFor(60*time.Second, func() bool { return !provider.firstRefused().IsZero() }, "the app refusing the trigger turn")
 	refused := provider.firstRefused()
 	w, _ := r.a2WaitLimited(m, 30*time.Second)
@@ -611,14 +611,14 @@ func TestAppLimitResumeCodexReadFails(t *testing.T) {
 // (the app pushes both windows null) changes nothing.
 func TestAppLimitResumeCodexPushedWindows(t *testing.T) {
 	r, provider := a2CodexRoom(t, 0)
-	m := r.createCodex("a2-a3", "auto")
+	m := r.createCodex("usage-windows", "auto")
 	resetFive, resetWeek := time.Now().Add(3*time.Hour).Unix(), time.Now().Add(100*time.Hour).Unix()
 	provider.setPush(map[string]string{
 		"x-codex-primary-used-percent": "42.0", "x-codex-primary-window-minutes": "300", "x-codex-primary-reset-at": fmt.Sprint(resetFive),
 		"x-codex-secondary-used-percent": "24.0", "x-codex-secondary-window-minutes": "10080", "x-codex-secondary-reset-at": fmt.Sprint(resetWeek),
 	})
 	before := len(provider.requests())
-	r.a2Mail(m, "a2-a3 a free turn with the windows")
+	r.a2Mail(m, "usage-windows a free turn with the windows")
 	r.f.waitFor(60*time.Second, func() bool { return len(provider.requests()) > before }, "the free turn")
 	r.f.waitFor(30*time.Second, func() bool {
 		for _, f := range r.a2Notifications("account/rateLimits/updated") {
@@ -658,7 +658,7 @@ func TestAppLimitResumeCodexPushedWindows(t *testing.T) {
 	r.waitIdle(m, 60*time.Second)
 	provider.setPush(nil)
 	before = len(provider.requests())
-	r.a2Mail(m, "a2-a3 a free turn with no windows")
+	r.a2Mail(m, "usage-windows a free turn with no windows")
 	r.f.waitFor(60*time.Second, func() bool { return len(provider.requests()) > before }, "the second free turn")
 	r.waitIdle(m, 60*time.Second)
 	time.Sleep(3 * time.Second)
@@ -682,7 +682,7 @@ func a2OpenCodeRefusal(t *testing.T, kind string) {
 		retryMs = 60000
 	}
 	r, provider := a2OpenCodeRoom(t, retryMs)
-	m := r.create("a2-a4-" + kind)
+	m := r.create("provider-limit-" + kind)
 	var resetMeter time.Time
 	wantReset := func(refused time.Time) time.Time { return refused.Add(60 * time.Second) } // the retry interval
 	switch kind {
@@ -709,7 +709,7 @@ func a2OpenCodeRefusal(t *testing.T, kind string) {
 	}
 	provider.refuse(providerKind, refuseUntil, "")
 	stop := r.a2Watch(m)
-	r.a2Mail(m, "a2-a4 the trigger mail")
+	r.a2Mail(m, "provider-limit the trigger mail")
 	r.f.waitFor(60*time.Second, func() bool { return !provider.firstRefused().IsZero() }, "the app refusing the trigger turn")
 	// The refusal must reach the adapter as session.execution.failed with the type the
 	// case is named for (Alice: if 2.2.5 reports another type, the frame goes to her).
@@ -761,7 +761,7 @@ func a2OpenCodeRefusal(t *testing.T, kind string) {
 		}
 	}
 	mark := fmt.Sprintf("(A4MAIL-%s)", kind)
-	r.a2Mail(m, "a2-a4 "+mark+" held while limited")
+	r.a2Mail(m, "provider-limit "+mark+" held while limited")
 	resumeAt := w.resumes()
 	r.f.waitFor(time.Until(resumeAt)+90*time.Second, func() bool {
 		for _, q := range provider.after(resumeAt.Add(-time.Second)) {
@@ -811,22 +811,22 @@ func TestAppLimitResumeOpenCodeRateLimit(t *testing.T) { a2OpenCodeRefusal(t, "r
 // Turn: the limited one's note lands within 1 s of that turn's end.
 func TestAppLimitResumeCodexAccountFreeNote(t *testing.T) {
 	r, provider := a2CodexRoom(t, 0)
-	a := r.createCodex("a2-a5-limited", "auto")
-	b := r.createCodex("a2-a5-free", "auto")
+	a := r.createCodex("independent-worker-limited", "auto")
+	b := r.createCodex("independent-worker-free", "auto")
 	reset := time.Now().Add(time.Hour).Truncate(time.Second)
 	r.a2Write(r.wrapper, "rate-limits-read.json", a2CodexRead(100, reset.Unix()))
-	provider.refuse("codex", reset, "a2-a5-limited-trigger")
-	r.a2Mail(a, "a2-a5-limited-trigger")
+	provider.refuse("codex", reset, "independent-worker-limited-trigger")
+	r.a2Mail(a, "independent-worker-limited-trigger")
 	r.f.waitFor(60*time.Second, func() bool { return !provider.firstRefused().IsZero() }, "the app refusing the trigger turn")
 	r.a2WaitLimited(a, 30*time.Second)
 	provider.refuse("", time.Time{}, "") // the account is free
 	before := len(provider.requests())
-	r.a2Mail(b, "a2-a5-free-turn")
+	r.a2Mail(b, "independent-worker-free-turn")
 	r.f.waitFor(60*time.Second, func() bool { return len(provider.requests()) > before }, "the other worker's free turn")
 	freeAt := time.Time{}
 	r.f.waitFor(60*time.Second, func() bool {
 		for _, q := range provider.requests()[before:] {
-			if strings.Contains(q.Body, "a2-a5-free-turn") {
+			if strings.Contains(q.Body, "independent-worker-free-turn") {
 				freeAt = q.At
 				return true
 			}
@@ -836,7 +836,7 @@ func TestAppLimitResumeCodexAccountFreeNote(t *testing.T) {
 	var note a2Request
 	r.f.waitFor(30*time.Second, func() bool {
 		for _, q := range provider.requests()[before:] {
-			if strings.Contains(q.Body, a2Note) && strings.Contains(q.Body, "a2-a5-limited-trigger") {
+			if strings.Contains(q.Body, a2Note) && strings.Contains(q.Body, "independent-worker-limited-trigger") {
 				note = q
 				return true
 			}

@@ -176,10 +176,10 @@ func (p *nmProvider) waitEntered(t *testing.T) {
 
 // nmCodexRoom is a Codex room whose app talks only to the provider (the
 // onboarding turn too, so no real model is called).
-func nmCodexRoom(t *testing.T) (*p62Room, *nmProvider) {
+func nmCodexRoom(t *testing.T) (*codexRoom, *nmProvider) {
 	t.Helper()
 	provider := newNmProvider(t)
-	p62RoomHook = func(f *fixture, r *p62Room, section, templates map[string]any) {
+	codexRoomHook = func(f *fixture, r *codexRoom, section, templates map[string]any) {
 		var cfg struct {
 			MCP map[string]any `toml:"mcp_servers"`
 		}
@@ -212,7 +212,7 @@ func nmCodexRoom(t *testing.T) (*p62Room, *nmProvider) {
 			}
 		}
 	}
-	defer func() { p62RoomHook = nil }()
+	defer func() { codexRoomHook = nil }()
 	return newP62Room(t), provider
 }
 
@@ -242,7 +242,7 @@ func nmOpenCodeRoom(t *testing.T) (*hostfixOC, *nmProvider) {
 		"models":   map[string]any{"fixture": model("Owned fixture", nmOCModelA), "fixture2": model("Owned fixture two", nmOCModelB)},
 	}}})
 	var wrapper string
-	p62RoomHook = func(f *fixture, room *p62Room, section, templates map[string]any) {
+	codexRoomHook = func(f *fixture, room *codexRoom, section, templates map[string]any) {
 		wrapper = filepath.Join(f.root, "ocwrap")
 		if err := os.MkdirAll(wrapper, 0o700); err != nil {
 			t.Fatal(err)
@@ -269,13 +269,13 @@ func nmOpenCodeRoom(t *testing.T) (*hostfixOC, *nmProvider) {
 		section["opencode_binary"] = filepath.Join(wrapper, "opencode")
 		templates["opencode-worker"] = map[string]any{"adapter": "opencode-service", "sandbox": "danger-full-access"}
 	}
-	defer func() { p62RoomHook = nil }()
+	defer func() { codexRoomHook = nil }()
 	base := newP62Room(t)
-	return &hostfixOC{p62Room: base, wrapper: wrapper}, provider
+	return &hostfixOC{codexRoom: base, wrapper: wrapper}, provider
 }
 
 // nmQuickMail sets the normal mail delay short, as the other real-app cases do.
-func nmQuickMail(t *testing.T, r *p62Room) {
+func nmQuickMail(t *testing.T, r *codexRoom) {
 	t.Helper()
 	var current struct {
 		Revision string `json:"revision"`
@@ -291,7 +291,7 @@ func nmQuickMail(t *testing.T, r *p62Room) {
 // `next` while busy (pending, the worker still busy, nothing written), the turn
 // released (the change done, the worker idle, the held request on the old model),
 // and one message whose request names the new model.
-func nmHeldJourney(t *testing.T, r *p62Room, provider *nmProvider, member, next string, nextEffort any, oldModel, newModel string) {
+func nmHeldJourney(t *testing.T, r *codexRoom, provider *nmProvider, member, next string, nextEffort any, oldModel, newModel string) {
 	t.Helper()
 	nmQuickMail(t, r)
 	provider.arm("nextmodel hold")
@@ -304,7 +304,7 @@ func nmHeldJourney(t *testing.T, r *p62Room, provider *nmProvider, member, next 
 		t.Fatalf("fixture precondition: the held request runs on %q: %+v", oldModel, held)
 	}
 	res := r.f.do(http.MethodPost, "/v1/workers/"+member+"/commands", r.owner, map[string]any{"kind": "change_model", "args": map[string]any{"model": next, "effort": nextEffort}, "idempotency_key": "nm-app-" + randomHex32()[:10]})
-	var c p62Cmd
+	var c codexCmd
 	res.decode(t, &c)
 	if res.Status != http.StatusCreated || c.State != "pending" {
 		t.Fatalf("NEXTMODEL_PRODUCT_FAILURE: change_model on a busy worker is admitted and stays pending, got %d %+v", res.Status, c)
@@ -370,13 +370,13 @@ func TestNextmodelAppOpenCodeHeldTurn(t *testing.T) {
 		}
 		return nmOCModelA
 	}
-	nmHeldJourney(t, r.p62Room, provider, m, next, r.effort(next), upstream(current), upstream(next))
+	nmHeldJourney(t, r.codexRoom, provider, m, next, r.effort(next), upstream(current), upstream(next))
 }
 
 // nmControl (passes on the base) proves the fixture on a real app: a held turn makes
 // the worker busy and ends on release; an idle change applies; the next request
 // names the new model.
-func nmControl(t *testing.T, r *p62Room, provider *nmProvider, member, next string, nextEffort any, oldModel, newModel string) {
+func nmControl(t *testing.T, r *codexRoom, provider *nmProvider, member, next string, nextEffort any, oldModel, newModel string) {
 	t.Helper()
 	nmQuickMail(t, r)
 	provider.arm("nextmodel hold")
@@ -416,5 +416,5 @@ func TestNextmodelAppOpenCodeControl(t *testing.T) {
 	m := r.create("nm-oc-ctl")
 	current, _ := r.pair(m)
 	next := r.other(current)
-	nmControl(t, r.p62Room, provider, m, next, r.effort(next), nmOCModelA, nmOCModelB)
+	nmControl(t, r.codexRoom, provider, m, next, r.effort(next), nmOCModelA, nmOCModelB)
 }

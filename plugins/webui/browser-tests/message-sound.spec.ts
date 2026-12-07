@@ -1,5 +1,5 @@
 import {settleSeen} from "./seen-helpers";
-import {p5Receipt} from "./receipt-fixture";
+import {replyReceipt} from "./receipt-fixture";
 const unreadURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/unread");
 import {openPaired} from "./auth-helpers";
 import {expect, test, type Page, type APIRequestContext} from "./csp-test";
@@ -45,7 +45,7 @@ async function append(request: APIRequestContext, id: string, sender = "mem_code
     sender_member_id: sender, channel_id: "chn_global", recipient_member_ids: recipients,
     priority: "normal", reply_to_message_id: null, content: {format: "text/plain", text: id},
     attachments: [], question_batch: null, reactions: {sequence: 1, items: [], more_emoji: 0, next_cursor: null},
-    created_at: "2026-10-13T16:00:00Z", read_state: recipients.map((member_id) => p5Receipt(member_id))}});
+    created_at: "2026-10-13T16:00:00Z", read_state: recipients.map((member_id) => replyReceipt(member_id))}});
   return id;
 }
 const starts = (page: Page) => page.evaluate(() => (window as unknown as {audioProbe: AudioProbe}).audioProbe.starts.length);
@@ -112,7 +112,7 @@ test("the initial unread inbox is quiet; later growth in another channel chimes 
   const message = (id: string, sequence: number) => ({id, accepted_sequence: sequence, sender_member_id: "mem_codex",
     channel_id: "chn_webui", recipient_member_ids: ["human_self"], priority: "normal", reply_to_message_id: null,
     content: {format: "text/plain", text: id}, attachments: [], question_batch: null, reactions: {sequence: 1, items: [], more_emoji: 0, next_cursor: null},
-    created_at: "2026-10-13T16:00:00Z", read_state: [p5Receipt("human_self")]});
+    created_at: "2026-10-13T16:00:00Z", read_state: [replyReceipt("human_self")]});
   const mail = (messages: unknown[]) => ({history: messages, inbox: {messages, has_more: false, next_after_sequence: 300,
     unseen_total: messages.length, unseen_urgent: 0}});
   await request.post(`${mock}/test/mailbox`, {data: mail([message("msg_initial_unread", 299)])});

@@ -3,7 +3,7 @@ import {expect, test, type Locator, type Page} from "./csp-test";
 import {expectPageConnected, openPaired} from "./auth-helpers";
 import {boundsFindings} from "./bounds";
 import {closeMemberCard, memberCard, openMemberCard} from "./member-card-helpers";
-import {mock, p6Command, p6Fixture, p6Worker} from "./worker-fixture";
+import {mock, workerCommand, workerFixture, fixtureWorker} from "./worker-fixture";
 
 // This uses the shared browser room and its model-free host
 // fixture. It never starts an agent app or calls a model.
@@ -33,13 +33,13 @@ async function showMembers(page: Page) {
 }
 
 function managed(template: Record<string, any>, id: string, displayName: string, state: string, subState: string | null, activity: string | null, hostID?: string) {
-  const worker = {...p6Worker(state, subState), ...(hostID ? {host_id: hostID} : {}), activity: activity ? {text: activity, since: fixtureNow} : null};
+  const worker = {...fixtureWorker(state, subState), ...(hostID ? {host_id: hostID} : {}), activity: activity ? {text: activity, since: fixtureNow} : null};
   return {...structuredClone(template), id, display_name: displayName, kind: "agent", membership: "active", presence: "online", control_mode: "managed", profile: "worker",
     mail_paused: false, activity: null, runtime: null, worker, revision: 1};
 }
 
 async function loadFixture(page: Page, options: {busyActivity?: boolean; fillers?: number} = {}) {
-  const fixture = await p6Fixture(page);
+  const fixture = await workerFixture(page);
   const snapshot = await (await page.request.get(`${mock}/test/snapshot`)).json();
   const self = structuredClone(snapshot.members.find((member: any) => member.id === "human_self"));
   const personTemplate = snapshot.members.find((member: any) => member.id === "human_peer");
@@ -62,7 +62,7 @@ async function loadFixture(page: Page, options: {busyActivity?: boolean; fillers
   snapshot.live.members = structuredClone(snapshot.members);
   await page.request.post(`${mock}/test/snapshot`, {data: snapshot});
 
-  const pending = {member_name: names.pending, command: {...p6Command("change_model", {model: "model-a", effort: "high"}), member_id: pendingMemberID, created_at: now}};
+  const pending = {member_name: names.pending, command: {...workerCommand("change_model", {model: "model-a", effort: "high"}), member_id: pendingMemberID, created_at: now}};
   await page.route(url => url.pathname.endsWith("/api/v1/workers/open-commands"), route => route.fulfill({json: {items: [pending], has_more: false}}));
   await openPaired(page);
   await expectPageConnected(page);

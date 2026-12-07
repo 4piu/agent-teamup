@@ -116,24 +116,24 @@ func (r *nmRoom) hold(marker string) {
 
 // change sends change_model and returns the command without waiting. A refusal
 // (the base's answer for a busy worker) fails the
-func (r *nmRoom) change(model string, effort any) p6Command {
+func (r *nmRoom) change(model string, effort any) managedCommand {
 	r.f.t.Helper()
 	res := r.f.do(http.MethodPost, "/v1/workers/"+r.member+"/commands", r.owner, map[string]any{"kind": "change_model", "args": map[string]any{"model": model, "effort": effort}, "idempotency_key": "nm-cm-" + randomHex32()[:10]})
 	if res.Status != http.StatusCreated {
 		r.f.t.Fatalf("NEXTMODEL_PRODUCT_FAILURE: change_model on a busy worker is admitted (201), got %d %s", res.Status, res.Body)
 	}
-	var c p6Command
+	var c managedCommand
 	res.decode(r.f.t, &c)
 	return c
 }
 
-func (r *nmRoom) command(id string) p6Command {
-	var c p6Command
+func (r *nmRoom) command(id string) managedCommand {
+	var c managedCommand
 	r.f.do(http.MethodGet, "/v1/workers/"+r.member+"/commands/"+id, r.owner, nil).decode(r.f.t, &c)
 	return c
 }
 
-func (c p6Command) result() string {
+func (c managedCommand) result() string {
 	if c.ResultText == nil {
 		return ""
 	}
@@ -141,14 +141,14 @@ func (c p6Command) result() string {
 }
 
 // settled waits for a command to leave pending.
-func (r *nmRoom) settled(c p6Command, within time.Duration) p6Command {
+func (r *nmRoom) settled(c managedCommand, within time.Duration) managedCommand {
 	r.f.t.Helper()
 	return r.waitCommand(r.member, c.CommandID, within)
 }
 
 // stays checks that a command is still pending and the worker busy for the next
 // few seconds, with no switch written.
-func (r *nmRoom) stays(t *testing.T, c p6Command, what string) {
+func (r *nmRoom) stays(t *testing.T, c managedCommand, what string) {
 	t.Helper()
 	for i := 0; i < 6; i++ {
 		time.Sleep(500 * time.Millisecond)
@@ -165,7 +165,7 @@ func (r *nmRoom) stays(t *testing.T, c p6Command, what string) {
 }
 
 func (r *nmRoom) pair() (string, string) {
-	w := r.p6RealHost.worker(r.member)
+	w := r.managedRealHost.worker(r.member)
 	var model, effort string
 	if w != nil && w.Model != nil {
 		model = *w.Model
@@ -289,7 +289,7 @@ func TestNextmodelStopWhileChangeWaits(t *testing.T) {
 	if res.Status != http.StatusCreated {
 		t.Fatalf("stop = %d %s", res.Status, res.Body)
 	}
-	var stop p6Command
+	var stop managedCommand
 	res.decode(t, &stop)
 	if got := r.settled(stop, 60*time.Second); got.State != "done" {
 		t.Errorf("stop ends done: %+v", got)

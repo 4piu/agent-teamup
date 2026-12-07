@@ -1,5 +1,5 @@
 import { expect, test } from "./csp-test";
-import { p6Fixture, openP6Add, mock } from "./worker-fixture";
+import { workerFixture, openAddWorker, mock } from "./worker-fixture";
 // Count Unicode code points, not UTF-8 bytes
 // or UTF-16 code units. This is a wire/caller check, not room admission proof.
 test.afterEach(async ({ request }) => { await request.post(`${mock}/test/reset`); });
@@ -17,7 +17,7 @@ const cases = [
 for (const mode of ["create", "add_existing"] as const)
     for (const entry of cases)
         test(`${mode} ${entry.label}`, async ({ page }) => {
-            const fixture = await p6Fixture(page), dialog = await openP6Add(page, mode);
+            const fixture = await workerFixture(page), dialog = await openAddWorker(page, mode);
             if (mode === "add_existing") {
                 await dialog.getByRole("combobox", { name: "Conversation", exact: true }).selectOption("existing-1");
             }

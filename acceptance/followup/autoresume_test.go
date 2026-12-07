@@ -201,7 +201,7 @@ func (r *csRoom) arCommand(member, kind string, args map[string]any) (status int
 	}
 	res := r.f.do(http.MethodPost, "/v1/workers/"+member+"/commands", r.owner, map[string]any{"kind": kind, "idempotency_key": "ar-" + kind + "-" + randomHex32()[:8], "args": args})
 	if res.Status == http.StatusCreated {
-		var c p6Command
+		var c managedCommand
 		res.decode(r.f.t, &c)
 		if c.State == "pending" {
 			c = r.waitCommand(member, c.CommandID, 40*time.Second)
@@ -341,8 +341,8 @@ func TestAutoresumeTryNow(t *testing.T) {
 // Hour away); B ends a free turn. A's note lands within 1 s of B's turn end.
 func TestAutoresumeAccountFreeAgain(t *testing.T) {
 	r := newCsRoom(t)
-	a := r.worker("ar-a4-a")
-	b := r.worker("ar-a4-b")
+	a := r.worker("resume-peer-a")
+	b := r.worker("resume-peer-b")
 	reset := time.Now().Add(time.Hour).Truncate(time.Second)
 	r.arControl(a, reset, reset, 0)
 	r.arTrigger(t, a, "ar-a4 the trigger mail for A")
@@ -549,7 +549,7 @@ func TestAutoresumeCommandsWhileLimited(t *testing.T) {
 		t.Errorf("MODEL_LIMIT_PRODUCT_FAILURE: the retry note landed %s after change_model, want within 1 s", d)
 	}
 	r.waitIdle(m, 30*time.Second)
-	if got := r.p6RealHost.worker(m); got == nil || got.Model == nil || *got.Model != "haiku" || got.Effort != nil {
+	if got := r.managedRealHost.worker(m); got == nil || got.Model == nil || *got.Model != "haiku" || got.Effort != nil {
 		t.Errorf("MODEL_LIMIT_PRODUCT_FAILURE: the committed pair after change_model is %+v, want haiku with no effort", got)
 	}
 	status, state, text = r.arCommand(m, "stop", nil)
@@ -700,7 +700,7 @@ func TestAutoresumeFixtureSelfCheck(t *testing.T) {
 			t.Errorf("the transcript lacks %s: %s", want, transcript)
 		}
 	}
-	if got := (&csRoom{p6RealHost: &p6RealHost{records: records}}).arTimes("limited", "mem_x"); len(got) != 1 {
+	if got := (&csRoom{managedRealHost: &managedRealHost{records: records}}).arTimes("limited", "mem_x"); len(got) != 1 {
 		t.Errorf("limited records: %d, want 1", len(got))
 	}
 	send("22222222-2222-4222-8222-222222222222", "second")
@@ -711,7 +711,7 @@ func TestAutoresumeFixtureSelfCheck(t *testing.T) {
 	if raw, _ := json.Marshal(ev[0]); !strings.Contains(string(raw), `"utilization":0.06`) || !strings.Contains(string(raw), `"seven_day"`) {
 		t.Errorf("rate_limit_event frame lacks the scripted windows: %s", raw)
 	}
-	if got := (&csRoom{p6RealHost: &p6RealHost{records: records}}).arTimes("result", "mem_x"); len(got) != 1 {
+	if got := (&csRoom{managedRealHost: &managedRealHost{records: records}}).arTimes("result", "mem_x"); len(got) != 1 {
 		t.Errorf("result records: %d, want 1", len(got))
 	}
 	for _, i := range []int{1, 2} {
@@ -774,11 +774,11 @@ func TestAutoresumeWireConformance(t *testing.T) {
 	for _, name := range []string{"WorkerReport", "Worker"} {
 		m := regexp.MustCompile(`(?s)\n    ` + name + `:\n(.*?)(?:\n    [A-Z][A-Za-z]*:\n|\z)`).FindStringSubmatch(yaml)
 		if m == nil {
-			t.Fatalf("fixture precondition: p6-1.yaml has no %s", name)
+			t.Fatalf("fixture precondition: the worker contract has no %s", name)
 		}
 		block := m[1]
 		if !strings.Contains(block, "limited") || !strings.Contains(block, "resumes_at") || strings.Contains(block, "quota") {
-			t.Errorf("AUTORESUME_PRODUCT_FAILURE: p6-1.yaml %s must list limited and resumes_at and carry no quota", name)
+			t.Errorf("The worker contract %s must list limited and resumes_at and carry no quota", name)
 		}
 	}
 	// a real limited worker's member document conforms to the Worker schema

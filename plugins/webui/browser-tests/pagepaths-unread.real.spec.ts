@@ -17,7 +17,7 @@ test('real browser startup reads one successful unread summary and shows both ch
   const self=snapshot.body.caller.member_id,global=snapshot.body.channels.find((c:any)=>c.global);
   const second=await room.coreCall<any>('POST','/v1/channels',{name:'unread-second',description:'unread count'},human.body.session_handle,{'Idempotency-Key':'unread-second-channel'});expect(second.status).toBe(201);
   const identity={connector_protocol:1,adapter_id:'fixture.local',adapter_version:'1',subject_namespace:'fixture',subject_value:'unread-count-sender',display_name:'sender'};
-  const joined=await room.coreCall<any>('POST','/v1/sessions/agent:join',{...identity,idempotency_key:'a3r-sender'});expect(joined.status).toBe(200);
+  const joined=await room.coreCall<any>('POST','/v1/sessions/agent:join',{...identity,idempotency_key:'unread-replay-sender'});expect(joined.status).toBe(200);
   const sender=await room.coreCall<any>('POST','/v1/sessions/agent',identity);expect(sender.status).toBe(201);
   for(const [channel,count] of [[global.id,2],[second.body.id,3]] as const)for(let n=0;n<count;n++){
    const sent=await room.coreCall<any>('POST','/v1/messages',{channel_id:channel,recipient_member_ids:[self],priority:'normal',content:{format:'text/plain',text:`Unread ${channel} ${n}`},reply_to_message_id:null,selector_provenance:null},sender.body.session_handle,{'Idempotency-Key':`a3r-${channel}-${n}`});expect(sent.status).toBe(201);
@@ -37,6 +37,6 @@ test('real browser startup reads one successful unread summary and shows both ch
    await expect(page.getByRole('button',{name:`Jump to first unread in # ${channel.name}: ${count} unread messages`,exact:true})).toBeVisible();
   }
   expect(reads,'one browser unread-summary read at startup').toHaveLength(1);
-  await info.attach('real-unread-summary',{body:Buffer.from(JSON.stringify({product:process.env.TEAMUP_W6_PRODUCT_HEAD,browser_status:response.status(),browser_reads:reads.length,room_summary:reference.body,browser_summary:summary})),contentType:'application/json'});
+  await info.attach('real-unread-summary',{body:Buffer.from(JSON.stringify({product:process.env.TEAMUP_REAL_BROWSER_PRODUCT_HEAD,browser_status:response.status(),browser_reads:reads.length,room_summary:reference.body,browser_summary:summary})),contentType:'application/json'});
  }finally{releaseSeen();await page.close();await room.cleanup();}
 });

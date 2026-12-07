@@ -695,12 +695,12 @@ func rsPaged(t *testing.T, name, base string, deepPage int, bound time.Duration)
 
 // Mentions, the first page, a page 10 000 mentions back, the last.
 func TestMentions(t *testing.T) {
-	rsPaged(t, "a2-mentions", "/v1/messages?limit=50&mentions_member_id={person}", 10000/50, 30*time.Millisecond)
+	rsPaged(t, "paged-mentions", "/v1/messages?limit=50&mentions_member_id={person}", 10000/50, 30*time.Millisecond)
 }
 
 // For you, the first page and a deep page.
 func TestForYou(t *testing.T) {
-	rsPaged(t, "a3-foryou", "/v1/messages?limit=50&involving_member_id={person}", 100, 30*time.Millisecond)
+	rsPaged(t, "paged-foryou", "/v1/messages?limit=50&involving_member_id={person}", 100, 30*time.Millisecond)
 }
 
 // one-channel search, a rare term here (3 matches, 50 000 elsewhere)
@@ -719,7 +719,7 @@ func TestChannelSearch(t *testing.T) {
 	if len(flat) != 3 {
 		t.Errorf("alphaterm in the big channel matches %d messages, want 3", len(flat))
 	}
-	rsCompare(t, "a4-rare", flat)
+	rsCompare(t, "search-rare", flat)
 	rsBound(t, "rare term in the big channel", rsBest(t, f, op, rare), 100*time.Millisecond)
 	common := "/v1/messages?limit=50&q=message&channel_id=" + big
 	p, r := rsGet(t, f, op, common)
@@ -727,7 +727,7 @@ func TestChannelSearch(t *testing.T) {
 		t.Fatalf("GET %s = %d %.200s", common, r.Status, r.Body)
 	}
 	pageTwo, _ := rsGet(t, f, op, common+p.cursor())
-	rsCompare(t, "a4-common", append(p.ids(), pageTwo.ids()...))
+	rsCompare(t, "search-common", append(p.ids(), pageTwo.ids()...))
 	rsBound(t, "common term in the big channel", rsBest(t, f, op, common), 100*time.Millisecond)
 }
 
@@ -933,28 +933,28 @@ func TestQuestionsNewestFirst(t *testing.T) {
 
 
 // migration 0045 on a fresh snapshot of the owner's live room, run
-// inside the bubblewrap sandbox like SCALEROOM (same SR_A16_* inputs, from
+// inside the bubblewrap sandbox like SCALEROOM (same SR_MIGRATION_* inputs, from
 // a compiled test binary): every row is backfilled as the schema section says,
 // the room starts at schema 45, and for the owner the unread summary equals
 // Paging the whole inbox.
 func TestRoomScaleMigration(t *testing.T) {
-	pre := os.Getenv("SR_A16_PRE")
+	pre := os.Getenv("SR_MIGRATION_PRE")
 	if pre == "" {
-		t.Skip("SR_A16_PRE not set: the live snapshot is required for the room-scale rehearsal")
+		t.Skip("SR_MIGRATION_PRE not set: the live snapshot is required for the room-scale rehearsal")
 	}
 	f := newFixture(t)
 	root := f.teamup()
 	dbPath := filepath.Join(root, "data", "room.sqlite3")
-	copyFile(t, os.Getenv("SR_A16_PROJECT"), filepath.Join(root, "project.json"))
+	copyFile(t, os.Getenv("SR_MIGRATION_PROJECT"), filepath.Join(root, "project.json"))
 	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
 		_ = os.Remove(p)
 	}
 	copyFile(t, pre, dbPath)
-	if out, err := exec.Command("cp", "-rf", os.Getenv("SR_A16_CONFIG")+"/.", filepath.Join(root, "config")).CombinedOutput(); err != nil {
+	if out, err := exec.Command("cp", "-rf", os.Getenv("SR_MIGRATION_CONFIG")+"/.", filepath.Join(root, "config")).CombinedOutput(); err != nil {
 		t.Fatalf("copy config: %v %s", err, out)
 	}
 	_ = os.RemoveAll(filepath.Join(root, "data", "attachments"))
-	if out, err := exec.Command("cp", "-r", os.Getenv("SR_A16_ATT"), filepath.Join(root, "data", "attachments")).CombinedOutput(); err != nil {
+	if out, err := exec.Command("cp", "-r", os.Getenv("SR_MIGRATION_ATT"), filepath.Join(root, "data", "attachments")).CombinedOutput(); err != nil {
 		t.Fatalf("copy attachments: %v %s", err, out)
 	}
 	var projectDoc struct {
@@ -976,7 +976,7 @@ func TestRoomScaleMigration(t *testing.T) {
 	db.Close()
 	t.Logf("snapshot: %d migrations applied, %d messages, %d receipts, %d mentions, %d replies", applied, msgs, receipts, mentions, replies)
 	started := time.Now()
-	out, err := exec.Command(os.Getenv("SR_A16_MIGRATE"), projectDoc.ProjectID, dbPath).CombinedOutput()
+	out, err := exec.Command(os.Getenv("SR_MIGRATION_MIGRATE"), projectDoc.ProjectID, dbPath).CombinedOutput()
 	t.Logf("MIGRATION %s: %s", time.Since(started).Round(time.Millisecond), strings.TrimSpace(string(out)))
 	if err != nil {
 		t.Fatalf("hand migration: %v\n%s", err, out)

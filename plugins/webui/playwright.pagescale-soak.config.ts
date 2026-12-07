@@ -1,5 +1,5 @@
 import {defineConfig} from "@playwright/test";
-// PAGESCALE A-1, A-2, A-7: the soak (2 hours at full length). Chromium, one page.
+// Page scale soak (2 hours at full length). Chromium, one page.
 const port = Number(process.env.TEAMUP_MOCK_PORT ?? 4179), origin = `http://127.0.0.1:${port}`;
 
 export default defineConfig({

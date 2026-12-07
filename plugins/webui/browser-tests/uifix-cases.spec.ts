@@ -1,7 +1,7 @@
 import {expect, test, type Page} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 import {settleSeen} from "./seen-helpers";
-import {p6Fixture} from "./worker-fixture";
+import {workerFixture} from "./worker-fixture";
 import {personRow} from "./member-card-helpers";
 
 // Spec UIFIX acceptance. Oracles are the
@@ -120,7 +120,7 @@ test("the room stopped for 30 s and started: the hidden label only reads Connect
 });
 
 test("an offline agent run by its own app with mail paused shows Mail paused beside the grey dot", async ({page}) => {
-  const fixture = await p6Fixture(page);
+  const fixture = await workerFixture(page);
   await fixture.member({control_mode: "byoc", worker: null, presence: "offline", mail_paused: true, activity: null});
   await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");

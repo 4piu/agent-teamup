@@ -29,7 +29,7 @@ test("a channel creation with a lost answer can be closed; the channel appears; 
     const body = route.request().postDataJSON();
     const channel = {id: "chn_lost_a1", ...body, global: false, status: "active", revision: 1, created_at: "2026-11-03T12:00:00Z", updated_at: "2026-11-03T12:00:00Z"};
     await request.post(`${mock}/test/snapshot?notify=0`, {data: {...original, through_sequence: original.through_sequence + 1, channels: [...original.channels, channel]}});
-    await request.post(`${mock}/test/p6-event`, {data: {event_type: "channel.created", resource_type: "channel", resource_id: channel.id}});
+    await request.post(`${mock}/test/live-event`, {data: {event_type: "channel.created", resource_type: "channel", resource_id: channel.id}});
     return route.fulfill({status: 502, headers: {"Content-Type": "application/json", "X-Teamup-Proxy-Admission": "unknown"}, body: JSON.stringify({error: {code: "upstream_unavailable"}})});
   });
   await ready(page);

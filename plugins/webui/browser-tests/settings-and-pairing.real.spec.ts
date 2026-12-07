@@ -112,8 +112,8 @@ for (const outcome of ["applied", "unchanged", "refused"] as const) test(`Reload
   if (outcome === "refused") {
     // Install the real candidate bundle so the provider owns this schema;
     // leave the service disabled: this page case needs no worker or model.
-    const bundle = process.env.TEAMUP_W6_SESSION_MANAGER_BUNDLE;
-    expect(bundle, "setup: TEAMUP_W6_SESSION_MANAGER_BUNDLE must name the candidate bundle").toBeTruthy();
+    const bundle = process.env.TEAMUP_REAL_BROWSER_SESSION_MANAGER_BUNDLE;
+    expect(bundle, "setup: TEAMUP_REAL_BROWSER_SESSION_MANAGER_BUNDLE must name the candidate bundle").toBeTruthy();
     room.teamup("install", resolve(bundle!));
   }
   const panel = await open(page), row = entry(panel, "display_name"); await draft(row, "Unsaved draft");

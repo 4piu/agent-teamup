@@ -26,7 +26,7 @@ import (
 
 const launcherMinimumLinkerSymbol = "github.com/4piu/agent-teamup/plugins/webui.minRoomProtocol"
 
-// slice: the real launcher talks to a real room; no frontend/page code runs.
+// The real launcher talks directly to the room.
 // FU_WEBUI_BINARY is built from the product source with the launcher's own
 // -X github.com/4piu/agent-teamup/plugins/webui.minRoomProtocol=2.
 // Supplying inputs externally keeps this test from building a different head.
@@ -260,7 +260,7 @@ func TestLauncherRefusesOlderRoomWithoutRetry(t *testing.T) {
 			t.Fatalf("launcher bootstrapped %d times inside the 60 s refusal window; want exactly one", count)
 		}
 	}
-	t.Logf("launcher slice: real 409 room_too_old, exact session closed/401, no second bootstrap over %s", time.Since(started))
+	t.Logf("launcher refusal: real 409 room_too_old, exact session closed/401, no second bootstrap over %s", time.Since(started))
 }
 
 var pairingPattern = regexp.MustCompile(`\b[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}\b`)

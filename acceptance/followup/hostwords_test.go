@@ -13,7 +13,7 @@ import (
 // scratch room. A Create into a missing folder ends with the folder sentence,
 // once.
 
-func hwHistory(t *testing.T, h *p6RealHost, member string) string {
+func hwHistory(t *testing.T, h *managedRealHost, member string) string {
 	t.Helper()
 	out, _, _ := h.f.run("agent", "history", member)
 	return out

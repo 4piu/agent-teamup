@@ -49,7 +49,7 @@ test("known model choices reopen without a model-list command and survive a fail
   expect((await (await request.get(`${mock}/test/worker-posts`)).json()).posts).toEqual([]);
   await expect(dialog.getByText("catalog refresh failed", {exact:true})).toHaveCount(0);
   const beforeHint = reads;
-  await request.post(`${mock}/test/p6-event`, {data:{event_type:"host.updated", resource_type:"host", resource_id:"svc_00000000000000000000000001"}});
+  await request.post(`${mock}/test/live-event`, {data:{event_type:"host.updated", resource_type:"host", resource_id:"svc_00000000000000000000000001"}});
   await expect.poll(() => reads).toBeGreaterThan(beforeHint);
   await expect(dialog.getByRole("combobox", {name:"Model", exact:true})).toBeVisible();
   expect(await dialog.getByRole("combobox", {name:"Model", exact:true}).locator("option").allTextContents()).toEqual(choices);

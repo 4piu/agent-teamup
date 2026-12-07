@@ -70,7 +70,7 @@ export function demoRoom() {
   return {snapshot, history, inbox, runtime: demoRuntime()};
 }
 
-// wire fixture, independently authored from interfaces/p6-1.yaml and p6-2a.yaml. Native
+// Wire fixture for worker reports and host offers. Native
 // adapters are capability data only; the demo never starts an app or model.
 export const demoHostID = "svc_00000000000000000000000001";
 export function demoWorker(adapter, state, sub_state) {
@@ -91,7 +91,7 @@ export function demoRuntime() {
         candidates:[{conversation:"claude-existing-1", title:"Release review", folder:"/project/release"}]},
       {adapter:"codex-app-server", available:true, capabilities:{compact:true, stop_task:true, change_model:true}, autocompact:{min:100000,max:1000000}, default_model:"gpt-5.6", default_effort:"medium", models:[{model:"gpt-5.6", efforts:["low", "medium", "high"]}], remove_options:["keep", "archive"],
         candidates:[{conversation:"codex-existing-1", title:"Fix the flaky attachment test", folder:"/project/attachments"}]},
-      // Synthetic browser offer: frozen p6-3.yaml capability values; no native-app claim.
+      // Synthetic browser offer with declared adapter capabilities.
       {adapter:"opencode-service", available:true, capabilities:{compact:true, stop_task:true, change_model:true}, default_model:"opencode/big-pickle", default_effort:null, models:[{model:"opencode/big-pickle", efforts:[]}, {model:"opencode/canonical", efforts:["low", "high"]}], remove_options:["keep", "delete"], candidates:[]}
     ]}}],
     templates:{

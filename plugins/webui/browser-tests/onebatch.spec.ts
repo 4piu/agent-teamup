@@ -1,6 +1,6 @@
 import {expect, test} from "./csp-test";
 import {openPaired} from "./auth-helpers";
-import {p5Receipt} from "./receipt-fixture";
+import {replyReceipt} from "./receipt-fixture";
 import {receiptsTrigger} from "./message-actions";
 import {reachMessage} from "./conversation-window";
 import {personScroll, readToLatest} from "./readscroll-test-setup";
@@ -25,7 +25,7 @@ test("twenty Seen events inside one batch update every footer in one page update
     const snap = await (await request.get(`${mock}/test/snapshot`)).json();
     const sent = await request.post(`${mock}/test/append-message`, {data: {id, accepted_sequence: snap.through_sequence + 1, sender_member_id: "human_self", channel_id: "chn_global",
       recipient_member_ids: ["mem_codex"], content: {format: "text/markdown", text: `short ${i + 1}`}, priority: "normal", reply_to_message_id: null,
-      created_at: new Date().toISOString(), attachments: [], read_state: [p5Receipt("mem_codex")]}});
+      created_at: new Date().toISOString(), attachments: [], read_state: [replyReceipt("mem_codex")]}});
     expect(sent.ok(), "setup: message appended").toBe(true);
   }
   // Each read answers a little later than the one before, as on a loaded room, so a page that applies
@@ -71,7 +71,7 @@ test("twenty Seen events inside one batch update every footer in one page update
     }).observe(box, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["aria-label"]});
     box.addEventListener("scroll", () => { if (box.scrollTop !== last) { w.__ob.scrolls++; last = box.scrollTop; } });
   });
-  const updates = await Promise.all(ids.map(id => request.post(`${mock}/test/update-read-state`, {data: {id, read_state: [p5Receipt("mem_codex", at)]}})));
+  const updates = await Promise.all(ids.map(id => request.post(`${mock}/test/update-read-state`, {data: {id, read_state: [replyReceipt("mem_codex", at)]}})));
   expect(updates.every(update => update.ok()), "setup: all twenty Seen updates were admitted").toBe(true);
   await expect.poll(() => new Set(reads.flat()).size, {message: "all loaded messages are refreshed"}).toBe(COUNT);
   await page.waitForTimeout(1000);

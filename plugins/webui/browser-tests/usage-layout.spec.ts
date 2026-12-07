@@ -1,7 +1,7 @@
 import AxeBuilder from "./axe";
 import {expect, test, type Locator, type Page} from "./csp-test";
 import {openPaired} from "./auth-helpers";
-import {mock, p6Fixture, p6Worker} from "./worker-fixture";
+import {mock, workerFixture, fixtureWorker} from "./worker-fixture";
 import {openMemberCard, personRow} from "./member-card-helpers";
 import {expectLayoutBounds} from "./bounds";
 
@@ -15,9 +15,9 @@ const limit = (slot: string, kind: string, minutes: number, used: number, resets
 const fact = (card: Locator, label: string) => card.locator(".fact").filter({has: card.page().locator("dt", {hasText: new RegExp(`^${label}$`)})});
 
 async function load(page: Page, theme: "light" | "dark") {
-  const fixture = await p6Fixture(page);
+  const fixture = await workerFixture(page);
   // A managed Claude card: 5-hour and weekly windows, plus its Context bar.
-  await fixture.member({control_mode: "managed", profile: "worker", worker: {...p6Worker("running", "idle"),
+  await fixture.member({control_mode: "managed", profile: "worker", worker: {...fixtureWorker("running", "idle"),
     context: {...item(), used_tokens: 384500, window_tokens: 1000000},
     limits: [limit("primary", "five_hour", 300, 20, 3 * 3600000), limit("secondary", "weekly", 10080, 4, 3 * day)]}});
   // An owner-run Codex card: one weekly window.

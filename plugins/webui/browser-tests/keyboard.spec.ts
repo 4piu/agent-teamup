@@ -8,7 +8,7 @@ import {touchDevice} from "./message-actions";
 import {latestBeforeUnread, seedDemoRead, seedLongDemo} from "./readscroll-test-setup";
 import {topAligned} from "./readscroll-fixture";
 
-// Phase 6 of the Web UI polish plan: a keyboard-only walk of the whole page
+// A keyboard-only walk of the whole page
 // at every viewport. Each Tab stop must be on screen, not hidden under
 // another element, and show a focus indicator; the walk must come back
 // round (no trap outside a dialog); and the core tasks must be doable
@@ -247,7 +247,7 @@ test("remote removal of focused channel content restores the captured unread act
   snapshot.channels = snapshot.channels.filter((channel: {id: string}) => channel.id !== "chn_ops");
   await request.post(`${mock}/test/mailbox`, {data: {history, inbox}});
   await request.post(`${mock}/test/snapshot?notify=0`, {data: snapshot});
-  await request.post(`${mock}/test/p6-event`, {data:{event_type:"channel.deleted",resource_type:"channel",resource_id:"chn_ops"}});
+  await request.post(`${mock}/test/live-event`, {data:{event_type:"channel.deleted",resource_type:"channel",resource_id:"chn_ops"}});
   await request.post(`${mock}/test/append-message`, {data: {...history[0], id: "remote_channel_removed", accepted_sequence: 203,
     recipient_member_ids: [], read_state: [], reply_to_message_id: null, content: {format: "text/plain", text: "Ops channel was removed"}}});
   await expect(page.locator("#messages-heading")).toHaveText("# global");

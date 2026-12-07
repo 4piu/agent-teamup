@@ -4,7 +4,7 @@ import {openPhoneSearch} from "./phone-controls";
 // Matching semantics themselves are proven by the real-core chat tests.
 import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "./csp-test";
-import {p5Receipt} from "./receipt-fixture";
+import {replyReceipt} from "./receipt-fixture";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const panel = (page: Page) => page.getByRole("dialog", {name: "Search messages", exact: true});
@@ -20,7 +20,7 @@ function file(message: string, name: string, removed = false) {
 function message(n: number, text: string, names: Array<string | [string, boolean]>, channel = "chn_global") {
   const id = `msg_as_${n}`;
   return {id, accepted_sequence: n, sender_member_id: "mem_codex", channel_id: channel, recipient_member_ids: ["human_self"], priority: "normal", reply_to_message_id: null,
-    content: {format: "text/plain", text}, created_at: "2026-10-13T12:00:00Z", read_state: [p5Receipt("human_self")],
+    content: {format: "text/plain", text}, created_at: "2026-10-13T12:00:00Z", read_state: [replyReceipt("human_self")],
     attachments: names.map(name => Array.isArray(name) ? file(id, name[0], name[1]) : file(id, name))};
 }
 const long = `${"verylongreportname".repeat(11)}.pdf`; // about 200 characters

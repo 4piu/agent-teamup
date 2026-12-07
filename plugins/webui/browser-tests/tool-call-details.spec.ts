@@ -1,7 +1,7 @@
 import {expect, test, type Locator, type Page} from "./csp-test";
 import AxeBuilder from "./axe";
 import {openPaired} from "./auth-helpers";
-import {p6Fixture, p6Worker, mock} from "./worker-fixture";
+import {workerFixture, fixtureWorker, mock} from "./worker-fixture";
 import {memberCard, openMemberCard, personRow} from "./member-card-helpers";
 import {expectLayoutBounds} from "./bounds";
 
@@ -24,8 +24,8 @@ test.afterEach(async ({request}) => { await request.post(`${mock}/test/reset`); 
 
 async function open(page: Page, input: string, output: string) {
   if (!phone(page)) await page.setViewportSize({width: 1440, height: 900});
-  const fixture = await p6Fixture(page);
-  await fixture.member({worker: p6Worker("running", "busy"), description: "d", control_mode: "managed", profile: "worker", presence: "online"});
+  const fixture = await workerFixture(page);
+  await fixture.member({worker: fixtureWorker("running", "busy"), description: "d", control_mode: "managed", profile: "worker", presence: "online"});
   await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   if (phone(page)) await page.getByRole("button", {name: "Members", exact: true}).click();

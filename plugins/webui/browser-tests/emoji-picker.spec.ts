@@ -200,7 +200,7 @@ test("when the channel is archived while the picker is open, it shows the read-o
   snapshot.channels[0] = {...snapshot.channels[0], status: "archived", archived_at: "2026-10-15T01:00:00Z"};
   snapshot.through_sequence++;
   await request.post(`${mock}/test/snapshot`, {data: snapshot});
-  await request.post(`${mock}/test/p6-event`, {data: {event_type: "channel.updated", resource_type: "channel", resource_id: snapshot.channels[0].id}});
+  await request.post(`${mock}/test/live-event`, {data: {event_type: "channel.updated", resource_type: "channel", resource_id: snapshot.channels[0].id}});
   await expect(dialog.getByText("Reactions are read-only.")).toBeVisible();
   await expect(dialog.locator(".emoji-section")).toHaveCount(0);
   await expect(dialog.getByRole("searchbox")).toHaveCount(0);

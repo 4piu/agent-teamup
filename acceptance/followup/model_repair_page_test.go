@@ -15,7 +15,7 @@ import (
 
 // Shipping Web UI, real scratch room, pinned browser container. The page makes
 // the model change; Go checks that it stayed needs_you, then presses Start.
-func modelRepairRepairPage(t *testing.T, h *p6RealHost, member, previous, model, expectedReason string) {
+func modelRepairRepairPage(t *testing.T, h *managedRealHost, member, previous, model, expectedReason string) {
 	t.Helper()
 	f := h.f
 	bundle := filepath.Join(f.root, "model-repair-web")

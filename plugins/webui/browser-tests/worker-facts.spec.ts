@@ -1,7 +1,7 @@
 import { expect, test, type Page, type APIRequestContext } from "./csp-test";
 import { openPaired } from "./auth-helpers";
 import { openMemberCard, closeMemberCard, personRow } from "./member-card-helpers";
-import { mock, p6Command } from "./worker-fixture";
+import { mock, workerCommand } from "./worker-fixture";
 const member = "mem_worker1", name = "opencode-worker a1b2c3";
 async function current(request: APIRequestContext) { const snapshot = await (await request.get(`${mock}/test/snapshot`)).json(); return snapshot.members.find((m: {
     id: string;
@@ -12,7 +12,7 @@ const fact = (page: Page, card: ReturnType<typeof personRow>, label: string) => 
 test.beforeEach(async ({ request }) => { await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`); });
 test.afterEach(async ({ request }) => { await request.post(`${mock}/test/reset`); });
 test("confirmed model wins over connector runtime and a pending request", async ({ page, request }) => {
-    const pending = { ...p6Command("change_model", { model: "requested/model", effort: "low" }), member_id: member };
+    const pending = { ...workerCommand("change_model", { model: "requested/model", effort: "low" }), member_id: member };
     await page.route(url => url.pathname.endsWith("/api/v1/workers/open-commands"), route => route.fulfill({ json: { items: [{ command: pending, member_name: name }], has_more: false } }));
     const record = await current(request);
     await request.post(`${mock}/test/worker`, { data: { member_id: member, worker: { ...record.worker, model: "confirmed/model", effort: "high" }, runtime: { ...record.runtime, model: { id: "connector/stale-model", effort: "low", historical: false, source: "fixture.report", observed_at: new Date().toISOString() } } } });

@@ -1,4 +1,4 @@
-import {p5Receipt} from "./receipt-fixture";
+import {replyReceipt} from "./receipt-fixture";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type APIRequestContext, type Page} from "./csp-test";
@@ -18,7 +18,7 @@ async function append(request: APIRequestContext, id: string, text: string, form
   const response = await request.post(`${mock}/test/append-message`, {data: {
     id, accepted_sequence: 81, sender_member_id: "mem_claude", channel_id: "chn_global",
     recipient_member_ids: ["human_self"], content: {format, text}, priority: "normal", reply_to_message_id: null,
-    created_at: "2026-10-13T18:35:00Z", read_state: [p5Receipt("human_self")]
+    created_at: "2026-10-13T18:35:00Z", read_state: [replyReceipt("human_self")]
   }});
   expect(response.ok()).toBe(true);
 }

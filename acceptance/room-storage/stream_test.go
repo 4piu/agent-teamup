@@ -82,7 +82,7 @@ func TestDropAndReplay(t *testing.T) {
 	time.Sleep(20 * time.Second)
 	var want []string
 	for i := 1; i <= 10; i++ {
-		want = append(want, f.post(op, channel, memberID, sprintf("d1-event-%02d", i), nil).ID)
+		want = append(want, f.post(op, channel, memberID, sprintf("catchup-event-%02d", i), nil).ID)
 	}
 	before.stop()
 
@@ -101,7 +101,7 @@ func TestDropAndReplay(t *testing.T) {
 	if stream.count("live.snapshot") != 1 || strings.Contains(stream.text(), `"cursor_reset":true`) {
 		t.Fatalf("a valid cursor must get exactly one non-reset snapshot frame:\n%s", stream.text())
 	}
-	live := f.post(op, channel, memberID, "d1-live-after", nil).ID
+	live := f.post(op, channel, memberID, "catchup-live-after", nil).ID
 	f.waitFor(10*time.Second, func() bool { return sawAll(stream, []string{live}) == 1 }, "the live event after replay")
 	noRepeat(t, stream, append(want, live), "after replay")
 }
@@ -133,7 +133,7 @@ func TestRoomRestart(t *testing.T) {
 	if text, isErr := real.inbox(); isErr {
 		t.Fatalf("fixture precondition: the real connector cannot read its inbox: %s", text)
 	}
-	before := f.post(op, channel, clients[0].member, "d2-before-restart", nil).ID
+	before := f.post(op, channel, clients[0].member, "resume-before-restart", nil).ID
 	f.restart()
 	op = f.sender()
 	ledgers := make([]*ledger, len(clients))
@@ -151,7 +151,7 @@ func TestRoomRestart(t *testing.T) {
 		}
 		ledgers[i] = f.openLedger(conn.Handle, c.cursor)
 	}
-	after := f.post(op, channel, clients[0].member, "d2-after-restart", nil).ID
+	after := f.post(op, channel, clients[0].member, "resume-after-restart", nil).ID
 	for i, c := range clients {
 		want := []string{before, after}
 		f.waitFor(20*time.Second, func() bool { return sawAll(ledgers[i], want) == 2 }, c.name+" receiving the pre-restart and post-restart events")
@@ -194,7 +194,7 @@ func durableSeqs(l *ledger) []int64 {
 // cursor_reset:true and cursor:W (id W), never HTTP 400 or 410, and the snapshot is atomic: the first
 // durable event after it is exactly W+1, none is at or before W, and no
 // sequence repeats. A cursor below the floor (made by deleting a
-// Channel, fact F1) gets the same.
+// Channel) gets the same.
 func TestCursorEdges(t *testing.T) {
 	f := newFixture(t)
 	f.up()
@@ -212,13 +212,13 @@ func TestCursorEdges(t *testing.T) {
 		ID       string `json:"id"`
 		Revision int    `json:"revision"`
 	}
-	f.do(http.MethodPost, "/v1/channels", op, map[string]any{"name": "d3-floor"}).decode(t, &made)
+	f.do(http.MethodPost, "/v1/channels", op, map[string]any{"name": "rt-floor"}).decode(t, &made)
 	floorChannel := made.Channel.ID
 	if floorChannel == "" {
 		floorChannel = made.ID
 	}
-	floorMember, _ := f.connectOrFatal("d3-floor", "Retention floor")
-	f.post(op, floorChannel, floorMember, "d3-floor-post", nil)
+	floorMember, _ := f.connectOrFatal("rt-floor", "Retention floor")
+	f.post(op, floorChannel, floorMember, "rt-floor-post", nil)
 	id, rev := made.Channel.ID, made.Channel.Revision
 	if id == "" {
 		id, rev = made.ID, made.Revision
@@ -238,13 +238,13 @@ func TestCursorEdges(t *testing.T) {
 	}
 	actors := []actor{{op}}
 	for i := 1; i <= 3; i++ {
-		_, c := f.connectOrFatal(sprintf("d3-sender-%d", i), sprintf("Cursor sender %d", i))
+		_, c := f.connectOrFatal(sprintf("rt-sender-%d", i), sprintf("Cursor sender %d", i))
 		actors = append(actors, actor{c.Handle})
 	}
 	stop := make(chan struct{})
 	var flow sync.WaitGroup
 	sends := &sendLog{}
-	t.Cleanup(func() { sends.dump(filepath.Join(f.root, "d3-sends.log")) })
+	t.Cleanup(func() { sends.dump(filepath.Join(f.root, "rt-sends.log")) })
 	for k, a := range actors {
 		flow.Add(1)
 		go func(k int, handle string) {
@@ -255,7 +255,7 @@ func TestCursorEdges(t *testing.T) {
 			case <-time.After(time.Duration(k) * 300 * time.Millisecond):
 			}
 			for n := 1; ; n++ {
-				text := sprintf("d3-flow-%d-%05d", k, n)
+				text := sprintf("rt-flow-%d-%05d", k, n)
 				for attempt := 1; ; attempt++ {
 					at := time.Now()
 					m, status, retry, raw, err := f.postAttempt(handle, channel, memberID, text, nil, "")
@@ -287,7 +287,7 @@ func TestCursorEdges(t *testing.T) {
 		opened := time.Now()
 		stream := f.openLedgerAt(f.socket(), conn.Handle, after, true)
 		tag := strings.ReplaceAll(name, " ", "-")
-		t.Cleanup(func() { stream.dump(filepath.Join(f.root, "d3-frames-"+tag+".log")) })
+		t.Cleanup(func() { stream.dump(filepath.Join(f.root, "rt-frames-"+tag+".log")) })
 		f.waitFor(5*time.Second, func() bool { return stream.frameCount() > 0 }, name+": first frame")
 		stream.mu.Lock()
 		first := stream.frames[0]
@@ -346,7 +346,7 @@ func TestCursorEdges(t *testing.T) {
 	other := append([]string{}, sends.other...)
 	sends.mu.Unlock()
 	if len(other) > 0 {
-		t.Fatalf("%d send attempt(s) failed other than by rate limit (see d3-sends.log): %s", len(other), other[0])
+		t.Fatalf("%d send attempt(s) failed other than by rate limit (see rt-sends.log): %s", len(other), other[0])
 	}
 }
 

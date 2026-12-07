@@ -31,14 +31,14 @@ func TestConfigwriteRetiredKeyDoesNotBlockWrites(t *testing.T) {
 
 	// A channel with an instruction and messages, made on a clean folder; then the
 	// retired key arrives in settings.json and the room restarts.
-	member := f.p4Actor("cw-reader")
-	ch := f.p4Channel(op, "cw-doomed")
+	member := f.liveActor("cw-reader")
+	ch := f.liveChannel(op, "cw-doomed")
 	ins := "/v1/channels/" + ch + "/instructions"
-	if r := f.p4JSON(http.MethodPut, ins, op, map[string]any{"expected_revision": 0, "text": "CONFIGWRITE scratch instruction"}); r.status >= 300 {
+	if r := f.liveJSON(http.MethodPut, ins, op, map[string]any{"expected_revision": 0, "text": "CONFIGWRITE scratch instruction"}); r.status >= 300 {
 		t.Fatalf("fixture precondition: channel instruction write answered %d %s", r.status, r.body)
 	}
 	for i := 0; i < 5; i++ {
-		f.p4Send(op, ch, []string{member.id}, "cw message", "normal")
+		f.liveSend(op, ch, []string{member.id}, "cw message", "normal")
 	}
 	file := filepath.Join(f.teamup(), "config", "instructions", "channels", ch+".md")
 	if _, err := os.Stat(file); err != nil {
@@ -56,11 +56,11 @@ func TestConfigwriteRetiredKeyDoesNotBlockWrites(t *testing.T) {
 	var doc struct {
 		Revision int64 `json:"revision"`
 	}
-	got := f.p4JSON(http.MethodGet, "/v1/channels/"+ch, op, nil)
+	got := f.liveJSON(http.MethodGet, "/v1/channels/"+ch, op, nil)
 	if err := json.Unmarshal(got.body, &doc); err != nil || doc.Revision < 1 {
 		t.Fatalf("fixture precondition: channel revision: %s", got.body)
 	}
-	del := f.p4JSON(http.MethodPost, "/v1/channels/"+ch+":delete", op, map[string]any{"expected_revision": doc.Revision})
+	del := f.liveJSON(http.MethodPost, "/v1/channels/"+ch+":delete", op, map[string]any{"expected_revision": doc.Revision})
 	if del.status != http.StatusOK {
 		t.Fatalf("CONFIGWRITE_PRODUCT_FAILURE: deleting a channel with a retired key in settings.json answered %d %s, want 200\n%s", del.status, del.body, serverLog())
 	}
@@ -73,7 +73,7 @@ func TestConfigwriteRetiredKeyDoesNotBlockWrites(t *testing.T) {
 	if _, err := os.Stat(file); !os.IsNotExist(err) {
 		t.Errorf("the deleted channel's instruction file is still there (stat err %v)", err)
 	}
-	if r := f.p4JSON(http.MethodGet, "/v1/channels/"+ch, op, nil); r.status != http.StatusNotFound {
+	if r := f.liveJSON(http.MethodGet, "/v1/channels/"+ch, op, nil); r.status != http.StatusNotFound {
 		t.Errorf("the deleted channel answered %d, want 404", r.status)
 	}
 	if !strings.Contains(serverLog(), "land_message_bytes: was removed") {

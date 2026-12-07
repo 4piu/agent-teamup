@@ -41,7 +41,7 @@ export class PolishRoom {
 
   /** Builds the three binaries from this checkout and starts a room and its Web UI in a fresh scratch folder. */
   async start(): Promise<void> {
-    const base = process.env.TEAMUP_W6_SCRATCH_ROOT ?? process.env.TEAMUP_POLISH_SCRATCH ?? tmpdir();
+    const base = process.env.TEAMUP_REAL_BROWSER_SCRATCH_ROOT ?? process.env.TEAMUP_POLISH_SCRATCH ?? tmpdir();
     mkdirSync(base, {recursive: true});
     this.artifacts = mkdtempSync(join(base, "teamup-pagepolish-"));
     this.project = join(this.artifacts, "project");
@@ -49,9 +49,9 @@ export class PolishRoom {
     mkdirSync(this.project); mkdirSync(bin); mkdirSync(bundle);
     this.manager = join(bin, "teamup");
     const core = join(bin, "teamup-core");
-    const prebuilt = process.env.TEAMUP_W6_MANAGER_BIN; // the default runner builds this checkout's binaries once
+    const prebuilt = process.env.TEAMUP_REAL_BROWSER_MANAGER_BIN; // the default runner builds this checkout's binaries once
     if (prebuilt) {
-      copyFileSync(prebuilt, this.manager); copyFileSync(process.env.TEAMUP_W6_CORE_BIN!, core); copyFileSync(process.env.TEAMUP_W6_WEBUI_BIN!, join(bundle, "teamup-webui"));
+      copyFileSync(prebuilt, this.manager); copyFileSync(process.env.TEAMUP_REAL_BROWSER_CORE_BIN!, core); copyFileSync(process.env.TEAMUP_REAL_BROWSER_WEBUI_BIN!, join(bundle, "teamup-webui"));
       for (const path of [this.manager, core, join(bundle, "teamup-webui")]) execFileSync("chmod", ["0700", path]);
     } else {
       this.run("go", ["build", "-o", this.manager, "./cmd/teamup"], repositoryRoot);

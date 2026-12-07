@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "plugin_id": "fixture.bridge",
   "component_kind": "service",
-  "display_name": "Teamup R7D Bridge Fixture",
+  "display_name": "Teamup Bridge Fixture",
   "plugin_version": "1.0.0",
   "protocol": {
     "min": 2,

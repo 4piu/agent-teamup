@@ -1,7 +1,7 @@
 # Independent project-settings acceptance
 
 Tester-owned tests for the six use-case outcome groups. Product base:
-`f674f0e803bf2efcc03bf2e405db1e547c7519a7`; frozen room-settings A1–A3.
+`f674f0e803bf2efcc03bf2e405db1e547c7519a7`.
 The original independent case list stays unchanged in the assigned evidence
 directory. These tests do not implement settings behavior.
 

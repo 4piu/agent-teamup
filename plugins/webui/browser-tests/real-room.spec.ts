@@ -324,7 +324,7 @@ test("real core admits browser files once, serves exact bytes, and removes only 
 });
 
 test("configured room name survives second-tab reload without changing identity", async ({page,context},info)=>{
- info.annotations.push({type:"stage",description:"integration: legacy real-room harness and full redesign gate; new slice coverage is next-slice.real.spec.ts"});
+ info.annotations.push({type:"stage",description:"integration: real-room harness and full page gate"});
  teamup("config","set","display_name","Disposable 协作 🚀");teamup("config","reload");
  await pairFromTerminal(page,launchURL,()=>browserOutput);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");const before=await (await page.request.get(await browserAPI(page, "/snapshot"))).json();
  const panel=await openProjectRename(page);await expect(panel.getByRole("textbox",{name:"Room name",exact:true})).toHaveValue("Disposable 协作 🚀");await expect(page).toHaveTitle("Disposable 协作 🚀 · Teamup");const other=await context.newPage();
@@ -414,7 +414,7 @@ test("real core preserves exact browser admission and shows live read state", as
     expect(admittedResponse.status()).toBe(201);
     const admitted = await admittedResponse.json() as MessageAdmissionResponse;
     expect(admitted).not.toHaveProperty("recipient_results");
-    // and interfaces/p5.yaml ReadState: no stored state field.
+    // with no stored state field.
     expect(admitted.message.read_state).toEqual([{member_id: memberID, seen_at: null, reply_state: null, replied_at: null, owes_reply: false}]);
     const readArticle = page.getByRole("article", {name: /Message from/}).filter({hasText: readText});
     await expect(readArticle).toBeVisible();

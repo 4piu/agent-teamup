@@ -1,7 +1,7 @@
 import {test, expect, openRoom} from './shell-and-storage-fixture';
 
 test.afterEach(async ({page}, info) => {
-  await info.attach('focus-transition-events', {contentType:'application/json', body:JSON.stringify({head:process.env.TEAMUP_W6_PRODUCT_HEAD, viewport:page.viewportSize(), events:await page.evaluate(() => (window as any).__keepfocusEvents ?? [])})});
+  await info.attach('focus-transition-events', {contentType:'application/json', body:JSON.stringify({head:process.env.TEAMUP_REAL_BROWSER_PRODUCT_HEAD, viewport:page.viewportSize(), events:await page.evaluate(() => (window as any).__keepfocusEvents ?? [])})});
 });
 
 for (const trigger of ['Enter', 'wheel'] as const) {
@@ -55,6 +55,6 @@ for (const trigger of ['Enter', 'wheel'] as const) {
     await page.keyboard.press('Tab');
     expect(await next.evaluate(element => element === document.activeElement), 'next Tab reaches the following control').toBe(true);
     await expect(latest).toHaveCount(0);
-    await info.attach('focus-evidence', {contentType: 'application/json', body: JSON.stringify({head: process.env.TEAMUP_W6_PRODUCT_HEAD, trigger, viewport: page.viewportSize(), next: await next.evaluate(element => ({tag:element.tagName, label:element.getAttribute('aria-label'), text:element.textContent})), events: await page.evaluate(() => (window as any).__keepfocusEvents)})});
+    await info.attach('focus-evidence', {contentType: 'application/json', body: JSON.stringify({head: process.env.TEAMUP_REAL_BROWSER_PRODUCT_HEAD, trigger, viewport: page.viewportSize(), next: await next.evaluate(element => ({tag:element.tagName, label:element.getAttribute('aria-label'), text:element.textContent})), events: await page.evaluate(() => (window as any).__keepfocusEvents)})});
   });
 }

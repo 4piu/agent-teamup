@@ -4,7 +4,7 @@ const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 
 // independently authored ReadState wire fixture; no
 // acknowledgment fields. Keep these seeds local to the migrated callers.
-export const p5Receipt = (member_id: string, seen_at: string | null = null) => ({
+export const replyReceipt = (member_id: string, seen_at: string | null = null) => ({
   member_id, seen_at, reply_state: null, replied_at: null,
 });
 
@@ -13,7 +13,7 @@ export async function unseenDemoMessage(request: APIRequestContext, id = "msg_07
   expect(response.ok()).toBe(true);
   const message = await response.json();
   expect((await request.post(`${mock}/test/update-read-state`, {data: {
-    id, read_state: message.recipient_member_ids.map((memberID: string) => p5Receipt(memberID)),
+    id, read_state: message.recipient_member_ids.map((memberID: string) => replyReceipt(memberID)),
   }})).ok()).toBe(true);
 }
 

@@ -33,23 +33,23 @@ import (
 	"time"
 )
 
-var p63SessionRE = regexp.MustCompile(`^ses_[A-Za-z0-9]{16,128}$`)
+var openCodeSessionRE = regexp.MustCompile(`^ses_[A-Za-z0-9]{16,128}$`)
 
-const p63Opencode = "/usr/bin/opencode"
+const openCodeOpencode = "/usr/bin/opencode"
 
-type p63Room struct {
-	*p62Room
+type openCodeRoom struct {
+	*codexRoom
 	sessions map[string]bool // sessions this run created, deleted at cleanup
 }
 
 // newP63Room builds the room with OpenCode (or the gate
 // stand-in) and an opencode-worker template are added to the managed-worker room.
-func newP63Room(t *testing.T) *p63Room {
+func newP63Room(t *testing.T) *openCodeRoom {
 	t.Helper()
-	if _, err := os.Stat(p63Opencode); err != nil {
+	if _, err := os.Stat(openCodeOpencode); err != nil {
 		t.Fatalf("fixture precondition: the owner's installed opencode: %v", err)
 	}
-	p62RoomHook = func(f *fixture, r *p62Room, section, templates map[string]any) {
+	codexRoomHook = func(f *fixture, r *codexRoom, section, templates map[string]any) {
 		// The fixture gives the room empty HOME/XDG roots; OpenCode must see the
 		// owner's signed-in install (AGENTS §7: scratch folder, own sessions only,
 		// sign-in untouched). Only the signed-out case swaps in an empty home.
@@ -66,12 +66,12 @@ func newP63Room(t *testing.T) *p63Room {
 			}
 		}
 		f.env = env
-		section["opencode_binary"] = p63Opencode
+		section["opencode_binary"] = openCodeOpencode
 		templates["opencode-worker"] = map[string]any{"adapter": "opencode-service", "sandbox": "danger-full-access"}
 	}
-	defer func() { p62RoomHook = nil }()
+	defer func() { codexRoomHook = nil }()
 	base := newP62Room(t)
-	r := &p63Room{p62Room: base, sessions: map[string]bool{}}
+	r := &openCodeRoom{codexRoom: base, sessions: map[string]bool{}}
 	// The project's own BYOC plugin: installed before any worker starts.
 	base.f.must("connector", "opencode", "install")
 	t.Cleanup(r.deleteSessions)
@@ -80,7 +80,7 @@ func newP63Room(t *testing.T) *p63Room {
 
 // freeModels lists the OpenCode models of the capability report that carry
 // "free" in their name, in report order (the free route only, AGENTS §7).
-func (r *p63Room) freeModels() []string {
+func (r *openCodeRoom) freeModels() []string {
 	r.f.t.Helper()
 	// A failed read reports the adapter
 	// unavailable with models [] and the host re-reads it on every heartbeat, so an
@@ -100,12 +100,12 @@ func (r *p63Room) freeModels() []string {
 			}
 		}
 		return len(out) >= 2
-	}, "P63_PRODUCT_FAILURE: the capability report lists two free OpenCode models within one heartbeat + 16 s")
+	}, "PRODUCT_FAILURE: the capability report lists two free OpenCode models within one heartbeat + 16 s")
 	return out
 }
 
 // defaultEffortModels preserves both catalog shapes of Default effort.
-func (r *p63Room) defaultEffortModels() (withLevels, withoutLevels string) {
+func (r *openCodeRoom) defaultEffortModels() (withLevels, withoutLevels string) {
 	r.f.t.Helper()
 	r.freeModels()
 	for _, model := range r.adapters()["opencode-service"].Models {
@@ -125,7 +125,7 @@ func (r *p63Room) defaultEffortModels() (withLevels, withoutLevels string) {
 	return
 }
 
-func (r *p63Room) createOC(name string) (member, session string) {
+func (r *openCodeRoom) createOC(name string) (member, session string) {
 	r.f.t.Helper()
 	return r.createOCModel(name, r.freeModels()[0])
 }
@@ -133,7 +133,7 @@ func (r *p63Room) createOC(name string) (member, session string) {
 // effortFor is a listed effort for model from the host's report (a person
 // chooses a listed value; the host refuses a create without one when the model
 // offers levels), or nil when it offers none.
-func (r *p63Room) effortFor(model string) any {
+func (r *openCodeRoom) effortFor(model string) any {
 	r.f.t.Helper()
 	for _, m := range r.adapters()["opencode-service"].Models {
 		if m.Model == model && len(m.Efforts) > 0 {
@@ -143,9 +143,9 @@ func (r *p63Room) effortFor(model string) any {
 	return nil
 }
 
-func (r *p63Room) createOCModel(name, model string) (member, session string) {
+func (r *openCodeRoom) createOCModel(name, model string) (member, session string) {
 	r.f.t.Helper()
-	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "p63-c-" + name, "args": map[string]any{
+	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "opencode-create-" + name, "args": map[string]any{
 		"host": r.hostID, "template": "opencode-worker", "folder": r.work, "model": model, "effort": r.effortFor(model),
 		"display_name": name, "description": "", "autocompact": "auto"}})
 	if res.Status != http.StatusCreated {
@@ -153,7 +153,7 @@ func (r *p63Room) createOCModel(name, model string) (member, session string) {
 	}
 	var c struct {
 		MemberID string `json:"member_id"`
-		Command  p62Cmd `json:"command"`
+		Command  codexCmd `json:"command"`
 	}
 	res.decode(r.f.t, &c)
 	r.f.t.Cleanup(func() { r.noteSession(c.MemberID) })
@@ -167,13 +167,13 @@ func (r *p63Room) createOCModel(name, model string) (member, session string) {
 
 // sessionOf is the OpenCode session a member joined under (opencode:<ses>),
 // read from the room's own record in a consistent VACUUM INTO copy.
-func (r *p63Room) sessionOf(member string) (string, bool) {
+func (r *openCodeRoom) sessionOf(member string) (string, bool) {
 	live, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: filepath.Join(r.f.teamup(), "data", "room.sqlite3"), RawQuery: "mode=ro"}).String())
 	if err != nil {
 		return "", false
 	}
 	defer live.Close()
-	copyPath := filepath.Join(r.f.root, fmt.Sprintf("p63-copy-%d.sqlite3", time.Now().UnixNano()))
+	copyPath := filepath.Join(r.f.root, fmt.Sprintf("opencode-copy-%d.sqlite3", time.Now().UnixNano()))
 	if _, err := live.Exec("VACUUM INTO ?", copyPath); err != nil {
 		return "", false
 	}
@@ -187,7 +187,7 @@ func (r *p63Room) sessionOf(member string) (string, bool) {
 	if db.QueryRow("SELECT connector_namespace, connector_subject_value FROM agent_members WHERE member_id = ?", member).Scan(&namespace, &subject) != nil {
 		return "", false
 	}
-	if namespace != "opencode" || !p63SessionRE.MatchString(subject) {
+	if namespace != "opencode" || !openCodeSessionRE.MatchString(subject) {
 		return "", false
 	}
 	return subject, true
@@ -195,7 +195,7 @@ func (r *p63Room) sessionOf(member string) (string, bool) {
 
 // hostRenewedAt is the host's last heartbeat renewal (microseconds since the
 // epoch) from a consistent VACUUM INTO copy of the room database.
-func (r *p63Room) hostRenewedAt() (int64, bool) {
+func (r *openCodeRoom) hostRenewedAt() (int64, bool) {
 	if os.Getenv("FU_HEARTBEAT_OBSERVER") != "" {
 		return r.f.observedHeartbeat()
 	}
@@ -204,7 +204,7 @@ func (r *p63Room) hostRenewedAt() (int64, bool) {
 		return 0, false
 	}
 	defer live.Close()
-	copyPath := filepath.Join(r.f.root, fmt.Sprintf("p63-hb-%d.sqlite3", time.Now().UnixNano()))
+	copyPath := filepath.Join(r.f.root, fmt.Sprintf("opencode-heartbeat-%d.sqlite3", time.Now().UnixNano()))
 	if _, err := live.Exec("VACUUM INTO ?", copyPath); err != nil {
 		return 0, false
 	}
@@ -221,7 +221,7 @@ func (r *p63Room) hostRenewedAt() (int64, bool) {
 	return at, true
 }
 
-func (r *p63Room) session(member string) string {
+func (r *openCodeRoom) session(member string) string {
 	r.f.t.Helper()
 	ses, ok := r.sessionOf(member)
 	if !ok {
@@ -230,7 +230,7 @@ func (r *p63Room) session(member string) string {
 	return ses
 }
 
-func (r *p63Room) noteSession(member string) {
+func (r *openCodeRoom) noteSession(member string) {
 	if ses, ok := r.sessionOf(member); ok {
 		r.sessions[ses] = true
 	}
@@ -279,14 +279,14 @@ func (s *ocServer) close() {
 
 // ocStart starts the owner's `opencode serve` in dir for the test's own use
 // (project config off, no Teamup config).
-func (r *p63Room) ocStart(dir string) *ocServer {
+func (r *openCodeRoom) ocStart(dir string) *ocServer {
 	r.f.t.Helper()
 	pw := make([]byte, 12)
 	_, _ = rand.Read(pw)
 	password := hex.EncodeToString(pw)
-	cmd := exec.Command(p63Opencode, "serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0")
+	cmd := exec.Command(openCodeOpencode, "serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0")
 	cmd.Dir = dir
-	cmd.Env = append(p62Env(r.f.env, r.codexHome), "OPENCODE_PASSWORD="+password, "OPENCODE_DISABLE_PROJECT_CONFIG=1")
+	cmd.Env = append(codexEnv(r.f.env, r.codexHome), "OPENCODE_PASSWORD="+password, "OPENCODE_DISABLE_PROJECT_CONFIG=1")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	stdin, _ := cmd.StdinPipe()
 	stdout, _ := cmd.StdoutPipe()
@@ -310,7 +310,7 @@ func (r *p63Room) ocStart(dir string) *ocServer {
 
 // workerServer finds the `opencode serve` the host started for the session:
 // its environment carries the launch config naming opencode:<ses>.
-func (r *p63Room) workerServer(ses string) *ocServer {
+func (r *openCodeRoom) workerServer(ses string) *ocServer {
 	r.f.t.Helper()
 	entries, _ := os.ReadDir("/proc")
 	for _, e := range entries {
@@ -318,7 +318,7 @@ func (r *p63Room) workerServer(ses string) *ocServer {
 		if err != nil || !strings.Contains(string(raw), "serve") || !strings.Contains(string(raw), "opencode") {
 			continue
 		}
-		env := p62Environ(e.Name())
+		env := codexEnviron(e.Name())
 		if !strings.Contains(env["OPENCODE_CONFIG_CONTENT"], "opencode:"+ses) {
 			continue
 		}
@@ -338,7 +338,7 @@ func (r *p63Room) workerServer(ses string) *ocServer {
 	return nil
 }
 
-func (r *p63Room) mustWorkerServer(ses string) *ocServer {
+func (r *openCodeRoom) mustWorkerServer(ses string) *ocServer {
 	r.f.t.Helper()
 	var s *ocServer
 	r.f.waitFor(30*time.Second, func() bool { s = r.workerServer(ses); return s != nil }, "the worker's OpenCode server")
@@ -369,7 +369,7 @@ func (s *ocServer) events() (get func() string, stop func()) {
 	return func() string { mu <- struct{}{}; defer func() { <-mu }(); return buf.String() }, cancel
 }
 
-func (r *p63Room) deleteSessions() {
+func (r *openCodeRoom) deleteSessions() {
 	if len(r.sessions) == 0 {
 		return
 	}
@@ -398,13 +398,13 @@ func (r *p63Room) deleteSessions() {
 }
 
 // ocStartQuiet is ocStart without registering a cleanup (it runs inside one).
-func (r *p63Room) ocStartQuiet(dir string) *ocServer {
+func (r *openCodeRoom) ocStartQuiet(dir string) *ocServer {
 	pw := make([]byte, 12)
 	_, _ = rand.Read(pw)
 	password := hex.EncodeToString(pw)
-	cmd := exec.Command(p63Opencode, "serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0")
+	cmd := exec.Command(openCodeOpencode, "serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0")
 	cmd.Dir = dir
-	cmd.Env = append(p62Env(r.f.env, r.codexHome), "OPENCODE_PASSWORD="+password, "OPENCODE_DISABLE_PROJECT_CONFIG=1")
+	cmd.Env = append(codexEnv(r.f.env, r.codexHome), "OPENCODE_PASSWORD="+password, "OPENCODE_DISABLE_PROJECT_CONFIG=1")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	stdin, _ := cmd.StdinPipe()
 	stdout, _ := cmd.StdoutPipe()
@@ -443,10 +443,10 @@ func jsonGet(raw []byte, path ...string) any {
 	return v
 }
 
-func (r *p63Room) mcpChildOf(ses string) (pid string, env map[string]string) {
-	for _, line := range p62Processes("connector", "opencode", "mcp", "--managed") {
+func (r *openCodeRoom) mcpChildOf(ses string) (pid string, env map[string]string) {
+	for _, line := range codexProcesses("connector", "opencode", "mcp", "--managed") {
 		p, _, _ := strings.Cut(line, " ")
-		if e := p62Environ(p); e["TEAMUP_MANAGED_SUBJECT"] == "opencode:"+ses {
+		if e := codexEnviron(p); e["TEAMUP_MANAGED_SUBJECT"] == "opencode:"+ses {
 			return p, e
 		}
 	}
@@ -472,7 +472,7 @@ func TestManagedOpenCodeCreateOpenCodeWorker(t *testing.T) {
 			}
 			// createOCModel sends a listed effort when the model has levels, none otherwise.
 			m, ses := r.createOCModel("o1-"+name, model)
-			if !p63SessionRE.MatchString(ses) {
+			if !openCodeSessionRE.MatchString(ses) {
 				t.Fatalf("the member joins under opencode:<ses>: %q", ses)
 			}
 			if got := r.autocompact(m); got != `"auto"` {
@@ -489,7 +489,7 @@ func TestManagedOpenCodeCreateOpenCodeWorker(t *testing.T) {
 			// The first mail lands in the native session, the turn ends, and the room shows
 			// it Seen by the worker. Whether the model then calls a tool is its choice and
 			// is not read here.
-			sent := r.ocTurnMessage(m, ses, "(O1-REPLY) Do nothing and end your turn.", "O1-REPLY", false, 240*time.Second)
+			sent := r.ocTurnMessage(m, ses, "(THREAD-REPLY) Do nothing and end your turn.", "THREAD-REPLY", false, 240*time.Second)
 			r.waitSeenBy(sent, m, 60*time.Second)
 		})
 	}
@@ -498,11 +498,11 @@ func TestManagedOpenCodeCreateOpenCodeWorker(t *testing.T) {
 // Teamup's tools work without asking; the MCP child runs in the project.
 func TestManagedOpenCodeToolsWorkWithoutAsking(t *testing.T) {
 	r := newP63Room(t)
-	m, ses := r.createOC("o2-worker")
+	m, ses := r.createOC("start-worker")
 	s := r.mustWorkerServer(ses)
 	events, stop := s.events()
 	defer stop()
-	r.ocTurn(m, ses, r.ownerSendPrompt("O2-TURN"), "O2-TURN", true, 240*time.Second)
+	r.ocTurn(m, ses, r.ownerSendPrompt("OWNER-SEND"), "OWNER-SEND", true, 240*time.Second)
 	code, body := s.do(http.MethodGet, "/api/session/"+ses+"/permission", nil)
 	if code != http.StatusOK || len(jsonGet(body, "data").([]any)) != 0 {
 		t.Errorf("the session's permission list is empty: %d %s", code, body)
@@ -530,8 +530,8 @@ func TestManagedOpenCodeProjectPluginStaysOut(t *testing.T) {
 		t.Fatalf("fixture precondition: the project has its BYOC plugin: %v", err)
 	}
 	before := len(r.f.members(r.owner))
-	m, ses := r.createOC("o3-worker")
-	r.ocTurn(m, ses, "(O3-TURN) Do nothing and end your turn.", "O3-TURN", false, 240*time.Second)
+	m, ses := r.createOC("stop-worker")
+	r.ocTurn(m, ses, "(MODEL-SWITCH) Do nothing and end your turn.", "MODEL-SWITCH", false, 240*time.Second)
 	s := r.mustWorkerServer(ses)
 	code, body := s.do(http.MethodGet, "/api/plugin", nil)
 	if code != http.StatusOK || strings.Contains(string(body), "teamup.js") || strings.Contains(string(body), r.f.project) {
@@ -551,16 +551,16 @@ func TestManagedOpenCodeProjectPluginStaysOut(t *testing.T) {
 // Mail lands only when OpenCode is idle.
 func TestManagedOpenCodeMailLandsOnlyWhenIdle(t *testing.T) {
 	r := newP63Room(t)
-	m, ses := r.createOC("o4-worker")
-	r.ocTurn(m, ses, "(O4-IDLE) Do nothing and end your turn.", "O4-IDLE", false, 240*time.Second)
+	m, ses := r.createOC("reattach-worker")
+	r.ocTurn(m, ses, "(SERIAL-IDLE) Do nothing and end your turn.", "SERIAL-IDLE", false, 240*time.Second)
 	s := r.mustWorkerServer(ses)
-	r.say(m, "(O4-FIRST) Write the integers from 1 to 600, one per line, then end your turn.")
+	r.say(m, "(SERIAL-FIRST) Write the integers from 1 to 600, one per line, then end your turn.")
 	r.waitSub(m, "running", "busy", 60*time.Second)
-	r.say(m, "(O4-SECOND) Do nothing and end your turn.")
-	r.say(m, "(O4-THIRD) Do nothing and end your turn.")
+	r.say(m, "(SERIAL-SECOND) Do nothing and end your turn.")
+	r.say(m, "(SERIAL-THIRD) Do nothing and end your turn.")
 	// Mail sent during a turn is held and lands after it, never lost: all three
 	// messages reach the native session, and the worker is back idle.
-	for _, tok := range []string{"O4-FIRST", "O4-SECOND", "O4-THIRD"} {
+	for _, tok := range []string{"SERIAL-FIRST", "SERIAL-SECOND", "SERIAL-THIRD"} {
 		tok := tok
 		r.f.waitFor(300*time.Second, func() bool { _ = r.f.heartbeat(r.owner); return r.ocLanded(s, ses, tok) }, "the message "+tok+" reaches the native session: mail sent during a turn is held and lands after it, never lost")
 	}
@@ -574,7 +574,7 @@ func TestManagedOpenCodeHostRestartRecovers(t *testing.T) {
 			r := newP63Room(t)
 			m, ses := r.createOC("o6-" + kind)
 			if kind == "host" {
-				hosts := p62Processes(r.f.root, "teamup-session-manager")
+				hosts := codexProcesses(r.f.root, "teamup-session-manager")
 				if len(hosts) == 0 {
 					t.Fatalf("fixture precondition: find the session-manager process under %s", r.f.root)
 				}
@@ -595,7 +595,7 @@ func TestManagedOpenCodeHostRestartRecovers(t *testing.T) {
 			}
 			r.f.waitFor(180*time.Second, func() bool {
 				state, substate, _ := r.worker(m)
-				return state == "running" && substate == "idle" && len(p62Processes(r.f.root, "teamup-session-manager")) > 0
+				return state == "running" && substate == "idle" && len(codexProcesses(r.f.root, "teamup-session-manager")) > 0
 			}, "the worker back running idle after the "+kind+" restarted, with no action")
 			if got := r.session(m); got != ses {
 				t.Errorf("recovered on the same session: %s then %s", ses, got)
@@ -603,7 +603,7 @@ func TestManagedOpenCodeHostRestartRecovers(t *testing.T) {
 			// The row asks that the worker is running on the same session without action; a
 			// mail after the restart lands and is Seen. Whether the model then calls a tool
 			// is its choice and is not read here.
-			marker := "O6-REPLY-" + kind
+			marker := "CONTEXT-REPLY-" + kind
 			sent := r.ocTurnMessage(m, ses, "("+marker+") Do nothing and end your turn.", marker, false, 240*time.Second)
 			r.waitSeenBy(sent, m, 60*time.Second)
 		})
@@ -613,7 +613,7 @@ func TestManagedOpenCodeHostRestartRecovers(t *testing.T) {
 // model change.
 // waitTurnEnd waits for the next `session.execution.succeeded` in the event
 // stream (count above before); a `session.execution.failed` fails the
-func (r *p63Room) waitTurnEnd(get func() string, before int, within time.Duration, what string) {
+func (r *openCodeRoom) waitTurnEnd(get func() string, before int, within time.Duration, what string) {
 	r.f.t.Helper()
 	r.f.waitFor(within, func() bool {
 		// The wait reads the event stream only, so nothing else renews the owner's
@@ -649,14 +649,14 @@ func nativeMessages(t *testing.T, s *ocServer, ses string) []map[string]any {
 // turn must also hold a completed call of Teamup's send tool: OpenCode records
 // each tool call in the turn's assistant messages, so this reads the record, not
 // the model's words.
-func (r *p63Room) ocTurn(m, ses, text, marker string, needSend bool, within time.Duration) {
+func (r *openCodeRoom) ocTurn(m, ses, text, marker string, needSend bool, within time.Duration) {
 	r.f.t.Helper()
 	r.ocTurnMessage(m, ses, text, marker, needSend, within)
 }
 
 // ocTurnMessage is ocTurn that also returns the ID of the message it sent, for a
 // case that checks the worker's read state.
-func (r *p63Room) ocTurnMessage(m, ses, text, marker string, needSend bool, within time.Duration) string {
+func (r *openCodeRoom) ocTurnMessage(m, ses, text, marker string, needSend bool, within time.Duration) string {
 	r.f.t.Helper()
 	s := r.mustWorkerServer(ses)
 	get, stop := s.events()
@@ -694,7 +694,7 @@ func (r *p63Room) ocTurnMessage(m, ses, text, marker string, needSend bool, with
 }
 
 // waitSeenBy waits until the room records the message as Seen by member.
-func (r *p63Room) waitSeenBy(messageID, member string, within time.Duration) {
+func (r *openCodeRoom) waitSeenBy(messageID, member string, within time.Duration) {
 	r.f.t.Helper()
 	r.f.waitFor(within, func() bool {
 		res := r.f.do(http.MethodGet, "/v1/messages/"+messageID, r.owner, nil)
@@ -773,7 +773,7 @@ func ocSendCompleted(msgs []map[string]any) bool {
 // carries the recipient and the channel as data, because the send tool requires
 // both and a prompt that names neither leaves the worker guessing (the setup of
 // the case's precondition, not its oracle).
-func (r *p63Room) ownerSendPrompt(marker string) string {
+func (r *openCodeRoom) ownerSendPrompt(marker string) string {
 	r.f.t.Helper()
 	var humans []string
 	for _, mem := range r.f.members(r.owner) {
@@ -788,7 +788,7 @@ func (r *p63Room) ownerSendPrompt(marker string) string {
 }
 
 // ocLanded reports whether the native session holds a user message with marker.
-func (r *p63Room) ocLanded(s *ocServer, ses, marker string) bool {
+func (r *openCodeRoom) ocLanded(s *ocServer, ses, marker string) bool {
 	for _, msg := range nativeMessages(r.f.t, s, ses) {
 		if msg["type"] == "user" && strings.Contains(fmt.Sprint(msg["text"]), marker) {
 			return true
@@ -811,10 +811,10 @@ func TestManagedOpenCodeChangeModel(t *testing.T) {
 			var effort any
 			if defaultWithoutLevels {
 				withLevels, withoutLevels := r.defaultEffortModels()
-				m, ses = r.createOCModel("o7-worker", withLevels)
+				m, ses = r.createOCModel("model-worker", withLevels)
 				next = withoutLevels
 			} else {
-				m, ses = r.createOC("o7-worker")
+				m, ses = r.createOC("model-worker")
 				next = r.freeModels()[1]
 				if next == r.freeModels()[0] {
 					t.Fatal("fixture precondition: a second listed free model")
@@ -827,13 +827,13 @@ func TestManagedOpenCodeChangeModel(t *testing.T) {
 			}
 			s := r.mustWorkerServer(ses)
 			get, stop := s.events()
-			r.say(m, "Reply in the channel with exactly the word O7-BEFORE and nothing else.")
-			r.waitTurnEnd(get, 0, 300*time.Second, "O7-BEFORE")
+			r.say(m, "Reply in the channel with exactly the word BEFORE-INSTALL and nothing else.")
+			r.waitTurnEnd(get, 0, 300*time.Second, "BEFORE-INSTALL")
 			stop()
 			// The landed mail is in the native session, and the turn produced an assistant message.
 			var landed, assistant bool
 			for _, msg := range nativeMessages(t, s, ses) {
-				if msg["type"] == "user" && strings.Contains(fmt.Sprint(msg["text"]), "O7-BEFORE") {
+				if msg["type"] == "user" && strings.Contains(fmt.Sprint(msg["text"]), "BEFORE-INSTALL") {
 					landed = true
 				}
 				if msg["type"] == "assistant" {
@@ -841,7 +841,7 @@ func TestManagedOpenCodeChangeModel(t *testing.T) {
 				}
 			}
 			if !landed || !assistant {
-				t.Fatalf("the mail O7-BEFORE landed in the native session (%v) and the turn has an assistant message (%v)", landed, assistant)
+				t.Fatalf("the mail BEFORE-INSTALL landed in the native session (%v) and the turn has an assistant message (%v)", landed, assistant)
 			}
 			r.waitIdle(m, 60*time.Second)
 			if c := r.run(m, "change_model", map[string]any{"model": next, "effort": effort}, 90*time.Second); c.State != "done" {
@@ -855,12 +855,12 @@ func TestManagedOpenCodeChangeModel(t *testing.T) {
 			}
 			get2, stop2 := s.events()
 			defer stop2()
-			r.say(m, r.ownerSendPrompt("O7-AFTER"))
-			r.waitTurnEnd(get2, 0, 300*time.Second, "O7-AFTER")
-			// Newest first: the assistant messages before the O7-AFTER user message are the next turn's.
+			r.say(m, r.ownerSendPrompt("AFTER-INSTALL"))
+			r.waitTurnEnd(get2, 0, 300*time.Second, "AFTER-INSTALL")
+			// Newest first: the assistant messages before the AFTER-INSTALL user message are the next turn's.
 			var after, wrong int
 			for _, msg := range nativeMessages(t, s, ses) {
-				if msg["type"] == "user" && strings.Contains(fmt.Sprint(msg["text"]), "O7-AFTER") {
+				if msg["type"] == "user" && strings.Contains(fmt.Sprint(msg["text"]), "AFTER-INSTALL") {
 					break
 				}
 				if msg["type"] == "assistant" {
@@ -873,7 +873,7 @@ func TestManagedOpenCodeChangeModel(t *testing.T) {
 			if after == 0 || wrong > 0 {
 				t.Errorf("the next turn's assistant messages name %s: %d messages, %d with another model", next, after, wrong)
 			}
-			if !ocSendCompleted(ocTurnAssistant(nativeMessages(t, s, ses), "O7-AFTER")) {
+			if !ocSendCompleted(ocTurnAssistant(nativeMessages(t, s, ses), "AFTER-INSTALL")) {
 				t.Errorf("the next turn completes a Teamup send after the model change")
 			}
 		})
@@ -883,11 +883,11 @@ func TestManagedOpenCodeChangeModel(t *testing.T) {
 // Stop task interrupts a running turn.
 func TestManagedOpenCodeStopTask(t *testing.T) {
 	r := newP63Room(t)
-	m, ses := r.createOC("o8-worker")
+	m, ses := r.createOC("limits-worker")
 	s := r.mustWorkerServer(ses)
 	events, stop := s.events()
 	defer stop()
-	r.say(m, "(O8-NEVER) Write the integers from 1 to 900, one per line, then end your turn.")
+	r.say(m, "(CANCELLED) Write the integers from 1 to 900, one per line, then end your turn.")
 	r.waitSub(m, "running", "busy", 60*time.Second)
 	if c := r.run(m, "stop_task", nil, 60*time.Second); c.State != "done" {
 		t.Fatalf("stop_task: %+v", c)
@@ -905,8 +905,8 @@ func TestManagedOpenCodeStopTask(t *testing.T) {
 // Compact on an idle worker.
 func TestManagedOpenCodeCompact(t *testing.T) {
 	r := newP63Room(t)
-	m, ses := r.createOC("o9-worker")
-	r.ocTurn(m, ses, "(O9-READY) Do nothing and end your turn.", "O9-READY", false, 240*time.Second)
+	m, ses := r.createOC("compact-worker")
+	r.ocTurn(m, ses, "(ARCHIVE-READY) Do nothing and end your turn.", "ARCHIVE-READY", false, 240*time.Second)
 	r.waitIdle(m, 60*time.Second)
 	s := r.mustWorkerServer(ses)
 	events, stop := s.events()
@@ -936,7 +936,7 @@ func TestManagedOpenCodeCompact(t *testing.T) {
 // Clear starts a new session through Create; the old one stays.
 func TestManagedOpenCodeClear(t *testing.T) {
 	r := newP63Room(t)
-	m, old := r.createOC("o10-worker")
+	m, old := r.createOC("clear-worker")
 	if c := r.run(m, "clear", nil, 180*time.Second); c.State != "done" {
 		t.Fatalf("clear: %+v", c)
 	}
@@ -958,7 +958,7 @@ func TestManagedOpenCodeClear(t *testing.T) {
 func TestManagedOpenCodeRemove(t *testing.T) {
 	r := newP63Room(t)
 	for _, option := range []string{"keep", "delete"} {
-		m, ses := r.createOC("o11-" + option)
+		m, ses := r.createOC("archive-" + option)
 		if c := r.run(m, "remove", map[string]any{"conversation": option}, 120*time.Second); c.State != "done" {
 			t.Fatalf("remove %s: %+v", option, c)
 		}
@@ -976,10 +976,10 @@ func TestManagedOpenCodeRemove(t *testing.T) {
 		}
 		probe.close()
 	}
-	m, _ := r.createOC("o11-archive")
+	m, _ := r.createOC("archive-archive")
 	c := r.run(m, "remove", map[string]any{"conversation": "archive"}, 60*time.Second)
 	if c.State != "refused" || c.text() != "OpenCode can't archive a conversation from Teamup." {
-		t.Errorf("archive is refused with D-R22's text: %+v", c)
+		t.Errorf("archive is refused with the expected reason: %+v", c)
 	}
 }
 
@@ -995,7 +995,7 @@ func TestManagedOpenCodeAddExisting(t *testing.T) {
 	if ses == "" {
 		ses, _ = jsonGet(body, "id").(string)
 	}
-	if code >= 300 || !p63SessionRE.MatchString(ses) {
+	if code >= 300 || !openCodeSessionRE.MatchString(ses) {
 		t.Fatalf("fixture precondition: native session create: %d %s", code, body)
 	}
 	r.sessions[ses] = true
@@ -1022,7 +1022,7 @@ func TestManagedOpenCodeAddExisting(t *testing.T) {
 		}
 		last = at
 		if age := time.Since(time.UnixMicro(at)); age > heartbeat+2*time.Second {
-			t.Fatalf("P63_PRODUCT_FAILURE: heartbeat stalled: plugin_service_sessions.last_renewed_at_us is %s old (limit %s) %s into the window", age, heartbeat+2*time.Second, time.Since(began))
+			t.Fatalf("PRODUCT_FAILURE: heartbeat stalled: plugin_service_sessions.last_renewed_at_us is %s old (limit %s) %s into the window", age, heartbeat+2*time.Second, time.Since(began))
 		}
 		seen := false
 		for _, c := range r.adapters()["opencode-service"].Candidates {
@@ -1039,17 +1039,17 @@ func TestManagedOpenCodeAddExisting(t *testing.T) {
 		time.Sleep(time.Second)
 	}
 	if last <= first {
-		t.Fatalf("P63_PRODUCT_FAILURE: heartbeat never advanced in %s: last_renewed_at_us %d -> %d", time.Since(began), first, last)
+		t.Fatalf("PRODUCT_FAILURE: heartbeat never advanced in %s: last_renewed_at_us %d -> %d", time.Since(began), first, last)
 	}
 	t.Logf("heartbeat evidence: plugin_service_sessions.last_renewed_at_us advanced %d -> %d over %s, never older than %s", first, last, time.Since(began).Round(time.Second), heartbeat+2*time.Second)
-	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "p63-o12", "args": map[string]any{
-		"host": r.hostID, "template": "opencode-worker", "adapter": "opencode-service", "conversation": ses, "display_name": "o12-worker", "description": "", "autocompact": "auto"}})
+	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "opencode-adopt", "args": map[string]any{
+		"host": r.hostID, "template": "opencode-worker", "adapter": "opencode-service", "conversation": ses, "display_name": "adopt-worker", "description": "", "autocompact": "auto"}})
 	if res.Status != http.StatusCreated {
 		t.Fatalf("add_existing = %d %s", res.Status, res.Body)
 	}
 	var c struct {
 		MemberID string `json:"member_id"`
-		Command  p62Cmd `json:"command"`
+		Command  codexCmd `json:"command"`
 	}
 	res.decode(t, &c)
 	if cmd := r.waitCmd(c.MemberID, c.Command.CommandID, 120*time.Second); cmd.State != "done" {
@@ -1066,20 +1066,20 @@ func TestManagedOpenCodeNoAutocompactLimit(t *testing.T) {
 	r := newP63Room(t)
 	a := r.adapters()["opencode-service"]
 	if a.Adapter == "" {
-		t.Fatalf("P63_PRODUCT_FAILURE: no opencode-service adapter in the report")
+		t.Fatalf("PRODUCT_FAILURE: no opencode-service adapter in the report")
 	}
 	if a.Autocompact != nil {
 		t.Errorf("the OpenCode entry has no autocompact: %+v", a.Autocompact)
 	}
 	const want = "OpenCode doesn't let Teamup set when it compacts."
 	model := r.freeModels()[0]
-	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "p63-o13-create", "args": map[string]any{
-		"host": r.hostID, "template": "opencode-worker", "folder": r.work, "model": model, "effort": nil, "display_name": "o13-worker", "description": "", "autocompact": 150000}})
+	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "opencode-custom-compact", "args": map[string]any{
+		"host": r.hostID, "template": "opencode-worker", "folder": r.work, "model": model, "effort": nil, "display_name": "autocompact-worker", "description": "", "autocompact": 150000}})
 	refused := !strings.HasPrefix(fmt.Sprint(res.Status), "2") && strings.Contains(string(res.Body), want)
 	if !refused {
 		var c struct {
 			MemberID string `json:"member_id"`
-			Command  p62Cmd `json:"command"`
+			Command  codexCmd `json:"command"`
 		}
 		res.decode(t, &c)
 		if cmd := r.waitCmd(c.MemberID, c.Command.CommandID, 90*time.Second); cmd.State == "refused" && cmd.text() == want {
@@ -1089,7 +1089,7 @@ func TestManagedOpenCodeNoAutocompactLimit(t *testing.T) {
 	if !refused {
 		t.Errorf("create with 150000 is refused with %q: %d %s", want, res.Status, res.Body)
 	}
-	m, _ := r.createOC("o13-auto")
+	m, _ := r.createOC("autocompact-auto")
 	if c := r.run(m, "change_autocompact", map[string]any{"autocompact": 150000}, 60*time.Second); c.State != "refused" || c.text() != want {
 		t.Errorf("change_autocompact 150000 is refused with %q: %+v", want, c)
 	}
@@ -1146,7 +1146,7 @@ func TestManagedOpenCodeCapabilityReport(t *testing.T) {
 // A session deleted natively while stopped needs you.
 func TestManagedOpenCodeConversationLost(t *testing.T) {
 	r := newP63Room(t)
-	m, ses := r.createOC("o15-worker")
+	m, ses := r.createOC("delivery-worker")
 	r.run(m, "stop", nil, 60*time.Second)
 	r.f.waitFor(30*time.Second, func() bool { s, _, _ := r.worker(m); return s == "stopped" }, "worker stopped")
 	s := r.ocStart(r.work)
@@ -1191,7 +1191,7 @@ func TestManagedOpenCodeNoSignIn(t *testing.T) {
 	if model == "" {
 		t.Fatalf("fixture precondition: a free opencode-go model is listed, got %v", r.freeModels())
 	}
-	m, ses := r.createOCModel("o16-worker", model)
+	m, ses := r.createOCModel("effort-worker", model)
 	r.run(m, "stop", nil, 60*time.Second)
 	r.f.waitFor(30*time.Second, func() bool { s, _, _ := r.worker(m); return s == "stopped" }, "worker stopped")
 	r.f.down()
@@ -1305,9 +1305,9 @@ func TestManagedOpenCodeNoSignIn(t *testing.T) {
 func TestManagedOpenCodeToolsReadyOnTheFirstMessage(t *testing.T) {
 	r := newP63Room(t)
 	began := time.Now()
-	m, ses := r.createOC("o17-worker")
+	m, ses := r.createOC("restart-worker")
 	// The first message lands, its turn ends, and the room shows it Seen.
-	sent := r.ocTurnMessage(m, ses, "(O17-FIRST) Do nothing and end your turn.", "O17-FIRST", false, 240*time.Second)
+	sent := r.ocTurnMessage(m, ses, "(FIRST-TURN) Do nothing and end your turn.", "FIRST-TURN", false, 240*time.Second)
 	r.waitSeenBy(sent, m, 60*time.Second)
 	s := r.mustWorkerServer(ses)
 	code, body := s.do(http.MethodGet, "/api/session/"+ses+"/message", nil)

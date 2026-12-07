@@ -147,15 +147,15 @@ func exeSHA(t *testing.T, pid int) string {
 // supported `teamup install --from`, the room starts on it, and the still
 // running connector reconnects by itself, is refused with teamup_updated and
 // shows the update sentence in its next tool result and its stderr.
-// P3_CANDIDATE_CHECKOUT is a clean git checkout of the candidate. The override
+// STORAGE_FIXTURE_CANDIDATE_CHECKOUT is a clean git checkout of the candidate. The override
 // reaches the build through GOFLAGS, which `install --from` inherits. Follow-up
 // raise the room minimum; a newer BuildProtocol alone is accepted.
 // Preconditions that fail are reported as PRECONDITION NOT MET, not as a
 // Product verdict.
 func TestUpgradedRoomRefusesRunningConnector(t *testing.T) {
-	checkout := os.Getenv("P3_CANDIDATE_CHECKOUT")
+	checkout := os.Getenv("STORAGE_FIXTURE_CANDIDATE_CHECKOUT")
 	if !filepath.IsAbs(checkout) {
-		t.Fatal("PRECONDITION NOT MET: P3_CANDIDATE_CHECKOUT must name a clean git checkout of the candidate")
+		t.Fatal("PRECONDITION NOT MET: STORAGE_FIXTURE_CANDIDATE_CHECKOUT must name a clean git checkout of the candidate")
 	}
 	const sentence = "Teamup was updated. Restart this app to reconnect."
 	f := newFixture(t)

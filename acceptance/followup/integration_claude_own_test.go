@@ -406,7 +406,7 @@ func TestIntegrationClaudeOwnUrgentFlushesWaitingMail(t *testing.T) {
 		t.Fatal(err)
 	}
 	person, channel := f.sender(), f.channelID(c.operator)
-	a := f.post(person, channel, c.member, "cl-c3-waiting", nil)
+	a := f.post(person, channel, c.member, "cl-stopped-waiting", nil)
 	time.Sleep(100 * time.Millisecond)
 	start := time.Now()
 	b, err := f.postPriority(person, channel, c.member, "cl-interrupting-urgent", nil, "urgent")
@@ -483,7 +483,7 @@ func restartOwnClaude(t *testing.T, c *ownClaude) {
 func TestIntegrationClaudeOwnRecoversAfterConnectorLoss(t *testing.T) {
 	c := newOwnClaude(t, "socket", "5000")
 	f := c.f
-	a := f.post(f.sender(), f.channelID(c.operator), c.member, "cl-c7-waiting", nil)
+	a := f.post(f.sender(), f.channelID(c.operator), c.member, "cl-reset-waiting", nil)
 	if len(c.prompts()) != 0 {
 		t.Fatal("restart fixture missed waiting phase")
 	}
@@ -505,7 +505,7 @@ func TestIntegrationClaudeOwnRefusedHandoverDoesNotMarkSeen(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.root, "hold-result"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	a := f.post(f.sender(), f.channelID(c.operator), c.member, "cl-c8-inflight", nil)
+	a := f.post(f.sender(), f.channelID(c.operator), c.member, "cl-uncertain-inflight", nil)
 	f.waitFor(5*time.Second, func() bool { return len(c.prompts()) == 1 }, "actual first native hook withheld from core")
 	first := c.prompts()[0]
 	if c.seen(a.ID) {

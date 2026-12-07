@@ -22,14 +22,14 @@ import (
 	"time"
 )
 
-type p4Actor struct{ id, subject, handle string }
-type p4Reply struct {
+type liveActor struct{ id, subject, handle string }
+type liveReply struct {
 	status int
 	header http.Header
 	body   []byte
 }
 
-func (f *fixture) p4Request(method, path, handle string, body []byte, revision string) p4Reply {
+func (f *fixture) liveRequest(method, path, handle string, body []byte, revision string) liveReply {
 	f.t.Helper()
 	tr := f.transport(f.socketQuiet())
 	defer tr.CloseIdleConnections()
@@ -45,16 +45,16 @@ func (f *fixture) p4Request(method, path, handle string, body []byte, revision s
 	req.Header.Set("Idempotency-Key", fmt.Sprintf("p4a-%d", time.Now().UnixNano()))
 	resp, err := (&http.Client{Transport: tr, Timeout: 5 * time.Second}).Do(req)
 	if err != nil {
-		return p4Reply{status: 0, body: []byte(err.Error())}
+		return liveReply{status: 0, body: []byte(err.Error())}
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return p4Reply{status: 0, body: []byte(err.Error())}
+		return liveReply{status: 0, body: []byte(err.Error())}
 	}
-	return p4Reply{resp.StatusCode, resp.Header.Clone(), b}
+	return liveReply{resp.StatusCode, resp.Header.Clone(), b}
 }
-func p4Verify(t *testing.T, r p4Reply, status int, code, prefix string) {
+func liveVerify(t *testing.T, r liveReply, status int, code, prefix string) {
 	t.Helper()
 	var e struct {
 		Error struct {
@@ -69,15 +69,15 @@ func p4Verify(t *testing.T, r p4Reply, status int, code, prefix string) {
 		t.Fatalf("%s: want HTTP %d %s; got HTTP %d %s", prefix, status, code, r.status, r.body)
 	}
 }
-func p4Check(t *testing.T, r p4Reply, status int, code string) {
+func liveCheck(t *testing.T, r liveReply, status int, code string) {
 	t.Helper()
-	p4Verify(t, r, status, code, "PRODUCT_FAILURE")
+	liveVerify(t, r, status, code, "PRODUCT_FAILURE")
 }
-func p4SetupCheck(t *testing.T, r p4Reply, status int, code string) {
+func liveSetupCheck(t *testing.T, r liveReply, status int, code string) {
 	t.Helper()
-	p4Verify(t, r, status, code, "SETUP_FAILURE")
+	liveVerify(t, r, status, code, "SETUP_FAILURE")
 }
-func (f *fixture) p4Reconnect(a p4Actor) p4Actor {
+func (f *fixture) liveReconnect(a liveActor) liveActor {
 	f.t.Helper()
 	c := f.connect(a.subject, a.subject, nil)
 	if c.Handle == "" {
@@ -86,34 +86,34 @@ func (f *fixture) p4Reconnect(a p4Actor) p4Actor {
 	a.handle = c.Handle
 	return a
 }
-func (f *fixture) p4Actor(name string) p4Actor {
+func (f *fixture) liveActor(name string) liveActor {
 	f.t.Helper()
 	id := f.enroll(name, name)
 	c := f.connect(name, name, nil)
 	if c.Handle == "" {
 		f.t.Fatalf("SETUP_FAILURE: bootstrap %s: %d %s", name, c.Result.Status, c.Result.Body)
 	}
-	return p4Actor{id, name, c.Handle}
+	return liveActor{id, name, c.Handle}
 }
-func p4Room(t *testing.T) (*fixture, string) {
+func liveRoom(t *testing.T) (*fixture, string) {
 	t.Helper()
 	f := newFixture(t)
 	f.up()
 	return f, f.sender()
 }
-func (a p4Actor) record() string           { return "/v1/members/" + a.id + "/client-record" }
-func (a p4Actor) messages() string         { return "/v1/members/" + a.id + "/messages" }
-func (f *fixture) p4Get(a p4Actor) p4Reply { return f.p4Request("GET", a.record(), a.handle, nil, "") }
-func (f *fixture) p4Put(a p4Actor, body []byte, revision string) p4Reply {
-	return f.p4Request("PUT", a.record(), a.handle, body, revision)
+func (a liveActor) record() string           { return "/v1/members/" + a.id + "/client-record" }
+func (a liveActor) messages() string         { return "/v1/members/" + a.id + "/messages" }
+func (f *fixture) liveGet(a liveActor) liveReply { return f.liveRequest("GET", a.record(), a.handle, nil, "") }
+func (f *fixture) livePut(a liveActor, body []byte, revision string) liveReply {
+	return f.liveRequest("PUT", a.record(), a.handle, body, revision)
 }
-func p4Revision(t *testing.T, r p4Reply, n int) {
+func liveRevision(t *testing.T, r liveReply, n int) {
 	t.Helper()
 	if r.header.Get("Teamup-Revision") != strconv.Itoa(n) {
 		t.Fatalf("want revision %d got headers %v body %s", n, r.header, r.body)
 	}
 }
-func p4Same(t *testing.T, a, b p4Reply) {
+func liveSame(t *testing.T, a, b liveReply) {
 	t.Helper()
 	if a.status != b.status || a.header.Get("Teamup-Revision") != b.header.Get("Teamup-Revision") || !bytes.Equal(a.body, b.body) {
 		t.Fatalf("record changed: before=%+v after=%+v", a, b)
@@ -121,51 +121,51 @@ func p4Same(t *testing.T, a, b p4Reply) {
 }
 
 func TestWorkerStateSelfOnly(t *testing.T) {
-	f, _ := p4Room(t)
-	a := f.p4Actor("a")
-	b := f.p4Actor("b")
-	p4Check(t, f.p4Put(b, []byte(`{"b":1}`), "0"), 204, "")
-	before := f.p4Get(b)
-	p4Check(t, f.p4Put(a, []byte(`{"a":1}`), "0"), 204, "")
-	p4Check(t, f.p4Get(a), 200, "")
+	f, _ := liveRoom(t)
+	a := f.liveActor("a")
+	b := f.liveActor("b")
+	liveCheck(t, f.livePut(b, []byte(`{"b":1}`), "0"), 204, "")
+	before := f.liveGet(b)
+	liveCheck(t, f.livePut(a, []byte(`{"a":1}`), "0"), 204, "")
+	liveCheck(t, f.liveGet(a), 200, "")
 	for _, method := range []string{"GET", "PUT"} {
-		p4Check(t, f.p4Request(method, b.record(), a.handle, []byte(`{}`), "1"), 404, "not_found")
+		liveCheck(t, f.liveRequest(method, b.record(), a.handle, []byte(`{}`), "1"), 404, "not_found")
 	}
-	p4Same(t, before, f.p4Get(b))
+	liveSame(t, before, f.liveGet(b))
 }
 func TestWorkerStateRawRoundTrip(t *testing.T) {
-	f, _ := p4Room(t)
-	a := f.p4Actor("raw")
+	f, _ := liveRoom(t)
+	a := f.liveActor("raw")
 	body := []byte(" { \"z\" : 2, \"a\": \"\\u263a\" }\n")
-	p4Check(t, f.p4Put(a, body, "0"), 204, "")
-	r := f.p4Get(a)
-	p4Check(t, r, 200, "")
-	p4Revision(t, r, 1)
+	liveCheck(t, f.livePut(a, body, "0"), 204, "")
+	r := f.liveGet(a)
+	liveCheck(t, r, 200, "")
+	liveRevision(t, r, 1)
 	if !bytes.Equal(r.body, body) || r.header.Get("Content-Type") != "application/json" {
 		t.Fatalf("raw roundtrip/content-type differs: %s %q", r.header, r.body)
 	}
 }
 func TestWorkerStateCAS(t *testing.T) {
-	f, _ := p4Room(t)
-	a := f.p4Actor("cas")
-	r := f.p4Get(a)
-	p4Check(t, r, 204, "")
-	p4Revision(t, r, 0)
-	r = f.p4Put(a, []byte(`{"n":1}`), "0")
-	p4Check(t, r, 204, "")
-	p4Revision(t, r, 1)
-	before := f.p4Get(a)
-	r = f.p4Put(a, []byte(`{"stale":true}`), "0")
-	p4Check(t, r, 409, "revision_conflict")
-	p4Revision(t, r, 1)
-	p4Same(t, before, f.p4Get(a))
+	f, _ := liveRoom(t)
+	a := f.liveActor("cas")
+	r := f.liveGet(a)
+	liveCheck(t, r, 204, "")
+	liveRevision(t, r, 0)
+	r = f.livePut(a, []byte(`{"n":1}`), "0")
+	liveCheck(t, r, 204, "")
+	liveRevision(t, r, 1)
+	before := f.liveGet(a)
+	r = f.livePut(a, []byte(`{"stale":true}`), "0")
+	liveCheck(t, r, 409, "revision_conflict")
+	liveRevision(t, r, 1)
+	liveSame(t, before, f.liveGet(a))
 	// The start barrier sends two writes with the exact same last-read revision.
 	start := make(chan struct{})
-	out := make(chan p4Reply, 2)
+	out := make(chan liveReply, 2)
 	var wg sync.WaitGroup
 	for _, body := range []string{`{"winner":"a"}`, `{"winner":"b"}`} {
 		wg.Add(1)
-		go func(b string) { defer wg.Done(); <-start; out <- f.p4Put(a, []byte(b), "1") }(body)
+		go func(b string) { defer wg.Done(); <-start; out <- f.livePut(a, []byte(b), "1") }(body)
 	}
 	close(start)
 	wg.Wait()
@@ -173,33 +173,33 @@ func TestWorkerStateCAS(t *testing.T) {
 	counts := map[int]int{}
 	for r := range out {
 		counts[r.status]++
-		p4Revision(t, r, 2)
+		liveRevision(t, r, 2)
 		if r.status == 409 {
-			p4Check(t, r, 409, "revision_conflict")
+			liveCheck(t, r, 409, "revision_conflict")
 		}
 	}
 	if counts[204] != 1 || counts[409] != 1 {
 		t.Fatalf("concurrent CAS wants one204 one409: %v", counts)
 	}
-	r = f.p4Get(a)
-	p4Revision(t, r, 2)
+	r = f.liveGet(a)
+	liveRevision(t, r, 2)
 	if string(r.body) != `{"winner":"a"}` && string(r.body) != `{"winner":"b"}` {
 		t.Fatalf("torn CAS body: %s", r.body)
 	}
 }
 func TestWorkerStateInvalidJSON(t *testing.T) {
-	f, _ := p4Room(t)
-	a := f.p4Actor("invalid")
-	p4Check(t, f.p4Put(a, []byte(`{"ok":true}`), "0"), 204, "")
-	before := f.p4Get(a)
-	p4Check(t, f.p4Put(a, []byte(`{"broken":`), "1"), 400, "invalid_request")
-	p4Same(t, before, f.p4Get(a))
+	f, _ := liveRoom(t)
+	a := f.liveActor("invalid")
+	liveCheck(t, f.livePut(a, []byte(`{"ok":true}`), "0"), 204, "")
+	before := f.liveGet(a)
+	liveCheck(t, f.livePut(a, []byte(`{"broken":`), "1"), 400, "invalid_request")
+	liveSame(t, before, f.liveGet(a))
 }
 func TestWorkerStateReplaced(t *testing.T) {
-	f, _ := p4Room(t)
-	a := f.p4Actor("replace")
+	f, _ := liveRoom(t)
+	a := f.liveActor("replace")
 	body := []byte(`{"stable":1}`)
-	p4Check(t, f.p4Put(a, body, "0"), 204, "")
+	liveCheck(t, f.livePut(a, body, "0"), 204, "")
 	old := a
 	c := f.connect(a.subject, a.subject, nil)
 	if c.Handle == "" {
@@ -207,41 +207,41 @@ func TestWorkerStateReplaced(t *testing.T) {
 	}
 	a.handle = c.Handle
 	for _, m := range []string{"GET", "PUT"} {
-		p4Check(t, f.p4Request(m, old.record(), old.handle, []byte(`{}`), "1"), 401, "replaced")
+		liveCheck(t, f.liveRequest(m, old.record(), old.handle, []byte(`{}`), "1"), 401, "replaced")
 	}
-	r := f.p4Get(a)
-	p4Check(t, r, 200, "")
-	p4Revision(t, r, 1)
+	r := f.liveGet(a)
+	liveCheck(t, r, 200, "")
+	liveRevision(t, r, 1)
 	if !bytes.Equal(body, r.body) {
 		t.Fatal("replacement changed record")
 	}
 }
 func TestWorkerStateLifecycle(t *testing.T) {
-	f, h := p4Room(t)
-	a := f.p4Actor("life")
-	r := f.p4Get(a)
-	p4Check(t, r, 204, "")
-	p4Revision(t, r, 0)
-	p4Check(t, f.p4Put(a, []byte(`{"persist":1}`), "0"), 204, "")
-	before := f.p4Get(a)
+	f, h := liveRoom(t)
+	a := f.liveActor("life")
+	r := f.liveGet(a)
+	liveCheck(t, r, 204, "")
+	liveRevision(t, r, 0)
+	liveCheck(t, f.livePut(a, []byte(`{"persist":1}`), "0"), 204, "")
+	before := f.liveGet(a)
 	f.restart()
-	a = f.p4Reconnect(a)
-	p4Same(t, before, f.p4Get(a))
+	a = f.liveReconnect(a)
+	liveSame(t, before, f.liveGet(a))
 	h = f.sender()
 	m := f.member(h, a.id)
-	r = f.p4JSON("POST", "/v1/members/"+a.id+":dismiss", f.operator(), map[string]any{"expected_revision": m.Revision, "confirm": true, "options": map[string]any{"delete_native_session": false}, "idempotency_key": "dismiss-worker"})
+	r = f.liveJSON("POST", "/v1/members/"+a.id+":dismiss", f.operator(), map[string]any{"expected_revision": m.Revision, "confirm": true, "options": map[string]any{"delete_native_session": false}, "idempotency_key": "dismiss-worker"})
 	if r.status != 200 && r.status != 202 {
 		t.Fatalf("SETUP_FAILURE: fixture dismissal: %d %s", r.status, r.body)
 	}
 	// Authentication rejects the dismissed handle before route dispatch.
-	p4Check(t, f.p4Get(a), 401, "")
-	f.p4DismissalRows(a.id)
+	liveCheck(t, f.liveGet(a), 401, "")
+	f.liveDismissalRows(a.id)
 }
 
 // method: VACUUM INTO provides a consistent standalone copy.
 // Open both the source and the copy read-only; inspect lifecycle state only
 // on the copy, without bypassing the dismissed handle's authentication.
-func (f *fixture) p4DismissalRows(member string) {
+func (f *fixture) liveDismissalRows(member string) {
 	f.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -307,22 +307,22 @@ func (f *fixture) p4DismissalRows(member string) {
 	}
 }
 func TestWorkerStateBounds(t *testing.T) {
-	f, _ := p4Room(t)
-	a := f.p4Actor("bounds")
+	f, _ := liveRoom(t)
+	a := f.liveActor("bounds")
 	for i, n := range []int{65535, 65536} {
 		body := []byte("{" + strings.Repeat(" ", n-2) + "}")
-		r := f.p4Put(a, body, strconv.Itoa(i))
-		p4Check(t, r, 204, "")
-		p4Revision(t, r, i+1)
-		if !bytes.Equal(f.p4Get(a).body, body) {
+		r := f.livePut(a, body, strconv.Itoa(i))
+		liveCheck(t, r, 204, "")
+		liveRevision(t, r, i+1)
+		if !bytes.Equal(f.liveGet(a).body, body) {
 			t.Fatalf("boundary %d changed bytes", n)
 		}
 	}
-	before := f.p4Get(a)
-	p4Check(t, f.p4Put(a, []byte("{"+strings.Repeat(" ", 65535)+"}"), "2"), 413, "record_too_large")
-	p4Same(t, before, f.p4Get(a))
+	before := f.liveGet(a)
+	liveCheck(t, f.livePut(a, []byte("{"+strings.Repeat(" ", 65535)+"}"), "2"), 413, "record_too_large")
+	liveSame(t, before, f.liveGet(a))
 }
-func (f *fixture) p4JSON(method, path, handle string, body any) p4Reply {
+func (f *fixture) liveJSON(method, path, handle string, body any) liveReply {
 	f.t.Helper()
 	var b []byte
 	if body != nil {
@@ -332,12 +332,12 @@ func (f *fixture) p4JSON(method, path, handle string, body any) p4Reply {
 			f.t.Fatal(e)
 		}
 	}
-	return f.p4Request(method, path, handle, b, "")
+	return f.liveRequest(method, path, handle, b, "")
 }
-func (f *fixture) p4Send(handle, channel string, recipients []string, text, priority string) string {
+func (f *fixture) liveSend(handle, channel string, recipients []string, text, priority string) string {
 	f.t.Helper()
-	r := f.p4JSON("POST", "/v1/messages", handle, map[string]any{"channel_id": channel, "recipient_member_ids": recipients, "content": map[string]any{"format": "text/plain", "text": text}, "priority": priority})
-	p4SetupCheck(f.t, r, 201, "")
+	r := f.liveJSON("POST", "/v1/messages", handle, map[string]any{"channel_id": channel, "recipient_member_ids": recipients, "content": map[string]any{"format": "text/plain", "text": text}, "priority": priority})
+	liveSetupCheck(f.t, r, 201, "")
 	var d struct {
 		Message struct {
 			ID string `json:"id"`
@@ -349,23 +349,23 @@ func (f *fixture) p4Send(handle, channel string, recipients []string, text, prio
 	return d.Message.ID
 }
 func TestWorkerStateOpaque(t *testing.T) {
-	f, h := p4Room(t)
-	a := f.p4Actor("opaque")
-	b := f.p4Actor("other")
+	f, h := liveRoom(t)
+	a := f.liveActor("opaque")
+	b := f.liveActor("other")
 	ch := f.channelID(h)
-	id := f.p4Send(h, ch, []string{a.id}, "must stay queued", "normal")
+	id := f.liveSend(h, ch, []string{a.id}, "must stay queued", "normal")
 	paths := []string{a.messages() + "?after_sequence=0&limit=100", a.messages() + ":summary?after_sequence=0", "/v1/messages/" + id, b.record()}
-	before := make([]p4Reply, len(paths))
+	before := make([]liveReply, len(paths))
 	for i, p := range paths {
 		handle := a.handle
 		if p == b.record() {
 			handle = b.handle
 		}
-		before[i] = f.p4Request("GET", p, handle, nil, "")
+		before[i] = f.liveRequest("GET", p, handle, nil, "")
 	}
 	body := []byte(`{"state":"landed","handing_over":true,"bogus_ids":["msg_unknown"],"delivered_through":9223372036854775807}`)
-	p4Check(t, f.p4Put(a, body, "0"), 204, "")
-	if !bytes.Equal(f.p4Get(a).body, body) {
+	liveCheck(t, f.livePut(a, body, "0"), 204, "")
+	if !bytes.Equal(f.liveGet(a).body, body) {
 		t.Fatal("opaque record interpreted")
 	}
 	for i, p := range paths {
@@ -373,6 +373,6 @@ func TestWorkerStateOpaque(t *testing.T) {
 		if p == b.record() {
 			handle = b.handle
 		}
-		p4Same(t, before[i], f.p4Request("GET", p, handle, nil, ""))
+		liveSame(t, before[i], f.liveRequest("GET", p, handle, nil, ""))
 	}
 }

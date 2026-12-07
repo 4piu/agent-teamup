@@ -4,7 +4,7 @@ import {openPaired, expectPageConnected} from "./auth-helpers";
 import {clearDefaultRecipients} from "./composer-helpers";
 import {openSettings} from "./phone-controls";
 import {boundsFindings} from "./bounds";
-import {p5Receipt} from "./receipt-fixture";
+import {replyReceipt} from "./receipt-fixture";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const fields = 'input:not([type]), input[type="text"], input[type="search"], input[type="number"], input[type="email"], input[type="url"], input[type="password"], textarea, select, [contenteditable="true"]';
@@ -204,7 +204,7 @@ test("the counted Jump to latest button and badge stay inside the pane", async (
   await request.post(`${mock}/test/append-message`, {data: {
     id: "msg_ZOOM_DENSITY_EDGE_arrival", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_global",
     recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "zoom-density-edge counted arrival"}, priority: "normal",
-    reply_to_message_id: null, created_at: "2026-12-02T12:00:00Z", read_state: [p5Receipt("human_self")],
+    reply_to_message_id: null, created_at: "2026-12-02T12:00:00Z", read_state: [replyReceipt("human_self")],
   }});
 
   const pane = page.locator(".message-pane");

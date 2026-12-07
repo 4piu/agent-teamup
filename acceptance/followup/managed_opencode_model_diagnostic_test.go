@@ -4,7 +4,7 @@ package followup
 
 // Optional investigation, excluded from ordinary acceptance collection.
 // Invoke with tags "acceptance managedagents opencodemodeldiagnostic", -run TestManagedOpenCodeInvestigateBefore,
-// and P63_O7_EVIDENCE naming the explicitly assigned evidence directory.
+// and OPENCODE_MODEL_DIAGNOSTIC_EVIDENCE naming the explicitly assigned evidence directory.
 import (
 	"fmt"
 	"net/http"
@@ -15,12 +15,12 @@ import (
 )
 
 func TestManagedOpenCodeInvestigateBefore(t *testing.T) {
-	dir := os.Getenv("P63_O7_EVIDENCE")
+	dir := os.Getenv("OPENCODE_MODEL_DIAGNOSTIC_EVIDENCE")
 	if dir == "" || !filepath.IsAbs(dir) {
-		t.Skip("investigation entrypoint: set P63_O7_EVIDENCE to an absolute directory")
+		t.Skip("investigation entrypoint: set OPENCODE_MODEL_DIAGNOSTIC_EVIDENCE to an absolute directory")
 	}
 	r := newP63Room(t)
-	m, ses := r.createOC("o7-investigate")
+	m, ses := r.createOC("model-investigate")
 	s := r.mustWorkerServer(ses)
 	get, stop := s.events()
 	// Registered after the room's cleanups, so it runs before the session is deleted.
@@ -38,5 +38,5 @@ func TestManagedOpenCodeInvestigateBefore(t *testing.T) {
 			}
 		}
 	})
-	r.ocTurn(m, ses, "Reply in the channel with exactly the word O7-BEFORE and nothing else.", "O7-BEFORE", false, 240*time.Second)
+	r.ocTurn(m, ses, "Reply in the channel with exactly the word BEFORE-INSTALL and nothing else.", "BEFORE-INSTALL", false, 240*time.Second)
 }

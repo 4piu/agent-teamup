@@ -2,7 +2,7 @@ import {openPaired} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test} from "./csp-test";
 import {receiptList, receiptsTrigger} from "./message-actions";
-import {p5Receipt} from "./receipt-fixture";
+import {replyReceipt} from "./receipt-fixture";
 import {reachMessage, useDemoHistory} from "./conversation-window";
 
 // presentation has one Seen fact; acknowledgment/Read is removed.
@@ -20,7 +20,7 @@ test.beforeEach(async ({request}) => {
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
 test("an unseen message becomes Seen live", async ({page, request}) => {
-  await request.post(`${mock}/test/append-message`, {data: message([p5Receipt("mem_codex")])});
+  await request.post(`${mock}/test/append-message`, {data: message([replyReceipt("mem_codex")])});
   await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const row = await reachMessage(page, "msg_seen");
@@ -28,7 +28,7 @@ test("an unseen message becomes Seen live", async ({page, request}) => {
   const sent = await receiptList(page, row);
   await expect(sent.locator("li")).toContainText("Sent");
   await page.keyboard.press("Escape");
-  await request.post(`${mock}/test/update-read-state`, {data: {id: "msg_seen", read_state: [p5Receipt("mem_codex", at)]}});
+  await request.post(`${mock}/test/update-read-state`, {data: {id: "msg_seen", read_state: [replyReceipt("mem_codex", at)]}});
   await expect(receiptsTrigger(row)).toHaveAttribute("aria-label", "Seen by Codex 01a0b89d; show who");
   let list = await receiptList(page, row);
   await expect(list.locator("li")).toContainText("Seen"); await expect(list.locator("li")).not.toContainText("Read");
@@ -39,7 +39,7 @@ test("an unseen message becomes Seen live", async ({page, request}) => {
 for (const colorScheme of ["light", "dark"] as const) {
   test(`a seen receipt has no axe violations in the ${colorScheme} theme`, async ({page, request}) => {
     await page.emulateMedia({colorScheme});
-    await request.post(`${mock}/test/append-message`, {data: message([p5Receipt("mem_codex", at)])});
+    await request.post(`${mock}/test/append-message`, {data: message([replyReceipt("mem_codex", at)])});
     await openPaired(page);
     const row = await reachMessage(page, "msg_seen");
     await expect(row.getByRole("button", {name: "Seen by Codex 01a0b89d; show who"})).toBeVisible();

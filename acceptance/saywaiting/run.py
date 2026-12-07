@@ -34,12 +34,12 @@ try:
  manifest['binary_hashes']={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in (scratch/'bin').iterdir()}
  inner='''import os,subprocess
 os.umask(0o077)
-e=dict(os.environ,TEAMUP_W6_SCRATCH_ROOT='/s/rooms',TEAMUP_W6_EVIDENCE_ROOT='/e/rooms',TEAMUP_W6_OUTPUT_DIR='/e/test-results',PLAYWRIGHT_JSON_OUTPUT_FILE='/e/report.json')
+e=dict(os.environ,TEAMUP_REAL_BROWSER_SCRATCH_ROOT='/s/rooms',TEAMUP_REAL_BROWSER_EVIDENCE_ROOT='/e/rooms',TEAMUP_REAL_BROWSER_OUTPUT_DIR='/e/test-results',PLAYWRIGHT_JSON_OUTPUT_FILE='/e/report.json')
 os.mkdir('/e/rooms')
 raise SystemExit(subprocess.run(['node','node_modules/@playwright/test/cli.js','test','--config','browser-tests/playwright.saywaiting.config.ts','--reporter=line,json'],env=e).returncode)
 '''
  (scratch/'inner.py').write_text(inner)
- runtime={'HOME':'/s/home','TMPDIR':'/s/tmp','PLAYWRIGHT_BROWSERS_PATH':'/ms-playwright','TEAMUP_W6_MANAGER_BIN':'/s/bin/teamup','TEAMUP_W6_CORE_BIN':'/s/bin/teamup-core','TEAMUP_W6_WEBUI_BIN':'/s/bin/teamup-webui','SAYWAITING_DRIVER':'/s/bin/hook-driver','SAYWAITING_BASE_CORE':'/s/bin/base-core','SAYWAITING_CANDIDATE_CORE':'/s/bin/teamup-core','TEAMUP_W6_PRODUCT_PLUGIN_ROOT':'/w/plugins/webui','TEAMUP_W6_PRODUCT_HEAD':head}
+ runtime={'HOME':'/s/home','TMPDIR':'/s/tmp','PLAYWRIGHT_BROWSERS_PATH':'/ms-playwright','TEAMUP_REAL_BROWSER_MANAGER_BIN':'/s/bin/teamup','TEAMUP_REAL_BROWSER_CORE_BIN':'/s/bin/teamup-core','TEAMUP_REAL_BROWSER_WEBUI_BIN':'/s/bin/teamup-webui','SAYWAITING_DRIVER':'/s/bin/hook-driver','SAYWAITING_BASE_CORE':'/s/bin/base-core','SAYWAITING_CANDIDATE_CORE':'/s/bin/teamup-core','TEAMUP_REAL_BROWSER_PRODUCT_PLUGIN_ROOT':'/w/plugins/webui','TEAMUP_REAL_BROWSER_PRODUCT_HEAD':head}
  cmd=['docker','run','--init','--name',container,'--network','none','--cpus','4','--memory','6g','--shm-size','1g','--user',f'{os.getuid()}:{os.getgid()}','-v',f'{repo}:/w:ro','-v',f'{deps.resolve()}:/w/plugins/webui/node_modules:ro','-v',f'{scratch}:/s','-v',f'{logs}:/e','-w','/w/plugins/webui']
  for k,v in runtime.items():cmd+=['-e',k+'='+v]
  cmd+=[image,'python3','/s/inner.py'];manifest['command']=cmd

@@ -63,7 +63,7 @@ for (const arm of ["dismissed", "missing-document", "active-absent"] as const) {
         await expect(row.locator(".read-closed")).toHaveText(`${arm === "missing-document" ? "a removed member" : name}: Removed`);
       }
       await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
-      await info.attach("canonical-c7.json", {body: JSON.stringify({product_head: process.env.TEAMUP_W6_PRODUCT_HEAD,
+      await info.attach("canonical-c7.json", {body: JSON.stringify({product_head: process.env.TEAMUP_REAL_BROWSER_PRODUCT_HEAD,
         arm, recipient: member.body, message: canonical.body, snapshot_member_ids: snapshot.members.map(value => value.id)}), contentType: "application/json"});
     } finally {
       release();

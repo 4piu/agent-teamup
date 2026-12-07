@@ -2,7 +2,7 @@ import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type Page} from "./csp-test";
 
-// Phase 5 of the Web UI polish plan: channel details and settings from the
+// Channel details and settings from the
 // conversation header, and a new channel from the channel list.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 

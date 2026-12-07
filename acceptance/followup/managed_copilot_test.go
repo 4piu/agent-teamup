@@ -37,26 +37,26 @@ import (
 	"time"
 )
 
-var p62bSubjectRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var copilotSubjectRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-// The launch arguments of interfaces/p6-2b.yaml (copilot_native.launch).
-var p62bLaunch = []string{"--acp", "--allow-all", "--no-custom-instructions", "--no-auto-update", "--no-color"}
+// Records the native Copilot launch arguments.
+var copilotLaunch = []string{"--acp", "--allow-all", "--no-custom-instructions", "--no-auto-update", "--no-color"}
 
 const (
-	p62bCompactText     = "Copilot can't compact a conversation from Teamup."
-	p62bChangeModelText = "Copilot doesn't let Teamup change its model."
-	p62bAutocompactText = "Copilot doesn't let Teamup set when it compacts."
-	p62bArchiveText     = "Copilot can't archive a conversation from Teamup."
-	p62bDeleteText      = "Copilot can't delete a conversation from Teamup."
-	p62bGoneText        = "The conversation can't be opened. Clear it to start a new one, or remove the worker."
-	p62bSignInText      = "Sign in to Copilot on this machine, then press Start."
+	copilotCompactText     = "Copilot can't compact a conversation from Teamup."
+	copilotChangeModelText = "Copilot doesn't let Teamup change its model."
+	copilotAutocompactText = "Copilot doesn't let Teamup set when it compacts."
+	copilotArchiveText     = "Copilot can't archive a conversation from Teamup."
+	copilotDeleteText      = "Copilot can't delete a conversation from Teamup."
+	copilotGoneText        = "The conversation can't be opened. Clear it to start a new one, or remove the worker."
+	copilotSignInText      = "Sign in to Copilot on this machine, then press Start."
 )
 
-// p62bSectionHook lets another slice's cases add to the host section before the room starts.
-var p62bSectionHook func(section map[string]any)
+// copilotSectionHook lets callers add to the host section before the room starts.
+var copilotSectionHook func(section map[string]any)
 
-type p62bRoom struct {
-	*p62Room
+type copilotRoom struct {
+	*codexRoom
 	copilot string // the owner's installed copilot
 	wrapDir string // the recording wrapper and its helper files
 	teeLog  string
@@ -65,14 +65,14 @@ type p62bRoom struct {
 
 // newP62bRoom builds the room: the recording wrapper (the host's copilot_binary)
 // and a copilot-worker template are added to the managed-worker room.
-func newP62bRoom(t *testing.T) *p62bRoom {
+func newP62bRoom(t *testing.T) *copilotRoom {
 	t.Helper()
 	copilot, err := exec.LookPath("copilot")
 	if err != nil {
 		t.Fatalf("fixture precondition: the owner's installed copilot: %v", err)
 	}
-	var r *p62bRoom
-	p62RoomHook = func(f *fixture, base *p62Room, section, templates map[string]any) {
+	var r *copilotRoom
+	codexRoomHook = func(f *fixture, base *codexRoom, section, templates map[string]any) {
 		// The fixture gives the room empty HOME/XDG roots; Copilot must see the
 		// owner's signed-in install. The signed-out case hides the credential.
 		var env []string
@@ -93,7 +93,7 @@ func newP62bRoom(t *testing.T) *p62bRoom {
 		}
 		f.goBuildTagged(".", filepath.Join(wrap, "copilot"), "./acceptance/followup/copilot-acp-tee", "acceptance")
 		realScript := filepath.Join(wrap, "real.sh")
-		if err := os.WriteFile(realScript, []byte(p62bRealScript(copilot, wrap, f.root)), 0o700); err != nil {
+		if err := os.WriteFile(realScript, []byte(copilotRealScript(copilot, wrap, f.root)), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		// The wrapper's settings are files beside it: the core starts the host with
@@ -105,25 +105,25 @@ func newP62bRoom(t *testing.T) *p62bRoom {
 			t.Fatal(err)
 		}
 		f.env = env
-		if p62bSectionHook != nil {
-			p62bSectionHook(section)
+		if copilotSectionHook != nil {
+			copilotSectionHook(section)
 		}
 		section["copilot_binary"] = filepath.Join(wrap, "copilot")
 		templates["copilot-worker"] = map[string]any{"adapter": "copilot-acp", "sandbox": "danger-full-access"}
-		r = &p62bRoom{copilot: copilot, wrapDir: wrap, teeLog: filepath.Join(wrap, "acp.jsonl"), owned: map[string]bool{}}
+		r = &copilotRoom{copilot: copilot, wrapDir: wrap, teeLog: filepath.Join(wrap, "acp.jsonl"), owned: map[string]bool{}}
 	}
-	defer func() { p62RoomHook = nil }()
+	defer func() { codexRoomHook = nil }()
 	base := newP62Room(t)
-	r.p62Room = base
+	r.codexRoom = base
 	t.Cleanup(r.removeOwned)
 	return r
 }
 
-// p62bRealScript runs the real copilot, or, while the noauth flag file exists,
+// copilotRealScript runs the real copilot, or, while the noauth flag file exists,
 // the same binary inside bubblewrap over an empty home (the recipe of Bob's
 // native record item 9/11): the owner's home, keyring runtime directory and
 // D-Bus are hidden, so Copilot has no sign-in. The fixture root stays writable.
-func p62bRealScript(copilot, wrap, root string) string {
+func copilotRealScript(copilot, wrap, root string) string {
 	home, _ := os.UserHomeDir()
 	native := filepath.Join(home, ".bun", "install", "global", "node_modules", "@github", "copilot-linux-x64", "copilot")
 	return fmt.Sprintf(`#!/bin/bash
@@ -138,7 +138,7 @@ exec %[6]s "$@"
 
 // hostRenewedAt is the host's last heartbeat renewal (microseconds since the
 // epoch) from a consistent VACUUM INTO copy of the room database.
-func (r *p62bRoom) hostRenewedAt() (int64, bool) {
+func (r *copilotRoom) hostRenewedAt() (int64, bool) {
 	if os.Getenv("FU_HEARTBEAT_OBSERVER") != "" {
 		return r.f.observedHeartbeat()
 	}
@@ -147,7 +147,7 @@ func (r *p62bRoom) hostRenewedAt() (int64, bool) {
 		return 0, false
 	}
 	defer live.Close()
-	copyPath := filepath.Join(r.f.root, fmt.Sprintf("p62b-hb-%d.sqlite3", time.Now().UnixNano()))
+	copyPath := filepath.Join(r.f.root, fmt.Sprintf("copilot-heartbeat-%d.sqlite3", time.Now().UnixNano()))
 	if _, err := live.Exec("VACUUM INTO ?", copyPath); err != nil {
 		return 0, false
 	}
@@ -166,7 +166,7 @@ func (r *p62bRoom) hostRenewedAt() (int64, bool) {
 
 // ---- the owner's Copilot state ---------------------------------------------
 
-func (r *p62bRoom) stateDir(id string) string {
+func (r *copilotRoom) stateDir(id string) string {
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".copilot", "session-state", id)
 }
@@ -176,7 +176,7 @@ func (r *p62bRoom) stateDir(id string) string {
 // still running recreates its session directory when it shuts down, so the room
 // is stopped and every Copilot process of this run has exited before anything is
 // removed, and each removal is checked again after a moment.
-func (r *p62bRoom) removeOwned() {
+func (r *copilotRoom) removeOwned() {
 	_, _, _ = r.f.run("stop")
 	r.f.t.Helper()
 	deadline := time.Now().Add(60 * time.Second)
@@ -203,7 +203,7 @@ func (r *p62bRoom) removeOwned() {
 
 // copilotUnderRoot counts running Copilot ACP processes whose working folder is
 // inside this run's fixture root.
-func (r *p62bRoom) copilotUnderRoot() int {
+func (r *copilotRoom) copilotUnderRoot() int {
 	n := 0
 	entries, _ := os.ReadDir("/proc")
 	for _, e := range entries {
@@ -221,13 +221,13 @@ func (r *p62bRoom) copilotUnderRoot() int {
 
 // subject is the Copilot conversation a member joined under (copilot:<id>), read
 // from the room's own record in a consistent VACUUM INTO copy.
-func (r *p62bRoom) subject(member string) (string, bool) {
+func (r *copilotRoom) subject(member string) (string, bool) {
 	live, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: filepath.Join(r.f.teamup(), "data", "room.sqlite3"), RawQuery: "mode=ro"}).String())
 	if err != nil {
 		return "", false
 	}
 	defer live.Close()
-	copyPath := filepath.Join(r.f.root, fmt.Sprintf("p62b-copy-%d.sqlite3", time.Now().UnixNano()))
+	copyPath := filepath.Join(r.f.root, fmt.Sprintf("copilot-copy-%d.sqlite3", time.Now().UnixNano()))
 	if _, err := live.Exec("VACUUM INTO ?", copyPath); err != nil {
 		return "", false
 	}
@@ -241,13 +241,13 @@ func (r *p62bRoom) subject(member string) (string, bool) {
 	if db.QueryRow("SELECT connector_namespace, connector_subject_value FROM agent_members WHERE member_id = ?", member).Scan(&namespace, &subject) != nil {
 		return "", false
 	}
-	if namespace != "copilot" || !p62bSubjectRE.MatchString(subject) {
+	if namespace != "copilot" || !copilotSubjectRE.MatchString(subject) {
 		return "", false
 	}
 	return subject, true
 }
 
-func (r *p62bRoom) conversation(member string) string {
+func (r *copilotRoom) conversation(member string) string {
 	r.f.t.Helper()
 	id, ok := r.subject(member)
 	if !ok {
@@ -259,9 +259,9 @@ func (r *p62bRoom) conversation(member string) string {
 
 // createCP creates a Copilot worker in the project's work folder and waits for
 // it to be running · idle.
-func (r *p62bRoom) createCP(name string) (member, id string) {
+func (r *copilotRoom) createCP(name string) (member, id string) {
 	r.f.t.Helper()
-	r.f.waitFor(46*time.Second, func() bool { _, ok := r.adapters()["copilot-acp"]; return ok }, "P62B_PRODUCT_FAILURE: the Copilot adapter in the report")
+	r.f.waitFor(46*time.Second, func() bool { _, ok := r.adapters()["copilot-acp"]; return ok }, "the Copilot adapter in the report")
 	// The model is "auto" when the signed-in account lists it; an account that
 	// offers other models only (2026-11-05: Fusion) gets the first one it lists.
 	model := "auto"
@@ -274,7 +274,7 @@ func (r *p62bRoom) createCP(name string) (member, id string) {
 		}
 	}
 	r.f.t.Logf("fixture chooses the listed Copilot model %q", model)
-	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "p62b-c-" + name, "args": map[string]any{
+	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "copilot-create-" + name, "args": map[string]any{
 		"host": r.hostID, "template": "copilot-worker", "folder": r.work, "model": model, "effort": nil,
 		"display_name": name, "description": "", "autocompact": "auto"}})
 	if res.Status != http.StatusCreated {
@@ -282,7 +282,7 @@ func (r *p62bRoom) createCP(name string) (member, id string) {
 	}
 	var c struct {
 		MemberID string `json:"member_id"`
-		Command  p62Cmd `json:"command"`
+		Command  codexCmd `json:"command"`
 	}
 	res.decode(r.f.t, &c)
 	r.f.t.Cleanup(func() {
@@ -299,7 +299,7 @@ func (r *p62bRoom) createCP(name string) (member, id string) {
 
 // ---- the ACP stream between the host and Copilot ---------------------------
 
-type p62bLine struct {
+type copilotLine struct {
 	T     time.Time
 	PID   int
 	Ev    string
@@ -309,12 +309,12 @@ type p62bLine struct {
 	Child int
 }
 
-func (r *p62bRoom) records() []p62bLine {
+func (r *copilotRoom) records() []copilotLine {
 	raw, err := os.ReadFile(r.teeLog)
 	if err != nil {
 		return nil
 	}
-	var out []p62bLine
+	var out []copilotLine
 	for _, l := range bytes.Split(raw, []byte("\n")) {
 		if len(bytes.TrimSpace(l)) == 0 {
 			continue
@@ -332,13 +332,13 @@ func (r *p62bRoom) records() []p62bLine {
 			continue
 		}
 		at, _ := time.Parse(time.RFC3339Nano, x.T)
-		out = append(out, p62bLine{T: at, PID: x.PID, Ev: x.Ev, Line: x.Line, Cwd: x.Cwd, Args: x.Args, Child: x.Child})
+		out = append(out, copilotLine{T: at, PID: x.PID, Ev: x.Ev, Line: x.Line, Cwd: x.Cwd, Args: x.Args, Child: x.Child})
 	}
 	return out
 }
 
-// p62bPrompt is one session/prompt the host sent and how it ended.
-type p62bPrompt struct {
+// copilotPrompt is one session/prompt the host sent and how it ended.
+type copilotPrompt struct {
 	PID      int
 	Session  string
 	Text     string
@@ -348,8 +348,8 @@ type p62bPrompt struct {
 	Response bool
 }
 
-func (r *p62bRoom) prompts() []p62bPrompt {
-	var out []p62bPrompt
+func (r *copilotRoom) prompts() []copilotPrompt {
+	var out []copilotPrompt
 	index := map[string]int{} // "pid/id" -> out index
 	for _, l := range r.records() {
 		var msg struct {
@@ -375,7 +375,7 @@ func (r *p62bRoom) prompts() []p62bPrompt {
 				text = append(text, p.Text)
 			}
 			index[key] = len(out)
-			out = append(out, p62bPrompt{PID: l.PID, Session: msg.Params.SessionID, Text: strings.Join(text, "\n"), Sent: l.T})
+			out = append(out, copilotPrompt{PID: l.PID, Session: msg.Params.SessionID, Text: strings.Join(text, "\n"), Sent: l.T})
 		}
 		if l.Ev == "from" && msg.Method == "" {
 			if i, ok := index[key]; ok && !out[i].Response {
@@ -387,8 +387,8 @@ func (r *p62bRoom) prompts() []p62bPrompt {
 }
 
 // promptWith returns the prompts of session whose text holds marker.
-func (r *p62bRoom) promptWith(session, marker string) []p62bPrompt {
-	var out []p62bPrompt
+func (r *copilotRoom) promptWith(session, marker string) []copilotPrompt {
+	var out []copilotPrompt
 	for _, p := range r.prompts() {
 		if p.Session == session && strings.Contains(p.Text, marker) {
 			out = append(out, p)
@@ -399,9 +399,9 @@ func (r *p62bRoom) promptWith(session, marker string) []p62bPrompt {
 
 // waitPrompt waits for exactly the prompts holding marker to be sent and returns
 // them; with ended it also waits until each has a response.
-func (r *p62bRoom) waitPrompt(session, marker string, ended bool, within time.Duration) []p62bPrompt {
+func (r *copilotRoom) waitPrompt(session, marker string, ended bool, within time.Duration) []copilotPrompt {
 	r.f.t.Helper()
-	var got []p62bPrompt
+	var got []copilotPrompt
 	r.f.waitFor(within, func() bool {
 		got = r.promptWith(session, marker)
 		if len(got) == 0 {
@@ -420,7 +420,7 @@ func (r *p62bRoom) waitPrompt(session, marker string, ended bool, within time.Du
 }
 
 // workerStarts counts Copilot processes launched in the worker's folder.
-func (r *p62bRoom) workerStarts() int {
+func (r *copilotRoom) workerStarts() int {
 	n := 0
 	for _, l := range r.records() {
 		if l.Ev == "start" && l.Cwd == r.work {
@@ -431,7 +431,7 @@ func (r *p62bRoom) workerStarts() int {
 }
 
 // childOfLastStart is the real Copilot process of the newest launch in the work folder.
-func (r *p62bRoom) childOfLastStart() int {
+func (r *copilotRoom) childOfLastStart() int {
 	pid := 0
 	for _, l := range r.records() {
 		if l.Ev == "start" && l.Cwd == r.work {
@@ -442,7 +442,7 @@ func (r *p62bRoom) childOfLastStart() int {
 }
 
 // seenBy waits until the worker's read state for message is Seen.
-func (r *p62bRoom) waitSeen(messageID, member string, within time.Duration) {
+func (r *copilotRoom) waitSeen(messageID, member string, within time.Duration) {
 	r.f.t.Helper()
 	r.f.waitFor(within, func() bool {
 		res := r.f.do(http.MethodGet, "/v1/messages/"+messageID, r.owner, nil)
@@ -476,7 +476,7 @@ func (r *p62bRoom) waitSeen(messageID, member string, within time.Duration) {
 
 // ---- a minimal ACP client for the cases' own Copilot processes --------------
 
-type p62bACP struct {
+type copilotACP struct {
 	t     *testing.T
 	cmd   *exec.Cmd
 	in    io.WriteCloser
@@ -486,13 +486,13 @@ type p62bACP struct {
 
 // acpStart launches the owner's Copilot with the contract's arguments in cwd,
 // outside the recording wrapper, and initializes it.
-func (r *p62bRoom) acpStart(cwd string) *p62bACP { return r.acpStartBin(r.copilot, cwd) }
+func (r *copilotRoom) acpStart(cwd string) *copilotACP { return r.acpStartBin(r.copilot, cwd) }
 
 // acpStartBin is acpStart for a given binary (the recording wrapper, in the
 // self-check).
-func (r *p62bRoom) acpStartBin(bin, cwd string) *p62bACP {
+func (r *copilotRoom) acpStartBin(bin, cwd string) *copilotACP {
 	r.f.t.Helper()
-	cmd := exec.Command(bin, p62bLaunch...)
+	cmd := exec.Command(bin, copilotLaunch...)
 	cmd.Dir = cwd
 	var env []string
 	for _, kv := range r.f.env {
@@ -521,7 +521,7 @@ func (r *p62bRoom) acpStartBin(bin, cwd string) *p62bACP {
 	if err := cmd.Start(); err != nil {
 		r.f.t.Fatalf("fixture precondition: start copilot: %v", err)
 	}
-	c := &p62bACP{t: r.f.t, cmd: cmd, in: in, lines: make(chan []byte, 256)}
+	c := &copilotACP{t: r.f.t, cmd: cmd, in: in, lines: make(chan []byte, 256)}
 	go func() {
 		reader := bufio.NewReaderSize(out, 1<<20)
 		for {
@@ -542,7 +542,7 @@ func (r *p62bRoom) acpStartBin(bin, cwd string) *p62bACP {
 	return c
 }
 
-func (c *p62bACP) close() {
+func (c *copilotACP) close() {
 	if c.cmd != nil && c.cmd.Process != nil {
 		_ = c.in.Close()
 		_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
@@ -552,7 +552,7 @@ func (c *p62bACP) close() {
 }
 
 // call sends one request and returns its result, or the error text.
-func (c *p62bACP) call(method string, params any, within time.Duration) (json.RawMessage, string) {
+func (c *copilotACP) call(method string, params any, within time.Duration) (json.RawMessage, string) {
 	c.t.Helper()
 	c.id++
 	id := c.id
@@ -589,15 +589,15 @@ func (c *p62bACP) call(method string, params any, within time.Duration) (json.Ra
 	}
 }
 
-type p62bSession struct {
+type copilotSession struct {
 	SessionID string `json:"sessionId"`
 	Cwd       string `json:"cwd"`
 }
 
 // list pages session/list for cwd until the end.
-func (c *p62bACP) list(cwd string) []p62bSession {
+func (c *copilotACP) list(cwd string) []copilotSession {
 	c.t.Helper()
-	var all []p62bSession
+	var all []copilotSession
 	cursor := ""
 	for page := 0; page < 20; page++ {
 		params := map[string]any{"cwd": cwd}
@@ -609,7 +609,7 @@ func (c *p62bACP) list(cwd string) []p62bSession {
 			c.t.Fatalf("session/list: %s", errText)
 		}
 		var doc struct {
-			Sessions   []p62bSession `json:"sessions"`
+			Sessions   []copilotSession `json:"sessions"`
 			NextCursor string        `json:"nextCursor"`
 		}
 		if json.Unmarshal(res, &doc) != nil {
@@ -624,7 +624,7 @@ func (c *p62bACP) list(cwd string) []p62bSession {
 	return all
 }
 
-func (c *p62bACP) has(cwd, id string) bool {
+func (c *copilotACP) has(cwd, id string) bool {
 	for _, s := range c.list(cwd) {
 		if s.SessionID == id {
 			return true
@@ -636,14 +636,14 @@ func (c *p62bACP) has(cwd, id string) bool {
 // nativeConversation makes a conversation in cwd the way the owner's Copilot
 // does: session/new, then one short prompt so the session is durable (item 4).
 // The wait is the prompt's response (stopReason), not any model wording.
-func (r *p62bRoom) nativeConversation(cwd string) string {
+func (r *copilotRoom) nativeConversation(cwd string) string {
 	r.f.t.Helper()
 	c := r.acpStart(cwd)
 	res, errText := c.call("session/new", map[string]any{"cwd": cwd, "mcpServers": []any{}}, 60*time.Second)
 	var doc struct {
 		SessionID string `json:"sessionId"`
 	}
-	if errText != "" || json.Unmarshal(res, &doc) != nil || !p62bSubjectRE.MatchString(doc.SessionID) {
+	if errText != "" || json.Unmarshal(res, &doc) != nil || !copilotSubjectRE.MatchString(doc.SessionID) {
 		r.f.t.Fatalf("fixture precondition: native session/new: %s %s", errText, res)
 	}
 	r.owned[doc.SessionID] = true
@@ -656,7 +656,7 @@ func (r *p62bRoom) nativeConversation(cwd string) string {
 }
 
 // say posts a message to the worker and returns its ID.
-func (r *p62bRoom) post(member, text string) string {
+func (r *copilotRoom) post(member, text string) string {
 	r.f.t.Helper()
 	return r.f.post(r.person, r.channel, member, text, nil).ID
 }
@@ -719,7 +719,7 @@ func parsePIDs(lines []string) []int {
 
 func TestManagedCopilotCapabilityReport(t *testing.T) {
 	r := newP62bRoom(t)
-	r.f.waitFor(46*time.Second, func() bool { _, ok := r.adapters()["copilot-acp"]; return ok }, "P62B_PRODUCT_FAILURE: the copilot-acp adapter in the report")
+	r.f.waitFor(46*time.Second, func() bool { _, ok := r.adapters()["copilot-acp"]; return ok }, "the copilot-acp adapter in the report")
 	a := r.adapters()["copilot-acp"]
 	if a.Capabilities == nil || a.Capabilities.Compact || !a.Capabilities.StopTask || a.Capabilities.ChangeModel {
 		t.Errorf("capabilities = %+v, want compact=false stop_task=true change_model=false", a.Capabilities)
@@ -767,7 +767,7 @@ func TestManagedCopilotCreateAndRestart(t *testing.T) {
 	}
 	probe.close()
 	before := r.workerStarts()
-	killPIDs(parsePIDs(p62Processes(r.f.root, "teamup-session-manager"))...)
+	killPIDs(parsePIDs(codexProcesses(r.f.root, "teamup-session-manager"))...)
 	r.f.waitFor(120*time.Second, func() bool { return r.workerStarts() > before }, "the host's restart relaunches Copilot for the worker (ACP record)")
 	r.waitIdle(m, 180*time.Second)
 	if got := r.conversation(m); got != id {
@@ -779,7 +779,7 @@ func TestManagedCopilotCreateAndRestart(t *testing.T) {
 
 func TestManagedCopilotAddExisting(t *testing.T) {
 	r := newP62bRoom(t)
-	r.f.waitFor(46*time.Second, func() bool { _, ok := r.adapters()["copilot-acp"]; return ok }, "P62B_PRODUCT_FAILURE: the copilot-acp adapter in the report")
+	r.f.waitFor(46*time.Second, func() bool { _, ok := r.adapters()["copilot-acp"]; return ok }, "the copilot-acp adapter in the report")
 	id := r.nativeConversation(r.f.project)
 	r.f.waitFor(46*time.Second, func() bool {
 		for _, c := range r.adapters()["copilot-acp"].Candidates {
@@ -789,14 +789,14 @@ func TestManagedCopilotAddExisting(t *testing.T) {
 		}
 		return false
 	}, "the conversation made in the owner's Copilot in the project folder is in the candidates")
-	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "p62b-cp3", "args": map[string]any{
+	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "copilot-adopt", "args": map[string]any{
 		"host": r.hostID, "template": "copilot-worker", "adapter": "copilot-acp", "conversation": id, "display_name": "existing-copilot-worker", "description": "", "autocompact": "auto"}})
 	if res.Status != http.StatusCreated {
 		t.Fatalf("add_existing = %d %s", res.Status, res.Body)
 	}
 	var c struct {
 		MemberID string `json:"member_id"`
-		Command  p62Cmd `json:"command"`
+		Command  codexCmd `json:"command"`
 	}
 	res.decode(t, &c)
 	if cmd := r.waitCmd(c.MemberID, c.Command.CommandID, 120*time.Second); cmd.State != "done" {
@@ -876,34 +876,34 @@ func TestManagedCopilotStopTask(t *testing.T) {
 
 func TestManagedCopilotRefusals(t *testing.T) {
 	r := newP62bRoom(t)
-	r.f.waitFor(46*time.Second, func() bool { _, ok := r.adapters()["copilot-acp"]; return ok }, "P62B_PRODUCT_FAILURE: the copilot-acp adapter in the report")
-	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "p62b-cp7-create", "args": map[string]any{
+	r.f.waitFor(46*time.Second, func() bool { _, ok := r.adapters()["copilot-acp"]; return ok }, "the copilot-acp adapter in the report")
+	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "copilot-model-create", "args": map[string]any{
 		"host": r.hostID, "template": "copilot-worker", "folder": r.work, "model": "auto", "effort": nil, "display_name": "refused-copilot-worker", "description": "", "autocompact": 150000}})
-	refused := !strings.HasPrefix(fmt.Sprint(res.Status), "2") && strings.Contains(string(res.Body), p62bAutocompactText)
+	refused := !strings.HasPrefix(fmt.Sprint(res.Status), "2") && strings.Contains(string(res.Body), copilotAutocompactText)
 	if !refused {
 		var c struct {
 			MemberID string `json:"member_id"`
-			Command  p62Cmd `json:"command"`
+			Command  codexCmd `json:"command"`
 		}
 		res.decode(t, &c)
-		if cmd := r.waitCmd(c.MemberID, c.Command.CommandID, 90*time.Second); cmd.State == "refused" && cmd.text() == p62bAutocompactText {
+		if cmd := r.waitCmd(c.MemberID, c.Command.CommandID, 90*time.Second); cmd.State == "refused" && cmd.text() == copilotAutocompactText {
 			refused = true
 		}
 	}
 	if !refused {
-		t.Errorf("create with an auto-compact number is refused with %q: %d %s", p62bAutocompactText, res.Status, res.Body)
+		t.Errorf("create with an auto-compact number is refused with %q: %d %s", copilotAutocompactText, res.Status, res.Body)
 	}
 	m, _ := r.createCP("automatic-copilot-worker")
-	if c := r.run(m, "compact", nil, 60*time.Second); c.State != "refused" || c.text() != p62bCompactText {
-		t.Errorf("compact is refused with %q: %+v", p62bCompactText, c)
+	if c := r.run(m, "compact", nil, 60*time.Second); c.State != "refused" || c.text() != copilotCompactText {
+		t.Errorf("compact is refused with %q: %+v", copilotCompactText, c)
 	}
 	// A request for the model the worker already has is a no-op the host answers
 	// done for every adapter; a refusal needs an actual change.
-	if c := r.run(m, "change_model", map[string]any{"model": "p62b-other-model", "effort": nil}, 60*time.Second); c.State != "refused" || c.text() != p62bChangeModelText {
-		t.Errorf("change_model is refused with %q: %+v", p62bChangeModelText, c)
+	if c := r.run(m, "change_model", map[string]any{"model": "unavailable-model", "effort": nil}, 60*time.Second); c.State != "refused" || c.text() != copilotChangeModelText {
+		t.Errorf("change_model is refused with %q: %+v", copilotChangeModelText, c)
 	}
-	if c := r.run(m, "change_autocompact", map[string]any{"autocompact": 150000}, 60*time.Second); c.State != "refused" || c.text() != p62bAutocompactText {
-		t.Errorf("change_autocompact 150000 is refused with %q: %+v", p62bAutocompactText, c)
+	if c := r.run(m, "change_autocompact", map[string]any{"autocompact": 150000}, 60*time.Second); c.State != "refused" || c.text() != copilotAutocompactText {
+		t.Errorf("change_autocompact 150000 is refused with %q: %+v", copilotAutocompactText, c)
 	}
 }
 
@@ -911,13 +911,13 @@ func TestManagedCopilotRefusals(t *testing.T) {
 
 func TestManagedCopilotRemove(t *testing.T) {
 	r := newP62bRoom(t)
-	m, id := r.createCP("cp8-keep")
+	m, id := r.createCP("preserve-keep")
 	if c := r.run(m, "remove", map[string]any{"conversation": "keep"}, 120*time.Second); c.State != "done" {
 		t.Fatalf("remove keep: %+v", c)
 	}
 	var member any
 	_ = json.Unmarshal([]byte(r.memberDoc(m)), &member)
-	if got, _ := p62bFind(member, "membership"); got != "dismissed" {
+	if got, _ := copilotFind(member, "membership"); got != "dismissed" {
 		t.Errorf("the member is dismissed after remove keep: membership = %v", got)
 	}
 	probe := r.acpStart(r.work)
@@ -925,8 +925,8 @@ func TestManagedCopilotRemove(t *testing.T) {
 		t.Errorf("the kept conversation %s is still in session/list for %s", id, r.work)
 	}
 	probe.close()
-	for option, want := range map[string]string{"archive": p62bArchiveText, "delete": p62bDeleteText} {
-		other, _ := r.createCP("cp8-" + option)
+	for option, want := range map[string]string{"archive": copilotArchiveText, "delete": copilotDeleteText} {
+		other, _ := r.createCP("preserve-" + option)
 		if c := r.run(other, "remove", map[string]any{"conversation": option}, 60*time.Second); c.State != "refused" || c.text() != want {
 			t.Errorf("remove %s is refused with %q: %+v", option, want, c)
 		}
@@ -937,16 +937,16 @@ func TestManagedCopilotRemove(t *testing.T) {
 
 func TestManagedCopilotToolServerNeedsToken(t *testing.T) {
 	r := newP62bRoom(t)
-	m, _ := r.createCP("cp9-worker")
+	m, _ := r.createCP("remove-worker")
 	var pid string
 	r.f.waitFor(30*time.Second, func() bool {
-		for _, l := range p62Processes(r.f.root, "connector", "copilot", "mcp", "--managed") {
+		for _, l := range codexProcesses(r.f.root, "connector", "copilot", "mcp", "--managed") {
 			pid, _, _ = strings.Cut(l, " ")
 			return true
 		}
 		return false
 	}, "the worker's tool-server child")
-	env := p62Environ(pid)
+	env := codexEnviron(pid)
 	token := env["TEAMUP_MANAGED_HTTP_TOKEN"]
 	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(token) {
 		t.Fatalf("the child's token is 64 lowercase hex characters, got %q", token)
@@ -989,19 +989,19 @@ func TestManagedCopilotToolServerNeedsToken(t *testing.T) {
 		t.Errorf("a request with the token is served, got %d", got)
 	}
 	// The worker's own tools work: a landing is Seen.
-	msg := r.post(m, "(CP9-MAIL) Do nothing and end your turn.")
+	msg := r.post(m, "(TEMPLATE-MAIL) Do nothing and end your turn.")
 	r.waitSeen(msg, m, 180*time.Second)
 }
 
 // ---- recovery after a kill ------------------------------------
 
-func p62bRecover(t *testing.T, target string) {
+func copilotRecover(t *testing.T, target string) {
 	r := newP62bRoom(t)
 	m, id := r.createCP("cp-" + target)
 	before := r.workerStarts()
 	switch target {
 	case "host":
-		killPIDs(parsePIDs(p62Processes(r.f.root, "teamup-session-manager"))...)
+		killPIDs(parsePIDs(codexProcesses(r.f.root, "teamup-session-manager"))...)
 	case "copilot":
 		pid := r.childOfLastStart()
 		if pid == 0 {
@@ -1016,7 +1016,7 @@ func p62bRecover(t *testing.T, target string) {
 		}
 		killPIDs(victims...)
 	case "child":
-		pids := parsePIDs(p62Processes(r.f.root, "connector", "copilot", "mcp", "--managed"))
+		pids := parsePIDs(codexProcesses(r.f.root, "connector", "copilot", "mcp", "--managed"))
 		if len(pids) == 0 {
 			t.Fatalf("fixture precondition: the worker's tool-server child")
 		}
@@ -1037,15 +1037,15 @@ func p62bRecover(t *testing.T, target string) {
 	}
 }
 
-func TestManagedCopilotHostKillRecovers(t *testing.T)    { p62bRecover(t, "host") }
-func TestManagedCopilotCopilotKillRecovers(t *testing.T) { p62bRecover(t, "copilot") }
-func TestManagedCopilotChildKillRecovers(t *testing.T)   { p62bRecover(t, "child") }
+func TestManagedCopilotHostKillRecovers(t *testing.T)    { copilotRecover(t, "host") }
+func TestManagedCopilotCopilotKillRecovers(t *testing.T) { copilotRecover(t, "copilot") }
+func TestManagedCopilotChildKillRecovers(t *testing.T)   { copilotRecover(t, "child") }
 
 // ---- a deleted conversation needs you --------------------------------
 
 func TestManagedCopilotConversationLost(t *testing.T) {
 	r := newP62bRoom(t)
-	m, id := r.createCP("cp13-worker")
+	m, id := r.createCP("reconnect-worker")
 	r.run(m, "stop", nil, 60*time.Second)
 	r.f.waitFor(30*time.Second, func() bool { s, _, _ := r.worker(m); return s == "stopped" }, "worker stopped")
 	if err := os.RemoveAll(r.stateDir(id)); err != nil {
@@ -1053,7 +1053,7 @@ func TestManagedCopilotConversationLost(t *testing.T) {
 	}
 	r.run(m, "start", nil, 90*time.Second)
 	r.f.waitFor(90*time.Second, func() bool { st, _, _ := r.worker(m); return st == "needs_you" }, "worker needs_you")
-	if !strings.Contains(r.memberDoc(m), p62bGoneText) {
+	if !strings.Contains(r.memberDoc(m), copilotGoneText) {
 		t.Errorf("needs_you carries the can't-be-opened text: %s", r.memberDoc(m))
 	}
 }
@@ -1065,7 +1065,7 @@ func TestManagedCopilotNoSignIn(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Fatalf("fixture precondition: bubblewrap for the credential-free home: %v", err)
 	}
-	m, _ := r.createCP("cp14-worker")
+	m, _ := r.createCP("heartbeat-worker")
 	r.run(m, "stop", nil, 60*time.Second)
 	r.f.waitFor(30*time.Second, func() bool { s, _, _ := r.worker(m); return s == "stopped" }, "worker stopped")
 	if err := os.MkdirAll(filepath.Join(r.wrapDir, "emptyhome"), 0o700); err != nil {
@@ -1077,7 +1077,7 @@ func TestManagedCopilotNoSignIn(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Remove(flag) })
 	// Precondition, recorded: a credential-free Copilot refuses session/new.
-	probe := exec.Command(filepath.Join(r.wrapDir, "real.sh"), p62bLaunch...)
+	probe := exec.Command(filepath.Join(r.wrapDir, "real.sh"), copilotLaunch...)
 	probe.Dir = r.work
 	probe.Env = r.f.env
 	in, _ := probe.StdinPipe()
@@ -1109,7 +1109,7 @@ func TestManagedCopilotNoSignIn(t *testing.T) {
 	}
 	r.run(m, "start", nil, 90*time.Second)
 	r.f.waitFor(90*time.Second, func() bool { st, _, _ := r.worker(m); return st == "needs_you" }, "worker needs_you")
-	if !strings.Contains(r.memberDoc(m), p62bSignInText) {
+	if !strings.Contains(r.memberDoc(m), copilotSignInText) {
 		t.Errorf("needs_you carries the sign-in text: %s", r.memberDoc(m))
 	}
 }
@@ -1122,7 +1122,7 @@ func TestManagedCopilotTemplateRules(t *testing.T) {
 		var doc map[string]any
 		r.f.do(http.MethodGet, "/v1/config", r.owner, nil).decode(t, &doc)
 		rev, _ := doc["revision"].(string)
-		tpl, _ := p62bFind(doc, "templates")
+		tpl, _ := copilotFind(doc, "templates")
 		raw, _ := json.Marshal(tpl)
 		return rev, raw
 	}
@@ -1156,7 +1156,7 @@ func TestManagedCopilotTemplateRules(t *testing.T) {
 	}
 }
 
-func p62bFind(v any, key string) (any, bool) {
+func copilotFind(v any, key string) (any, bool) {
 	switch x := v.(type) {
 	case map[string]any:
 		if got, ok := x[key]; ok {
@@ -1168,13 +1168,13 @@ func p62bFind(v any, key string) (any, bool) {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			if got, ok := p62bFind(x[k], key); ok {
+			if got, ok := copilotFind(x[k], key); ok {
 				return got, true
 			}
 		}
 	case []any:
 		for _, c := range x {
-			if got, ok := p62bFind(c, key); ok {
+			if got, ok := copilotFind(c, key); ok {
 				return got, true
 			}
 		}
@@ -1186,7 +1186,7 @@ func p62bFind(v any, key string) (any, bool) {
 
 func TestManagedCopilotCandidateAppears(t *testing.T) {
 	r := newP62bRoom(t)
-	r.f.waitFor(46*time.Second, func() bool { _, ok := r.adapters()["copilot-acp"]; return ok }, "P62B_PRODUCT_FAILURE: the copilot-acp adapter in the report")
+	r.f.waitFor(46*time.Second, func() bool { _, ok := r.adapters()["copilot-acp"]; return ok }, "the copilot-acp adapter in the report")
 	id := r.nativeConversation(r.f.project)
 	// Within one heartbeat interval (30 s) plus 16 s; throughout the window the
 	// host's heartbeat keeps its interval.
@@ -1203,7 +1203,7 @@ func TestManagedCopilotCandidateAppears(t *testing.T) {
 		}
 		last = at
 		if age := time.Since(time.UnixMicro(at)); age > heartbeat+2*time.Second {
-			t.Fatalf("P62B_PRODUCT_FAILURE: heartbeat stalled: last_renewed_at_us is %s old (limit %s) %s into the window", age, heartbeat+2*time.Second, time.Since(began))
+			t.Fatalf("heartbeat stalled: last_renewed_at_us is %s old (limit %s) %s into the window", age, heartbeat+2*time.Second, time.Since(began))
 		}
 		seen := false
 		for _, c := range r.adapters()["copilot-acp"].Candidates {
@@ -1220,7 +1220,7 @@ func TestManagedCopilotCandidateAppears(t *testing.T) {
 		time.Sleep(time.Second)
 	}
 	if last <= first {
-		t.Fatalf("P62B_PRODUCT_FAILURE: heartbeat never advanced in %s: last_renewed_at_us %d -> %d", time.Since(began), first, last)
+		t.Fatalf("heartbeat never advanced in %s: last_renewed_at_us %d -> %d", time.Since(began), first, last)
 	}
 	t.Logf("heartbeat evidence: last_renewed_at_us advanced %d -> %d over %s", first, last, time.Since(began).Round(time.Second))
 }

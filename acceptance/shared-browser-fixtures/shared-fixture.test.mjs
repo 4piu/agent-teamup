@@ -9,7 +9,7 @@ import {setTimeout as delay} from "node:timers/promises";
 import {test} from "node:test";
 
 test("shared mock implements host, report and command routes with authenticated browser admission", async () => {
-  const root = resolve(process.env.P6_FIXTURE_ROOT ?? "plugins/webui");
+  const root = resolve(process.env.TEAMUP_BROWSER_FIXTURE_ROOT ?? "plugins/webui");
   const reservation = createServer(); reservation.listen(0, "127.0.0.1"); await once(reservation, "listening");
   const port = reservation.address().port; reservation.close(); await once(reservation, "close");
   assert.notEqual(port, 4179);
@@ -46,7 +46,7 @@ test("shared mock implements host, report and command routes with authenticated 
       const text = await response.text();
       return {status:response.status, body:text.startsWith("{") ? JSON.parse(text) : text};
     };
-    const hosts = await api("hosts"); assert.equal(hosts.status, 200, "P6 hosts route");
+    const hosts = await api("hosts"); assert.equal(hosts.status, 200, "hosts route");
     assert.equal(hosts.body.hosts.length, 1);
     const host = hosts.body.hosts[0]; assert.match(host.host_id, /^svc_[0-9a-hjkmnp-tv-z]{26}$/);
     assert.ok(host.report.default_folder.startsWith("/"));

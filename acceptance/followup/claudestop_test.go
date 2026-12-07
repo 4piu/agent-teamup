@@ -32,13 +32,13 @@ const (
 )
 
 type csRoom struct {
-	*p6RealHost
+	*managedRealHost
 	channel string
 }
 
 func newCsRoom(t *testing.T) *csRoom {
 	t.Helper()
-	return &csRoom{p6RealHost: newP6RealHost(t)}
+	return &csRoom{managedRealHost: newP6RealHost(t)}
 }
 
 // worker is a running and idle managed worker with mail delivered quickly.
@@ -71,13 +71,13 @@ func (r *csRoom) waitIdle(member string, within time.Duration) {
 
 // stop sends Stop current task and returns the HTTP status and, when admitted,
 // the command once it ends.
-func (r *csRoom) stop(member string) (int, p6Command) {
+func (r *csRoom) stop(member string) (int, managedCommand) {
 	r.f.t.Helper()
 	res := r.f.do(http.MethodPost, "/v1/workers/"+member+"/commands", r.owner, map[string]any{"kind": "stop_task", "idempotency_key": "cs-stop-" + randomHex32()[:8], "args": map[string]any{}})
 	if res.Status != http.StatusCreated {
-		return res.Status, p6Command{}
+		return res.Status, managedCommand{}
 	}
-	var c p6Command
+	var c managedCommand
 	res.decode(r.f.t, &c)
 	if c.State == "pending" {
 		c = r.waitCommand(member, c.CommandID, 40*time.Second)
@@ -111,7 +111,7 @@ func (r *csRoom) watchStates(member string) (stop func() []string) {
 	go func() {
 		defer close(finished)
 		for {
-			if st, sub, ok := (&ihRoom{r.p6RealHost}).stateQuietly(member); ok {
+			if st, sub, ok := (&ihRoom{r.managedRealHost}).stateQuietly(member); ok {
 				key := st + "/" + sub
 				mu.Lock()
 				if len(seen) == 0 || seen[len(seen)-1] != key {
@@ -313,8 +313,7 @@ func TestClaudestopQueuedLandingCarriesOn(t *testing.T) {
 	}
 }
 
-// the capability report offers stop_task for the Claude
-// Adapter, and protocol/p6-3.yaml says the same.
+// The Claude host report and the capability contract both expose stop_task.
 func TestClaudestopCapabilityReport(t *testing.T) {
 	r := newCsRoom(t)
 	var hosts struct {
@@ -349,7 +348,7 @@ func TestClaudestopCapabilityReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !regexp.MustCompile(`claude-stream-json: \{capabilities: \{compact: false, stop_task: true,`).Match(raw) {
-		t.Errorf("CLAUDESTOP_PRODUCT_FAILURE: protocol/p6-3.yaml does not pin claude-stream-json stop_task: true")
+		t.Errorf("The adapter capability contract does not pin claude-stream-json stop_task: true")
 	}
 }
 
@@ -511,7 +510,7 @@ func TestClaudestopRealClaude(t *testing.T) {
 	f.writeCfg("templates.json", string(tpl))
 	f.up()
 	f.must("plugin", "enable", sessionManagerID, "--json")
-	h := &p6RealHost{f: f, owner: f.operator()}
+	h := &managedRealHost{f: f, owner: f.operator()}
 	var hosts struct {
 		Hosts []struct {
 			HostID string          `json:"host_id"`
@@ -536,7 +535,7 @@ func TestClaudestopRealClaude(t *testing.T) {
 	if out, code := f.reload(); code != 0 {
 		t.Fatalf("fixture precondition: reload settings.json: %d\n%s", code, out)
 	}
-	r := &csRoom{p6RealHost: h}
+	r := &csRoom{managedRealHost: h}
 	// The cheapest model the owner's Claude lists, with an effort level when it offers any.
 	var rep struct {
 		Hosts []struct {

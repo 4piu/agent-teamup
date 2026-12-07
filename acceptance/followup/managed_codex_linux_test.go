@@ -49,7 +49,7 @@ func TestManagedCodexStopStartResumes(t *testing.T) {
 	if !strings.Contains(line, `"refused"`) || !strings.Contains(line, "stale_launch") {
 		t.Errorf("a stale-nonce hello is refused with stale_launch: %q", line)
 	}
-	if lines := r.rollout(thread); countLines(lines, p62Onboarding) == 0 {
+	if lines := r.rollout(thread); countLines(lines, codexOnboarding) == 0 {
 		t.Errorf("the history is kept")
 	}
 }

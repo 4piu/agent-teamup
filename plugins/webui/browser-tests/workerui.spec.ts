@@ -1,6 +1,6 @@
 import {expect, test, type Locator, type Page} from "./csp-test";
 import {openPaired} from "./auth-helpers";
-import {p6Fixture, p6Worker, mock} from "./worker-fixture";
+import {workerFixture, fixtureWorker, mock} from "./worker-fixture";
 import {memberCard, openMemberCard, personRow} from "./member-card-helpers";
 
 // WORKERUI :
@@ -11,8 +11,8 @@ const description = "Builds and reviews the store migration for the Web UI. ".re
 const phone = (page: Page) => page.viewportSize()!.width < 640;
 const row = (page: Page) => personRow(page, name);
 
-async function load(page: Page, patch: Record<string, unknown> = {}, worker = p6Worker("running", "busy")) {
-  const fixture = await p6Fixture(page);
+async function load(page: Page, patch: Record<string, unknown> = {}, worker = fixtureWorker("running", "busy")) {
+  const fixture = await workerFixture(page);
   await fixture.member({worker, description, control_mode: "managed", profile: "worker", presence: "online", ...patch});
   await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
@@ -66,7 +66,7 @@ test.describe("the card", () => {
       await expect(desc).toHaveAttribute("title", description);
       const box = (await card.getByRole("button", {name: /^Model: /}).boundingBox())!; expect(box.height).toBeGreaterThanOrEqual(28);
     }
-    // WL1 order: header, badge, description, activity/pending, facts, foot.
+    // Roster row order: header, badge, description, activity/pending, facts, foot.
     const tops = async (...els: Locator[]) => Promise.all(els.map(async e => (await e.first().boundingBox())!.y));
     const order = await tops(card.locator(".member-card-name"), card.getByText(description.slice(0, 40)), fact(card, "Model").locator("dt"), fact(card, "Auto-compact").locator("dt"), card.getByRole("button", {name: "Conversation", exact: true}));
     expect([...order].sort((a, b) => a - b)).toEqual(order);
@@ -86,7 +86,7 @@ test.describe("the card", () => {
   });
 
   test("offline and paused: presence line, Delivery · Paused, no chip word", async ({page}) => {
-    await load(page, {presence: "offline", last_online_at: "2026-11-18T04:00:00Z", mail_paused: true}, p6Worker("stopped", null));
+    await load(page, {presence: "offline", last_online_at: "2026-11-18T04:00:00Z", mail_paused: true}, fixtureWorker("stopped", null));
     const card = await openMemberCard(page, row(page));
     await expect(card.getByText(/^Offline · last seen /)).toBeVisible();
     await expect(fact(card, "Delivery")).toContainText("Paused");
@@ -95,7 +95,7 @@ test.describe("the card", () => {
 
   test("Usage is one fact with a meter per window; historical greys its segment", async ({page}) => {
     const limit = (kind: string, minutes: number, used: number, historical = false) => ({bucket_id: "claude", bucket_label: null, slot: kind, kind, window_minutes: minutes, used_percent: used, resets_at: "2026-11-19T15:00:00Z", observed_at: "2026-11-18T05:00:00Z", source: "t", historical});
-    await load(page, {}, {...p6Worker("running", "idle"), limits: [limit("five_hour", 300, 42), limit("weekly", 10080, 71, true)]});
+    await load(page, {}, {...fixtureWorker("running", "idle"), limits: [limit("five_hour", 300, 42), limit("weekly", 10080, 71, true)]});
     const card = await openMemberCard(page, row(page));
     const usage = fact(card, "Usage");
     await expect(usage.getByRole("meter", {name: "5-hour limit"})).toHaveAttribute("aria-valuetext", /^42% used, resets /);
@@ -183,7 +183,7 @@ test.describe("the panel and its tabs", () => {
     await sidePanel(page).getByRole("tab", {name: "Actions", exact: true}).click();
     await expect(sidePanel(page).getByText(/stop/i).first()).toBeVisible();
     const before = commands.reads.length;
-    await request.post(`${mock}/test/p6-event`, {data: {event_type: "worker.command", resource_type: "member", resource_id: member, correlation_id: "cmd_00000000000000000000000002"}});
+    await request.post(`${mock}/test/live-event`, {data: {event_type: "worker.command", resource_type: "member", resource_id: member, correlation_id: "cmd_00000000000000000000000002"}});
     await expect.poll(() => commands.reads.length).toBeGreaterThan(before);
     await page.unroute(() => true).catch(() => undefined);
     await page.route(url => url.pathname.endsWith(`/api/v1/workers/${member}/commands`), route => route.fulfill({status: 502, json: {error: {code: "host_no_answer", message: "The host did not answer."}}}));
@@ -247,7 +247,7 @@ test.describe("the panel and its tabs", () => {
     const card = await openMemberCard(page, row(page));
     await card.getByRole("button", {name: "Conversation", exact: true}).click();
     fixture.hosts = [];
-    await request.post(`${mock}/test/p6-event`, {data: {event_type: "host.updated", resource_type: "host", resource_id: "svc_00000000000000000000000001"}});
+    await request.post(`${mock}/test/live-event`, {data: {event_type: "host.updated", resource_type: "host", resource_id: "svc_00000000000000000000000001"}});
     await expect(sidePanel(page).getByText(`${name}'s machine isn't connected.`, {exact: true})).toBeVisible();
     await expect(tabs(page).getByRole("tab", {name: "Conversation"})).toBeVisible();
   });
@@ -328,7 +328,7 @@ test.describe("the member menu", () => {
 
 test.describe("✎ and the role", () => {
   test("role confirmation opens alone from the menu and preserves failure/cancel focus", async ({page}) => {
-    await load(page, {}, p6Worker("running", "idle"));
+    await load(page, {}, fixtureWorker("running", "idle"));
     await openMenu(page);
     await page.getByRole("menuitem", {name: "Make a coordinator", exact: true}).click();
     const confirm = page.getByRole("dialog", {name: /coordinator/i});
@@ -345,7 +345,7 @@ test.describe("✎ and the role", () => {
   });
 
   test("a busy worker keeps the ✎ for the model, and a worker with no reported model shows Not reported", async ({page}) => {
-    await load(page, {}, {...p6Worker("running", "idle"), model: null, effort: null, autocompact: null});
+    await load(page, {}, {...fixtureWorker("running", "idle"), model: null, effort: null, autocompact: null});
     const card = await openMemberCard(page, row(page));
     await expect(fact(card, "Model")).toContainText("Not reported");
     await expect(fact(card, "Model").getByRole("button", {name: /^Model: /})).toBeVisible();
@@ -413,7 +413,7 @@ test.describe("the conversation", () => {
     await group.click(); // the reader closes it
     await expect(group).toHaveAttribute("aria-expanded", "false");
     items = {...items, items: items.items.map(item => item.id === "t2" ? tool(2, "done") : item)};
-    await request.post(`${mock}/test/p6-event`, {data: {event_type: "worker.state", resource_type: "member", resource_id: member, correlation_id: "x"}});
+    await request.post(`${mock}/test/live-event`, {data: {event_type: "worker.state", resource_type: "member", resource_id: member, correlation_id: "x"}});
     await page.waitForTimeout(1500);
     await expect(group).toHaveAttribute("aria-expanded", "false");
   });

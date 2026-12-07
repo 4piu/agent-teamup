@@ -62,7 +62,7 @@ func TestIntegrationSettingsWriteConcurrentAndConsumers(t *testing.T) {
 		f.waitFor(5*time.Second, func() bool {
 			s, e := online.room.PresentationSettings(context.Background())
 			return e == nil && s.NormalDelayMS == normal && s.LowDelayMS == low
-		}, "connected consumer applies complete reloaded pair within A8 five seconds")
+		}, "connected consumer applies complete reloaded pair within five seconds")
 	}
 	// The current revision is read afresh for each write; rapid changes may
 	// coalesce at the consumer, but its final snapshot must be the latest pair.
@@ -76,7 +76,7 @@ func TestIntegrationSettingsWriteConcurrentAndConsumers(t *testing.T) {
 	f.waitFor(5*time.Second, func() bool {
 		s, e := online.room.PresentationSettings(context.Background())
 		return e == nil && s.NormalDelayMS == 6019 && s.LowDelayMS == 8019
-	}, "rapid writes converge to latest complete pair within A8 five seconds")
+	}, "rapid writes converge to latest complete pair within five seconds")
 	reconnected := newConnectorRoomAs(t, f, offlineSubject)
 	s, err := reconnected.room.PresentationSettings(context.Background())
 	if err != nil || s.NormalDelayMS != 6019 || s.LowDelayMS != 8019 {

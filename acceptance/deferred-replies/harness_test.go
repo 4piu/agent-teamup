@@ -167,7 +167,7 @@ func (r *room) start() {
 func (r *room) requireGrace() {
 	r.t.Helper()
 	if r.graceRefused {
-		r.t.Fatal("the build refused the reply_grace_ms setting (contract D6)")
+		r.t.Fatal("the build refused the reply_grace_ms setting")
 	}
 }
 

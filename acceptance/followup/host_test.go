@@ -166,7 +166,7 @@ func TestHostStoreWrongSchemaRefused(t *testing.T) {
 	if after := sha256File(t, store); after != before {
 		t.Fatalf("the refused store was modified: sha256 %s -> %s", before, after)
 	}
-	// The manager's own error output is its stderr log under logs/plugins (fact H2).
+	// The manager's own error output is its stderr log under logs/plugins.
 	logs := strings.ToLower(readLogs(filepath.Join(f.teamup(), "logs", "plugins")))
 	if !strings.Contains(logs, "schema") && !strings.Contains(logs, "user_version") {
 		t.Fatalf("logs/plugins names no schema mismatch; exit %d, logs:\n%.2000s", code, logs)

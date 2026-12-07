@@ -37,23 +37,23 @@ var binary string
 
 func TestMain(m *testing.M) {
 	testenv.ScrubHostHarness()
-	binary = os.Getenv("P3_BINARY")
+	binary = os.Getenv("STORAGE_FIXTURE_BINARY")
 	if !filepath.IsAbs(binary) {
-		fmt.Fprintln(os.Stderr, "P3_BINARY must name the absolute exact teamup-core build under test")
+		fmt.Fprintln(os.Stderr, "STORAGE_FIXTURE_BINARY must name the absolute exact teamup-core build under test")
 		os.Exit(2)
 	}
 	if info, err := os.Stat(binary); err != nil || !info.Mode().IsRegular() {
-		fmt.Fprintf(os.Stderr, "P3_BINARY is not a regular file: %v\n", err)
+		fmt.Fprintf(os.Stderr, "STORAGE_FIXTURE_BINARY is not a regular file: %v\n", err)
 		os.Exit(2)
 	}
 	os.Exit(m.Run())
 }
 
 func scratchParent() string {
-	if root := os.Getenv("P3_SCRATCH"); root != "" {
+	if root := os.Getenv("STORAGE_FIXTURE_SCRATCH"); root != "" {
 		return root
 	}
-	return "/home/foo/Documents/Project/teamup-work/scratch/P3"
+	return "/home/foo/Documents/Project/teamup-work/scratch/room-storage"
 }
 
 type fixture struct {
@@ -90,7 +90,7 @@ func newFixture(t *testing.T) *fixture {
 	)
 	t.Cleanup(func() {
 		_, _, _ = f.run("stop", "--force")
-		if !t.Failed() && os.Getenv("P3_KEEP") == "" {
+		if !t.Failed() && os.Getenv("STORAGE_FIXTURE_KEEP") == "" {
 			_ = os.RemoveAll(root)
 		} else {
 			t.Logf("retained room scratch evidence: %s", root)
@@ -123,12 +123,12 @@ func (f *fixture) installSelectedCore() {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	expected := os.Getenv("P3_EXPECTED_SHA256")
+	expected := os.Getenv("STORAGE_FIXTURE_EXPECTED_SHA256")
 	if expected == "" {
-		f.t.Fatal("P3_EXPECTED_SHA256 must pin the authorized artifact")
+		f.t.Fatal("STORAGE_FIXTURE_EXPECTED_SHA256 must pin the authorized artifact")
 	}
 	if digest != expected {
-		f.t.Fatalf("P3_BINARY SHA-256 %s, expected authorized artifact %s", digest, expected)
+		f.t.Fatalf("STORAGE_FIXTURE_BINARY SHA-256 %s, expected authorized artifact %s", digest, expected)
 	}
 	sourceIdentity, err := toolchain.ProbeCore(binary)
 	if err != nil {
@@ -367,10 +367,10 @@ func (f *fixture) sendCLI(channel, to, text string) (string, int) {
 // --- scripted agent connection ----------------------------------------------
 
 // protocolField adds connector_protocol, the JSON integer 1 in this release
-//. P3_CONNECTOR_PROTOCOL=none sends no field, which the baseline
+//. STORAGE_FIXTURE_CONNECTOR_PROTOCOL=none sends no field, which the baseline
 // build needs because it rejects unknown fields.
 func protocolField(body map[string]any) map[string]any {
-	if os.Getenv("P3_CONNECTOR_PROTOCOL") != "none" {
+	if os.Getenv("STORAGE_FIXTURE_CONNECTOR_PROTOCOL") != "none" {
 		body["connector_protocol"] = 1
 	}
 	return body

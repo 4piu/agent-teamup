@@ -5,7 +5,7 @@ import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type Page} from "./csp-test";
 import {receiptList, receiptsTrigger} from "./message-actions";
-import {dismissedReceiptMember, p5Receipt, unseenDemoMessage} from "./receipt-fixture";
+import {dismissedReceiptMember, replyReceipt, unseenDemoMessage} from "./receipt-fixture";
 import {reachMessage, useDemoHistory} from "./conversation-window";
 import {batchReadsMessage} from "./message-batch-route";
 
@@ -35,7 +35,7 @@ test.beforeEach(async ({page, request}) => {
   await request.post(`${mock}/test/append-message`, {data: {id, accepted_sequence: 81,
     sender_member_id: "human_self", channel_id: "chn_global", recipient_member_ids: ["mem_codex", "mem_claude", "human_peer"],
     content: {format: "text/plain", text: "Display preference fixture"}, priority: "normal", reply_to_message_id: null, created_at: at,
-    read_state: [p5Receipt("mem_codex", at), p5Receipt("mem_claude", at), p5Receipt("human_peer")]}});
+    read_state: [replyReceipt("mem_codex", at), replyReceipt("mem_claude", at), replyReceipt("human_peer")]}});
   // membership, fetched independently of the active-only snapshot.
   await dismissedReceiptMember(page, request, "human_peer");
 });
@@ -70,14 +70,14 @@ test("hidden receipts still refetch live read state and show the current readers
   // Start Claude unseen so the later update adds a first Seen fact rather
   // than trying to change an immutable first-presentation time.
   await request.post(`${mock}/test/update-read-state`, {data: {id, read_state: [
-    p5Receipt("mem_codex", at), p5Receipt("mem_claude"), p5Receipt("human_peer")]}});
+    replyReceipt("mem_codex", at), replyReceipt("mem_claude"), replyReceipt("human_peer")]}});
   await load(page);
   await expect(receiptsTrigger(row(page))).toHaveAttribute("aria-label", "Seen by Codex 01a0b89d; show who");
   await setDisplay(page, false);
   // Match the exact API path, preserving legitimate tab/load query metadata.
   const refreshed = page.waitForResponse(response => response.request().method() === "GET" && batchReadsMessage(new URL(response.url()), id));
   await request.post(`${mock}/test/update-read-state`, {data: {id, read_state: [
-    p5Receipt("mem_codex", at), p5Receipt("mem_claude", "2026-10-13T20:01:00Z"), p5Receipt("human_peer")]}});
+    replyReceipt("mem_codex", at), replyReceipt("mem_claude", "2026-10-13T20:01:00Z"), replyReceipt("human_peer")]}});
   await refreshed;
   await expect(receiptsTrigger(row(page))).toHaveCount(0);
   await setDisplay(page, true);

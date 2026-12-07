@@ -5,7 +5,7 @@ import AxeBuilder from "./axe";
 import {expect, test, type Page, type APIRequestContext} from "./csp-test";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 import {expectWindowCount, reachMessage, windowCount} from "./conversation-window";
-import {p5Receipt} from "./receipt-fixture";
+import {replyReceipt} from "./receipt-fixture";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 function message(index: number, patch: Record<string, unknown> = {}) {
@@ -13,7 +13,7 @@ function message(index: number, patch: Record<string, unknown> = {}) {
   return {id: `msg_for_${index}`, accepted_sequence: 100 + index, sender_member_id: "mem_codex",
     channel_id: index % 2 ? "chn_ops" : "chn_global", recipient_member_ids: recipients,
     content: {format: "text/plain", text: `For-you item ${index} <script>not markup</script>`}, priority: index % 3 ? "normal" : "urgent",
-    reply_to_message_id: null, created_at: "2026-10-13T20:00:00Z", read_state: recipients.map(memberID => p5Receipt(memberID)), ...patch};
+    reply_to_message_id: null, created_at: "2026-10-13T20:00:00Z", read_state: recipients.map(memberID => replyReceipt(memberID)), ...patch};
 }
 const history = () => [
   message(0, {sender_member_id: "human_self", recipient_member_ids: ["mem_codex"]}),
@@ -91,7 +91,7 @@ test("live refresh preserves loaded older pages and previews never mark hidden c
   await forYou(page);
   await page.getByRole("button", {name: "Load older messages for you", exact: true}).click();
   await expect(rows(page)).toHaveCount(40);
-  await request.post(`${mock}/test/append-message`, {data: message(201, {accepted_sequence: 201, channel_id: "chn_global", read_state: [p5Receipt("human_self", null)]})});
+  await request.post(`${mock}/test/append-message`, {data: message(201, {accepted_sequence: 201, channel_id: "chn_global", read_state: [replyReceipt("human_self", null)]})});
   await expect(rows(page).first()).toHaveAttribute("data-for-you-id", "msg_for_201");
   await expect(rows(page)).toHaveCount(41);
   await expect(rows(page).last()).toHaveAttribute("data-for-you-id", "msg_for_20");

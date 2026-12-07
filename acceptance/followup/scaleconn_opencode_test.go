@@ -202,13 +202,13 @@ func TestScaleconnIdleBridgesStop(t *testing.T) {
 	if out, code := f.reload(); code != 0 {
 		t.Fatalf("fixture precondition: reload: %d\n%s", code, out)
 	}
-	o.prompt(second, "msg_scaleconn_a6_0000000001", "(SC-A6) say ok")
+	o.prompt(second, "msg_parallel_session_0000000001", "(PARALLEL-SESSION) say ok")
 	f.waitFor(30*time.Second, func() bool { return o.bridges() >= 2 }, "the joined sessions' bridges run")
 	time.Sleep(60*time.Second + 20*time.Second)
 	if n := o.bridges(); n != 0 {
 		t.Errorf("SCALECONN_PRODUCT_FAILURE: %d bridge processes still run after the idle bound (60 s)", n)
 	}
-	m := f.post(f.sender(), f.channelID(o.operator), o.member, "scaleconn-a6-waiting-mail", nil)
+	m := f.post(f.sender(), f.channelID(o.operator), o.member, "scaleconn-backlog-waiting-mail", nil)
 	time.Sleep(5 * time.Second)
 	if o.seen(m.ID) {
 		t.Errorf("the mail was taken in while no bridge runs")
@@ -216,11 +216,11 @@ func TestScaleconnIdleBridgesStop(t *testing.T) {
 	if f.member(o.operator, o.member).Presence != "offline" {
 		t.Errorf("SCALECONN_PRODUCT_FAILURE: the member shows connected with no bridge running")
 	}
-	o.prompt(o.session, "msg_scaleconn_a6_0000000002", "(SC-A6-wake) say ok")
+	o.prompt(o.session, "msg_parallel_session_0000000002", "(PARALLEL-SESSION-wake) say ok")
 	f.waitFor(30*time.Second, func() bool { return o.seen(m.ID) }, "after the prompt the bridge attaches and the mail lands")
 	lands := 0
 	for _, land := range o.observations("mail.land") {
-		if strings.Contains(land.Frame.Payload.Prompt, "scaleconn-a6-waiting-mail") {
+		if strings.Contains(land.Frame.Payload.Prompt, "scaleconn-backlog-waiting-mail") {
 			lands++
 		}
 	}

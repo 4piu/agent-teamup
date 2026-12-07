@@ -88,18 +88,18 @@ func TestEveryEventPayloadIsEmpty(t *testing.T) {
 	f.up()
 	person := f.sender()
 	ch := f.channelID(person)
-	agent := f.enroll("sr-a3-agent", "SR A3 Agent")
-	conn := f.connect("sr-a3-agent", "SR A3 Agent", nil)
+	agent := f.enroll("reply-agent", "Reply agent")
+	conn := f.connect("reply-agent", "Reply agent", nil)
 	stream := f.openLedger(person, -1)
-	m := f.post(person, ch, agent, "A3 send", nil)
+	m := f.post(person, ch, agent, "Asking message", nil)
 	if conn.Handle != "" {
 		f.do(http.MethodPost, "/v1/members/"+agent+"/inbox:seen", conn.Handle, map[string]any{"through_sequence": 1 << 30})
 		r := f.do(http.MethodPost, "/v1/messages", conn.Handle, map[string]any{"channel_id": ch, "recipient_member_ids": []string{f.members(person)[0].ID},
-			"content": map[string]any{"format": "text/plain", "text": "A3 reply"}, "reply_to_message_id": m.ID})
+			"content": map[string]any{"format": "text/plain", "text": "Answering message"}, "reply_to_message_id": m.ID})
 		t.Logf("agent reply: %d", r.Status)
 		f.do(http.MethodPost, "/v1/messages/"+m.ID+"/reactions", conn.Handle, map[string]any{"emoji": "👍"})
 	}
-	f.do(http.MethodPost, "/v1/channels", person, map[string]any{"name": "sr-a3-channel"})
+	f.do(http.MethodPost, "/v1/channels", person, map[string]any{"name": "bounded-channel"})
 	f.setKey("excerpt_bytes", 300)
 	time.Sleep(time.Second)
 	frames := stream.text()
@@ -224,14 +224,14 @@ func TestSendsDuringPruningPass(t *testing.T) {
 		var mu sync.Mutex
 		var lat []time.Duration
 		var wg sync.WaitGroup
-		stop := time.Now().Add(time.Duration(envInt("SR_A5_SECONDS", 60)) * time.Second)
+		stop := time.Now().Add(time.Duration(envInt("SR_SEND_SECONDS", 60)) * time.Second)
 		for w := 0; w < 8; w++ {
 			wg.Add(1)
 			go func(w int) {
 				defer wg.Done()
 				for i := 0; time.Now().Before(stop); i++ {
 					started := time.Now()
-					_, status, _, _, err := f.postAttempt(person, info.Channels[1], info.Agents[(w*3+i)%30], fmt.Sprintf("A5 %s %d %d", label, w, i), nil, "")
+					_, status, _, _, err := f.postAttempt(person, info.Channels[1], info.Agents[(w*3+i)%30], fmt.Sprintf("Concurrent send %s %d %d", label, w, i), nil, "")
 					if err == nil && status == http.StatusCreated {
 						mu.Lock()
 						lat = append(lat, time.Since(started))
@@ -327,7 +327,7 @@ func TestReplayBound(t *testing.T) {
 			f := newFixture(t)
 			f.up()
 			op := f.operator()
-			agent := f.enroll("sr-a7-agent", "SR A7 Agent")
+			agent := f.enroll("room-summary-agent", "Room summary agent")
 			person := f.sender()
 			f.post(person, f.channelID(person), agent, "before", nil)
 			cursor := f.dbQuerySeq()
@@ -410,16 +410,16 @@ func TestInstructionsAfterLongAbsence(t *testing.T) {
 	f.up()
 	person := f.sender()
 	op := f.operator()
-	agent := f.enroll("sr-a8-agent", "SR A8 Agent")
-	conn := f.connect("sr-a8-agent", "SR A8 Agent", nil)
+	agent := f.enroll("instructions-agent", "Instructions agent")
+	conn := f.connect("instructions-agent", "Instructions agent", nil)
 	if conn.Handle == "" {
 		t.Fatalf("fixture precondition: agent connection: %d %s", conn.Result.Status, conn.Result.Body)
 	}
 	ch := f.channelID(person)
-	if r := f.do(http.MethodPut, "/v1/room/instructions", op, map[string]any{"expected_revision": f.instructionRevision(op, "/v1/room/instructions"), "text": "A8 room instruction"}); r.Status >= 300 {
+	if r := f.do(http.MethodPut, "/v1/room/instructions", op, map[string]any{"expected_revision": f.instructionRevision(op, "/v1/room/instructions"), "text": "New room instruction"}); r.Status >= 300 {
 		t.Fatalf("fixture precondition: room instruction: %d %s", r.Status, r.Body)
 	}
-	other := f.do(http.MethodPost, "/v1/channels", op, map[string]any{"name": "sr-a8-channel"})
+	other := f.do(http.MethodPost, "/v1/channels", op, map[string]any{"name": "ignored-channel"})
 	var created struct {
 		Channel struct {
 			ID string `json:"id"`
@@ -442,7 +442,7 @@ func TestInstructionsAfterLongAbsence(t *testing.T) {
 	if r := f.do(http.MethodPut, "/v1/channels/"+chID+"/cohort", op, map[string]any{"expected_revision": chRev, "member_ids": []string{agent}}); r.Status >= 300 {
 		t.Fatalf("fixture precondition: channel cohort: %d %s", r.Status, r.Body)
 	}
-	if r := f.do(http.MethodPut, "/v1/channels/"+chID+"/instructions", op, map[string]any{"expected_revision": f.instructionRevision(op, "/v1/channels/"+chID+"/instructions"), "text": "A8 channel instruction"}); r.Status >= 300 {
+	if r := f.do(http.MethodPut, "/v1/channels/"+chID+"/instructions", op, map[string]any{"expected_revision": f.instructionRevision(op, "/v1/channels/"+chID+"/instructions"), "text": "New channel instruction"}); r.Status >= 300 {
 		t.Fatalf("fixture precondition: channel instruction: %d %s", r.Status, r.Body)
 	}
 	_ = ch
@@ -450,7 +450,7 @@ func TestInstructionsAfterLongAbsence(t *testing.T) {
 	f.backdateEvents(8*24*time.Hour - 12*time.Hour)
 	f.up() // the first pass removes the events older than 7 days
 	f.waitFor(2*time.Minute, func() bool { return f.floor() > 0 }, "the floor above 0 after the first pruning pass (the room has no pruning)")
-	conn = f.connect("sr-a8-agent", "SR A8 Agent", nil)
+	conn = f.connect("instructions-agent", "Instructions agent", nil)
 	stream := f.openLedger(conn.Handle, 1)
 	f.waitFor(30*time.Second, func() bool { return stream.count("live.snapshot") > 0 }, "a reset snapshot for the stale cursor")
 	stream.stop()
@@ -484,8 +484,8 @@ func TestQuietRoomWatermark(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	person := f.sender()
-	agent := f.enroll("sr-a9-agent", "SR A9 Agent")
-	conn := f.connect("sr-a9-agent", "SR A9 Agent", nil)
+	agent := f.enroll("configuration-agent", "Configuration agent")
+	conn := f.connect("configuration-agent", "Configuration agent", nil)
 	f.post(person, f.channelID(person), agent, "quiet", nil)
 	first := f.summary(conn.Handle, agent, 0)
 	w := f.dbQuerySeq()
@@ -510,8 +510,8 @@ func TestIdempotencyWindow(t *testing.T) {
 	f.up()
 	person := f.sender()
 	ch := f.channelID(person)
-	agent := f.enroll("sr-a10-agent", "SR A10 Agent")
-	conn := f.connect("sr-a10-agent", "SR A10 Agent", nil)
+	agent := f.enroll("backup-agent", "Backup agent")
+	conn := f.connect("backup-agent", "Backup agent", nil)
 	send := func(key, text string) (id string, replayed bool, status int) {
 		body := map[string]any{"channel_id": ch, "recipient_member_ids": []string{agent}, "content": map[string]any{"format": "text/plain", "text": text}}
 		socket := f.socket()
@@ -538,16 +538,16 @@ func TestIdempotencyWindow(t *testing.T) {
 		_ = json.Unmarshal(r.Body, &out)
 		return out, r.Status
 	}
-	m1, _, s1 := send("sr-a10-recent", "recent")
-	m2, _, s2 := send("sr-a10-old", "old")
+	m1, _, s1 := send("expiring-recent", "recent")
+	m2, _, s2 := send("expiring-old", "old")
 	if s1 != http.StatusCreated || s2 != http.StatusCreated {
 		t.Fatalf("fixture precondition: sends %d %d", s1, s2)
 	}
-	firstRecent, s := react("sr-a10-r-recent", "👍", m1)
+	firstRecent, s := react("expiring-r-recent", "👍", m1)
 	if s >= 300 || !firstRecent.Changed {
 		t.Fatalf("fixture precondition: reaction %d %+v", s, firstRecent)
 	}
-	firstOld, s := react("sr-a10-r-old", "🎉", m1)
+	firstOld, s := react("expiring-r-old", "🎉", m1)
 	if s >= 300 || !firstOld.Changed {
 		t.Fatalf("fixture precondition: reaction %d %+v", s, firstOld)
 	}
@@ -561,29 +561,29 @@ func TestIdempotencyWindow(t *testing.T) {
 			}
 		}
 	}
-	age("sr-a10-recent", time.Hour)
-	age("sr-a10-r-recent", time.Hour)
-	age("sr-a10-old", 25*time.Hour)
-	age("sr-a10-r-old", 25*time.Hour)
+	age("expiring-recent", time.Hour)
+	age("expiring-r-recent", time.Hour)
+	age("expiring-old", 25*time.Hour)
+	age("expiring-r-old", 25*time.Hour)
 	db.Close()
 	f.up()
 	f.waitFor(2*time.Minute, func() bool {
-		return f.dbQueryInt(`SELECT count(*) FROM idempotency_records WHERE idempotency_key='sr-a10-old'`) == 0
+		return f.dbQueryInt(`SELECT count(*) FROM idempotency_records WHERE idempotency_key='expiring-old'`) == 0
 	}, "the pruning pass deleting the 25-hour-old ledger rows (the room has no ledger expiry)")
 	person = f.sender()
-	conn = f.connect("sr-a10-agent", "SR A10 Agent", nil)
-	again, replayed, status := send("sr-a10-recent", "recent")
+	conn = f.connect("backup-agent", "Backup agent", nil)
+	again, replayed, status := send("expiring-recent", "recent")
 	if status != http.StatusOK && status != http.StatusCreated || !replayed || again != m1 {
 		t.Errorf("1 hour old key: want the first result marked replayed (%s), got %s replayed=%v status %d", m1, again, replayed, status)
 	}
-	fresh, replayed, status := send("sr-a10-old", "old")
+	fresh, replayed, status := send("expiring-old", "old")
 	if status != http.StatusCreated || replayed || fresh == m2 || fresh == "" {
 		t.Errorf("25 hour old key: want a new message, got %s (first %s) replayed=%v status %d", fresh, m2, replayed, status)
 	}
-	if got, s := react("sr-a10-r-recent", "👍", m1); s >= 300 || got != firstRecent {
+	if got, s := react("expiring-r-recent", "👍", m1); s >= 300 || got != firstRecent {
 		t.Errorf("1 hour old reaction key: want the first answer %+v again, got %+v (status %d)", firstRecent, got, s)
 	}
-	if got, s := react("sr-a10-r-old", "🎉", m1); s >= 300 || got.Changed {
+	if got, s := react("expiring-r-old", "🎉", m1); s >= 300 || got.Changed {
 		t.Errorf("25 hour old reaction key: want a new request (the reaction is already there, changed false), got %+v (status %d)", got, s)
 	}
 }
@@ -608,7 +608,7 @@ func TestDeadlineTimer(t *testing.T) {
 		var lat []time.Duration
 		for i := 0; i < 300; i++ {
 			started := time.Now()
-			_, status, _, _, err := f.postAttempt(person, info.Channels[2], info.Agents[i%30], fmt.Sprintf("A11 %s %d", label, i), nil, "")
+			_, status, _, _, err := f.postAttempt(person, info.Channels[2], info.Agents[i%30], fmt.Sprintf("Deadline %s %d", label, i), nil, "")
 			if err == nil && status == http.StatusCreated {
 				lat = append(lat, time.Since(started))
 			}
@@ -621,11 +621,11 @@ func TestDeadlineTimer(t *testing.T) {
 	fresh := newFixture(t)
 	fresh.up()
 	person := fresh.sender()
-	agent := fresh.enroll("sr-a11-agent", "SR A11 Agent")
+	agent := fresh.enroll("deadlines-agent", "Deadlines agent")
 	var lat []time.Duration
 	for i := 0; i < 300; i++ {
 		started := time.Now()
-		_, status, _, _, err := fresh.postAttempt(person, fresh.channelID(person), agent, fmt.Sprintf("A11 fresh %d", i), nil, "")
+		_, status, _, _, err := fresh.postAttempt(person, fresh.channelID(person), agent, fmt.Sprintf("Deadline fresh %d", i), nil, "")
 		if err == nil && status == http.StatusCreated {
 			lat = append(lat, time.Since(started))
 		}
@@ -636,8 +636,8 @@ func TestDeadlineTimer(t *testing.T) {
 	// (a "Reply owed to ..." message naming it); a replied one gets none.
 	op := big.sender()
 	chn := bigInfo.Channels[3]
-	agentID := big.enroll("sr-a11-agent", "SR A11 Agent")
-	agentConn := big.connect("sr-a11-agent", "SR A11 Agent", nil)
+	agentID := big.enroll("deadlines-agent", "Deadlines agent")
+	agentConn := big.connect("deadlines-agent", "Deadlines agent", nil)
 	if agentConn.Handle == "" {
 		t.Fatalf("fixture precondition: agent connection: %d %s", agentConn.Result.Status, agentConn.Result.Body)
 	}
@@ -656,10 +656,10 @@ func TestDeadlineTimer(t *testing.T) {
 		}
 		return out.Message.ID
 	}
-	unanswered := sendDue("A11 due and unanswered")
-	answered := sendDue("A11 due and answered")
+	unanswered := sendDue("Deadline due and unanswered")
+	answered := sendDue("Deadline due and answered")
 	rep := big.do(http.MethodPost, "/v1/messages", agentConn.Handle, map[string]any{"channel_id": chn, "recipient_member_ids": []string{bigInfo.Person},
-		"content": map[string]any{"format": "text/plain", "text": "A11 reply"}, "reply_to_message_id": answered})
+		"content": map[string]any{"format": "text/plain", "text": "Deadline reply"}, "reply_to_message_id": answered})
 	if rep.Status >= 300 {
 		t.Fatalf("fixture precondition: the agent's reply: %d %s", rep.Status, rep.Body)
 	}
@@ -714,7 +714,7 @@ func TestChannelDelete(t *testing.T) {
 				default:
 				}
 				started := time.Now()
-				f.postAttempt(person, info.Channels[1], info.Agents[i%30], "A12 other channel", nil, "")
+				f.postAttempt(person, info.Channels[1], info.Agents[i%30], "Other channel", nil, "")
 				mu.Lock()
 				if d := time.Since(started); d > longest {
 					longest = d

@@ -9,12 +9,12 @@ import (
 	"testing"
 )
 
-// Only the startup cases with FU_STAGE=S4 expect a bad member settings file to
+// Only the startup cases with TEST_INVALID_MEMBER_SETTINGS=1 expect a bad member settings file to
 // warn and let the room start.
 func s4Only(t *testing.T) {
 	t.Helper()
-	if os.Getenv("FU_STAGE") != "S4" {
-		t.Skip("startup warning check requires FU_STAGE=S4")
+	if os.Getenv("TEST_INVALID_MEMBER_SETTINGS") != "1" {
+		t.Skip("startup warning check requires TEST_INVALID_MEMBER_SETTINGS=1")
 	}
 }
 

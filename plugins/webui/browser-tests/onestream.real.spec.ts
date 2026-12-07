@@ -49,7 +49,7 @@ test('four real desktop tabs receive; fifth waits and takes a released slot',asy
   for(const active of streams){expect(active).toHaveLength(1);expect(active[0].path).toMatch(/\/api\/v1\/events$/);}
   const released=Date.now();await pages[1].close();await expect(fifth.getByText(text,{exact:true})).toBeVisible({timeout:2000});
   expect(Date.now()-released,'fifth tab becomes usable within 2 s of freeing slot').toBeLessThanOrEqual(2000);await ready(fifth);await expect(overlay).toHaveCount(0);
-  await record(info,'four-tabs-and-slot-handoff',{head:process.env.TEAMUP_W6_PRODUCT_HEAD,admitted,receiveComplete:Date.now(),released,streams,traffic:logs.map(log=>log.rows),protocols});await session.detach();
+  await record(info,'four-tabs-and-slot-handoff',{head:process.env.TEAMUP_REAL_BROWSER_PRODUCT_HEAD,admitted,receiveComplete:Date.now(),released,streams,traffic:logs.map(log=>log.rows),protocols});await session.detach();
  }finally{await record(info,'native-browser-traffic',logs.map(log=>({requests:log.rows,pending:log.active()})));for(const tab of pages.slice(1))await tab.close();}
 });
 

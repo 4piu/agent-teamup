@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-func nmPageApp(t *testing.T, r *p62Room, p *nmProvider, member, name, oldModel, oldEffort, model string, effort any, oldUpstream, newUpstream, viewport string) {
+func nmPageApp(t *testing.T, r *codexRoom, p *nmProvider, member, name, oldModel, oldEffort, model string, effort any, oldUpstream, newUpstream, viewport string) {
 	t.Helper()
 	t.Cleanup(func() {
 		raw, _ := json.MarshalIndent(p.requests(), "", "  ")
@@ -96,7 +96,7 @@ func TestNextmodelPageOpenCode(t *testing.T) {
 				}
 				return nmOCModelA
 			}
-			nmPageApp(t, r.p62Room, p, m, name, oldModel, oldEffort, model, r.effort(model), upstream(oldModel), upstream(model), viewport)
+			nmPageApp(t, r.codexRoom, p, m, name, oldModel, oldEffort, model, r.effort(model), upstream(oldModel), upstream(model), viewport)
 		})
 	}
 }

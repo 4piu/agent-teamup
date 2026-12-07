@@ -54,9 +54,9 @@ func touch(t *testing.T, dir, name string) {
 	}
 }
 
-func hostfixCodexRoom(t *testing.T) *p62Room {
+func hostfixCodexRoom(t *testing.T) *codexRoom {
 	t.Helper()
-	p62RoomHook = func(f *fixture, room *p62Room, section, templates map[string]any) {
+	codexRoomHook = func(f *fixture, room *codexRoom, section, templates map[string]any) {
 		// The onboarding turn is the one real model call per worker (owner standing
 		// permission, AGENTS 7; Alice and Dave, option 1): the real app refuses to read
 		// a thread that has had no turn. The gate's `no-model` mode stays unused and `no-withhold` lets the turn complete.
@@ -64,13 +64,13 @@ func hostfixCodexRoom(t *testing.T) *p62Room {
 			touch(t, room.wrapper, name)
 		}
 	}
-	defer func() { p62RoomHook = nil }()
+	defer func() { codexRoomHook = nil }()
 	return newP62Room(t)
 }
 
 // otherPair is a listed model and effort other than the current pair, the same
 // model's other effort when it has one.
-func (r *p62Room) otherPair(adapterID, model, effort string) (string, string) {
+func (r *codexRoom) otherPair(adapterID, model, effort string) (string, string) {
 	r.f.t.Helper()
 	models := r.adapters()[adapterID].Models
 	for _, m := range models {
@@ -97,7 +97,7 @@ func (r *p62Room) otherPair(adapterID, model, effort string) (string, string) {
 }
 
 // pair is the model and effort the worker row shows.
-func (r *p62Room) pair(member string) (string, string) {
+func (r *codexRoom) pair(member string) (string, string) {
 	r.f.t.Helper()
 	_, _, w := r.worker(member)
 	var model, effort string
@@ -107,9 +107,9 @@ func (r *p62Room) pair(member string) (string, string) {
 }
 
 // hostPIDs are the room's session-manager processes.
-func (r *p62Room) hostPIDs() []int {
+func (r *codexRoom) hostPIDs() []int {
 	var out []int
-	for _, h := range p62Processes(r.f.root, "teamup-session-manager") {
+	for _, h := range codexProcesses(r.f.root, "teamup-session-manager") {
 		pid, _, _ := strings.Cut(h, " ")
 		if n, err := strconv.Atoi(pid); err == nil {
 			out = append(out, n)
@@ -118,7 +118,7 @@ func (r *p62Room) hostPIDs() []int {
 	return out
 }
 
-func (r *p62Room) killHost() {
+func (r *codexRoom) killHost() {
 	r.f.t.Helper()
 	pids := r.hostPIDs()
 	if len(pids) == 0 {
@@ -130,14 +130,14 @@ func (r *p62Room) killHost() {
 }
 
 // startChange sends change_model and returns the command without waiting.
-func (r *p62Room) startChange(member, model, effort string) p62Cmd {
+func (r *codexRoom) startChange(member, model, effort string) codexCmd {
 	r.f.t.Helper()
 	var effortValue any
 	if effort != "" {
 		effortValue = effort
 	}
 	res := r.f.do(http.MethodPost, "/v1/workers/"+member+"/commands", r.owner, map[string]any{"kind": "change_model", "args": map[string]any{"model": model, "effort": effortValue}, "idempotency_key": "hf-" + randomHex32()[:10]})
-	var cmd p62Cmd
+	var cmd codexCmd
 	res.decode(r.f.t, &cmd)
 	if res.Status != http.StatusCreated {
 		r.f.t.Fatalf("change_model = %d %s", res.Status, res.Body)
@@ -147,9 +147,9 @@ func (r *p62Room) startChange(member, model, effort string) p62Cmd {
 
 // waitSettled waits until the command is neither pending nor unknown: the room
 // reports "unknown" while the host is away, and the restarted host settles it.
-func (r *p62Room) waitSettled(member, id string, within time.Duration) p62Cmd {
+func (r *codexRoom) waitSettled(member, id string, within time.Duration) codexCmd {
 	r.f.t.Helper()
-	var cmd p62Cmd
+	var cmd codexCmd
 	deadline := time.Now().Add(within)
 	for time.Now().Before(deadline) {
 		cmd = r.command(member, id)
@@ -161,8 +161,8 @@ func (r *p62Room) waitSettled(member, id string, within time.Duration) p62Cmd {
 	return cmd
 }
 
-func (r *p62Room) command(member, id string) p62Cmd {
-	var cmd p62Cmd
+func (r *codexRoom) command(member, id string) codexCmd {
+	var cmd codexCmd
 	r.f.do(http.MethodGet, "/v1/workers/"+member+"/commands/"+id, r.owner, nil).decode(r.f.t, &cmd)
 	return cmd
 }
@@ -285,10 +285,10 @@ func TestHostfixAutocompactNeedsNoNativeCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	mark := len(gateRecords(r.wrapper))
-	pidsBefore := p62Processes(r.f.root, "codexwrap")
+	pidsBefore := codexProcesses(r.f.root, "codexwrap")
 	c := r.run(m, "change_autocompact", map[string]any{"autocompact": 203337}, 60*time.Second)
-	if c.State != "done" || c.text() != p62Applies {
-		t.Errorf("HOSTFIX_PRODUCT_FAILURE: change_autocompact is done with %q while a capability read would fail: %+v", p62Applies, c)
+	if c.State != "done" || c.text() != codexApplies {
+		t.Errorf("HOSTFIX_PRODUCT_FAILURE: change_autocompact is done with %q while a capability read would fail: %+v", codexApplies, c)
 	}
 	for _, bad := range []any{99999, 1000001} {
 		c := r.run(m, "change_autocompact", map[string]any{"autocompact": bad}, 60*time.Second)
@@ -301,7 +301,7 @@ func TestHostfixAutocompactNeedsNoNativeCall(t *testing.T) {
 			t.Errorf("HOSTFIX_PRODUCT_FAILURE: no native call for change_autocompact, saw %v", rec)
 		}
 	}
-	if after := p62Processes(r.f.root, "codexwrap"); len(after) > len(pidsBefore) {
+	if after := codexProcesses(r.f.root, "codexwrap"); len(after) > len(pidsBefore) {
 		t.Errorf("HOSTFIX_PRODUCT_FAILURE: no new app process for change_autocompact: before %v after %v", pidsBefore, after)
 	}
 	if s, b, _ := r.worker(m); s != "running" || b != "idle" {
@@ -315,7 +315,7 @@ func TestHostfixAutocompactNeedsNoNativeCall(t *testing.T) {
 var hostfixOCInput = "1"
 
 type hostfixOC struct {
-	*p62Room
+	*codexRoom
 	wrapper string
 }
 
@@ -355,7 +355,7 @@ func hostfixOpenCodeRoom(t *testing.T) *hostfixOC {
 		"models":   map[string]any{"fixture": model("Owned fixture"), "fixture2": model("Owned fixture two")},
 	}}})
 	var wrapper string
-	p62RoomHook = func(f *fixture, room *p62Room, section, templates map[string]any) {
+	codexRoomHook = func(f *fixture, room *codexRoom, section, templates map[string]any) {
 		wrapper = filepath.Join(f.root, "ocwrap")
 		if err := os.MkdirAll(wrapper, 0o700); err != nil {
 			t.Fatal(err)
@@ -384,9 +384,9 @@ func hostfixOpenCodeRoom(t *testing.T) *hostfixOC {
 		section["opencode_binary"] = filepath.Join(wrapper, "opencode")
 		templates["opencode-worker"] = map[string]any{"adapter": "opencode-service", "sandbox": "danger-full-access"}
 	}
-	defer func() { p62RoomHook = nil }()
+	defer func() { codexRoomHook = nil }()
 	base := newP62Room(t)
-	return &hostfixOC{p62Room: base, wrapper: wrapper}
+	return &hostfixOC{codexRoom: base, wrapper: wrapper}
 }
 
 func (r *hostfixOC) create(name string) string {
@@ -409,7 +409,7 @@ func (r *hostfixOC) create(name string) string {
 	}
 	var c struct {
 		MemberID string `json:"member_id"`
-		Command  p62Cmd `json:"command"`
+		Command  codexCmd `json:"command"`
 	}
 	res.decode(r.f.t, &c)
 	if cmd := r.waitCmd(c.MemberID, c.Command.CommandID, 120*time.Second); cmd.State != "done" {
@@ -452,7 +452,7 @@ func ocSwitches(recs []gateRecord) (out []string) {
 // (rule 22.4), OpenCode: the app's answer to the read-back never comes.
 func TestHostfixOpenCodeUnconfirmedChangeIsUndone(t *testing.T) {
 	r := hostfixOpenCodeRoom(t)
-	m := r.create("hf-a1-oc")
+	m := r.create("can-adopt-oc")
 	rowModel, _ := r.pair(m)
 	next := r.other(rowModel)
 	touch(t, r.wrapper, "hold-get-once")
@@ -473,7 +473,7 @@ func TestHostfixOpenCodeUnconfirmedChangeIsUndone(t *testing.T) {
 // (rule 4), OpenCode: the host dies after the switch, before the read-back.
 func TestHostfixOpenCodeRestartSettlesModelChange(t *testing.T) {
 	r := hostfixOpenCodeRoom(t)
-	m := r.create("hf-a2-oc")
+	m := r.create("can-resume-oc")
 	rowModel, _ := r.pair(m)
 	next := r.other(rowModel)
 	touch(t, r.wrapper, "hold-get")

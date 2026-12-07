@@ -78,7 +78,7 @@ test("an archived channel drops its unsent draft and opens the global channel em
   await page.getByRole("textbox", {name: "Message"}).fill("Keep this exact draft");
   await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`, {data: {...original, through_sequence: 2,
     channels: [...original.channels, {...build, status: "archived", archived_at: "2026-09-21T12:00:01Z", revision: 2}]}});
-  await request.post(`${mock}/test/p6-event`, {data:{event_type:"channel.updated",resource_type:"channel",resource_id:"chn_build"}});
+  await request.post(`${mock}/test/live-event`, {data:{event_type:"channel.updated",resource_type:"channel",resource_id:"chn_build"}});
   // rule 5: the archived channel's draft is removed; the composer is the open channel's own (empty).
   await expect(page.locator("#messages-heading")).toHaveText("# global");
   await expect(page.getByText(/This draft was started in/)).toHaveCount(0);
@@ -106,7 +106,7 @@ test("lost channel creation retries its exact request after refresh and navigati
     if (attempts.length === 1) {
       admissions++;
       await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot?notify=0`, {data: {...original, through_sequence: 1, channels: [...original.channels, channel]}});
-      await request.post(`${mock}/test/p6-event`, {data:{event_type:"channel.created",resource_type:"channel",resource_id:channel.id}});
+      await request.post(`${mock}/test/live-event`, {data:{event_type:"channel.created",resource_type:"channel",resource_id:channel.id}});
       return route.fulfill({status: 502, headers: {"Content-Type": "application/json", "X-Teamup-Proxy-Admission": "unknown"}, body: JSON.stringify({error: {code: "upstream_unavailable"}})});
     }
     expect(attempts[1]).toEqual(attempts[0]);

@@ -17,11 +17,7 @@ import (
 	"time"
 )
 
-// a member's own delivery settings. Stage:
-// slice. The observables are the room's files, CLI, bootstrap answers and event
-// streams; no connector or page code runs. Assumptions awaiting a ruling
-// (Q1 to Q3 sent to Claude-PM) are kept in one place each: memberFileFormat,
-// memberEventRevisions.
+// Member delivery overrides are observed through the room's files, CLI, bootstrap and event streams.
 
 // memberFileFormat is the format_version a member override file carries.
 const memberFileFormat = 2
@@ -203,7 +199,7 @@ func newS3Room(t *testing.T) *s3Room {
 	r := &s3Room{f: f, op: f.operator()}
 	for i, m := range []**s3Member{&r.a, &r.b, &r.c} {
 		letter := string(rune('a' + i))
-		*m = &s3Member{subject: "s3-" + letter, name: "S3 " + strings.ToUpper(letter)}
+		*m = &s3Member{subject: "overrides-" + letter, name: "Override " + strings.ToUpper(letter)}
 		(*m).id = f.enroll((*m).subject, (*m).name)
 		f.bootstrapOf(*m)
 	}
@@ -300,7 +296,7 @@ func TestDefaultChangeRespectsOverrideUntilRemoval(t *testing.T) {
 	}
 	f.expectEvents(r.opLed, "the operator", 1, 10*time.Second)
 	if rev, _ := f.configAs(r.op); rev != f.shownRevision() {
-		t.Errorf("GET /v1/config as the operator answers revision %s, the folder revision is %s (A28)", rev, f.shownRevision())
+		t.Errorf("GET /v1/config as the operator answers revision %s, the folder revision is %s", rev, f.shownRevision())
 	}
 	if _, v := f.configAs(r.b.handle); v != 1500 {
 		t.Errorf("GET /v1/config as B reads %d after the default moved, want 1500", v)

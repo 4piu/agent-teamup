@@ -16,7 +16,7 @@ import (
 
 // callManaged has the fake-claude stand-in call a tool of its connector the way
 // the model would, and waits for its answer (at most 70 s).
-func (h *p6RealHost) callManaged(tool string, args map[string]any) (text string, failed bool, took time.Duration, err error) {
+func (h *managedRealHost) callManaged(tool string, args map[string]any) (text string, failed bool, took time.Duration, err error) {
 	h.f.t.Helper()
 	id := fmt.Sprintf("%d", time.Now().UnixNano())
 	raw, _ := json.Marshal(map[string]any{"tool": tool, "args": args})

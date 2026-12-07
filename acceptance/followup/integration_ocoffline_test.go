@@ -180,7 +180,7 @@ func TestIntegrationOCOfflineSignedRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.wait(t, 30*time.Second, func(w map[string]any) bool { return w["state"] == "running" && w["sub_state"] == "idle" }, "network restored, running/idle without Start")
-		marker := "OCOFFLINE_A2_ONE_MESSAGE"
+		marker := "OFFLINE_ONE_MESSAGE"
 		m := r.f.post(r.f.sender(), r.f.channelID(r.owner), r.member, marker+": Reply only OK. Do not call tools or send messages. End this one turn.", nil)
 		o := &ownOC{f: r.f, operator: r.owner, member: r.member}
 		r.f.waitFor(45*time.Second, func() bool { return o.seen(m.ID) }, "normal addressed mail Seen")

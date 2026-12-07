@@ -414,7 +414,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     return json(response, memberHover.control(action));
   }
   // Caller tests supply payload-free hints; no native/model process is used.
-  if (url.pathname === "/test/p6-event" && request.method === "POST") {
+  if (url.pathname === "/test/live-event" && request.method === "POST") {
     const hint = await body(request);
     snapshot = {...snapshot, through_sequence:snapshot.through_sequence + 1};
     for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify({...hint, sequence:snapshot.through_sequence})}\n\n`);

@@ -3,7 +3,7 @@ import {defineConfig, devices} from "@playwright/test";
 export default defineConfig({
   testDir: ".",
   testMatch: ["livefirst-reconnect.real.spec.ts"],
-  outputDir: process.env.TEAMUP_W6_OUTPUT_DIR,
+  outputDir: process.env.TEAMUP_REAL_BROWSER_OUTPUT_DIR,
   timeout: 90_000,
   expect: {timeout: 11_000},
   fullyParallel: false,

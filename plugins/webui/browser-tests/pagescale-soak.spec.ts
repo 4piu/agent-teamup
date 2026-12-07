@@ -13,9 +13,9 @@ const MINUTES = Number(process.env.PAGESCALE_SOAK_MIN ?? 120);
 const SAMPLE_MIN = Number(process.env.PAGESCALE_SAMPLE_MIN ?? Math.max(1, MINUTES / 24));
 const WINDOW = 300;
 const out = process.env.PAGESCALE_OUT;
-// PAGESCALE_A7_ONLY=1: the focused run. The boundaries stay at 10, 20 and 30 minutes (MINUTES 120) and the run ends at the
+// PAGESCALE_ARRIVALS_ONLY=1: the focused run. The boundaries stay at 10, 20 and 30 minutes (MINUTES 120) and the run ends at the
 // 30-minute window; the checks belong to the full run.
-const focused = process.env.PAGESCALE_A7_ONLY === "1";
+const focused = process.env.PAGESCALE_ARRIVALS_ONLY === "1";
 const note = (line: Record<string, unknown>) => { if (out) { mkdirSync(out.replace(/\/[^/]*$/, ""), {recursive: true}); appendFileSync(out, JSON.stringify(line) + "\n"); } };
 const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
 const forYouRows = (page: Page) => page.locator("[data-for-you-id]");

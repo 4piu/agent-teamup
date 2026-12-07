@@ -27,23 +27,23 @@ var binary string
 
 func TestMain(m *testing.M) {
 	testenv.ScrubHostHarness()
-	binary = os.Getenv("P2_BINARY")
+	binary = os.Getenv("CONFIG_FIXTURE_BINARY")
 	if !filepath.IsAbs(binary) {
-		fmt.Fprintln(os.Stderr, "P2_BINARY must name the absolute exact teamup-core build under test")
+		fmt.Fprintln(os.Stderr, "CONFIG_FIXTURE_BINARY must name the absolute exact teamup-core build under test")
 		os.Exit(2)
 	}
 	if info, err := os.Stat(binary); err != nil || !info.Mode().IsRegular() {
-		fmt.Fprintf(os.Stderr, "P2_BINARY is not a regular file: %v\n", err)
+		fmt.Fprintf(os.Stderr, "CONFIG_FIXTURE_BINARY is not a regular file: %v\n", err)
 		os.Exit(2)
 	}
 	os.Exit(m.Run())
 }
 
 func scratchParent() string {
-	if root := os.Getenv("P2_SCRATCH"); root != "" {
+	if root := os.Getenv("CONFIG_FIXTURE_SCRATCH"); root != "" {
 		return root
 	}
-	return "/home/foo/Documents/Project/teamup-work/scratch/P2"
+	return "/home/foo/Documents/Project/teamup-work/scratch/room-configuration"
 }
 
 type fixture struct {
@@ -78,10 +78,10 @@ func newFixture(t *testing.T) *fixture {
 	)
 	t.Cleanup(func() {
 		_, _, _ = f.run("stop", "--force")
-		if !t.Failed() && os.Getenv("P2_KEEP") == "" {
+		if !t.Failed() && os.Getenv("CONFIG_FIXTURE_KEEP") == "" {
 			_ = os.RemoveAll(root)
 		} else {
-			t.Logf("retained P2 scratch evidence: %s", root)
+			t.Logf("retained room configuration scratch evidence: %s", root)
 		}
 	})
 	f.must("init", f.project)
@@ -102,12 +102,12 @@ func (f *fixture) installSelectedCore() {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	expected := os.Getenv("P2_EXPECTED_SHA256")
+	expected := os.Getenv("CONFIG_FIXTURE_EXPECTED_SHA256")
 	if expected == "" {
-		f.t.Fatal("P2_EXPECTED_SHA256 must pin the authorized baseline artifact")
+		f.t.Fatal("CONFIG_FIXTURE_EXPECTED_SHA256 must pin the authorized baseline artifact")
 	}
 	if digest != expected {
-		f.t.Fatalf("P2_BINARY SHA-256 %s, expected authorized baseline %s", digest, expected)
+		f.t.Fatalf("CONFIG_FIXTURE_BINARY SHA-256 %s, expected authorized baseline %s", digest, expected)
 	}
 	sourceIdentity, err := toolchain.ProbeCore(binary)
 	if err != nil {

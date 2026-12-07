@@ -52,13 +52,13 @@ func (p *c37ProcessPort) Submit(ctx context.Context, prompt connectorchat.Prompt
 // real connector implementation runs before and after SIGKILL; only its
 // Model-free native boundary is controlled.
 func TestInstructionHandoverConnectorChild(t *testing.T) {
-	project, dir := os.Getenv("FU_C37_PROJECT"), os.Getenv("FU_C37_STATE")
+	project, dir := os.Getenv("INSTRUCTION_REPLAY_PROJECT"), os.Getenv("INSTRUCTION_REPLAY_STATE")
 	if project == "" || dir == "" {
 		t.Skip("fixture child entry")
 	}
-	options := localroom.Options{ProjectRoot: project, Subject: "123e4567-e89b-12d3-a456-426614174037", Profile: connectorchat.Profile{AdapterID: "teamup.fixture", AdapterVersion: "1", SubjectNamespace: "fixture", DisplayPrefix: "C37", Description: "Killed connector fixture"}}
+	options := localroom.Options{ProjectRoot: project, Subject: "123e4567-e89b-12d3-a456-426614174037", Profile: connectorchat.Profile{AdapterID: "teamup.fixture", AdapterVersion: "1", SubjectNamespace: "fixture", DisplayPrefix: "Replay", Description: "Killed connector fixture"}}
 	ctx := context.Background()
-	joined, err := localroom.Enroll(ctx, options, "c37-process-join")
+	joined, err := localroom.Enroll(ctx, options, "rules-process-join")
 	if err != nil || joined.Outcome != localroom.JoinEnrolled {
 		t.Fatalf("enroll: %v outcome=%s", err, joined.Outcome)
 	}
@@ -97,7 +97,7 @@ func TestInstructionsReplayAfterConnectorKill(t *testing.T) {
 			t.Fatal(err)
 		}
 		cmd := exec.Command(os.Args[0], "-test.run=^TestInstructionHandoverConnectorChild$", "-test.timeout=90s")
-		cmd.Dir, cmd.Env = f.project, append(f.env, "FU_C37_PROJECT="+f.project, "FU_C37_STATE="+dir)
+		cmd.Dir, cmd.Env = f.project, append(f.env, "INSTRUCTION_REPLAY_PROJECT="+f.project, "INSTRUCTION_REPLAY_STATE="+dir)
 		cmd.Stdout, cmd.Stderr = out, out
 		if err := cmd.Start(); err != nil {
 			_ = out.Close()
@@ -116,8 +116,8 @@ func TestInstructionsReplayAfterConnectorKill(t *testing.T) {
 	}
 	person := f.sender()
 	channel := f.channelID(f.operator())
-	second := f.p4Channel(f.operator(), "c37-second")
-	f.p4Cohort(f.operator(), second, string(member))
+	second := f.liveChannel(f.operator(), "rules-second")
+	f.liveCohort(f.operator(), second, string(member))
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(f.teamup(), "data", "room.sqlite3")+"?mode=ro&_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +154,7 @@ func TestInstructionsReplayAfterConnectorKill(t *testing.T) {
 		}
 		return out
 	}
-	f.post(person, channel, string(member), "c37-prime", nil)
+	f.post(person, channel, string(member), "rules-prime", nil)
 	primeThrough := f.through(person)
 	f.waitFor(15*time.Second, func() bool { r := record(); return r.Batch == nil && r.DeliveredThrough >= primeThrough }, "initial landing accepted")
 	if err := os.WriteFile(filepath.Join(dir, "hold"), nil, 0600); err != nil {
@@ -165,7 +165,7 @@ func TestInstructionsReplayAfterConnectorKill(t *testing.T) {
 			Revision int64 `json:"revision"`
 		}
 		f.do(http.MethodGet, path, person, nil).decode(t, &current)
-		if res := f.do(http.MethodPut, path, f.operator(), map[string]any{"expected_revision": current.Revision, "text": "C37 changed " + path}); res.Status >= 300 {
+		if res := f.do(http.MethodPut, path, f.operator(), map[string]any{"expected_revision": current.Revision, "text": "Instruction changed " + path}); res.Status >= 300 {
 			t.Fatalf("instructions: %d %s", res.Status, res.Body)
 		}
 	}
@@ -174,13 +174,13 @@ func TestInstructionsReplayAfterConnectorKill(t *testing.T) {
 	if n := len(prompts()); n != 1 {
 		t.Fatalf("instruction changes alone landed: %d prompts, want only initial mail", n)
 	}
-	f.post(person, channel, string(member), "c37-changed", nil)
+	f.post(person, channel, string(member), "rules-changed", nil)
 	changedThrough := f.through(person)
 	f.waitFor(15*time.Second, func() bool { return len(prompts()) >= 2 && record().Batch != nil }, "uncertain instruction handover recorded before kill")
 	first := prompts()[1].Text
 	lines := regexp.MustCompile(`Instructions changed \((room|#\S+) revision \d+\)\. Read them with read_instructions\.`)
 	announcements := lines.FindAllString(first, -1)
-	if len(announcements) != 3 || !strings.Contains(announcements[0], "(room revision") || !strings.Contains(announcements[2], "(#c37-second revision") || strings.Index(first, "c37-changed") < strings.LastIndex(first, announcements[len(announcements)-1]) {
+	if len(announcements) != 3 || !strings.Contains(announcements[0], "(room revision") || !strings.Contains(announcements[2], "(#rules-second revision") || strings.Index(first, "rules-changed") < strings.LastIndex(first, announcements[len(announcements)-1]) {
 		t.Fatalf("three notices in change order before mail: %s", first)
 	}
 	killFirst()
@@ -198,10 +198,10 @@ func TestInstructionsReplayAfterConnectorKill(t *testing.T) {
 			t.Errorf("one replay of each notice: want %q once in %s", notice, replay)
 		}
 	}
-	if !strings.Contains(replay, "c37-changed") {
+	if !strings.Contains(replay, "rules-changed") {
 		t.Errorf("replay retains message: %s", replay)
 	}
-	f.post(person, channel, string(member), "c37-after-accept", nil)
+	f.post(person, channel, string(member), "rules-after-accept", nil)
 	afterThrough := f.through(person)
 	f.waitFor(15*time.Second, func() bool {
 		r := record()

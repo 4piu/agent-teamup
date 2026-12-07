@@ -270,7 +270,7 @@ for (const mode of ['cursor_reset', 'full_resync'])
         await page.evaluate(() => {
             (window as any).__hold = true;
         });
-        await page.getByRole('textbox', { name: 'Message', exact: true }).fill(`A6 ${mode} retained send`);
+        await page.getByRole('textbox', { name: 'Message', exact: true }).fill(`Recovery ${mode} retained send`);
         const admitted = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/api/v1/messages'));
         await page.getByRole('button', { name: 'Send message', exact: true }).click();
         const message = (await (await admitted).json()).message;

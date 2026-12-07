@@ -46,7 +46,7 @@ type ctxValue struct {
 }
 
 // contextOf is worker.context of the member's document; ok is false for null.
-func (r *p62Room) contextOf(member string) (v ctxValue, ok bool) {
+func (r *codexRoom) contextOf(member string) (v ctxValue, ok bool) {
 	r.f.t.Helper()
 	_, _, w := r.worker(member)
 	raw := strings.TrimSpace(string(w["context"]))
@@ -76,7 +76,7 @@ func (v ctxValue) percent() string {
 }
 
 // waitContext waits for the member's worker.context to equal want.
-func (r *p62Room) waitContext(t *testing.T, member string, want ctxValue, within time.Duration, what string) {
+func (r *codexRoom) waitContext(t *testing.T, member string, want ctxValue, within time.Duration, what string) {
 	t.Helper()
 	var got ctxValue
 	var ok bool
@@ -95,7 +95,7 @@ func (r *p62Room) waitContext(t *testing.T, member string, want ctxValue, within
 }
 
 // membersRow is the `teamup members` row of name, split into its columns.
-func (r *p62Room) membersRow(t *testing.T, name string) []string {
+func (r *codexRoom) membersRow(t *testing.T, name string) []string {
 	t.Helper()
 	out, errOut, code := r.f.run("members")
 	if code != 0 {
@@ -111,7 +111,7 @@ func (r *p62Room) membersRow(t *testing.T, name string) []string {
 }
 
 // checkRow: ACTIVITY idle, MODEL the worker's model (and /effort), CONTEXT the percentage.
-func (r *p62Room) checkRow(t *testing.T, member, name string, want ctxValue, what string) {
+func (r *codexRoom) checkRow(t *testing.T, member, name string, want ctxValue, what string) {
 	t.Helper()
 	_, _, w := r.worker(member)
 	var model, effort string
@@ -142,7 +142,7 @@ func (r *p62Room) checkRow(t *testing.T, member, name string, want ctxValue, wha
 }
 
 // restartHost stops the host and starts it again, and waits for the worker idle.
-func (r *p62Room) restartHost(t *testing.T, member string) {
+func (r *codexRoom) restartHost(t *testing.T, member string) {
 	t.Helper()
 	r.f.must("plugin", "disable", sessionManagerID, "--yes", "--json")
 	r.f.must("plugin", "enable", sessionManagerID, "--json")
@@ -150,7 +150,7 @@ func (r *p62Room) restartHost(t *testing.T, member string) {
 }
 
 // createFake makes a worker of a template whose app is a fixture (Claude Code).
-func (r *p62Room) createFake(name, template, model, effort string) string {
+func (r *codexRoom) createFake(name, template, model, effort string) string {
 	r.f.t.Helper()
 	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "ctx-c-" + name, "args": map[string]any{
 		"host": r.hostID, "template": template, "folder": r.work, "model": model, "effort": effort,
@@ -160,7 +160,7 @@ func (r *p62Room) createFake(name, template, model, effort string) string {
 	}
 	var c struct {
 		MemberID string `json:"member_id"`
-		Command  p62Cmd `json:"command"`
+		Command  codexCmd `json:"command"`
 	}
 	res.decode(r.f.t, &c)
 	if cmd := r.waitCmd(c.MemberID, c.Command.CommandID, 120*time.Second); cmd.State != "done" {
@@ -231,12 +231,12 @@ func gateUsage(dir string) (v ctxValue, ok bool) {
 // modelContextWindow after the onboarding turn, and is there again after a restart
 // Before any turn (Codex re-sends the frame on thread/resume).
 func TestContextuseCodex(t *testing.T) {
-	p62RoomHook = func(f *fixture, room *p62Room, section, templates map[string]any) {
+	codexRoomHook = func(f *fixture, room *codexRoom, section, templates map[string]any) {
 		for _, name := range []string{"gate-on", "no-withhold"} {
 			touch(t, room.wrapper, name)
 		}
 	}
-	defer func() { p62RoomHook = nil }()
+	defer func() { codexRoomHook = nil }()
 	r := newP62Room(t)
 	m := r.createCodex("ctx-codex", "auto")
 	want, ok := gateUsage(r.wrapper)
@@ -306,7 +306,7 @@ func TestContextuseOpenCode(t *testing.T) {
 	r.waitContext(t, m, want, 30*time.Second, "after the turn")
 	r.waitIdle(m, 30*time.Second)
 	r.checkRow(t, m, "ctx-opencode", want, "after the turn")
-	ctxCard(t, r.p62Room, "ctx-opencode", want)
+	ctxCard(t, r.codexRoom, "ctx-opencode", want)
 
 	r.restartHost(t, m)
 	r.waitContext(t, m, want, 30*time.Second, "after a restart, before any turn")
@@ -315,7 +315,7 @@ func TestContextuseOpenCode(t *testing.T) {
 // ---- Copilot ----------------------------------------------------------------
 
 // teeUsage is the newest usage_update frame Copilot sent the host: used of size.
-func (r *p62bRoom) teeUsage() (v ctxValue, ok bool) {
+func (r *copilotRoom) teeUsage() (v ctxValue, ok bool) {
 	for _, l := range r.records() {
 		if l.Ev != "from" || !strings.Contains(l.Line, `"usage_update"`) {
 			continue
@@ -351,7 +351,7 @@ func TestContextuseCopilot(t *testing.T) {
 	r.waitContext(t, m, want, 15*time.Second, "after the turn")
 	r.waitIdle(m, 30*time.Second)
 	r.checkRow(t, m, "ctx-copilot", want, "after the turn")
-	ctxCard(t, r.p62Room, "ctx-copilot", want)
+	ctxCard(t, r.codexRoom, "ctx-copilot", want)
 
 	r.restartHost(t, m)
 	time.Sleep(5 * time.Second)
@@ -365,7 +365,7 @@ func TestContextuseCopilot(t *testing.T) {
 // ctxCard opens the worker's card in the scratch Web UI and records its Context
 // fact and a screenshot, when CTX_SHOTS names a folder. The fact must read
 // "<used> of <window> tokens (<percent>%)" with the same percentage as the row.
-func ctxCard(t *testing.T, r *p62Room, name string, want ctxValue) {
+func ctxCard(t *testing.T, r *codexRoom, name string, want ctxValue) {
 	t.Helper()
 	dir := os.Getenv("CTX_SHOTS")
 	if dir == "" {

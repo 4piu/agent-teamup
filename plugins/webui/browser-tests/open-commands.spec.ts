@@ -1,15 +1,15 @@
 import { expect, test, type Page } from "./csp-test";
 import { openPaired } from "./auth-helpers";
 import { openMemberCard, closeMemberCard, personRow } from "./member-card-helpers";
-import { mock, p6Command } from "./worker-fixture";
+import { mock, workerCommand } from "./worker-fixture";
 // Wire caller tests; role checks and
 // persisted command storage remain real-server acceptance obligations.
 const member = "mem_worker1", name = "opencode-worker a1b2c3";
 type OpenItem = {
-    command: ReturnType<typeof p6Command>;
+    command: ReturnType<typeof workerCommand>;
     member_name: string;
 };
-const command = (kind: string, id = 1, created = new Date().toISOString()): OpenItem => ({ command: { ...p6Command(kind, kind === "change_model" ? {model:"model-b", effort:"high"} : {}, `cmd_${String(id).padStart(26, "0")}`), member_id: member, created_at: created }, member_name: name });
+const command = (kind: string, id = 1, created = new Date().toISOString()): OpenItem => ({ command: { ...workerCommand(kind, kind === "change_model" ? {model:"model-b", effort:"high"} : {}, `cmd_${String(id).padStart(26, "0")}`), member_id: member, created_at: created }, member_name: name });
 async function wire(page: Page, initial: OpenItem[]) {
     const state = { items: initial, reads: [] as Array<string | null> };
     await page.route(url => url.pathname.endsWith("/api/v1/workers/open-commands"), route => {
@@ -25,7 +25,7 @@ async function load(page: Page) { await openPaired(page); await expect(page.loca
     await page.getByRole("button", { name: "Members", exact: true }).click(); }
 async function reload(page: Page) { await page.reload(); await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected"); if (page.viewportSize()!.width < 640 && !await page.locator("#roster-panel").isVisible())
     await page.getByRole("button", { name: "Members", exact: true }).click(); }
-async function hint(page: Page, id: string) { expect((await page.request.post(`${mock}/test/p6-event`, { data: { event_type: "worker.command", resource_type: "member", resource_id: member, correlation_id: id } })).ok()).toBe(true); }
+async function hint(page: Page, id: string) { expect((await page.request.post(`${mock}/test/live-event`, { data: { event_type: "worker.command", resource_type: "member", resource_id: member, correlation_id: id } })).ok()).toBe(true); }
 test.beforeEach(async ({ request }) => {
     await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`);
     // these pending-command cases start with a running, busy worker.

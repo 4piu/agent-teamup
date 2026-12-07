@@ -29,7 +29,7 @@ func TestRoomRestartKeepsSessionThenReconnectsOnce(t *testing.T) {
 	f.up()
 	op := f.sender()
 	host := f.startClaude("5a1c0de0-0248-4000-8000-000000000001")
-	host.join("reconnect-once-a1-join")
+	host.join("reconnect-once-join")
 	var member string
 	for _, m := range f.members(op) {
 		if m.Kind == "agent" {

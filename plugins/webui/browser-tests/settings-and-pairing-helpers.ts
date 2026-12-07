@@ -14,7 +14,7 @@ export async function settings(page: Page) {
 export function entry(panel: Locator, key: string): Locator {
   return panel.locator(`.ui-form-row[data-config-key="${key}"]`);
 }
-// changes pairing to Pair browser; leave earlier-slice auth helpers intact.
+// changes pairing to Pair browser; keep the existing authentication helpers.
 export async function pairFromTerminalLaunch(page: Page, entryURL: string, terminalOutput: () => string) {
   await page.goto(entryURL);
   const code = page.getByRole("textbox", {name: "Enter code", exact: true});

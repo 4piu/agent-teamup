@@ -19,7 +19,7 @@ import (
 // These lifecycle and template cases use the real room and host, with model-free native
 // adapters. Explicitly unavailable other apps keep the fixture isolated from
 // the owner's signed-in native applications.
-func integrationS4Host(t *testing.T, policy string) *p6RealHost {
+func integrationS4Host(t *testing.T, policy string) *managedRealHost {
 	t.Helper()
 	return newP6RealHostConfigured(t, map[string]any{
 		"restart_policy":  map[string]any{"default": policy},

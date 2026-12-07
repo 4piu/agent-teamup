@@ -381,9 +381,9 @@ func assertOwnOCIdleBatch(t *testing.T, o *ownOC) {
 	}
 	person, channel := f.sender(), f.channelID(o.operator)
 	start := time.Now()
-	a := f.post(person, channel, o.member, "i2-first", nil)
+	a := f.post(person, channel, o.member, "ordered-first", nil)
 	time.Sleep(2 * time.Second)
-	b := f.post(person, channel, o.member, "i2-second", nil)
+	b := f.post(person, channel, o.member, "ordered-second", nil)
 	f.waitFor(8*time.Second, func() bool { return len(o.observations("mail.land_result")) == 1 }, "matching actual native accepting result")
 	lands := o.observations("mail.land")
 	if len(lands) != 1 {
@@ -394,9 +394,9 @@ func assertOwnOCIdleBatch(t *testing.T, o *ownOC) {
 	if elapsed < 4*time.Second || elapsed > 6*time.Second {
 		t.Errorf("idle delay=%s want5s±1s", elapsed)
 	}
-	i, j := strings.Index(land.Prompt, "i2-first"), strings.Index(land.Prompt, "i2-second")
+	i, j := strings.Index(land.Prompt, "ordered-first"), strings.Index(land.Prompt, "ordered-second")
 	if i < 0 || j < i || land.Delivery != "queue" {
-		t.Fatalf("ordered FMT31 normal batch: %+v", land)
+		t.Fatalf("ordered normal-priority batch: %+v", land)
 	}
 	if o.observations("mail.land_result")[0].Frame.Payload.Outcome != "accepted" {
 		t.Fatal("native matching return did not accept")
@@ -423,7 +423,7 @@ func TestIntegrationOpenCodeOwnLostResult(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.root, "drop-next"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	m := f.post(f.sender(), f.channelID(o.operator), o.member, "i4-lost-result", nil)
+	m := f.post(f.sender(), f.channelID(o.operator), o.member, "lost-result-lost-result", nil)
 	f.waitFor(10*time.Second, func() bool { _, err := os.Stat(filepath.Join(f.root, "dropped")); return err == nil }, "one matching native acceptance dropped at transport")
 	a := o.observations("mail.land")[0]
 	o.assertItem(a.Frame.Payload.BatchID, a.Frame.Payload.Prompt)
@@ -437,7 +437,7 @@ func TestIntegrationOpenCodeOwnLostResult(t *testing.T) {
 	if elapsed < 34*time.Second || elapsed > 38*time.Second {
 		t.Errorf("retry after%s want35s (34..38)", elapsed)
 	}
-	if a.Frame.Payload.BatchID != b.Frame.Payload.BatchID || a.Frame.Payload.Delivery != b.Frame.Payload.Delivery || !strings.Contains(b.Frame.Payload.Prompt, "i4-lost-result") {
+	if a.Frame.Payload.BatchID != b.Frame.Payload.BatchID || a.Frame.Payload.Delivery != b.Frame.Payload.Delivery || !strings.Contains(b.Frame.Payload.Prompt, "lost-result-lost-result") {
 		t.Fatal("uncertain retry changed batch identity or delivery")
 	}
 	f.waitFor(5*time.Second, func() bool { return o.seen(m.ID) }, "retry matching native item accepts and records Seen")

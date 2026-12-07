@@ -98,7 +98,7 @@ func clTranscript(t *testing.T, path, folder, title string, size int, userAt int
 }
 
 type clHost struct {
-	h   *p6RealHost
+	h   *managedRealHost
 	cfg string
 }
 

@@ -177,7 +177,7 @@ class Case:
             assert (item.get("project_root"), item.get("project_root_device"), item.get("project_root_inode")) == (str(p.resolve()), st.st_dev, st.st_ino), item
         dump(self.evidence / "identity.json", {"descriptor": d, "health": h})
 
-    def I1(self):
+    def running_original_refuses_copy(self):
         a = self.new("a")
         self.up(a)
         b = self.copy(a, "b")
@@ -198,7 +198,7 @@ class Case:
         self.send(b)
         self.refused(a, ["status"], f"Another copy of this room is running from {b}. Stop it there with teamup stop before using this copy.")
 
-    def I2(self):
+    def stopped_copy_refuses_active_original(self):
         a = self.new("a")
         self.up(a)
         self.down(a)
@@ -211,7 +211,7 @@ class Case:
             self.refused(b, args, text)
             assert self.state(a) == before
 
-    def I3(self):
+    def copy_keeps_existing_worker_state(self):
         a = self.new("existing")
         config = a / ".teamup/config"
         (config / "plugins").mkdir(parents=True, exist_ok=True)
@@ -270,7 +270,7 @@ class Case:
         dump(self.evidence / "existing-room.json", {"sent": sent, "member": member, "restart_pid": d["pid"], "worker": fresh})
         self.check_identity(a, d)
 
-    def I4(self):
+    def isolated_namespace_runs_copy(self):
         a = self.new("a")
         self.up(a)
         b = self.copy(a, "b")
@@ -286,7 +286,7 @@ class Case:
         assert inside["original_descriptor_pid"] != inside["copy_pid"], inside
         dump(self.evidence / "original-unchanged.json", before)
 
-    def I5(self):
+    def moved_running_room_recovers(self):
         a = self.new("before-move")
         self.up(a)
         b = self.root / "after-move"
@@ -333,7 +333,7 @@ class Case:
 def inside(args):
     b = Path(args.inside)
     c = Case.__new__(Case)
-    c.ident, c.root = "I4-inner", b.parent
+    c.ident, c.root = "isolated-copy-inner", b.parent
     c.evidence = Path(args.evidence) / "inner"
     c.evidence.mkdir()
     c.env = clean_env(b.parent / "inner-home")
@@ -351,13 +351,22 @@ def inside(args):
         c.cleanup()
 
 
+CASES = (
+    "running_original_refuses_copy",
+    "stopped_copy_refuses_active_original",
+    "copy_keeps_existing_worker_state",
+    "isolated_namespace_runs_copy",
+    "moved_running_room_recovers",
+)
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--case", choices=[f"I{i}" for i in range(1, 6)])
+    ap.add_argument("--case", choices=CASES)
     ap.add_argument("--scratch")
     ap.add_argument("--evidence")
     ap.add_argument("--inside")
-    ap.add_argument("--only", nargs="+", choices=[f"I{i}" for i in range(1, 6)], help="Bounded setup correction; default runs all five once")
+    ap.add_argument("--only", nargs="+", choices=CASES, help="Bounded setup correction; default runs all five once")
     args = ap.parse_args()
     if args.inside:
         inside(args)
@@ -391,7 +400,7 @@ def main():
     (scratch / "tmp").mkdir()
     (scratch / "bin").mkdir()
     manifest = {"head": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip(),
-                "scratch": str(scratch), "evidence": str(evidence), "argv": sys.argv, "retries": 0, "oracle_ruling": "Alice0032504", "tree_exclusions": [".teamup/run/lifecycle.lock", ".teamup/run/acquisition.lock", ".teamup/run own size/mtime only"]}
+                "scratch": str(scratch), "evidence": str(evidence), "argv": sys.argv, "retries": 0, "tree_exclusions": [".teamup/run/lifecycle.lock", ".teamup/run/acquisition.lock", ".teamup/run own size/mtime only"]}
     try:
         mem = int(next(x.split()[1] for x in Path("/proc/meminfo").read_text().splitlines() if x.startswith("MemAvailable:"))) * 1024
         manifest["preflight"] = {"load": os.getloadavg()[0], "available_memory": mem, "disk": shutil.disk_usage(scratch).free}
@@ -428,7 +437,7 @@ def main():
                     dump(result_path, {**prior, "case": ident, "status": "SETUP", "error": "case exceeded120s"})
             return json.loads((evidence / ident / "result.json").read_text())
         with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
-            manifest["results"] = list(pool.map(run_case, args.only or [f"I{i}" for i in range(1, 6)]))
+            manifest["results"] = list(pool.map(run_case, args.only or CASES))
     except Exception as e:
         manifest["setup_failure"] = str(e)
         manifest["traceback"] = traceback.format_exc()

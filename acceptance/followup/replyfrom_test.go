@@ -2,7 +2,7 @@
 
 package followup
 
-// REPLYFROM reply-origin: slice, plus the existing threaded-reply control
+// Reply origin at the room boundary, plus the existing threaded-reply control
 // is the browser case; is separately scheduled migration
 // integration. Real server, real connector tools, scripted MCP clients; no model.
 import (
@@ -28,7 +28,7 @@ type rfMessage struct {
 	ReadState []rfReceipt `json:"read_state"`
 }
 type rfRoom struct {
-	*p52Room
+	*timelineRoom
 	peers  map[string]*claudeHost
 	serial int
 }
@@ -36,7 +36,7 @@ type rfRoom struct {
 func newRF(t *testing.T) *rfRoom {
 	f := newFixture(t)
 	f.up()
-	r := &rfRoom{p52Room: &p52Room{t: t, f: f, human: f.sender(), ag: map[string]p4Actor{}}, peers: map[string]*claudeHost{}}
+	r := &rfRoom{timelineRoom: &timelineRoom{t: t, f: f, human: f.sender(), ag: map[string]liveActor{}}, peers: map[string]*claudeHost{}}
 	r.humanID = f.humanID(r.human)
 	r.ch = f.channelID(r.human)
 	for i, name := range []string{"B", "C", "D"} {
@@ -59,7 +59,7 @@ func newRF(t *testing.T) *rfRoom {
 			t.Fatal("fixture: MCP join created no agent")
 		}
 		r.peers[name] = h
-		r.ag[name] = p4Actor{id: id}
+		r.ag[name] = liveActor{id: id}
 	}
 	return r
 }
@@ -144,7 +144,7 @@ func (r *rfRoom) afterDeadline(m rfMessage) {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	if d := time.Until(deadline.Add(p52Gap)); d > 0 {
+	if d := time.Until(deadline.Add(timelineGap)); d > 0 {
 		time.Sleep(d)
 	}
 }
@@ -248,7 +248,7 @@ func TestReplyFromAdmissionRefusals(t *testing.T) {
 		{"without_deadline", []string{b}, map[string]any{"reply_from_member_ids": []string{b}}, "reply_from_without_deadline", "reply_from_member_ids needs reply_by or reply_within_ms."},
 		{"not_recipient", []string{b}, map[string]any{"reply_within_ms": 2000, "reply_from_member_ids": []string{c}}, "reply_from_not_recipient", "Everyone in reply_from_member_ids must be a recipient other than you."},
 		{"sender", []string{r.humanID, b}, map[string]any{"reply_within_ms": 2000, "reply_from_member_ids": []string{r.humanID}}, "reply_from_not_recipient", "Everyone in reply_from_member_ids must be a recipient other than you."},
-		{"A2_required", []string{b, c}, map[string]any{"reply_by": time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)}, "reply_from_required", "Name who owes the reply in reply_from_member_ids; this message has several recipients."},
+		{"multiple_recipients_require_reply_from", []string{b, c}, map[string]any{"reply_by": time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)}, "reply_from_required", "Name who owes the reply in reply_from_member_ids; this message has several recipients."},
 		{"no_other_recipient", []string{r.humanID}, map[string]any{"reply_within_ms": 2000}, "reply_from_no_recipient", "A reply deadline needs a recipient other than you."},
 		{"not_answerer", []string{b, c}, map[string]any{"reply_within_ms": 2000, "reply_from_member_ids": []string{c}, "question_batch": question}, "reply_from_not_answerer", "A question set's reply is owed by its answerer only."},
 	}

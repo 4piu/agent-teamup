@@ -18,16 +18,16 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const p6Namespace = "claude-code-session-v1"
+const managedNamespace = "claude-code-session-v1"
 
 // rebindWorker gives a created worker its real subject through the host's
 // worker report and returns the subject value.
-func (r *p6Room) rebindWorker(c p6Created, value string) {
+func (r *managedRoom) rebindWorker(c managedCreated, value string) {
 	r.f.t.Helper()
 	rep := r.host.call(http.MethodPut, "/v1/hosts/self/workers/"+c.MemberID, map[string]any{
-		"adapter": "claude-stream-json", "state": "starting", "sub_state": nil, "reason": nil, "model": p6Model, "effort": "medium",
+		"adapter": "claude-stream-json", "state": "starting", "sub_state": nil, "reason": nil, "model": managedModel, "effort": "medium",
 		"context": nil, "quota": []any{}, "recovering_since": nil, "autocompact": "auto",
-		"rebind": map[string]any{"command_id": c.Command.CommandID, "subject": map[string]any{"namespace": p6Namespace, "value": value}},
+		"rebind": map[string]any{"command_id": c.Command.CommandID, "subject": map[string]any{"namespace": managedNamespace, "value": value}},
 	})
 	if rep.Status != http.StatusNoContent {
 		r.f.t.Fatalf("worker report with the create's rebind = %d %s, want 204", rep.Status, rep.Body)
@@ -36,7 +36,7 @@ func (r *p6Room) rebindWorker(c p6Created, value string) {
 
 func managedAttachBody(value string) map[string]any {
 	return protocolField(map[string]any{
-		"adapter_id": "claude-stream-json", "adapter_version": "1", "subject_namespace": p6Namespace, "subject_value": value,
+		"adapter_id": "claude-stream-json", "adapter_version": "1", "subject_namespace": managedNamespace, "subject_value": value,
 		"display_name": "managed attach",
 	})
 }
@@ -47,7 +47,7 @@ func managedAttachBody(value string) map[string]any {
 // Client is teamup_updated; a body still carrying managed_owner is 400.
 func TestWorkerHostManagedAttachBySubject(t *testing.T) {
 	r := newP6Room(t)
-	c := r.create("b12-worker")
+	c := r.create("run-link-worker")
 	const value = "123e4567-e89b-12d3-a456-4266141740e6"
 	r.rebindWorker(c, value)
 	res := r.f.do(http.MethodPost, "/v1/sessions/agent", "", managedAttachBody(value))
@@ -91,7 +91,7 @@ func TestWorkerHostManagedStartMissingVariable(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), actionTimeout)
 		cmd := exec.CommandContext(ctx, f.executable(), "connector", "claude", "mcp", "--managed", "--project", f.project)
 		cmd.Dir = f.project
-		cmd.Env = append(append([]string{}, f.env...), managedEnv(filepath.Join(f.root, "link.sock"), "mem_00000000000000000000000000", strings.Repeat("ab", 32), p6Namespace+":123e4567-e89b-12d3-a456-4266141740e7", missing)...)
+		cmd.Env = append(append([]string{}, f.env...), managedEnv(filepath.Join(f.root, "link.sock"), "mem_00000000000000000000000000", strings.Repeat("ab", 32), managedNamespace+":123e4567-e89b-12d3-a456-4266141740e7", missing)...)
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
 		err := cmd.Run()
@@ -192,14 +192,14 @@ func (l *fakeLink) next(t *testing.T, within time.Duration) map[string]any {
 // sends joined; it offers no join tool.
 func TestWorkerHostManagedStartAttachesBeforeAnyToolCall(t *testing.T) {
 	r := newP6Room(t)
-	c := r.create("b13-worker")
+	c := r.create("attach-worker")
 	const value = "123e4567-e89b-12d3-a456-4266141740e8"
 	r.rebindWorker(c, value)
 	link := r.f.newFakeLink("welcome")
 	nonce := strings.Repeat("cd", 32)
 	cmd := exec.Command(r.f.executable(), "connector", "claude", "mcp", "--managed", "--project", r.f.project)
 	cmd.Dir = r.f.project
-	cmd.Env = append(append([]string{}, r.f.env...), managedEnv(link.path, c.MemberID, nonce, p6Namespace+":"+value, "")...)
+	cmd.Env = append(append([]string{}, r.f.env...), managedEnv(link.path, c.MemberID, nonce, managedNamespace+":"+value, "")...)
 	client := mcp.NewClient(&mcp.Implementation{Name: "admission-link-client", Version: "1"}, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -239,13 +239,13 @@ func TestWorkerHostManagedStartAttachesBeforeAnyToolCall(t *testing.T) {
 // A refused hello makes the connector exit without attaching.
 func TestWorkerHostManagedStartRefusedExits(t *testing.T) {
 	r := newP6Room(t)
-	c := r.create("b13c-worker")
+	c := r.create("takeover-worker")
 	const value = "123e4567-e89b-12d3-a456-4266141740e9"
 	r.rebindWorker(c, value)
 	link := r.f.newFakeLink("refused")
 	cmd := exec.Command(r.f.executable(), "connector", "claude", "mcp", "--managed", "--project", r.f.project)
 	cmd.Dir = r.f.project
-	cmd.Env = append(append([]string{}, r.f.env...), managedEnv(link.path, c.MemberID, strings.Repeat("ef", 32), p6Namespace+":"+value, "")...)
+	cmd.Env = append(append([]string{}, r.f.env...), managedEnv(link.path, c.MemberID, strings.Repeat("ef", 32), managedNamespace+":"+value, "")...)
 	stdin, _ := cmd.StdinPipe()
 	defer stdin.Close()
 	if err := cmd.Start(); err != nil {
@@ -276,7 +276,7 @@ func TestWorkerHostManagedStartRefusedExits(t *testing.T) {
 // conversation.
 func TestWorkerHostManagedRestartKeepsOneMember(t *testing.T) {
 	r := newP6Room(t)
-	c := r.create("b13d-worker")
+	c := r.create("launch-failure-worker")
 	const value = "123e4567-e89b-12d3-a456-4266141740ea"
 	r.rebindWorker(c, value)
 	link := r.f.newFakeLink("welcome")
@@ -284,7 +284,7 @@ func TestWorkerHostManagedRestartKeepsOneMember(t *testing.T) {
 	start := func() *exec.Cmd {
 		cmd := exec.Command(r.f.executable(), "connector", "claude", "mcp", "--managed", "--project", r.f.project)
 		cmd.Dir = r.f.project
-		cmd.Env = append(append([]string{}, r.f.env...), managedEnv(link.path, c.MemberID, nonce, p6Namespace+":"+value, "")...)
+		cmd.Env = append(append([]string{}, r.f.env...), managedEnv(link.path, c.MemberID, nonce, managedNamespace+":"+value, "")...)
 		stdin, _ := cmd.StdinPipe()
 		t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() })
 		if err := cmd.Start(); err != nil {

@@ -12,10 +12,8 @@ import (
 	"time"
 )
 
-//
-// Stage: slice (the room's own routes and database, an operator stand-in; no
-// launcher or page). The launcher, page, revoke and Duplicate-Tab cases are the
-// browser lane's and integration here.
+// Exercises room routes and storage with an operator stand-in. Browser cases cover
+// the launcher, page, revocation and duplicated tabs.
 
 // keepAlive heartbeats the handles every second until the returned stop is called.
 func (f *fixture) keepAlive(handles ...string) (stop func()) {

@@ -33,18 +33,18 @@ const workerRoomCases = new Set([
 
 test.beforeEach(async({page},info)=>{started=Date.now();records.length=0;closeFault=undefined;
   page.on("response",response=>{if(response.status()>=400)void response.json().then(body=>records.push({browser_refusal:new URL(response.url()).pathname,status:response.status(),body})).catch(()=>{});});
-  const original=process.env.TEAMUP_W6_WEBUI_BIN;
-  if(info.title.includes("clock expiry"))process.env.TEAMUP_W6_WEBUI_BIN=process.env.PLAINWORDS_CLOCK_BIN;
-  if(info.title.includes("missing assets"))process.env.TEAMUP_W6_WEBUI_BIN=process.env.PLAINWORDS_MISSING_BIN;
+  const original=process.env.TEAMUP_REAL_BROWSER_WEBUI_BIN;
+  if(info.title.includes("clock expiry"))process.env.TEAMUP_REAL_BROWSER_WEBUI_BIN=process.env.PLAINWORDS_CLOCK_BIN;
+  if(info.title.includes("missing assets"))process.env.TEAMUP_REAL_BROWSER_WEBUI_BIN=process.env.PLAINWORDS_MISSING_BIN;
   const useWorkerRoom = workerRoomCases.has(info.title);
   try {room=useWorkerRoom?new WorkerBrowserRoom(`${info.project.name}-${info.testId}`,plugin):new RealBrowserRoom(`${info.project.name}-${info.testId}`,plugin);}
-  finally {process.env.TEAMUP_W6_WEBUI_BIN=original;}
+  finally {process.env.TEAMUP_REAL_BROWSER_WEBUI_BIN=original;}
   if(info.title.includes("clock expiry")){process.env.PLAINWORDS_CLOCK_FILE=join(room.root,"clock");writeFileSync(process.env.PLAINWORDS_CLOCK_FILE,"0");}
   if(room instanceof WorkerBrowserRoom){await room.setup(plugin);if(seedRecipientCases.has(info.title)){const recipient=await room.create("PLAINWORDS recipient");await room.report(recipient.member_id);}}else await room.start(plugin);
 });
 test.afterEach(async({},info)=>{
   try{if(closeFault)await closeFault();}finally{if(room)await room.cleanup();}
-  const result={head:process.env.TEAMUP_W6_PRODUCT_HEAD,case:info.title,viewport:info.project.name,wall_ms:Date.now()-started,records};
+  const result={head:process.env.TEAMUP_REAL_BROWSER_PRODUCT_HEAD,case:info.title,viewport:info.project.name,wall_ms:Date.now()-started,records};
   writeFileSync(join(room.evidence,"case.json"),JSON.stringify(result,null,2));
   await info.attach("acceptance.json",{body:JSON.stringify(result,null,2),contentType:"application/json"});
 });

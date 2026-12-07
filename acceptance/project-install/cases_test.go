@@ -83,7 +83,7 @@ func TestReinstallAfterEdit(t *testing.T) {
 	head := gitHead(t, checkout)
 	s.must(s.project, "install", "--from", checkout)
 	before := s.coreSHA()
-	editCore(t, checkout, "C3")
+	editCore(t, checkout, "upstream-edit")
 	s.must(s.project, "start")
 	running := snapshot(t, filepath.Join(s.project, ".teamup", "programs", "core"))
 	s.expectRefusal(s.project, "project server is active; stop it before installing", "install", "--from", checkout)
@@ -180,7 +180,7 @@ func TestNoProtection(t *testing.T) {
 	}
 	clean := s.checkout("clean")
 	dirty := s.checkout("dirty")
-	editCore(t, dirty, "C5")
+	editCore(t, dirty, "dirty-edit")
 	before := snapshot(t, s.project)
 	out := s.expectRefusal(s.project, "usage: teamup install --from <dir> [--core] [--plugin <name>]", "install", "--from", clean, "--confirm-protected")
 	if strings.Contains(out, "--confirm-protected]") || strings.Contains(out, "protected") {
@@ -318,7 +318,7 @@ func TestOneInstallTransaction(t *testing.T) {
 	for name, dir := range map[string]string{"b staging the core fails after the plugins are published": ".teamup/programs/core", "c the record write fails": ".teamup"} {
 		t.Run("filesystem fault: "+name, func(t *testing.T) {
 			s, checkout := prepare(t)
-			editCore(t, checkout, "C11")
+			editCore(t, checkout, "upgrade")
 			before, plugins, coreBefore := snapshot(t, s.project), pluginDirs(s), s.coreSHA()
 			locked := filepath.Join(s.project, dir)
 			if err := os.Chmod(locked, 0o500); err != nil {
@@ -343,7 +343,7 @@ func TestOneInstallTransaction(t *testing.T) {
 	for _, stage := range []string{"after_plugins_published", "core_activate", "record_write"} {
 		t.Run("seam: "+stage, func(t *testing.T) {
 			s, checkout := prepare(t)
-			editCore(t, checkout, "C11"+stage)
+			editCore(t, checkout, "upgrade-"+stage)
 			before, plugins, coreBefore := snapshot(t, s.project), pluginDirs(s), s.coreSHA()
 			s.env = append(s.env, "TEAMUP_ENABLE_TEST_COMMANDS=1", "TEAMUP_TEST_FAIL_AT="+stage)
 			out, errOut, code := s.run(s.project, "install", "--from", checkout, "--core", "--plugin", "session-manager")
@@ -385,7 +385,7 @@ func TestPriorSelectedPluginRestored(t *testing.T) {
 			// Attempt: a different core and a different plugin build B.
 			editCore(t, checkout, "C11prior"+stage)
 			appendTo(t, filepath.Join(checkout, "plugins", "session-manager", "cmd", "teamup-session-manager", "main.go"),
-				"\nconst p1PluginEdit"+stage+" = \""+stage+"\"\n")
+				"\nconst editInstalledPlugin"+stage+" = \""+stage+"\"\n")
 			s.env = append(s.env, "TEAMUP_ENABLE_TEST_COMMANDS=1", "TEAMUP_TEST_FAIL_AT="+stage)
 			out, errOut, code := s.run(s.project, "install", "--from", checkout, "--core", "--plugin", "session-manager")
 			if code == 0 {

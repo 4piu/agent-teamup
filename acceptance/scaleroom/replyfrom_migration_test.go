@@ -16,29 +16,29 @@ import (
 
 // migration 0046 (with 0045 before it) on a fresh snapshot of
 // the owner's live room, inside the bubblewrap sandbox like TestRoomScaleMigration
-// (same SR_A16_* inputs, from a compiled test binary). Every receipt is
+// (same SR_MIGRATION_* inputs, from a compiled test binary). Every receipt is
 // backfilled as the contract's Interfaces say (owes_reply = 1 for each
 // recipient other than the sender of a message with a reply deadline, 0
 // otherwise), nothing else changes, the room starts at schema 46, and the
 // Open deadlines are the same receipts as before.
 func TestReplyFromMigration(t *testing.T) {
-	pre := os.Getenv("SR_A16_PRE")
+	pre := os.Getenv("SR_MIGRATION_PRE")
 	if pre == "" {
-		t.Skip("SR_A16_PRE not set: the live snapshot is required for the reply-target migration rehearsal")
+		t.Skip("SR_MIGRATION_PRE not set: the live snapshot is required for the reply-target migration rehearsal")
 	}
 	f := newFixture(t)
 	root := f.teamup()
 	dbPath := filepath.Join(root, "data", "room.sqlite3")
-	copyFile(t, os.Getenv("SR_A16_PROJECT"), filepath.Join(root, "project.json"))
+	copyFile(t, os.Getenv("SR_MIGRATION_PROJECT"), filepath.Join(root, "project.json"))
 	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
 		_ = os.Remove(p)
 	}
 	copyFile(t, pre, dbPath)
-	if out, err := exec.Command("cp", "-rf", os.Getenv("SR_A16_CONFIG")+"/.", filepath.Join(root, "config")).CombinedOutput(); err != nil {
+	if out, err := exec.Command("cp", "-rf", os.Getenv("SR_MIGRATION_CONFIG")+"/.", filepath.Join(root, "config")).CombinedOutput(); err != nil {
 		t.Fatalf("copy config: %v %s", err, out)
 	}
 	_ = os.RemoveAll(filepath.Join(root, "data", "attachments"))
-	if out, err := exec.Command("cp", "-r", os.Getenv("SR_A16_ATT"), filepath.Join(root, "data", "attachments")).CombinedOutput(); err != nil {
+	if out, err := exec.Command("cp", "-r", os.Getenv("SR_MIGRATION_ATT"), filepath.Join(root, "data", "attachments")).CombinedOutput(); err != nil {
 		t.Fatalf("copy attachments: %v %s", err, out)
 	}
 	raw, _ := os.ReadFile(filepath.Join(root, "project.json"))
@@ -70,7 +70,7 @@ func TestReplyFromMigration(t *testing.T) {
 	t.Logf("snapshot: %d migrations applied, %d messages, %d receipts; %d messages with a deadline, %d owing receipts, open deadlines hash %s", applied, msgs, receipts, deadlines, owing, openBefore.short)
 	db.Close()
 	started := time.Now()
-	out, err := exec.Command(os.Getenv("SR_A16_MIGRATE"), projectID, dbPath).CombinedOutput()
+	out, err := exec.Command(os.Getenv("SR_MIGRATION_MIGRATE"), projectID, dbPath).CombinedOutput()
 	t.Logf("MIGRATION %s: %s", time.Since(started).Round(time.Millisecond), strings.TrimSpace(string(out)))
 	if err != nil {
 		t.Fatalf("hand migration: %v\n%s", err, out)

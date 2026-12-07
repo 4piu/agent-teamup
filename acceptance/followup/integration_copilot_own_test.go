@@ -93,7 +93,7 @@ try {
  log('auth',{isAuthenticated:auth.isAuthenticated,authType:auth.authType,login:auth.login});
  if(!auth.isAuthenticated)throw new Error('fixture owner native sign-in unavailable');
  created=true;
- const config={sessionId:id,name:'Owned native integration C1',model:'claude-haiku-4-5-20251001',provider:{type:'anthropic',baseUrl:url,apiKey:'owned-fake-only'},workingDirectory:project,trustWorkingDirectory:'session',enableConfigDiscovery:true,enableExperimentalMode:true,requestExtensions:true,mcpServers:{},onPermissionRequest:request=>{log('owned-permission',{kind:request.kind,keys:Object.keys(request)});return {kind:'approve-once'};}};
+ const config={sessionId:id,name:'Owned native integration',model:'claude-haiku-4-5-20251001',provider:{type:'anthropic',baseUrl:url,apiKey:'owned-fake-only'},workingDirectory:project,trustWorkingDirectory:'session',enableConfigDiscovery:true,enableExperimentalMode:true,requestExtensions:true,mcpServers:{},onPermissionRequest:request=>{log('owned-permission',{kind:request.kind,keys:Object.keys(request)});return {kind:'approve-once'};}};
  let session=await client.createSession(config);
  session.on(event=>log(event.type,{event}));
  log('ready',{sessionId:session.sessionId});
@@ -294,7 +294,7 @@ func TestIntegrationCopilotOwnUrgentFlushesWaitingMail(t *testing.T) {
 	o, calls := newOwnCopilot(t, "60000")
 	f := o.f
 	person, channel := f.sender(), f.channelID(o.operator)
-	a := f.post(person, channel, o.member, "cp-c3-waiting", nil)
+	a := f.post(person, channel, o.member, "cp-stopped-waiting", nil)
 	time.Sleep(100 * time.Millisecond)
 	start := time.Now()
 	b, err := f.postPriority(person, channel, o.member, "cp-interrupting-urgent", nil, "urgent")
@@ -322,7 +322,7 @@ func TestIntegrationCopilotOwnUrgentFlushesWaitingMail(t *testing.T) {
 func TestIntegrationCopilotOwnRecoversAfterConnectorLoss(t *testing.T) {
 	o, calls := newOwnCopilot(t, "5000")
 	f := o.f
-	a := f.post(f.sender(), f.channelID(o.operator), o.member, "cp-c7-waiting", nil)
+	a := f.post(f.sender(), f.channelID(o.operator), o.member, "cp-reset-waiting", nil)
 	if len(o.observations("mail.land")) != 0 {
 		t.Fatal("restart fixture missed waiting phase")
 	}
@@ -346,7 +346,7 @@ func TestIntegrationCopilotOwnRefusedHandoverDoesNotMarkSeen(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.root, "hold-result"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	a := f.post(f.sender(), f.channelID(o.operator), o.member, "cp-c8-inflight", nil)
+	a := f.post(f.sender(), f.channelID(o.operator), o.member, "cp-uncertain-inflight", nil)
 	f.waitFor(5*time.Second, func() bool { return len(o.observations("mail.land_result")) == 1 }, "first real native acceptance held before connector")
 	first := o.observations("mail.land")[0]
 	if o.seen(a.ID) {

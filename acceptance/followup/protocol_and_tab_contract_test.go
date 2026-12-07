@@ -234,7 +234,7 @@ func TestTabsCoexistAndReplaceOnlyThemselves(t *testing.T) {
 	if r := f.heartbeat(a.Handle); r.Status != http.StatusUnauthorized || r.errorCode() != "replaced" {
 		t.Fatalf("old handle: want 401 replaced, got %d %s", r.Status, r.Body)
 	}
-	for name, h := range map[string]string{"B": b.Handle, "A2": a2.Handle} {
+	for name, h := range map[string]string{"B": b.Handle, "replacement": a2.Handle} {
 		if r := f.heartbeat(h); r.Status != http.StatusNoContent {
 			t.Fatalf("handle %s after replacement: %d %s, want 204", name, r.Status, r.Body)
 		}

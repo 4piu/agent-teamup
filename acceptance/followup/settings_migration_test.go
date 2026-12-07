@@ -140,9 +140,9 @@ func TestCurrentSettingsMigration(t *testing.T) {
 
 	f.up()
 	human := f.sender()
-	a := f.p4Actor("t8-a")
-	b := f.p4Actor("t8-b")
-	c := f.p4Actor("t8-c")
+	a := f.liveActor("migrated-settings-a")
+	b := f.liveActor("migrated-settings-b")
+	c := f.liveActor("migrated-settings-c")
 	words := []string{"zebrafish", "quokka", "marmoset"}
 	ch := f.channelID(human)
 	send := func(to, text string, within int) string {
@@ -150,8 +150,8 @@ func TestCurrentSettingsMigration(t *testing.T) {
 		if within > 0 {
 			body["reply_within_ms"] = within
 		}
-		r := f.p4JSON("POST", "/v1/messages", human, body)
-		p4SetupCheck(t, r, 201, "")
+		r := f.liveJSON("POST", "/v1/messages", human, body)
+		liveSetupCheck(t, r, 201, "")
 		var d struct {
 			Message struct {
 				ID string `json:"id"`
@@ -164,7 +164,7 @@ func TestCurrentSettingsMigration(t *testing.T) {
 	send(a.id, "t8 quokka plain", 0)
 	send(b.id, "t8 marmoset to be dismissed", 0)
 	send(c.id, "t8 reply deadline soon", 2000) // overdue: the room mails a reminder that regards it
-	r := f.p4JSON("POST", "/v1/messages", a.handle, map[string]any{"channel_id": ch, "recipient_member_ids": []string{f.humanID(human)}, "priority": "normal", "reply_to_message_id": first,
+	r := f.liveJSON("POST", "/v1/messages", a.handle, map[string]any{"channel_id": ch, "recipient_member_ids": []string{f.humanID(human)}, "priority": "normal", "reply_to_message_id": first,
 		"content": map[string]any{"format": "text/plain", "text": "t8 a answers"}})
 	if r.status != 201 {
 		t.Fatalf("CURRENT_SETTINGS_SETUP_FAILURE: the reply to %s was refused (%d %s)", first, r.status, r.body)
@@ -173,11 +173,11 @@ func TestCurrentSettingsMigration(t *testing.T) {
 	if m := f.post(human, ch, a.id, "t8 marmoset attachment", []byte("t8 attached file")); len(m.Attachments) == 0 {
 		t.Fatalf("CURRENT_SETTINGS_SETUP_FAILURE: the attachment send returned no attachment")
 	}
-	if rr := f.p4JSON("POST", "/v1/messages/"+first+"/reactions", human, map[string]any{"emoji": "👍"}); rr.status != 200 && rr.status != 201 && rr.status != 204 {
+	if rr := f.liveJSON("POST", "/v1/messages/"+first+"/reactions", human, map[string]any{"emoji": "👍"}); rr.status != 200 && rr.status != 201 && rr.status != 204 {
 		t.Fatalf("CURRENT_SETTINGS_SETUP_FAILURE: the reaction: %d %s", rr.status, rr.body)
 	}
 	mb := f.currentSettingsMember(human, b.id)
-	dr := f.p4JSON("POST", "/v1/members/"+b.id+":dismiss", f.operator(), map[string]any{"expected_revision": mb.Revision, "confirm": true, "options": map[string]any{"delete_native_session": false}, "idempotency_key": "t8-dismiss"})
+	dr := f.liveJSON("POST", "/v1/members/"+b.id+":dismiss", f.operator(), map[string]any{"expected_revision": mb.Revision, "confirm": true, "options": map[string]any{"delete_native_session": false}, "idempotency_key": "migrated-settings-dismiss"})
 	if dr.status != 200 && dr.status != 202 {
 		t.Fatalf("CURRENT_SETTINGS_SETUP_FAILURE: dismissal: %d %s", dr.status, dr.body)
 	}
@@ -185,7 +185,7 @@ func TestCurrentSettingsMigration(t *testing.T) {
 	f.down()
 
 	// The populated store, as the base core left it, and its migrated twin.
-	before := filepath.Join(f.root, "t8-before.sqlite3")
+	before := filepath.Join(f.root, "migrated-settings-before.sqlite3")
 	live, err := sql.Open("sqlite", "file:"+filepath.Join(f.teamup(), "data", "room.sqlite3")+"?mode=ro")
 	if err != nil {
 		t.Fatal(err)
@@ -197,7 +197,7 @@ func TestCurrentSettingsMigration(t *testing.T) {
 	if err := os.Chmod(before, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	after := filepath.Join(f.root, "t8-after.sqlite3")
+	after := filepath.Join(f.root, "migrated-settings-after.sqlite3")
 	currentSettingsCopyFile(t, before, after)
 	projectRaw, err := os.ReadFile(filepath.Join(f.teamup(), "project.json"))
 	if err != nil {

@@ -13,7 +13,7 @@ import (
 )
 
 // modelRefusalModels returns OpenCode's listed models from the real host report.
-func modelRefusalModels(h *p6RealHost) []string {
+func modelRefusalModels(h *managedRealHost) []string {
 	var hosts struct {
 		Hosts []struct {
 			Report struct {
@@ -66,7 +66,7 @@ func modelRefusalCount(t *testing.T, root, kind string) int {
 
 // modelRefusalRoom starts a scratch room whose OpenCode runs on a private copy of the
 // owner's app database, and returns once the host reports a first OpenCode model list.
-func modelRefusalRoom(t *testing.T) (*p6RealHost, *fixture, string, []string) {
+func modelRefusalRoom(t *testing.T) (*managedRealHost, *fixture, string, []string) {
 	f := newFixture(t)
 	nativeHome := filepath.Join(f.root, "native-home")
 	t.Cleanup(func() {
@@ -104,7 +104,7 @@ d=sqlite3.connect(p/'opencode.db');s.backup(d);s.close();d.close()
 	f.writeCfg("settings.json", settingsJSON("normal_delay_ms", "0", "fetch_interval_ms", "2000"))
 	f.up()
 	f.must("plugin", "enable", sessionManagerID, "--json")
-	h := &p6RealHost{f: f, owner: f.operator()}
+	h := &managedRealHost{f: f, owner: f.operator()}
 	var models []string
 	f.waitFor(60*time.Second, func() bool {
 		var hosts struct {
@@ -153,7 +153,7 @@ func TestModelPickerModelRefused(t *testing.T) {
 	}
 
 	res := f.do("POST", "/v1/workers", h.owner, map[string]any{"kind": "create", "idempotency_key": "model-refusal-create", "args": map[string]any{"host": h.hostID, "template": "model-refusal-oc", "folder": f.project, "model": refused, "effort": refusedEffort, "display_name": "model-repair-opencode", "description": "", "autocompact": "auto"}})
-	var c p6Created
+	var c managedCreated
 	res.decode(t, &c)
 	if res.Status != 201 || c.MemberID == "" {
 		t.Fatalf("fixture create: %d %s", res.Status, res.Body)

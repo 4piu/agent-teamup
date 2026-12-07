@@ -8,7 +8,7 @@ import {openPaired} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type Page, type APIRequestContext} from "./csp-test";
 import {actionControl, messageAction} from "./message-actions";
-import {p5Receipt} from "./receipt-fixture";
+import {replyReceipt} from "./receipt-fixture";
 import {expectWindowCount, firstVisibleArticle, reachMessage} from "./conversation-window";
 import {batchReadsMessage} from "./message-batch-route";
 
@@ -20,7 +20,7 @@ const message = (sequence: number, unread = false, channelID = "chn_global") => 
   id: `unread_${sequence}`, accepted_sequence: sequence, sender_member_id: "mem_codex", channel_id: channelID,
   recipient_member_ids: ["human_self"], content: {format: "text/plain", text: `History message ${sequence}: a useful conversation line.`},
   priority: "normal", reply_to_message_id: null, created_at: new Date(Date.UTC(2026, 9, 12, 10) + sequence * 1000).toISOString(),
-  read_state: [p5Receipt("human_self", unread ? null : "2026-10-22T12:00:00Z")]
+  read_state: [replyReceipt("human_self", unread ? null : "2026-10-22T12:00:00Z")]
 });
 async function seed(request: APIRequestContext, unread = [3, 60], channelID = "chn_global", {tallFinalMessage = false} = {}) {
   const history = Array.from({length: 200}, (_, index) => message(index + 1, unread.includes(index + 1), channelID));
@@ -223,7 +223,7 @@ test("repeated activation reuses the jump while later arrivals and ack do not re
   await page.route(arrivalURL, route => { refetches++; return route.continue(); });
   const summary = page.waitForResponse(response => unreadURL(new URL(response.url())));
   await request.post(`${mock}/test/update-read-state`, {data: {id: "arrival_during_jump",
-    read_state: [p5Receipt("human_self", "2026-11-01T04:00:00Z")]}});
+    read_state: [replyReceipt("human_self", "2026-11-01T04:00:00Z")]}});
   await (await summary).finished(); await paint(page);
   expect(refetches).toBe(0); // no message read outside the window.
   await expect(article(page)).toBeInViewport();

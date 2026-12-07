@@ -31,12 +31,12 @@ const (
 // newTFRoom starts a room whose Codex app is the fake. turns is the fixture's
 // turn/start scenario, counted over the whole room: the first entry is the
 // setup turn of the first worker Create.
-func newTFRoom(t *testing.T, turns []string, usage401 bool) *p62Room {
+func newTFRoom(t *testing.T, turns []string, usage401 bool) *codexRoom {
 	t.Helper()
 	f := newFixture(t)
 	codexHome := filepath.Join(f.root, "codex-home")
-	f.env = p62Env(f.env, codexHome)
-	r := &p62Room{f: f, codexHome: codexHome, threads: map[string]bool{}}
+	f.env = codexEnv(f.env, codexHome)
+	r := &codexRoom{f: f, codexHome: codexHome, threads: map[string]bool{}}
 	r.work = filepath.Join(f.root, "codex-work")
 	r.wrapper = filepath.Join(f.root, "codexwrap")
 	r.claudeDir = filepath.Join(f.root, "fakeclaude")
@@ -96,7 +96,7 @@ func newTFRoom(t *testing.T, turns []string, usage401 bool) *p62Room {
 }
 
 // reasonOf is the worker's reported reason text ("" for none).
-func (r *p62Room) reasonOf(member string) string {
+func (r *codexRoom) reasonOf(member string) string {
 	_, _, w := r.worker(member)
 	var s *string
 	_ = json.Unmarshal(w["reason"], &s)
@@ -106,18 +106,18 @@ func (r *p62Room) reasonOf(member string) string {
 	return *s
 }
 
-func (r *p62Room) hostTrace() string {
+func (r *codexRoom) hostTrace() string {
 	raw, _ := os.ReadFile(filepath.Join(r.f.teamup(), "logs", "plugins", "teamup.session-manager.trace"))
 	return string(raw)
 }
 
-func (r *p62Room) hostLog() string {
+func (r *codexRoom) hostLog() string {
 	raw, _ := os.ReadFile(filepath.Join(r.f.teamup(), "logs", "plugins", "teamup.session-manager.stderr.log"))
 	return string(raw)
 }
 
 // seenBy is the read state of a message for one member, as `chat show` gives it.
-func (r *p62Room) seenBy(msg, member string) (state string, seen bool) {
+func (r *codexRoom) seenBy(msg, member string) (state string, seen bool) {
 	r.f.t.Helper()
 	out, _, code := r.f.run("show", msg, "--json")
 	if code != 0 {

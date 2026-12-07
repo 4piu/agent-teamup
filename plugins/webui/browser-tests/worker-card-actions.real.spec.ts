@@ -4,7 +4,6 @@ import {fileURLToPath} from "node:url";
 import {WorkerBrowserRoom} from "./worker-card-states-real-fixture";
 import {cardEdit, openMemberCard, personRow} from "./member-card-helpers";
 
-// + 99a348b, p7-w3b.yaml.
 // Real core, committed shipping assets, model-free protocol host; no native app.
 const plugin=resolve(dirname(fileURLToPath(import.meta.url)),"..");
 const codex="codex-app-server",claude="claude-stream-json";

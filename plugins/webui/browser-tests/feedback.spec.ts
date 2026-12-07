@@ -6,7 +6,7 @@ import {openPaired} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type Page} from "./csp-test";
 import {receiptList, receiptsTrigger} from "./message-actions";
-import {dismissedReceiptMember, p5Receipt, unseenDemoMessage} from "./receipt-fixture";
+import {dismissedReceiptMember, replyReceipt, unseenDemoMessage} from "./receipt-fixture";
 import {attachmentRowAction} from "./attachment-row-actions";
 import {reachMessage} from "./conversation-window";
 
@@ -88,7 +88,7 @@ test("hide-own receipts preserves other readers, Removed warnings and presentati
   await unseenDemoMessage(request);
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_own_receipts", accepted_sequence: 82, sender_member_id: "mem_codex",
     channel_id: "chn_global", recipient_member_ids: ["human_self", "mem_claude"], content: {format: "text/plain", text: "Receipt filtering"},
-    priority: "normal", created_at: at, read_state: [p5Receipt("human_self", at), p5Receipt("mem_claude", at)]}});
+    priority: "normal", created_at: at, read_state: [replyReceipt("human_self", at), replyReceipt("mem_claude", at)]}});
   await readMessageEnd(page, page.locator('#message-scroller li[data-message-id="msg_079"]'));
   const row = await reachMessage(page, "msg_own_receipts");
   // A fresh profile defaults to hiding this browser's own receipt.
@@ -113,7 +113,7 @@ test("hide-own receipts preserves other readers, Removed warnings and presentati
     .some((call: {path: string; ids?: string[]}) => call.path.endsWith("/inbox:seen") && call.ids?.includes("msg_079"))).toBe(true);
   await dismissedReceiptMember(page, request, "human_self");
   await request.post(`${mock}/test/update-read-state`, {data: {id: "msg_own_receipts", read_state: [
-    p5Receipt("human_self", at), p5Receipt("mem_claude", at)]}});
+    replyReceipt("human_self", at), replyReceipt("mem_claude", at)]}});
   await expect(reloadedRow.locator(".read-closed")).toHaveText("Owner: Removed");
 });
 

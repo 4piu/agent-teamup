@@ -32,9 +32,9 @@ import (
 	"time"
 )
 
-const p5Alphabet = "0123456789abcdefghjkmnpqrstvwxyz"
+const privateMailAlphabet = "0123456789abcdefghjkmnpqrstvwxyz"
 
-func p5ID(prefix string) string {
+func privateMailID(prefix string) string {
 	raw := make([]byte, 25)
 	if _, err := rand.Read(raw); err != nil {
 		panic(err)
@@ -42,14 +42,14 @@ func p5ID(prefix string) string {
 	var b strings.Builder
 	b.WriteString(prefix)
 	for _, c := range raw {
-		b.WriteByte(p5Alphabet[int(c)%32])
+		b.WriteByte(privateMailAlphabet[int(c)%32])
 	}
 	b.WriteByte('0') // the 26th character carries two stray bits: always '0'
 	return b.String()
 }
 
-// p5Mail is one message under test and who may read it.
-type p5Mail struct {
+// privateMailMail is one message under test and who may read it.
+type privateMailMail struct {
 	name      string
 	messageID string
 	channelID string
@@ -57,9 +57,9 @@ type p5Mail struct {
 	ownerID   string
 }
 
-func (m p5Mail) needles() []string { return []string{m.messageID, m.token, m.channelID} }
+func (m privateMailMail) needles() []string { return []string{m.messageID, m.token, m.channelID} }
 
-type p5Viewer struct {
+type privateMailViewer struct {
 	name string
 	// get answers one request: status and body.
 	get func(method, path string, body any) (int, string)
@@ -72,20 +72,20 @@ type p5Viewer struct {
 	service bool
 }
 
-type p5Room struct {
+type privateMailRoom struct {
 	t        *testing.T
 	f        *fixture
 	human    string // operator session attached as the person
 	operator string // operator session not acting as a member
 	humanID  string
-	a, b     p4Actor
+	a, b     liveActor
 	host     *fakeHost
 	teamup   string
-	mails    map[string]p5Mail // "agent", "human"
+	mails    map[string]privateMailMail // "agent", "human"
 	seedErr  string
 }
 
-func (r *p5Room) db(readOnly bool) *sql.DB {
+func (r *privateMailRoom) db(readOnly bool) *sql.DB {
 	r.t.Helper()
 	path := filepath.Join(r.f.teamup(), "data", "room.sqlite3")
 	dsn := (&url.URL{Scheme: "file", Path: path, RawQuery: "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"}).String()
@@ -97,7 +97,7 @@ func (r *p5Room) db(readOnly bool) *sql.DB {
 }
 
 // copyDB is a consistent standalone copy of the running room's database.
-func (r *p5Room) copyDB() *sql.DB {
+func (r *privateMailRoom) copyDB() *sql.DB {
 	r.t.Helper()
 	live := r.db(true)
 	defer live.Close()
@@ -117,11 +117,11 @@ func (r *p5Room) copyDB() *sql.DB {
 // service session), and seeds one private mail for an agent and one for the
 // person. A room whose migration has no system member keeps seedErr and the
 // cases fail with it.
-func newP5Room(t *testing.T) *p5Room {
+func newP5Room(t *testing.T) *privateMailRoom {
 	t.Helper()
 	f := newFixture(t)
 	f.up()
-	r := &p5Room{t: t, f: f, mails: map[string]p5Mail{}}
+	r := &privateMailRoom{t: t, f: f, mails: map[string]privateMailMail{}}
 	r.humanID = f.humanID(f.sender())
 	aID := f.enroll("mail-sender", "mail-sender")
 	bID := f.enroll("mail-recipient", "mail-recipient")
@@ -134,12 +134,12 @@ func newP5Room(t *testing.T) *p5Room {
 	if ca.Handle == "" || cb.Handle == "" {
 		t.Fatalf("SETUP_FAILURE: agent bootstrap after restart: %d %s / %d %s", ca.Result.Status, ca.Result.Body, cb.Result.Status, cb.Result.Body)
 	}
-	r.a, r.b = p4Actor{aID, "mail-sender", ca.Handle}, p4Actor{bID, "mail-recipient", cb.Handle}
+	r.a, r.b = liveActor{aID, "mail-sender", ca.Handle}, liveActor{bID, "mail-recipient", cb.Handle}
 	r.host = f.installFakeHost("fu.host", "Fixture Host")
 	return r
 }
 
-func (r *p5Room) seed(agentID, otherID string) {
+func (r *privateMailRoom) seed(agentID, otherID string) {
 	t := r.t
 	db := r.db(false)
 	defer db.Close()
@@ -149,7 +149,7 @@ func (r *p5Room) seed(agentID, otherID string) {
 	}
 	now := time.Now().UnixMicro()
 	for _, owner := range []struct{ name, id string }{{"agent", agentID}, {"human", r.humanID}} {
-		m := p5Mail{name: owner.name, messageID: p5ID("msg_"), channelID: p5ID("chn_"), token: "private-mail-" + owner.name + "-" + p5ID("")[:12], ownerID: owner.id}
+		m := privateMailMail{name: owner.name, messageID: privateMailID("msg_"), channelID: privateMailID("chn_"), token: "private-mail-" + owner.name + "-" + privateMailID("")[:12], ownerID: owner.id}
 		tx, err := db.Begin()
 		if err != nil {
 			t.Fatalf("SETUP_FAILURE: begin: %v", err)
@@ -182,7 +182,7 @@ func (r *p5Room) seed(agentID, otherID string) {
 			{"sequence", `UPDATE project_sequence SET next = next + 1 WHERE singleton = 1`, nil},
 			{"event", `INSERT INTO durable_events(sequence, event_id, event_type, schema_version, committed_at_us, actor_role, actor_member_id, affected_entity_type, affected_entity_id, operation, payload_json, target_member_id)
 				VALUES (?, ?, 'message.accepted', 1, ?, 'system', NULL, 'message', ?, 'message.create', ?, ?)`,
-				[]any{seq, p5ID("evt_"), now, m.messageID, `{"recipient_member_ids":["` + owner.id + `"]}`, owner.id}},
+				[]any{seq, privateMailID("evt_"), now, m.messageID, `{"recipient_member_ids":["` + owner.id + `"]}`, owner.id}},
 			{"message", `INSERT INTO messages(message_id, accepted_sequence, sender_member_id, channel_id, content_format, content_text, priority, created_at_us) VALUES (?, ?, ?, ?, 'text/plain', ?, 'normal', ?)`,
 				[]any{m.messageID, seq, r.teamup, m.channelID, "Reply owed: " + m.token, now}},
 			{"recipient", `INSERT INTO message_recipients(message_id, recipient_member_id, accepted_sequence) VALUES (?, ?, ?)`, []any{m.messageID, owner.id, seq}},
@@ -202,7 +202,7 @@ func (r *p5Room) seed(agentID, otherID string) {
 }
 
 // require stops a case at the seed when the build has no private mail yet.
-func (r *p5Room) require() {
+func (r *privateMailRoom) require() {
 	r.t.Helper()
 	if r.seedErr != "" {
 		r.t.Fatalf("PRODUCT_FAILURE: %s", r.seedErr)
@@ -211,8 +211,8 @@ func (r *p5Room) require() {
 
 // --- viewers -----------------------------------------------------------------
 
-func (r *p5Room) session(name, handle, id string) p5Viewer {
-	v := p5Viewer{name: name, id: id}
+func (r *privateMailRoom) session(name, handle, id string) privateMailViewer {
+	v := privateMailViewer{name: name, id: id}
 	v.get = func(method, path string, body any) (int, string) {
 		res := r.f.do(method, path, handle, body)
 		return res.Status, string(res.Body)
@@ -228,8 +228,8 @@ func (r *p5Room) session(name, handle, id string) p5Viewer {
 	return v
 }
 
-func (r *p5Room) serviceViewer() p5Viewer {
-	v := p5Viewer{name: "service (room.read)", service: true}
+func (r *privateMailRoom) serviceViewer() privateMailViewer {
+	v := privateMailViewer{name: "service (room.read)", service: true}
 	v.get = func(method, path string, body any) (int, string) {
 		rep := r.host.call(method, path, body)
 		return rep.Status, rep.Body
@@ -259,8 +259,8 @@ func (r *p5Room) serviceViewer() p5Viewer {
 	return v
 }
 
-func (r *p5Room) anonymous() p5Viewer {
-	return p5Viewer{name: "no session", get: func(method, path string, body any) (int, string) {
+func (r *privateMailRoom) anonymous() privateMailViewer {
+	return privateMailViewer{name: "no session", get: func(method, path string, body any) (int, string) {
 		res := r.f.do(method, path, "", body)
 		return res.Status, string(res.Body)
 	}}
@@ -279,7 +279,7 @@ func errCode(body string) (code, message string) {
 
 // --- probes ------------------------------------------------------------------
 
-func leaks(body string, m p5Mail) []string {
+func leaks(body string, m privateMailMail) []string {
 	var found []string
 	for _, n := range m.needles() {
 		if strings.Contains(body, n) {
@@ -292,7 +292,7 @@ func leaks(body string, m p5Mail) []string {
 // ownerSees is the member's side of the table: the paths a member reads its own
 // message through all show it. channelListed covers the channel list and the
 // channel itself.
-func (r *p5Room) ownerSees(owner p5Viewer, m p5Mail, wantKind string) {
+func (r *privateMailRoom) ownerSees(owner privateMailViewer, m privateMailMail, wantKind string) {
 	t := r.t
 	t.Helper()
 	status, body := owner.get(http.MethodGet, "/v1/messages/"+m.messageID, nil)
@@ -328,7 +328,7 @@ func (r *p5Room) ownerSees(owner p5Viewer, m p5Mail, wantKind string) {
 // hiddenFrom is every other viewer's side: no read path shows the message, its
 // text or its channel, and a read by ID is 404 not_found `resource was not
 // found` on every path (never 403: existence isn't revealed).
-func (r *p5Room) hiddenFrom(v p5Viewer, m p5Mail) {
+func (r *privateMailRoom) hiddenFrom(v privateMailViewer, m privateMailMail) {
 	t := r.t
 	t.Helper()
 	exact := func(what, method, path string, body any) {
@@ -369,7 +369,7 @@ func (r *p5Room) hiddenFrom(v p5Viewer, m p5Mail) {
 	noLeak("the member's own messages", "/v1/members/"+m.ownerID+"/messages")
 	noLeak("the member's message summary", "/v1/members/"+m.ownerID+"/messages:summary")
 	noLeak("the member's question batches", "/v1/members/"+m.ownerID+"/question-batches")
-	// Write paths answer the same 404 (interface p5.yaml, errors.hidden).
+	// Write paths answer the same 404 with the hidden error.
 	// A service has no room write credentials: authentication comes first and
 	// is unchanged, so its writes are 401 .
 	write := exact
@@ -391,10 +391,10 @@ func (r *p5Room) hiddenFrom(v p5Viewer, m p5Mail) {
 // marker sends a message every agent and the person can see and returns its ID,
 // so a stream that has replayed from sequence 0 is known to be complete when
 // the ID shows up.
-func (r *p5Room) marker() string {
+func (r *privateMailRoom) marker() string {
 	r.t.Helper()
 	ch := r.f.channelID(r.human)
-	return r.f.p4Send(r.human, ch, []string{r.a.id, r.b.id}, "p5 marker", "normal")
+	return r.f.liveSend(r.human, ch, []string{r.a.id, r.b.id}, "p5 marker", "normal")
 }
 
 // --- cases -------------------------------------------------------------------
@@ -414,8 +414,8 @@ func TestPrivateMailIsolation(t *testing.T) {
 	r.ownerSees(agentOwner, agentMail, "private_mail")
 	r.ownerSees(humanOwner, humanMail, "private_mail")
 	for _, c := range []struct {
-		v p5Viewer
-		m p5Mail
+		v privateMailViewer
+		m privateMailMail
 	}{{agentOwner, agentMail}, {humanOwner, humanMail}} {
 		_, body := c.v.get(http.MethodGet, "/v1/messages/"+c.m.messageID, nil)
 		if !strings.Contains(body, `"sender_label":"Teamup"`) && !strings.Contains(body, `"sender_label": "Teamup"`) {
@@ -426,8 +426,8 @@ func TestPrivateMailIsolation(t *testing.T) {
 	// the person never reads an agent's mail, neither as a member nor as a raw
 	// operator session; an operator not acting as a member reads neither.
 	for _, c := range []struct {
-		v p5Viewer
-		m p5Mail
+		v privateMailViewer
+		m privateMailMail
 	}{
 		{otherAgent, agentMail}, {otherAgent, humanMail},
 		{humanOwner, agentMail},
@@ -438,7 +438,7 @@ func TestPrivateMailIsolation(t *testing.T) {
 	}
 	// No session: 401 on the read by ID, never a body.
 	anon := r.anonymous()
-	for _, m := range []p5Mail{agentMail, humanMail} {
+	for _, m := range []privateMailMail{agentMail, humanMail} {
 		status, body := anon.get(http.MethodGet, "/v1/messages/"+m.messageID, nil)
 		if status != http.StatusUnauthorized || len(leaks(body, m)) > 0 {
 			t.Errorf("no session reads a private mail: want 401 and no content, got %d %.200s", status, body)
@@ -447,14 +447,14 @@ func TestPrivateMailIsolation(t *testing.T) {
 	// Events: only the member's own stream carries its mail.
 	marker := r.marker()
 	for _, c := range []struct {
-		v       p5Viewer
-		hidden  []p5Mail
-		visible *p5Mail
+		v       privateMailViewer
+		hidden  []privateMailMail
+		visible *privateMailMail
 	}{
-		{agentOwner, []p5Mail{humanMail}, &agentMail},
-		{humanOwner, []p5Mail{agentMail}, &humanMail},
-		{otherAgent, []p5Mail{agentMail, humanMail}, nil},
-		{operator, []p5Mail{agentMail, humanMail}, nil},
+		{agentOwner, []privateMailMail{humanMail}, &agentMail},
+		{humanOwner, []privateMailMail{agentMail}, &humanMail},
+		{otherAgent, []privateMailMail{agentMail, humanMail}, nil},
+		{operator, []privateMailMail{agentMail, humanMail}, nil},
 	} {
 		frames := c.v.events(marker)
 		for _, m := range c.hidden {
@@ -474,7 +474,7 @@ func TestServicesCannotSeePrivateMail(t *testing.T) {
 	r := newP5Room(t)
 	r.require()
 	svc := r.serviceViewer()
-	for _, m := range []p5Mail{r.mails["agent"], r.mails["human"]} {
+	for _, m := range []privateMailMail{r.mails["agent"], r.mails["human"]} {
 		r.hiddenFrom(svc, m)
 	}
 	marker := r.marker()
@@ -482,7 +482,7 @@ func TestServicesCannotSeePrivateMail(t *testing.T) {
 	if !strings.Contains(frames, "event:") {
 		t.Fatalf("SETUP_FAILURE: the service's stream delivered no frames at all, so a hidden private mail proves nothing:\n%.500s", frames)
 	}
-	for _, m := range []p5Mail{r.mails["agent"], r.mails["human"]} {
+	for _, m := range []privateMailMail{r.mails["agent"], r.mails["human"]} {
 		if l := leaks(frames, m); len(l) > 0 {
 			t.Errorf("the service's event stream carries %v of the %s's private mail:\n%.1500s", l, m.name, frames)
 		}
@@ -505,7 +505,7 @@ func TestPrivateMailPrivateChannelCannotBeChangedOrPostedTo(t *testing.T) {
 		t.Errorf("the owner posts into its private channel: want 409 teamup_mail `Messages from Teamup can't be answered.`, got %d %s", status, body)
 	}
 	// Anyone else changing it: 404 not_found, and the rows are unchanged.
-	for _, v := range []p5Viewer{r.session("another agent", r.b.handle, r.b.id), r.session("person", r.human, r.humanID), r.session("operator session not acting as a member", r.operator, ""), r.serviceViewer()} {
+	for _, v := range []privateMailViewer{r.session("another agent", r.b.handle, r.b.id), r.session("person", r.human, r.humanID), r.session("operator session not acting as a member", r.operator, ""), r.serviceViewer()} {
 		for _, c := range []struct {
 			what, method, path string
 			body               any
@@ -551,7 +551,7 @@ func TestPrivateMailPrivateChannelCannotBeChangedOrPostedTo(t *testing.T) {
 	rw := r.db(false)
 	defer rw.Close()
 	now := time.Now().UnixMicro()
-	if _, err := rw.Exec(`INSERT INTO channels(channel_id, name, is_global, status, revision, created_at_us, updated_at_us, kind, private_member_id) VALUES (?, 'private-second', 0, 'active', 1, ?, ?, 'private_mail', ?)`, p5ID("chn_"), now, now, r.a.id); err == nil {
+	if _, err := rw.Exec(`INSERT INTO channels(channel_id, name, is_global, status, revision, created_at_us, updated_at_us, kind, private_member_id) VALUES (?, 'private-second', 0, 'active', 1, ?, ?, 'private_mail', ?)`, privateMailID("chn_"), now, now, r.a.id); err == nil {
 		t.Errorf("a second private_mail channel for the same member is refused by the schema, but the insert succeeded")
 	}
 }
@@ -585,7 +585,7 @@ func TestPrivateMailTeamupIsHidden(t *testing.T) {
 		t.Errorf("the members rebuild keeps the other members: %d agents and %d humans, want 2 and 1", agents, humans)
 	}
 
-	viewers := []p5Viewer{
+	viewers := []privateMailViewer{
 		r.session("person", r.human, r.humanID),
 		r.session("operator session not acting as a member", r.operator, ""),
 		r.session("agent", r.a.handle, r.a.id),
@@ -643,7 +643,7 @@ func TestPrivateMailTeamupIsHidden(t *testing.T) {
 
 // Channel gains `kind`; an ordinary channel reports `room`.
 func TestPrivateMailRoomChannelReportsKind(t *testing.T) {
-	f, h := p4Room(t)
+	f, h := liveRoom(t)
 	global := f.channelID(h)
 	res := f.do(http.MethodGet, "/v1/channels/"+global, h, nil)
 	var ch map[string]any
@@ -659,14 +659,14 @@ func TestPrivateMailRoomChannelReportsKind(t *testing.T) {
 func TestPrivateMailProbeControl(t *testing.T) {
 	f := newFixture(t)
 	f.up()
-	r := &p5Room{t: t, f: f, mails: map[string]p5Mail{}}
+	r := &privateMailRoom{t: t, f: f, mails: map[string]privateMailMail{}}
 	r.human = f.sender()
 	r.humanID = f.humanID(r.human)
-	r.a = f.p4Actor("mail-sender")
+	r.a = f.liveActor("mail-sender")
 	global := f.channelID(r.human)
-	token := "mail-control-" + p5ID("")[:10]
-	id := f.p4Send(r.human, global, []string{r.a.id}, token, "normal")
-	m := p5Mail{name: "control", messageID: id, channelID: global, token: token, ownerID: r.a.id}
+	token := "mail-control-" + privateMailID("")[:10]
+	id := f.liveSend(r.human, global, []string{r.a.id}, token, "normal")
+	m := privateMailMail{name: "control", messageID: id, channelID: global, token: token, ownerID: r.a.id}
 	owner := r.session("agent member", r.a.handle, r.a.id)
 	r.ownerSees(owner, m, "")
 	// The stream carries the message to its recipient.

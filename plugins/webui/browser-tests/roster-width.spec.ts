@@ -11,7 +11,7 @@ test.beforeEach(async ({request}, info) => {
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-test(".1: at 1440 px every name of 18 characters or fewer shows in full beside its badge", async ({page, request}) => {
+test("At 1440 px every name of 18 characters or fewer shows in full beside its badge", async ({page, request}) => {
   await request.post(`${mock}/test/seed-real`);
   await page.setViewportSize({width: 1440, height: 900});
   await openPaired(page);
@@ -42,7 +42,7 @@ test(".1: at 1440 px every name of 18 characters or fewer shows in full beside i
   await expect(row.getByRole("button", {name: `Actions for ${full}`})).toHaveCount(1);
 });
 
-test(".2: a stored 304 px width is still applied after reload", async ({page, request}) => {
+test("A stored 304 px width is still applied after reload", async ({page, request}) => {
   await request.post(`${mock}/test/seed-demo`);
   await page.setViewportSize({width: 1440, height: 900});
   await page.addInitScript(([key]) => { if (!localStorage.getItem(key)) localStorage.setItem(key, "304"); }, [scoped("width.roster")]);
@@ -54,7 +54,7 @@ test(".2: a stored 304 px width is still applied after reload", async ({page, re
   await expect.poll(measure).toBe(304);
 });
 
-test(".3: the conversation column keeps its 20 rem minimum at 1024 px with both panels at their defaults", async ({page, request}) => {
+test("The conversation column keeps its 20 rem minimum at 1024 px with both panels at their defaults", async ({page, request}) => {
   await request.post(`${mock}/test/seed-demo`);
   await page.setViewportSize({width: 1024, height: 800});
   await openPaired(page);
