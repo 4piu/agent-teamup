@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""CODEXWAIT A-1: existing native Codex thread across a scratch core install.
+"""Continue an existing native Codex thread across a scratch core install.
 
 Uses only disposable settings, credential copy, room, project and tmux server.
 The signed-in app and cheap real turns are required by the journey oracle.
-P-3/P-5 evidence supplies the approval and trust-dialog method, not a verdict.
+The probe handles the approval and trust dialogs as part of the journey.
 """
 import argparse
 import hashlib

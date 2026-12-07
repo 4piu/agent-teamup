@@ -20,9 +20,13 @@ class Hook {
  async call(name:string,args:any){const response=await new Promise<any>((resolve,reject)=>{this.pending={resolve,reject};this.child.stdin.write(JSON.stringify({name,arguments:args})+'\n');});expect(response.error).toBeUndefined();expect(response.is_error,response.text).toBe(false);return response.text;}
  async close(){this.child.stdin.end();await new Promise<void>(done=>{if(this.child.exitCode!==null)done();else this.child.once('exit',()=>done());});}
 }
-for(const which of ['A-1','A-2'])test(`SAYWAITING ${which}: real hooks and desktop roster`,async({page},info)=>{
- process.env.TEAMUP_W6_CORE_BIN=which==='A-2'?process.env.SAYWAITING_BASE_CORE!:process.env.SAYWAITING_CANDIDATE_CORE!;
- const room=new W6RealRoom(`saywaiting-${which}-${info.workerIndex}`,plugin);const subject=randomUUID();let hook:Hook|undefined;let operator='';const observed:any[]=[];
+for (const journey of ["fresh-install", "existing-room-upgrade"] as const) test(
+ journey === "fresh-install"
+  ? "Claude hook events update the desktop roster on a fresh install"
+  : "Claude hook events update the desktop roster after upgrading a room",
+ async ({page},info) => {
+ process.env.TEAMUP_W6_CORE_BIN=journey === "existing-room-upgrade"?process.env.SAYWAITING_BASE_CORE!:process.env.SAYWAITING_CANDIDATE_CORE!;
+ const room=new W6RealRoom(`saywaiting-${journey}-${info.workerIndex}`,plugin);const subject=randomUUID();let hook:Hook|undefined;let operator='';const observed:any[]=[];
  async function member(){const reply=await room.coreCall<any>('GET','/v1/members',undefined,operator);expect(reply.status).toBe(200);return reply.body.members.find((m:any)=>m.display_name===`Claude ${subject.slice(0,8)}`);}
  async function connect(){hook=new Hook(room,resolve(room.project,'.teamup/programs/core/teamup-core'),subject);expect(await hook.call('join',{session_id:subject,idempotency_key:`saywaiting-${subject}`})).toContain('joined_ready');}
  async function auth(){const response=await room.coreCall<any>('POST','/v1/sessions/operator',{connector_protocol:1,attach_human:true});expect(response.status).toBe(201);operator=response.body.session_handle;}
@@ -35,7 +39,7 @@ for(const which of ['A-1','A-2'])test(`SAYWAITING ${which}: real hooks and deskt
  }
  try{
   await room.start(plugin);await auth();await connect();await pairFromTerminal(page,room.launchURL,()=>room.browserOutput);
-  if(which==='A-1')for(const [name,status,label]of [['user_prompt_submit','busy','Busy'],['permission_request','waiting','Waiting'],['post_tool_use','busy','Busy'],['permission_request','waiting','Waiting'],['permission_denied','busy','Busy'],['stop','idle','Idle']])await event(name,status,label);
+  if(journey === "fresh-install")for(const [name,status,label]of [['user_prompt_submit','busy','Busy'],['permission_request','waiting','Waiting'],['post_tool_use','busy','Busy'],['permission_request','waiting','Waiting'],['permission_denied','busy','Busy'],['stop','idle','Idle']])await event(name,status,label);
   else{
    await hook!.call('session_event',{native_subject:subject,event:'stop'});const before=await member();expect(before).toBeDefined();
    await hook!.close();hook=undefined;room.stopRoom();room.teamup('install',process.env.SAYWAITING_CANDIDATE_CORE!);room.startRoom();await auth();await connect();await page.reload();

@@ -5,18 +5,18 @@ checkouts. No native app, model call or credential; never the live room.
 Run: `go test -tags acceptance ./acceptance/project-install -run 'TestFirstInstallFromSource'`
 (`P1_SCRATCH` = scratch parent, `P1_KEEP=1` keeps folders).
 
-Cases: C-1..C-9, C-11..C-15 of the frozen P1 contract (`TestC<n>...`). C-10 and
-the combined X cases are release acceptance (P8), not here.
+The cases cover install, update and recovery. Release packaging has separate acceptance.
 
-C-11 (b), (c) use the A2 test seam TEAMUP_TEST_FAIL_AT (needs TEAMUP_ENABLE_TEST_COMMANDS),
-with filesystem faults (`.teamup/programs/core`, `.teamup` read-only) as an extra check.
+The interrupted-install cases inject faults with `TEAMUP_TEST_FAIL_AT` and
+`TEAMUP_ENABLE_TEST_COMMANDS`. They also check read-only
+`.teamup/programs/core` and `.teamup` directories.
 
 ## Retired `scripts/install_test.go` (TestLocalProjectInstallAndUpdate)
 
 | Old case | New property (`prebuilt_install_test.go`, `TestPrebuiltInstallProperties`) |
 |---|---|
 | wrong `--expected-sha256` refused; no target left | "wrong digest is refused and leaves no core" (`teamup install <core> --sha256`) |
-| install selects the core; `VerifyCore`; source "local", version 1.2.3 | "install selects a core that runs": pinned core answers `version --json` 1.2.3 and `plugin list`. The record's own fields are C-13 (`source.kind=file`). |
+| install selects the core; `VerifyCore`; source "local", version 1.2.3 | "install selects a core that runs": pinned core answers `version --json` 1.2.3 and `plugin list`. The install record identifies the file source (`source.kind=file`). |
 | project path with a space | the sandbox project folder is `project with space` |
 | `--project .` and default project from cwd | install runs in the project folder; "a relative source path installs" |
 | explicit empty `--project` refused (`usage:`) | no `--project` flag exists; replaced by "install outside a project is refused" |

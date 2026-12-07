@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Model-free precondition check for B-1's scripted app, independent of the UI."""
+"""Verify the scripted app produces the required worker events without a model or UI."""
 import json, os, pathlib, select, shutil, subprocess, sys, time
 binary,root,evidence=map(pathlib.Path,sys.argv[1:]);root.mkdir();(root/'bin').mkdir();shutil.copy(binary,root/'bin/claude');(root/'home').mkdir();(root/'work').mkdir()
 env={k:v for k,v in os.environ.items() if not k.startswith(('TEAMUP_','CLAUDE_','CODEX_','OPENCODE'))};env['HOME']=str(root/'home')

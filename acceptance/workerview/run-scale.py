@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""U-6: build the exact candidate's seam in a source archive, then read only.
+"""Build the history reader from the exact candidate source and run it read-only.
 No native application runs. No original history content is saved in evidence.
 """
 import argparse, json, os, pathlib, shutil, subprocess, time

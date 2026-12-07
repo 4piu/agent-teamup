@@ -1,8 +1,7 @@
 #!/usr/bin/python3
 """model-refusal real OpenCode relay with a private copy of the owner's app home.
 
-No native response is replaced and prompts pass through (A-1 needs the real
-refusal). Every prompt is noted (path and status only, no credentials) so the
+Prompts and native responses pass through to capture the provider’s real refusal. Every prompt is noted (path and status only, no credentials) so the
 case can count real model calls.
 """
 import base64
