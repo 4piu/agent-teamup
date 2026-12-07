@@ -23,7 +23,7 @@ func (p gatedPort) Submit(ctx context.Context, prompt connectorchat.Prompt, urge
 	return p.actorPort.Submit(ctx, prompt, urgent)
 }
 
-// SEENSTART B-1, B-4: while the landing is in flight the batch stays in the
+// While the landing is in flight the batch stays in the
 // record, delivered_through doesn't move and no Seen is queued; the batch is
 // accepted, and Seen queued, only when the landing settles as accepted.
 func TestDeliveryActorInFlightLandingIsNotSeenUntilAccepted(t *testing.T) {

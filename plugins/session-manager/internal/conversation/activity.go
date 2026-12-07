@@ -37,7 +37,7 @@ func chars(s string, n int) string {
 	return s
 }
 
-// ToolText is shared by activity and saved tool summaries (WV-2, WV-3).
+// ToolText is shared by activity and saved tool summaries.
 func ToolText(app, name string, input json.RawMessage) string {
 	var encoded string
 	if json.Unmarshal(input, &encoded) == nil && strings.HasPrefix(strings.TrimSpace(encoded), "{") && json.Valid([]byte(encoded)) {

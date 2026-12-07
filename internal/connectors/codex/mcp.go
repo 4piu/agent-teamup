@@ -575,7 +575,7 @@ type waitRoom interface {
 }
 
 // sessionEvent records a hook observation for a joined thread in memory and
-// answers at once; the room is told afterwards by the room's own loop (CW-10).
+// answers at once; the room is told afterwards by the room's own loop.
 // A thread that has not joined, or was dismissed, records nothing.
 func (router *byocRouter) sessionEvent(_ context.Context, request *mcp.CallToolRequest, input sessionEventInput) (*mcp.CallToolResult, sessionEventOutput, error) {
 	at := time.Now().UTC()

@@ -324,7 +324,7 @@ func TestQuestionBatchIDsRenderAsExactJSONStrings(t *testing.T) {
 
 func ptrTotal(n int64) *int64 { return &n }
 
-// ROOMSCALE B-7: an answered page carries no count and prints no total line.
+// An answered page carries no count and prints no total line.
 func TestRenderQuestionBatchPageOmitsTheTotalWhenNotCounted(t *testing.T) {
 	page := QuestionBatchPage{Items: []map[string]any{questionMessage("msg_1", 10, "answered")}, NextAfterSequence: 10}
 	got, err := RenderQuestionBatchPage(page, QuestionBatchesRequest{State: "answered"}, renderTestPresentation())

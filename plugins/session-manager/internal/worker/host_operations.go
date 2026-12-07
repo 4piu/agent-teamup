@@ -339,7 +339,7 @@ func (a *Actor) effectFailed(ctx context.Context, err error) (bool, error) {
 	return false, a.beginUndo(ctx, a.failureText(err))
 }
 
-// failureText is the text an error gives a result (H-1); a replaced error
+// failureText is the text an error gives a result; a replaced error
 // is logged once per call.
 func (a *Actor) failureText(err error) string {
 	if errors.Is(err, adapter.ErrUnsupported) {
@@ -371,7 +371,7 @@ func (a *Actor) resume(ctx context.Context) error {
 		return nil
 	}
 	if a.worker.State == "limited" && a.operation.Kind == "change_model" && a.operation.Commit.State != "committed" {
-		// L-9 leaves the process down, and MC-2 will apply the old pair
+		// A failed launch leaves the process down, and the next startup will apply the old pair
 		// at its next start. There's no live app to read back or restore.
 		return a.failLostModelChange(ctx)
 	}
@@ -573,7 +573,7 @@ func (a *Actor) undoEffect(ctx context.Context, step string) error {
 	}
 }
 
-// archiveOld is Clear's step after the rebind (SCALEHOST R-8): where the app
+// archiveOld is Clear's step after the rebind : where the app
 // archives, it archives the conversation the clear left behind. A failure or
 // timeout is logged and the clear carries on; only the host stopping returns an
 // error, which leaves the step pending to run again.

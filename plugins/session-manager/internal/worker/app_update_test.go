@@ -229,7 +229,7 @@ func TestAppUpdateLogsDistinctStartFailures(t *testing.T) {
 }
 
 // The predecessor schema (version 3, with app_version) is refused unchanged:
-// the owner's stores are converted by hand at the install (AT-345).
+// the owner's stores are converted by hand at the install.
 func TestHostStoreRefusesVersion3Unchanged(t *testing.T) {
 	ddl, err := os.ReadFile("testdata/host-store-v3.sql")
 	if err != nil {
@@ -431,7 +431,7 @@ func TestAppUpdateLogsLimitedLaunchFailureWhenStopAlsoFails(t *testing.T) {
 	}
 }
 
-// AT-403: the read that words a failed start asks for the worker's model, so
+// The read that words a failed start asks for the worker's model, so
 // an app that can wait for the model's provider to appear does so.
 type modelAwareAppUpdateAdapter struct {
 	*appUpdateTestAdapter

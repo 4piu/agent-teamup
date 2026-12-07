@@ -427,7 +427,7 @@ func TestAdminAuthorizationCannotReconcileDeadlines(t *testing.T) {
 	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM message_receipts WHERE message_id=? AND reply_state IS NULL`, 1, sent.Message.ID)
 }
 
-// R-3: assert the timer after public operations, without repairing it in tests.
+// Assert the timer after public operations, without repairing it in tests.
 func TestClosingDeadlineRefreshesTimer(t *testing.T) {
 	for _, operation := range []string{"answer", "withdraw", "delete"} {
 		for _, later := range []bool{false, true} {

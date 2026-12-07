@@ -277,7 +277,7 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	if text := externalMailboxMCPText(t, inbox); strings.Contains(text, sent.Message.ID) {
 		t.Fatalf("already Seen handover remains unread: %s", text)
 	}
-	// R-22: native whole-body presentation marks Seen; no acknowledge tool exists.
+	// Native whole-body presentation marks Seen; no acknowledge tool exists.
 	if acknowledged, err := session.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "acknowledge", Meta: mcp.Meta{"threadId": threadID}, Arguments: map[string]any{"ids": []string{sent.Message.ID}},
 	}); err == nil && acknowledged != nil && !acknowledged.IsError {

@@ -13,7 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// A-5: a pipe-backed HTTP peer lets the fake clock cover both an unanswered
+// A pipe-backed HTTP peer lets the fake clock cover both an unanswered
 // request and a response whose headers arrive but whose body never finishes.
 func TestStatusHTTPHeaderAndBodyDeadline(t *testing.T) {
 	for _, headers := range []bool{false, true} {

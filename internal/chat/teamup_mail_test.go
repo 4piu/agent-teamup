@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// R-19/R-38: discovery and first mail commit together, in order, to one member.
+// Discovery and first mail commit together, in order, to one member.
 func TestPrivateMailAnnouncesChannelOnceToItsMember(t *testing.T) {
 	room := newRoomFixture(t)
 	recipient := mustAttachAgent(t, room, "private-recipient")

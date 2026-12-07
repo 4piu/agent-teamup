@@ -75,7 +75,7 @@ func ReadOpenCode(ctx context.Context, path, subject string, q adapter.HistoryQu
 		}
 		var parts []OpenCodePart
 		// A row's parts count against the read budget with its own data, and
-		// are read only when the row fits it (AT-371 OC-2).
+		// are read only when the row fits it.
 		if hasParts && kind == "assistant" && size <= scanBudget && openCodeContentEmpty([]byte(data)) {
 			var extra int64
 			if extra, err = openCodePartBytes(ctx, db, id); err != nil {
@@ -187,7 +187,7 @@ func ReadOpenCode(ctx context.Context, path, subject string, q adapter.HistoryQu
 }
 
 // openCodeHasParts reports whether the database has the session_part table
-// (OpenCode 2.4 and later); an older database reads as before (OC-3).
+// (OpenCode 2.4 and later); an older database reads as before.
 func openCodeHasParts(ctx context.Context, db *sql.DB) (bool, error) {
 	var n int
 	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='session_part'`).Scan(&n)
@@ -195,7 +195,7 @@ func openCodeHasParts(ctx context.Context, db *sql.DB) (bool, error) {
 }
 
 // openCodeContentEmpty reports whether an assistant row has no inline
-// content, so that it takes its content from its parts (OC-1).
+// content, so that it takes its content from its parts.
 func openCodeContentEmpty(raw []byte) bool {
 	var data struct{ Content []json.RawMessage }
 	return json.Unmarshal(raw, &data) == nil && len(data.Content) == 0

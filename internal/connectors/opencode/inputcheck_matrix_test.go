@@ -11,7 +11,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/settings"
 )
 
-// INPUTCHECK A-1 and A-2, route: the OpenCode bridge owner (a "chat.<tool>" call).
+// Route: the OpenCode bridge owner (a "chat.<tool>" call).
 func TestInputCheckOpenCodeBridgeRoute(t *testing.T) {
 	connectortest.RunMatrix(t, func(t *testing.T, cell connectortest.Cell) (string, int) {
 		owner, fixture := newOwnerFixture(t, true)
@@ -52,7 +52,7 @@ func (r inputCheckPersistentRoom) Snapshot(ctx context.Context) (map[string]any,
 	return r.persistentFakeRoom.Snapshot(ctx)
 }
 
-// INPUTCHECK A-1 and A-2, route: the OpenCode managed MCP server. The room is
+// Route: the OpenCode managed MCP server. The room is
 // attached before the call; reaching it is the first call into it.
 func TestInputCheckOpenCodeManagedRoute(t *testing.T) {
 	connectortest.RunMatrix(t, func(t *testing.T, cell connectortest.Cell) (string, int) {
@@ -67,7 +67,7 @@ func TestInputCheckOpenCodeManagedRoute(t *testing.T) {
 	})
 }
 
-// INPUTCHECK A-4, route: the OpenCode managed MCP server's published schemas.
+// Schema check for the OpenCode managed MCP server's published schemas.
 func TestInputCheckOpenCodeSchemas(t *testing.T) {
 	room := newPersistentFakeRoom(connectorchat.Attachment{MemberID: "mem_test", NativeSubject: "ses_0123456789abcdefghijklmnop"})
 	connectortest.AssertInputSchemas(t, connectortest.ListTools(t, managedServer(room, t.TempDir()), nil))

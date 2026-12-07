@@ -333,8 +333,8 @@ func runCopilotConnector(args []string, projectRoot string, stdin io.Reader, std
 	return connectorHarnessUsage(stderr, "copilot")
 }
 
-// runAntigravityConnector serves the managed route (host.md §29, AG-3) and the
-// person-run one (spec AT-348): install|uninstall, mcp and hook.
+// runAntigravityConnector serves the managed route  and the
+// person-run one : install|uninstall, mcp and hook.
 func runAntigravityConnector(args []string, projectRoot string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) >= 1 && (args[0] == "install" || args[0] == "uninstall") {
 		dryRun := len(args) == 2 && args[1] == "--dry-run"

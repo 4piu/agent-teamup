@@ -12,7 +12,7 @@ import (
 )
 
 // Shared mailbox invariants use a shipped OpenCode bridge. Unlike Pi's retired
-// hold, OpenCode accepts queue/steer delivery while working (P4d-own).
+// hold, OpenCode accepts queue/steer delivery while working.
 func TestOpenCodeMailboxLandingAndSeenBlackBox(t *testing.T) {
 	if testing.Short() {
 		t.Skip("process fixture")

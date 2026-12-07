@@ -44,7 +44,7 @@ func (room *localRoom) refreshRolloutActivity(ctx context.Context) {
 }
 
 // sessionEvent records a hook observation in memory and wakes the observer
-// loop, which publishes it after the hook has been answered (CW-10).
+// loop, which publishes it after the hook has been answered.
 func (room *localRoom) sessionEvent(turnID, event string, at time.Time) {
 	if room.rollout == nil {
 		return

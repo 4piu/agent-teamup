@@ -12,7 +12,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 )
 
-// CR-1 (P8 R-23a) for Codex: the owner's real .codex files from the live
+// The owner's real.codex files from the live
 // project (paths scrubbed), plus an unrelated hook beside Teamup's, an older
 // attach shape and a mixed group.
 const (
@@ -75,7 +75,7 @@ func crSessionStart(t *testing.T, data []byte) []any {
 	return document.Hooks["SessionStart"]
 }
 
-func TestCR1OwnerFilesInstallIdempotently(t *testing.T) {
+func TestOwnerFilesInstallIdempotently(t *testing.T) {
 	root := crProject(t, "owner-config.toml", crOwnerHooks(t))
 	plan, err := PlanBootstrap(root, connectortest.NativeFixturePath(crExecutable), codexFixtureProgram(crCodex), crRoom)
 	if err != nil {
@@ -105,7 +105,7 @@ func TestCR1OwnerFilesInstallIdempotently(t *testing.T) {
 	}
 }
 
-func TestCR1OlderAttachShapeIsRefreshedInPlaceAndOthersKept(t *testing.T) {
+func TestOlderAttachShapeIsRefreshedInPlaceAndOthersKept(t *testing.T) {
 	other := `{"matcher":"^startup$","hooks":[{"type":"command","command":"my-startup","timeout":5}]}`
 	older := `{"matcher":"startup","hooks":[{"type":"mcp_tool","server":"teamup","tool":"attach","input":{"native_subject":"${session_id}"},"timeout":10}]}`
 	root := crProject(t, "", `{"theme":"x","hooks":{"SessionStart":[`+other+`,`+older+`],"Stop":[{"hooks":[{"type":"command","command":"bye"}]}]}}`)
@@ -143,7 +143,7 @@ func TestCR1OlderAttachShapeIsRefreshedInPlaceAndOthersKept(t *testing.T) {
 	}
 }
 
-func TestCR1MixedAttachGroupIsRefusedNamingEventAndFile(t *testing.T) {
+func TestMixedAttachGroupIsRefusedNamingEventAndFile(t *testing.T) {
 	root := crProject(t, "", `{"hooks":{"SessionStart":[{"hooks":[{"type":"mcp_tool","server":"teamup","tool":"attach","input":{}},{"type":"command","command":"x"}]}]}}`)
 	path := filepath.Join(root, ".codex", "hooks.json")
 	want := "conflicting Teamup Codex SessionStart hook already exists in " + path

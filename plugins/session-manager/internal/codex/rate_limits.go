@@ -20,7 +20,7 @@ const UsageLimitExceeded = "usageLimitExceeded"
 const Unauthorized = "unauthorized"
 
 // UsageReadUnauthorized reports whether a usage read was refused because the
-// account isn't signed in (TURNFAIL TF-6, SIGNEDOUT SO-1). Two shapes are
+// account isn't signed in. Two shapes are
 // recorded: the usage endpoint's 401 Unauthorized, and JSON-RPC -32600 saying
 // account authentication is required to read rate limits.
 func UsageReadUnauthorized(err error) bool {

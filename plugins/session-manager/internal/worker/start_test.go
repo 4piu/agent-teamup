@@ -49,7 +49,7 @@ func TestJoinDeadlineAndExactFailureText(t *testing.T) {
 	}
 }
 
-// system/host.md §§2–3: timeout and exit-before-join share this decision.
+// timeout and exit-before-join share this decision.
 func TestJoinFailureByOperationAndCommit(t *testing.T) {
 	for _, row := range []struct {
 		kind          string

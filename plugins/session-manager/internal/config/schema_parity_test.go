@@ -11,7 +11,7 @@ import (
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// R-3: exercise the host's refusal branches through the same sections it loads
+// Exercise the host's refusal branches through the same sections it loads
 // in production, and validate those inputs with the room's compiler and regex.
 func TestConfigurationSchemaParity(t *testing.T) {
 	schemas := map[string]*jsonschema.Schema{}
@@ -120,7 +120,7 @@ func TestConfigurationSchemaParity(t *testing.T) {
 			}
 		}
 	}
-	// R-2 intentionally tightens the room to 1024 characters. Keep this
+	// The room applies its own 1024-character limit. Keep this
 	// visible boundary separate from the host's 4096-byte refusal above.
 	for _, key := range []string{"codex_binary", "claude_binary", "copilot_binary", "antigravity_binary", "opencode_binary", "teamup_binary"} {
 		t.Run(key+"/schema-character-bound", func(t *testing.T) {

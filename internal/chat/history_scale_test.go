@@ -18,7 +18,7 @@ import (
 
 const r8HistoryMessages = 1025
 
-func TestR8LongHistoryPaginationRestartAndIntegrity(t *testing.T) {
+func TestLongHistoryPaginationRestartAndIntegrity(t *testing.T) {
 	config := Config{}
 	room := newRoomFixtureWithConfig(t, config)
 	firstChannel, err := room.repo.CreateChannel(room.ctx, room.actor, "history-a-key", "history-a", "")
@@ -167,7 +167,7 @@ func TestR8LongHistoryPaginationRestartAndIntegrity(t *testing.T) {
 	}
 }
 
-func TestR8RoomEntitiesOutgrowFormerLifetimeCaps(t *testing.T) {
+func TestRoomEntitiesOutgrowFormerLifetimeCaps(t *testing.T) {
 	room := newRoomFixture(t)
 	const agentWaveSize = 129 // More than the former 128-member cohort ceiling.
 	firstWave := make([]Member, 0, agentWaveSize)

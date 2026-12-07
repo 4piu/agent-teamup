@@ -1,5 +1,5 @@
 // Command dev-base prints the base version of the next dev release
-// (AT-505 RC-2) from the repository's tags, one per line on standard input.
+// from the repository's tags, one per line on standard input.
 // It is release tooling, not a shipped Teamup command.
 package main
 

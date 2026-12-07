@@ -14,7 +14,7 @@ func wholeMessage(i, size int) Message {
 	return m
 }
 
-// LANDWHOLE A-1 (L-1, L-2): the planner measures the whole request against the
+// The planner measures the whole request against the
 // route's capacity alone, newest first, and never cuts a body.
 func TestPlanLandingShowsWholeBodiesUpToTheRoutesCapacity(t *testing.T) {
 	const (
@@ -87,7 +87,7 @@ func repeatSize(size, n int) []int {
 	return out
 }
 
-// L-2: a header, instruction lines and count line that alone exceed the
+// A header, instruction lines and count line that alone exceed the
 // capacity fail the plan; a zero capacity is no longer a value.
 func TestPlanLandingNeedsAPositiveCapacity(t *testing.T) {
 	cfg := landingTestSettings()
@@ -103,7 +103,7 @@ func TestPlanLandingNeedsAPositiveCapacity(t *testing.T) {
 	}
 }
 
-// L-6: a stored batch carries message IDs and nothing about cuts or byte
+// A stored batch carries message IDs and nothing about cuts or byte
 // settings; the retired shapes do not decode.
 func TestDeliveryRecordShownIsAnArrayOfIDs(t *testing.T) {
 	r := EmptyDeliveryRecord()
@@ -179,7 +179,7 @@ func firstDuplicateKey(data []byte) (string, error) {
 	return walk()
 }
 
-// L-6: the record schema is one complete definition, with no repeated key and
+// The record schema is one complete definition, with no repeated key and
 // no leftover of the retired {id, cut} item or byte settings.
 func TestDeliveryRecordSchemaHasNoDuplicateKeysOrRetiredShapes(t *testing.T) {
 	body, err := os.ReadFile("testdata/delivery_record.schema.json")

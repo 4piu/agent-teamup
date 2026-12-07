@@ -228,7 +228,7 @@ func TestTranscriptLimitSevenDayShape(t *testing.T) {
 	}
 }
 
-// With no earlier result, the turn's record runs from the process start (L-11),
+// With no earlier result, the turn's record runs from the process start,
 // not from the landing or a start marker, and names the prompt its result names.
 func TestLimitedTurnRunsFromTheProcessStartAndNamesRequest(t *testing.T) {
 	const request = "11111111-1111-4111-8111-111111111111"
@@ -271,7 +271,7 @@ func TestLimitedTurnRunsFromTheProcessStartAndNamesRequest(t *testing.T) {
 	}
 }
 
-// The AT-291 acceptance failure: a refused turn and the free turn that follows
+// A refused turn and the free turn that follows
 // it, with every transcript record carrying one and the same timestamp (the
 // refusal and the turn's end fall in one millisecond when the app answers
 // fast). The free turns are not limited; the refused ones are.

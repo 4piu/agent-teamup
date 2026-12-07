@@ -1,6 +1,6 @@
 //go:build acceptance
 
-// Model-free native wire peers for MANAGEDROOT A-4. Records the actual
+// Model-free native wire peers for managed worker launch tests. Records the actual
 // adapter's argv/config; never invokes an installed native application.
 package main
 

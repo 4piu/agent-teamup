@@ -32,7 +32,7 @@ func newExternalAPIClient(socket string) *externalAPIClient {
 	return &externalAPIClient{http: &http.Client{Transport: transport, Timeout: 3 * time.Second}}
 }
 
-// joinAndBootstrap is a BYOC agent attach after P3: explicit join
+// joinAndBootstrap is a BYOC agent attach via explicit join
 // (enrollment only), then the reattach-only bootstrap.
 func (client *externalAPIClient) joinAndBootstrap(t *testing.T, body string) (int, []byte) {
 	t.Helper()
@@ -366,7 +366,7 @@ func TestHTTPAPIExternalBlackBox(t *testing.T) {
 	}
 	demandClient := newExternalAPIClient(demandStatus.SocketPath)
 	demandHandle, _ := externalOperator(t, demandClient, true)
-	// S1: an attached session is presence, not use. While it stays open and
+	// an attached session is presence, not use. While it stays open and
 	// only heartbeats, the server still idles out after the idle timeout.
 	passive := map[string]string{"Teamup-Intent": "passive"}
 	stopped := false

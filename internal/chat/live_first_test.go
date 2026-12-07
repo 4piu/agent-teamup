@@ -4,7 +4,7 @@ import "testing"
 
 // A live change made before, during or after a stream's registration and
 // capture reaches the stream through exactly one of the snapshot and the
-// buffer (room.md L-1).
+// buffer.
 func TestLiveChangeRacingRegistrationIsInExactlyOneOfSnapshotAndBuffer(t *testing.T) {
 	hub := newRuntimeHub(t)
 	add := func(id string) {
@@ -46,7 +46,7 @@ func TestLiveChangeRacingRegistrationIsInExactlyOneOfSnapshotAndBuffer(t *testin
 }
 
 // Every stream registers and captures its first live snapshot together,
-// including one that resumes from a recent cursor (room.md L-1).
+// including one that resumes from a recent cursor.
 func TestRegisterLiveCursorCapturesSnapshotWithoutReset(t *testing.T) {
 	room := longLeaseRoom(t)
 	first := addEvents(t, room, 20)

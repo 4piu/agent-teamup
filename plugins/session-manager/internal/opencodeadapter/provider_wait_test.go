@@ -10,7 +10,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
 )
 
-// AT-403 (host.md O-6): OpenCode builds its model catalog in stages and a
+// OpenCode builds its model catalog in stages and a
 // partial stage can repeat itself, so a settled catalog that lacks the
 // worker's provider, while that provider's sign-in is active, is read again
 // before the start fails.

@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// A-7 (install.md §13 rule 1): attachments and worker host stores are
+// Attachments and worker host stores are
 // Teamup's own files; destroy lists and removes them and keeps nothing as
 // unrecognised.
 func TestDestroyRemovesAttachmentsAndHostStores(t *testing.T) {

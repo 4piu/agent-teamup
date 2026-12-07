@@ -148,7 +148,7 @@ func (server *Server) createWorkerCommand(writer http.ResponseWriter, request *h
 	writeJSON(writer, http.StatusCreated, result)
 }
 
-// Invalid known query values are passed to chat, preserving D-R47's role and
+// Invalid known query values are passed to chat, preserving chat's role and
 // history-member precedence. Unknown query fields remain shape errors.
 func workerCommandQuery(request *http.Request) (int, string, error) {
 	values, err := url.ParseQuery(request.URL.RawQuery)

@@ -84,7 +84,7 @@ func tarGz(t *testing.T, path, name string) []byte {
 	return out.Bytes()
 }
 
-// TestUpdateBothChannels is AT-505 A-3: a fake release source serves v0.1.0 and
+// TestUpdateBothChannels uses a fake release source that serves v0.1.0 and
 // a newer dev; update follows, records and leaves the channel.
 func TestUpdateBothChannels(t *testing.T) {
 	if testing.Short() {

@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// legacySearchExcerpt (the per-message lookup AT-484 replaced) asks FTS5 to mark the matches in one message, removes
+// legacySearchExcerpt  asks FTS5 to mark the matches in one message, removes
 // exactly the markers it inserted, and cuts a piece of at most limit bytes
 // around the first match. Mention spans are never cut in two (cutExcerpt).
 // The file names are marked in the same read and reported as the files whose

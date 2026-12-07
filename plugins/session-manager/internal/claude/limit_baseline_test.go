@@ -9,8 +9,7 @@ import (
 	"time"
 )
 
-// Where the transcript baseline sits against the first turn (AUTORESUME L-10,
-// AT-291 review). The baseline is taken before the app runs, so it comes first
+// The transcript baseline is taken before the app runs, so it comes first
 // in every order. The first turn is a prompt Teamup lands or one the app starts
 // itself; the app writes its refusal record at each point the turn offers (or
 // after the result); the transcript may already hold a refusal from an earlier

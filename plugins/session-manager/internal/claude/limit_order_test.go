@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// Turn identity under every legal order of events (AUTORESUME L-11, A-14).
+// Turn identity under every legal order of events.
 //
 // Four turns run one at a time: the prompts A, B and C that Teamup lands, and
 // one turn the app starts itself (N), placed at each of the four positions

@@ -47,7 +47,7 @@ func writeBundleFile(t *testing.T, bundle, rel, contents string) {
 const ownKey = "plugins/fixture.service.json"
 const strictSchema = `{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"]}`
 
-// U-1: SC-1 and SC-2 on real bundle folders.
+// These cases validate schemas and defaults in real bundle folders.
 func TestSCHEMACHECKContentCheck(t *testing.T) {
 	big := `{"description":"` + strings.Repeat("x", configprovider.MaxJSONSectionBytes) + `"}`
 	cases := []struct {
@@ -121,7 +121,7 @@ func TestSCHEMACHECKContentCheck(t *testing.T) {
 	}
 }
 
-// U-3: the launcher's install path (`teamup install <folder>` calls
+// The launcher's install path (`teamup install <folder>` calls
 // InstallBundle after its own core checks) refuses a bundle whose declared
 // schema is missing, before anything is published.
 func TestSCHEMACHECKInstallRefusesMissingSchema(t *testing.T) {

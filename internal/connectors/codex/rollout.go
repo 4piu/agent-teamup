@@ -18,8 +18,7 @@ const (
 	rolloutMaxLineBytes = 1 << 20
 	rolloutReadChunk    = 64 << 10
 	rolloutPollInterval = time.Second
-	// rolloutSearchSpacing keeps searches for a missing rollout apart
-	// (connector.md §4.1, R-1).
+	// rolloutSearchSpacing keeps searches for a missing rollout apart.
 	rolloutSearchSpacing = 30 * time.Second
 	// A larger backlog than this after a reader stall is rescanned from the
 	// bounded tail instead of being read in one polling pass.
@@ -72,7 +71,7 @@ type rolloutObserver struct {
 	publish   bool // a hook changed display; the observer's loop publishes it
 }
 
-// pendingWait is an approval the person has not answered yet (CW-1).
+// pendingWait is an approval the person has not answered yet.
 type pendingWait struct {
 	turnID string
 	at     time.Time
@@ -127,7 +126,7 @@ func (observer *rolloutObserver) poll(now time.Time) (nativeActivity, bool) {
 	// missed transitions remain visible at their original observation time.
 	observer.overlayMu.Lock()
 	// A pending approval wait keeps the display until a hook or a later
-	// lifecycle record ends it (CW-4).
+	// lifecycle record ends it.
 	if observer.wait == nil && (observer.display.ObservedAt == nil || candidate.ObservedAt != nil && candidate.ObservedAt.After(*observer.display.ObservedAt)) {
 		observer.display = candidate
 	}
@@ -366,7 +365,7 @@ func (observer *rolloutObserver) noteDiscarded(data []byte) {
 }
 
 // rolloutEndsWait ends a pending approval wait when a lifecycle record of any
-// turn is stamped strictly after the wait began (CW-3).
+// turn is stamped strictly after the wait began.
 func (observer *rolloutObserver) rolloutEndsWait(record *rolloutRecord) {
 	at := recordTime(record)
 	observer.overlayMu.Lock()
@@ -376,7 +375,7 @@ func (observer *rolloutObserver) rolloutEndsWait(record *rolloutRecord) {
 	}
 }
 
-// hookEvent applies one Codex hook observation received at `at` (CW-1, CW-2).
+// hookEvent applies one Codex hook observation received at `at`.
 // It only changes in-memory state; the observer's loop publishes the display.
 func (observer *rolloutObserver) hookEvent(turnID, event string, at time.Time) {
 	observer.overlayMu.Lock()

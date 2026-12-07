@@ -13,7 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// FGR: system/connector.md "A tool call while not connected", spec 02 §5.
+// A tool call can establish the connection once the user approves it.
 // Isolate the bootstrap test's recovery tail from its mailbox/queue assertions.
 func TestCodexConnectorForegroundRecoveryBlackBox(t *testing.T) {
 	if testing.Short() {

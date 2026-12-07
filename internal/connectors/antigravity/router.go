@@ -16,7 +16,7 @@ import (
 
 type enrollFunc func(ctx context.Context, subject, key string) (localroom.JoinResult, error)
 
-// route is the process's delivery route, chosen once (AB-3). An empty kind
+// route is the process's delivery route, chosen once. An empty kind
 // means no port: mail waits in the room.
 type route struct {
 	kind       routeKind
@@ -25,7 +25,7 @@ type route struct {
 }
 
 // router serves the tools of one connector process: every call names its
-// conversation in `_meta`, and one attachment is active (AB-1, AB-2).
+// conversation in `_meta`, and one attachment is active.
 type router struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -103,7 +103,7 @@ func newRouter(ctx context.Context, roomID string, factory RoomFactory, enroll e
 	return r
 }
 
-// selectRouteFromEnvironment is AB-3: tmux when TMUX_PANE is set, else hooks.
+// selectRouteFromEnvironment selects tmux when TMUX_PANE is set, else hooks.
 func selectRouteFromEnvironment() route {
 	pane, set := os.LookupEnv("TMUX_PANE")
 	if !set {
@@ -127,7 +127,7 @@ func (r *router) route(room Room, a *attachment) route {
 	return r.chosen
 }
 
-// idleNotice logs the idle limit once per process, at the first hooks hand-over (AB-14).
+// idleNotice logs the idle limit once per process, at the first hooks hand-over.
 func (r *router) idleNotice(room Room, a *attachment) {
 	r.idleOnce.Do(func() { a.logDiagnostic(room, idleLimitText) })
 }
@@ -181,7 +181,7 @@ func (r *router) newAttachmentLocked(conversation string) *attachment {
 	}
 }
 
-// conversationOf is AB-1: the call's `_meta` conversation ID, canonical or nothing.
+// conversationOf extracts the call's `_meta` conversation ID, canonical or nothing.
 func conversationOf(request *mcp.CallToolRequest) (string, error) {
 	if request != nil && request.Params != nil {
 		if value, ok := request.Params.Meta[conversationMeta].(string); ok && IsConversationID(value) {
@@ -192,8 +192,7 @@ func conversationOf(request *mcp.CallToolRequest) (string, error) {
 }
 
 // attachmentFor returns the active attachment for the call's conversation. A
-// call from another conversation that is a member makes it the active one
-// (AB-2); one that is not is answered as unjoined and changes nothing.
+// call from another conversation that is a member makes it the active one. One that is not is answered as unjoined and changes nothing.
 func (r *router) attachmentFor(ctx context.Context, request *mcp.CallToolRequest) (*attachment, error) {
 	conversation, err := conversationOf(request)
 	if err != nil {

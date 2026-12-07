@@ -22,7 +22,7 @@ func failedError(info string) string {
 	return `{"message":"` + revokedMessage + `","codexErrorInfo":` + info + `,"additionalDetails":null}`
 }
 
-// U-1: how Codex's turn outcomes are judged (TF-1).
+// How Codex's turn outcomes are judged.
 func TestFailedTurnsAreJudgedByCodexErrorInfo(t *testing.T) {
 	for _, c := range []struct {
 		name, status, err string
@@ -62,7 +62,7 @@ func TestFailedTurnsAreJudgedByCodexErrorInfo(t *testing.T) {
 	}
 }
 
-// U-4: a failed setup turn fails Create and removes the thread (TF-4).
+// A failed setup turn fails Create and removes the thread.
 func TestCreateWithFailedSetupTurn(t *testing.T) {
 	for _, c := range []struct {
 		name, info, text string
@@ -96,7 +96,7 @@ func TestCreateWithFailedSetupTurn(t *testing.T) {
 	}
 }
 
-// U-5 (TF-6): a usage read refused for sign-in reaches the host as an Error
+// A usage read refused for sign-in reaches the host as an Error
 // classified auth_required, with no turn running.
 func TestUsageReadSignInRefusalIsAnAuthError(t *testing.T) {
 	n := &limitNative{notifyingNative: &notifyingNative{fakeNative: fake(), notices: make(chan codex.Notification)}}

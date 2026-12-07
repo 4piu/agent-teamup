@@ -13,7 +13,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 )
 
-// Bounds of the CLI reads (host.md §29). The usage read's bound is
+// Bounds of the CLI reads. The usage read's bound is
 // usagepoll.Timeout.
 const (
 	modelsTimeout = 15 * time.Second
@@ -33,8 +33,7 @@ type CommandResult struct {
 // whose process group it then kills. A non-zero exit is a result, not an error.
 type Runner func(ctx context.Context, dir, binary string, args ...string) (CommandResult, error)
 
-// CommandError is a command that exited non-zero. It carries what AG-16 and
-// AG-17 read: the exit code and stderr.
+// CommandError carries the exit code and stderr from a failed command.
 type CommandError struct {
 	Command  string
 	ExitCode int
@@ -108,7 +107,7 @@ func (a *Adapter) run(ctx context.Context, timeout time.Duration, args ...string
 	return run(ctx, a.Project, a.binary(), args...)
 }
 
-// readModels is AG-2's `agy models`: the model IDs in the order listed.
+// readModels runs `agy models`: the model IDs in the order listed.
 func (a *Adapter) readModels(ctx context.Context) ([]string, error) {
 	result, err := a.run(ctx, modelsTimeout, "models")
 	if err != nil {
@@ -142,7 +141,7 @@ func parseModels(stdout string) ([]string, error) {
 	return ids, nil
 }
 
-// clean is AG-17's `agy conversations clean --yes <id>`.
+// clean runs `agy conversations clean --yes <id>`.
 func (a *Adapter) clean(ctx context.Context, id string) error {
 	result, err := a.run(ctx, cleanTimeout, "conversations", "clean", "--yes", id)
 	if err != nil {

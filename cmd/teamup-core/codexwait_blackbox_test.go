@@ -16,7 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// CODEXWAIT I-1: the test plays Codex; the room and MCP connector are real
+// The test plays Codex; the room and MCP connector are real
 // processes. No model, connector implementation seam, or injected status is used.
 func TestCodexwaitI1ApprovalActivityBlackBox(t *testing.T) {
 	if testing.Short() {

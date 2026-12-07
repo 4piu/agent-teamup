@@ -11,7 +11,7 @@ import (
 // A partial native frame fails the controller and ends the process that can no longer be framed. That end is the
 // manager's own doing, so it must read as a confirmed termination: Close after Done returns no error. Before, the
 // "signal: terminated" of the process we signalled made Close fail, the manager's exit observer gave up, and the binding
-// stayed `ready` with nothing visible while the next message hung (AT-150 T-2).
+// stayed `ready` with nothing visible while the next message hung.
 func TestPartialWriteTerminationIsAConfirmedExitForClose(t *testing.T) {
 	controller := launchBlockingClaude(t)
 	defer func() { _ = controller.Close(context.Background()) }()

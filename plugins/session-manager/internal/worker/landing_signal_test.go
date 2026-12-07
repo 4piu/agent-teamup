@@ -136,7 +136,7 @@ func TestRefusedLandingIsNeverReported(t *testing.T) {
 	}
 }
 
-// AT-346 OQ-5: a turn that ended without taking a queued landing drops that
+// A turn that ended without taking a queued landing drops that
 // landing once, and the worker stays running.
 func TestDroppedReportsAQueuedLandingNotStartedOnce(t *testing.T) {
 	a, log := runningLandingActor(t, &landApp{actorApp: &actorApp{}})

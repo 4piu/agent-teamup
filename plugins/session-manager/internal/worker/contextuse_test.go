@@ -9,7 +9,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
-// A-2 uses the existing context input so the fail-before check executes on
+// The test uses the existing context input so the fail-before check executes on
 // the base without requiring the new adapter vocabulary to compile first.
 func TestContextuseReportsCoalesce(t *testing.T) {
 	a, _, _, room := actorFixture(t, sampleWorker())

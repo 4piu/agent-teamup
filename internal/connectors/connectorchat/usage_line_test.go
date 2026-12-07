@@ -8,7 +8,7 @@ import (
 
 func usageText(s string) *string { return &s }
 
-// AT-485 A-2: the line's text, byte for byte.
+// The line's text, byte for byte.
 func TestUsageLineFormat(t *testing.T) {
 	reset := "2026-12-03T14:00:00Z"
 	cases := []struct {
@@ -54,7 +54,7 @@ func usageEntries(n int) []UsageEntry {
 	return all[:n]
 }
 
-// AT-485 A-2 (UL-5): every landing carries the lines, in the summary's order,
+// Every landing carries the lines, in the summary's order,
 // after the instruction lines, whatever the batch shows; a rebuild is the same text.
 func TestLandingCarriesUsageLines(t *testing.T) {
 	instructions := func() LandingSummary {
@@ -143,7 +143,7 @@ func (p LandingPlan) selectedFor(newest []Message) []Message {
 	return shown
 }
 
-// UL-6: the lines count toward the prompt's size, before any message is shown.
+// The lines count toward the prompt's size, before any message is shown.
 func TestUsageLinesCountTowardTheLandingSize(t *testing.T) {
 	summary := LandingSummary{ThroughSequence: 2, Count: 2}
 	newest := []Message{landingTestMessage(2), landingTestMessage(1)}

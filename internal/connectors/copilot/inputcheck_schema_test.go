@@ -12,7 +12,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 )
 
-// INPUTCHECK A-4, Copilot bridge: the parameter schemas the generated
+// The Copilot bridge's parameter schemas the generated
 // extension registers carry the same bounds as the managed MCP server. The
 // extension runs under node against a fake SDK that writes the tools it is
 // given and exits.

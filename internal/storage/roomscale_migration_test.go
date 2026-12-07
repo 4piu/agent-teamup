@@ -12,7 +12,7 @@ const (
 	roomscaleOwner    = "mem_0000000000000000000000000c"
 )
 
-// ROOMSCALE B-1: migration 0045 backfills the receipt's channel, the mention's
+// Migration 0045 backfills the receipt's channel, the mention's
 // sequence and a reply's original sender, then replaces the lookup indexes.
 func TestRoomscaleMigrationBackfillsAndIndexes(t *testing.T) {
 	path := privateDBPath(t)

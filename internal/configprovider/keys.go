@@ -87,7 +87,7 @@ var specialKinds = map[string]string{
 }
 
 // meanings is every entry's English meaning, the text of the page's info
-// icon. The page's catalog carries the same text (AT-500 T-1).
+// icon. The page's catalog carries the same text.
 var meanings = map[string]string{
 	"display_name":              "The name shown at the top of the page and in the browser tab. Leave it empty for no name.",
 	"on_demand":                 "On: the room starts by itself when an agent or the web page needs it, and stops after it has been unused for a while. Off: it runs only while you start it with teamup start.",

@@ -12,7 +12,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/logrotate"
 )
 
-// traceMaxBytes is the host trace file's documented bound (host.md §8): one old
+// traceMaxBytes is the host trace file's documented bound: one old
 // file is kept.
 const traceMaxBytes = 1 << 20
 
@@ -20,8 +20,8 @@ const traceMaxBytes = 1 << 20
 const traceWarningEvery = time.Hour
 
 // deliveryTrace is the host's record of each hand-over to an app, in
-// `<project>/.teamup/logs/plugins/teamup.session-manager.trace`. Limited turns additionally record bounded native stream frames (L-11);
-// a failed write is dropped (T-5).
+// `<project>/.teamup/logs/plugins/teamup.session-manager.trace`. Limited turns additionally record bounded native stream frames;
+// a failed write is dropped.
 type deliveryTrace struct {
 	writer        *logrotate.Writer
 	log           func(string, ...any)
@@ -40,7 +40,7 @@ type startedTurn struct{ key, batch string }
 
 // landing is one frame's rows so far. A native settlement can arrive before
 // the managed-link handler records the hand-over; it waits, so the rows stay
-// in causal order (T-2).
+// in causal order.
 type landing struct {
 	batch, app string
 	sent       bool
@@ -201,7 +201,7 @@ func (t *deliveryTrace) turnNote(member, request, note string) {
 	}
 }
 
-// turnEnded records how the turn that took a landing ended (TF-5). An app
+// turnEnded records how the turn that took a landing ended. An app
 // that doesn't name the request ends its oldest started turn.
 func (t *deliveryTrace) turnEnded(member, request, outcome string) {
 	t.landMu.Lock()

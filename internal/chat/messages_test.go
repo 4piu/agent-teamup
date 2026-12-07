@@ -748,5 +748,5 @@ func assertMessageEventCounts(t *testing.T, room *roomFixture, messages, events 
 
 func ExampleRepository_ListMessages_authenticationBoundary() {
 	fmt.Println("R3 authenticates active room membership before room-wide history reads")
-	// Output: R3 authenticates active room membership before room-wide history reads
+	// Output: chat authenticates active room membership before room-wide history reads
 }

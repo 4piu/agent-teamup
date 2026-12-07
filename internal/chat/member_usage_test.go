@@ -22,7 +22,7 @@ func usageSummary(t *testing.T, room *roomFixture, member string) []UsageEntry {
 	return summary.Usage
 }
 
-// AT-485 A-1 (UL-1 to UL-4): which windows a member's summary lists, from which
+// Which windows a member's summary lists, from which
 // reading, in which order, against the live setting.
 func TestMemberSummaryUsageWindows(t *testing.T) {
 	room := newRoomFixture(t)
@@ -122,7 +122,7 @@ func TestMemberSummaryUsageWindows(t *testing.T) {
 	room.repo.SettingsHolder().UpdateForTest(func(s *settings.Settings) { s.UsageWarnPercent = 90 })
 	same("managed worker at 90", usageSummary(t, room, managed.Member.ID), []UsageEntry{wantAt80[0], wantAt80[1], wantAt80[3]})
 	room.repo.SettingsHolder().UpdateForTest(func(s *settings.Settings) { s.UsageWarnPercent = 80 })
-	// AT-500 A-6, B-5: with the warning off the summary carries no usage, read live.
+	// With the warning off the summary carries no usage, read live.
 	room.repo.SettingsHolder().UpdateForTest(func(s *settings.Settings) { s.UsageWarning = false })
 	same("managed worker at 80, warning off", usageSummary(t, room, managed.Member.ID), []UsageEntry{})
 	room.repo.SettingsHolder().UpdateForTest(func(s *settings.Settings) { s.UsageWarning = true })
@@ -149,7 +149,7 @@ func TestMemberSummaryUsageIsAlwaysPresent(t *testing.T) {
 	}
 }
 
-// UL-8: the app is the group's display name as the page's usage summary shows it.
+// The app is the group's display name as the page's usage summary shows it.
 func TestUsageAppIsTheDisplayNameThePageShows(t *testing.T) {
 	label := func(s string) *string { return &s }
 	for _, c := range []struct {

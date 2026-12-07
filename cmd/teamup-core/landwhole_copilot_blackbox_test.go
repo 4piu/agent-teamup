@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// LANDWHOLE A-5 (L-2, L-5), Copilot own session: capacity 196 608 bytes. Ten
+// Copilot's own session has a capacity of 196 608 bytes. Ten
 // messages of 16 000 bytes land whole; then twenty (land_message_count 20): as
 // many whole as fit the route, the rest counted, nothing cut, and no
 // "accepts at most" diagnostic.
@@ -116,7 +116,7 @@ func TestLandwholeA5CopilotCapacity(t *testing.T) {
 		t.Errorf("LANDWHOLE_PRODUCT_FAILURE: the split diagnostic no longer exists: %s", logs)
 	}
 
-	// A-1, Copilot: a 200 000-byte message does not fit 196 608 bytes and is a
+	// In Copilot, a 200 000-byte message does not fit 196 608 bytes and is a
 	// count, never cut.
 	accept(batch)
 	time.Sleep(2 * time.Second)

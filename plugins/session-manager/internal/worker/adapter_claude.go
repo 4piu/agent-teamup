@@ -16,7 +16,7 @@ func claudeCapabilityRefusal(kind string) string {
 	return ""
 }
 
-// classifyClaude maps only the native observations recorded by D-R24. Error
+// classifyClaude maps only structured native failures. Error
 // prose, including quota/setup words, is never evidence for needs_you.
 func classifyClaude(err error) failureClass {
 	var native *claude.NativeFailure

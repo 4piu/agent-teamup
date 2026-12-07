@@ -69,7 +69,7 @@ func TestMailboxMigrationDropsDeliveryStateAndKeepsHistory(t *testing.T) {
 		assertSingleInt(t, db, "SELECT count(*) FROM sqlite_schema WHERE name = '"+table+"'", 0)
 	}
 
-	// History stays; read tracking starts empty (P-2).
+	// History stays; read tracking starts empty.
 	assertSingleInt(t, db, "SELECT count(*) FROM messages", 1)
 	assertSingleInt(t, db, "SELECT count(*) FROM message_recipients", 2)
 	assertSingleInt(t, db, "SELECT count(*) FROM message_receipts", 0)
@@ -79,7 +79,7 @@ func TestMailboxMigrationDropsDeliveryStateAndKeepsHistory(t *testing.T) {
 	assertSingleInt(t, db, "SELECT count(*) FROM idempotency_records", 1)
 	assertSingleText(t, db, "SELECT idempotency_key FROM idempotency_records", "send-1")
 
-	// The P1 dismissal keeps its recorded dispositions.
+	// The historical dismissal keeps its recorded dispositions.
 	assertSingleText(t, db, "SELECT kind FROM member_dismissals WHERE dismissal_id = '"+mailboxFixtureDismissal+"'", "dismiss")
 }
 

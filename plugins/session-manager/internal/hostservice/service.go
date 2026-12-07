@@ -243,8 +243,8 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 	defer link.Close()
 	linkServer.Store(link)
 	caps, capabilityPending := readAdapterCapabilities(ctx, base.Workspace, factories, nil)
-	// lastRead is when each app's list was last read (R-1), and failedAt when
-	// each unavailable app's capability read last failed (R-11).
+	// lastRead is when each app's list was last read, and failedAt when
+	// each unavailable app's capability read last failed.
 	lastRead, failedAt := map[string]time.Time{}, map[string]time.Time{}
 	noteCapabilities := func(report teamup.HostCapabilityReport, ids []string) {
 		now := clock()
@@ -286,7 +286,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		ids     []string // the apps read; none means all
 	}
 	capabilitiesRead := make(chan capabilityRead, 1)
-	// An app's list is read by one thing at a time: a capability build or a conversation-list read (R-2). What cannot start
+	// An app's list is read by one thing at a time: a capability build or a conversation-list read. What cannot start
 	// waits in queuedAll (every app) or queuedIDs, and drain starts it when the running read ends.
 	readingCapabilities, queuedAll := false, false
 	var queuedIDs []string
@@ -310,7 +310,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		}()
 	}
 	// requestCapabilityRead rebuilds every app's report: host start, reconnect
-	// and a configuration change (host.md §14).
+	// and a configuration change.
 	var refreshing bool
 	requestCapabilityRead := func() {
 		if readingCapabilities || refreshing {
@@ -368,7 +368,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			last, e := room.WatchEvents(streamCtx, after, func(event teamup.Event) {
 				advance(event.Sequence)
 				if event.EventType == teamup.StreamOpenedEvent {
-					// H-1: the opening counts as one wake of each kind.
+					// The opening counts as one wake of each kind.
 					for _, wake := range []chan struct{}{commandWake, configWake, candidatesWake} {
 						select {
 						case wake <- struct{}{}:
@@ -451,7 +451,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		}
 	}
 	// Conversation lists are read on request, when an app is due, and at the
-	// capability build; never per heartbeat (SCALEHOST R-1, R-2).
+	// capability build; never per heartbeat.
 	requested := false
 	candidatesRead := make(chan candidateRead, 1)
 	refreshInterval := func() time.Duration {
@@ -502,7 +502,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			return
 		}
 		if len(queuedIDs) > 0 {
-			// A queued retry is background: one the read that just ended covered, or whose app is up again, is dropped (R-11).
+			// A queued retry is background: one the read that just ended covered, or whose app is up again, is dropped.
 			interval, now := refreshInterval(), clock()
 			var ids []string
 			for _, item := range caps.Adapters {
@@ -526,7 +526,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			if configurationPending {
 				refreshConfiguration()
 			} else if capabilityPending {
-				// An unavailable app is read again only when a refresh interval has passed since its failed read (R-11).
+				// An unavailable app is read again only when a refresh interval has passed since its failed read.
 				interval, now := refreshInterval(), clock()
 				var due []string
 				for _, item := range caps.Adapters {

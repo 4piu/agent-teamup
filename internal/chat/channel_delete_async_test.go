@@ -121,7 +121,7 @@ func waitChannelPurge(t *testing.T, room *roomFixture) {
 	}
 }
 
-// A-4 exercises the real worker and real concurrent admissions at every
+// This case exercises the real worker and real concurrent admissions at every
 // committed batch, including fanout larger than the per-table statement bound.
 func TestChannelPurgeBatchesAndConcurrentAdmissions(t *testing.T) {
 	room := newRoomFixture(t)

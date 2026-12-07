@@ -58,8 +58,11 @@ func TestEverySubprocessTestPackageScrubsHostHarness(t *testing.T) {
 		}
 		relative, _ := filepath.Rel(root, path)
 		if entry.IsDir() {
+			if IsNestedGitRepository(root, path) {
+				return filepath.SkipDir
+			}
 			switch entry.Name() {
-			case ".git", "dev-notes", "node_modules", "third_party", "build", ".teamup":
+			case ".git", "node_modules", "third_party", "build", ".teamup":
 				return filepath.SkipDir
 			}
 			return nil

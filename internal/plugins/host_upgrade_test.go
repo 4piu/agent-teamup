@@ -354,7 +354,7 @@ func TestHostTransitionsAreBusyNotQueued(t *testing.T) {
 
 // Restart, a failed startup on the new bundle, then Turn off and on: the
 // enablement revision advances, so agents from before do not come back,
-// whatever the setting (R3).
+// whatever the setting.
 func TestHostRestartFailedThenOffAndOnChangesAuthority(t *testing.T) {
 	fixture, host, _ := newHostFixture(t, false, false)
 	ctx := context.Background()

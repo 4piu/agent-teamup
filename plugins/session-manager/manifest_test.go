@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// R-2/R-3/R-41 and S11: the host declares the one implemented adapter.
+// the host declares the one implemented adapter.
 // Worker control uses room routes; the removed operation catalog and resource
 // disclosures must not survive as a second public control surface.
 func TestManifestDeclaresOnlyClaudeHost(t *testing.T) {
@@ -47,7 +47,7 @@ func TestManifestDeclaresOnlyClaudeHost(t *testing.T) {
 	if len(document.Disclosures) != 0 {
 		t.Fatalf("legacy disclosures remain: %s", document.Disclosures)
 	}
-	// P2's configuration delivery is still part of the host bundle.
+	// Configuration delivery is still part of the host bundle.
 	if document.ConfigSchemas["plugins/teamup.session-manager.json"] != "schemas/plugin.schema.json" || document.ConfigSchemas["templates.json"] != "schemas/templates.schema.json" {
 		t.Fatalf("host section schemas: %+v", document.ConfigSchemas)
 	}

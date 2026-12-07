@@ -16,7 +16,7 @@ import (
 
 const antigravityTestConversation = "5c0ffee5-1111-4222-8333-444455556666"
 
-// The person-run Antigravity connector (spec AT-348) as a real process against
+// The person-run Antigravity connector  as a real process against
 // a real core: its pinned tool list, the no-conversation refusal, an
 // unjoined refusal and an explicit join that enrolls the member.
 func TestAntigravityPersonRunConnectorBlackBox(t *testing.T) {

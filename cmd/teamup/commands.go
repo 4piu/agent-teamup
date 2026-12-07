@@ -310,7 +310,7 @@ var installOut io.Writer = os.Stdout
 // standard error so standard output keeps one line per part.
 var installReport io.Writer = os.Stdout
 
-// projectChannel is the channel the project follows (RC-8); a project without
+// projectChannel is the channel the project follows; a project without
 // a pin yet follows stable.
 func projectChannel(root string) (string, error) {
 	doc, err := toolchain.Read(root)

@@ -14,8 +14,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 )
 
-// Replays the relevant notifications from codex-wire.jsonl in the AT-459
-// probe (dev-notes c724816). The detached shell launcher counts only until its
+// The replayed detached shell launcher counts only until its
 // own completion, before the longer command and background agent start.
 func TestBackgroundTasksCodexReplay(t *testing.T) {
 	const root = "01a23976-4914-7e31-8c97-901b1b06e9d7"
@@ -28,7 +27,7 @@ func TestBackgroundTasksCodexReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = a.Stop(context.Background(), subject) })
-	file, err := os.Open("testdata/at459-wire.jsonl")
+	file, err := os.Open("testdata/background_work_notifications.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}

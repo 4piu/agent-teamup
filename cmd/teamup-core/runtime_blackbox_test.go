@@ -839,8 +839,8 @@ func waitForDescriptorState(t *testing.T, path string, want localruntime.Runtime
 // on-demand server these commands report that it is not running and leave it
 // stopped. A change to the room is a use and starts it. "chat settings" is
 // retired from the stopped-read list: the command and its room_settings route
-// are gone (P2 D14); "config show" reads files and works with the room
-// stopped by design (D9), and "config set" with it stopped writes the file
+// are gone; "config show" reads files and works with the room
+// stopped by design, and "config set" with it stopped writes the file
 // without starting the room, so the change-starts-the-room oracle now uses
 // "chat status".
 func TestReadOnlyCommandsNeverStartTheServer(t *testing.T) {

@@ -128,7 +128,7 @@ func recordFilesOf(t *testing.T, root, session string) []string {
 }
 
 // The leftovers of an interrupted write go with their session's records, at
-// member removal and in the start-up sweep; a live session's are kept (R-10).
+// member removal and in the start-up sweep; a live session's are kept.
 func TestSessionRecordRemovalIncludesLeftoverTemporaryFiles(t *testing.T) {
 	root := statusLineProject(t)
 	for _, n := range []int{1, 2, 3} {
@@ -167,7 +167,7 @@ func TestSessionRecordRemovalIncludesLeftoverTemporaryFiles(t *testing.T) {
 }
 
 // One registry entry that can't be read means the list is unknown: nothing is
-// removed, even though the other entries read fine (R-10).
+// removed, even though the other entries read fine.
 func TestSweepRemovesNothingWhenOneRegistryEntryIsUnreadable(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("chmod 000 does not revoke Windows read access")

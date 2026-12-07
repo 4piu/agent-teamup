@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// R-2 deletes these routes. A removed route must reach the ordinary not-found
+// A removed route must reach the ordinary not-found
 // handler, including its former methodless twin, rather than authenticate or
 // decode a predecessor control request.
 func TestWorkerLegacyRoutesAreDeleted(t *testing.T) {

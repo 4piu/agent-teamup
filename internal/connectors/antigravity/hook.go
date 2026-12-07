@@ -17,7 +17,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Hook socket and hook command (spec AB-4, AB-5).
+// Hook socket and hook command.
 const (
 	hookInputLimit      = 1 << 20
 	hookHeaderWindow    = 64 << 10
@@ -74,7 +74,7 @@ func validHookEvent(event string) bool {
 }
 
 // buildHookRequest turns a hook's stdin into the socket request; false means
-// the input isn't one Teamup answers (AB-5).
+// the input isn't one Teamup answers.
 func buildHookRequest(data []byte, observed time.Time) (HookRequest, string, bool) {
 	var input struct {
 		Event          string `json:"hookEventName"`
@@ -194,7 +194,7 @@ func hookExchange(ctx context.Context, stdin io.Reader, deps HookDeps, entry tim
 	return decodeHookAnswer(reply)
 }
 
-// decodeHookAnswer accepts exactly the three shapes AB-5 lists.
+// decodeHookAnswer accepts exactly three reply shapes.
 func decodeHookAnswer(line []byte) string {
 	var answer hookAnswer
 	decoder := json.NewDecoder(bytes.NewReader(line))

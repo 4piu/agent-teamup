@@ -29,7 +29,7 @@ func TestWorkerAutocompactMigrationPreservesCommands(t *testing.T) {
 	if err := old.Close(); err != nil {
 		t.Fatal(err)
 	}
-	// Exercise the landed P5-1 rebuild and reopen it before applying P6-2a.
+	// Exercise the worker table rebuild and reopen the database before removing the old authority stores.
 	middle := openTestStoreWithMigrations(t, path, migrationPrefixFS(t, 40))
 	assertSingleInt(t, middle.DB(), "SELECT count(*) FROM schema_migrations", 40)
 	if rows := p4fRows(t, middle.DB(), `SELECT * FROM worker_commands ORDER BY command_id`); rows != before {

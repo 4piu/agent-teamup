@@ -267,7 +267,7 @@ func TestLinkLostBeforeJoinKeepsWarningCycleUntilJoin(t *testing.T) {
 	waitWorker(t, s, func(w WorkerRecord) bool { return w.RecoveringSinceUS == nil })
 }
 
-// L-5 (29d595d) replaces the old immediate join reset for every loss kind.
+// Only confirmed detachment resets join immediately.
 func TestShortJoinsPreserveRecoveryCycleAndBackoff(t *testing.T) {
 	for _, kind := range []string{"link", "exit", "error"} {
 		t.Run(kind, func(t *testing.T) {
@@ -331,7 +331,7 @@ func TestShortJoinsPreserveRecoveryCycleAndBackoff(t *testing.T) {
 	}
 }
 
-// P2: Native Busy is allowed before the link joins; state alone cannot select L-4.
+// Native Busy is allowed before the link joins; the worker state alone cannot establish link readiness.
 func TestLinkLostBusyBeforeJoinUsesExitBeforeJoin(t *testing.T) {
 	for _, recovery := range []bool{false, true} {
 		t.Run(fmt.Sprintf("recovery=%t", recovery), func(t *testing.T) {

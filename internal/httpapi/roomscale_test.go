@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// ROOMSCALE B-2: the unread summary is the inbox's unseen set by channel, and
+// The unread summary is the inbox's unseen set by channel, and
 // it follows the inbox's refusals.
 func TestUnreadSummaryRouteMatchesInbox(t *testing.T) {
 	f := newMailboxAPIFixture(t)
@@ -48,7 +48,7 @@ func TestUnreadSummaryRouteMatchesInbox(t *testing.T) {
 	}
 }
 
-// ROOMSCALE B-7: before_sequence on the question-batches route.
+// Before_sequence on the question-batches route.
 func TestQuestionBatchesBeforeSequenceRefusesAfter(t *testing.T) {
 	f := newMailboxAPIFixture(t)
 	base := "/v1/members/" + f.humanID + "/question-batches?state=answered"

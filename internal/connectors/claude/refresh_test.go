@@ -12,7 +12,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 )
 
-// CR-1 (P8 R-23a): the owner's real settings from the older release, as
+// The owner's real settings from the older release, as
 // captured from the live project: UserPromptSubmit, Stop and StopFailure
 // carry agent_id/event/native_subject inputs and no prompt, and every command
 // hook names the older release's executable path. Unrelated hooks and
@@ -85,7 +85,7 @@ func crSettingsAfter(t *testing.T, root string, plan BootstrapPlan) []byte {
 	return nil
 }
 
-func TestCR1RefreshesOlderReleaseHooksInPlace(t *testing.T) {
+func TestRefreshesOlderReleaseHooksInPlace(t *testing.T) {
 	root, path := crProject(t, crOwnerSettings(t))
 	plan, err := PlanBootstrap(root, crNewExec, crRoom)
 	if err != nil {
@@ -152,7 +152,7 @@ func TestCR1RefreshesOlderReleaseHooksInPlace(t *testing.T) {
 	}
 }
 
-func TestCR1MixedGroupIsRefusedNamingEventAndFile(t *testing.T) {
+func TestMixedGroupIsRefusedNamingEventAndFile(t *testing.T) {
 	for _, event := range []string{"UserPromptSubmit", "SessionStart", "StopFailure"} {
 		for _, teamup := range []string{
 			`{"type":"mcp_tool","server":"teamup","tool":"session_event","input":{}}`,
@@ -176,7 +176,7 @@ func TestCR1MixedGroupIsRefusedNamingEventAndFile(t *testing.T) {
 	}
 }
 
-func TestCR1UninstallRemovesOwnedGroupsOfAnyShape(t *testing.T) {
+func TestUninstallRemovesOwnedGroupsOfAnyShape(t *testing.T) {
 	root, _ := crProject(t, crOwnerSettings(t))
 	plan, err := PlanUnbootstrap(root)
 	if err != nil {
@@ -213,9 +213,9 @@ func TestCR1UninstallRemovesOwnedGroupsOfAnyShape(t *testing.T) {
 }
 
 // One group may hold only Teamup handlers of both kinds: the session-check and
-// session-context hooks. R-23a owns the union, so it is refreshed (into the
+// session-context hooks. Teamup owns the union, so it is refreshed (into the
 // release's two groups, in its place) and removed, never refused as mixed.
-func TestCR1GroupOfOnlyTeamupHandlersOfBothKinds(t *testing.T) {
+func TestGroupOfOnlyTeamupHandlersOfBothKinds(t *testing.T) {
 	foreign := `{"matcher":"Bash","hooks":[{"type":"command","command":"my-linter"}]}`
 	combined := `{"matcher":"^startup$","hooks":[` +
 		`{"type":"mcp_tool","server":"teamup","tool":"session_check","input":{},"timeout":5},` +

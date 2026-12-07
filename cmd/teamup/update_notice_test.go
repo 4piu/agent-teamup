@@ -58,7 +58,7 @@ func noticeParts() []updatePart {
 	return []updatePart{{"teamup", "teamup", "1.0.0"}, {"core", "core", "1.1.0"}, {"teamup.webui", "webui", "1.2.0"}, {"teamup.session-manager", "session-manager", "1.0.0"}}
 }
 
-// A-1: older parts are listed in order; current parts and parts without a
+// Older parts are listed in order; current parts and parts without a
 // release for this computer are not.
 func TestUpdateNoticeLine(t *testing.T) {
 	var requests atomic.Int32
@@ -93,7 +93,7 @@ func TestUpdateNoticeLine(t *testing.T) {
 	}
 }
 
-// A-2: cache reuse, staleness, channel, failure and clearing.
+// Cache reuse, staleness, channel, failure and clearing.
 func TestUpdateNoticeCache(t *testing.T) {
 	var requests atomic.Int32
 	var fail atomic.Bool
@@ -147,7 +147,7 @@ func TestUpdateNoticeCache(t *testing.T) {
 	}
 }
 
-// A-2: a source that never answers yields no result within the 5 s bound.
+// A source that never answers yields no result within the 5 s bound.
 func TestUpdateNoticeTimeout(t *testing.T) {
 	release := make(chan struct{})
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
@@ -184,7 +184,7 @@ func TestInstalledManagerVersionHonoursDeadline(t *testing.T) {
 	}
 }
 
-// A-2: `teamup update` and `teamup install` remove the cache, whether or not
+// `teamup update` and `teamup install` remove the cache, whether or not
 // they succeed.
 func TestUpdateAndInstallClearTheCache(t *testing.T) {
 	var requests atomic.Int32
@@ -221,7 +221,7 @@ func TestUpdateAndInstallClearTheCache(t *testing.T) {
 	gone("install --from")
 }
 
-// A checked_at in the future is stale (UN-2).
+// A checked_at in the future is stale.
 func TestUpdateNoticeCacheFromTheFutureIsStale(t *testing.T) {
 	root := t.TempDir()
 	writeUpdateCache(root, updateCheckFile{CheckedAt: time.Now().Add(time.Hour), Channel: "stable", Newest: map[string]string{"core": "9.9.9"}})
@@ -271,7 +271,7 @@ func runStatus(t *testing.T, fixture commandFixture, updates func(string) ([]upd
 	return string(o), string(e), err
 }
 
-// A-1, A-2: the command's own output, with the line after the core's block
+// The command's own output, with the line after the core's block
 // and the field spliced into --json; a core failure keeps its status; an
 // unreachable source changes nothing.
 func TestStatusCommandWiring(t *testing.T) {
@@ -330,7 +330,7 @@ func TestStatusCommandWiring(t *testing.T) {
 	}
 }
 
-// UN-2, UN-3: the whole check, from `checkForUpdates`, answers within the 5 s
+// The whole check, from `checkForUpdates`, answers within the 5 s
 // bound when the installed teamup command hangs; that part is left out and
 // the others still show.
 func TestUpdateNoticeWholeCheckIsBounded(t *testing.T) {

@@ -26,7 +26,7 @@ const (
 	transcriptSource    = "claude.transcript"
 	transcriptChunkSize = 64 << 10
 	// transcriptTailWindow bounds a hook's read: only the last 4 MiB of a
-	// transcript are scanned, whatever its size (connector.md §4.3, R-2).
+	// transcript are scanned, whatever its size.
 	transcriptTailWindow = 4 << 20
 )
 

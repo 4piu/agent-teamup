@@ -307,7 +307,7 @@ func transcriptWithWindowAt(t *testing.T, shift int) string {
 
 // The line that starts exactly where the window starts is whole and is read; a
 // line the window cuts is partial and is not, while the valid record after it
-// still is (R-2).
+// still is.
 func TestTranscriptWindowStartingOnALineBoundaryReadsThatLine(t *testing.T) {
 	for _, test := range []struct {
 		name  string

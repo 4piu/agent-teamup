@@ -43,7 +43,7 @@ func (s *skipLog) first(line string) bool {
 	return true
 }
 
-// readUsage is AG-15's `agy -p /usage`: a model-free read bounded to
+// readUsage is `agy -p /usage`: a model-free read bounded to
 // usagepoll.Timeout. skipped records, per process, the lines already logged.
 func (a *Adapter) readUsage(ctx context.Context, skipped *skipLog) ([]adapter.LimitWindow, error) {
 	result, err := a.run(ctx, a.usageBound(), "-p", "/usage")
@@ -123,7 +123,7 @@ func parseUsageLine(line string, now time.Time) (adapter.LimitWindow, bool) {
 }
 
 // exhausted returns the latest known reset among windows with nothing left,
-// and whether there is any such window (AG-14).
+// and whether there is any such window.
 func exhausted(windows []adapter.LimitWindow) (time.Time, bool) {
 	var reset time.Time
 	found := false

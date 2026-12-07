@@ -63,7 +63,7 @@ func TestClaudeBootstrapWithoutAdapterPermissionBlackBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The runtime config is the whole .teamup/config folder (P2 D1); the
+	// The runtime config is the whole .teamup/config folder; the
 	// oracle compares every file in it, not one file that may be absent.
 	configDir := filepath.Join(selected.Root, ".teamup", "config")
 	configBefore := configTreeSnapshot(t, configDir)
@@ -98,7 +98,7 @@ func TestClaudeBootstrapWithoutAdapterPermissionBlackBox(t *testing.T) {
 	if err != nil || !bytes.Contains(firstSettings, []byte(`"tool": "session_check"`)) ||
 		!bytes.Contains(firstSettings, []byte(`"tool": "session_event"`)) ||
 		!bytes.Contains(firstSettings, []byte(`"UserPromptSubmit"`)) ||
-		// P4b-own: the UserPromptSubmit hook passes the whole prompt, which
+		// the UserPromptSubmit hook passes the whole prompt, which
 		// carries the batch header that confirms a landing (interfaces/
 		// p4b-own.yaml session_event_input.prompt, proven by P-B2).
 		!bytes.Contains(firstSettings, []byte(`${prompt}`)) ||
@@ -125,7 +125,7 @@ func TestClaudeBootstrapWithoutAdapterPermissionBlackBox(t *testing.T) {
 		t.Fatalf("idempotent install changed Claude settings\nfirst=%s\nsecond=%s\nerr=%v", firstSettings, secondSettings, err)
 	}
 	// The --compatibility-submit on/off/preserve checks were withdrawn for
-	// P4b-own: connector.md §4.3 removes the flag and compatibility.go.
+	// connector.md §4.3 removes the flag and compatibility.go.
 
 	uninstalled := harness.mustRun(t, projectPath, "connector", "claude", "uninstall")
 	if !strings.Contains(uninstalled, "Claude connection removed for project "+selected.Binding.ProjectID) {
@@ -161,9 +161,8 @@ func assertClaudeDiagnosticState(t *testing.T, output, installState string) {
 		if connector.AdapterID != claude.AdapterID {
 			continue
 		}
-		// P4f / P6-1: the diagnostic wake-route evidence is retired. The
+		// the diagnostic wake-route evidence is retired. The
 		// profile reports landing verified and carries no native routes
-		// (dev-notes b5b112c).
 		if connector.InstallState != installState ||
 			connector.EvidenceStatus != "landing verified (P4a-2, P6-1)" || len(connector.NativeRoutes) != 0 {
 			t.Fatalf("Claude diagnostics = %+v", connector)
@@ -204,7 +203,7 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 	}
 	t.Cleanup(func() { _ = session.Close() })
 
-	// P6: a fresh conversation is refused until it joins; every room tool
+	// a fresh conversation is refused until it joins; every room tool
 	// carries the conversation's session_id.
 	refused, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "status", Arguments: map[string]any{"session_id": sessionID}})
 	if err != nil || !refused.IsError || !strings.Contains(claudeToolText(refused), "has not joined") {
@@ -215,7 +214,7 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 	if err != nil || status.IsError {
 		t.Fatalf("status = %+v, %v", status, err)
 	}
-	// P4b-own (connector.md §4.3, §5): with no route the status ends with
+	// With no route the status ends with
 	// `Recent problems:` carrying the once-per-start no-route diagnostic; the
 	// receipt before it is unchanged.
 	statusText := blackboxInboxText(status, err)
@@ -279,7 +278,7 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 		t.Fatalf("missing BYOC member/channel: members=%s channels=%s", membersOutput, channelsOutput)
 	}
 	// Without a native route the message waits in the recipient's mailbox
-	// (connector.md §4.3: route none). P4b-own removed the unread summary in
+	// The no-route response omits the unread summary from
 	// the prompt hook's additionalContext, so the hook adds nothing.
 	sent := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "send", "--channel", channelID, "--to", memberID,
 		"--text", "pull-only instruction", "--priority", "normal", "--json"), memberID)
@@ -291,7 +290,7 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 	if err != nil || inbox.IsError || !strings.Contains(inboxText, "pull-only instruction") {
 		t.Fatalf("pull-only inbox = %s, %v", inboxText, err)
 	}
-	// A whole-body inbox read marks the message Seen (P4 R-42, P5 R-35).
+	// A whole-body inbox read marks the message Seen.
 	if state := waitBlackboxReadState(t, harness, projectPath, sent.Message.ID, memberID, "seen"); state != "seen" {
 		t.Fatalf("pull-only read state after inbox read = %q", state)
 	}
@@ -308,13 +307,12 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 }
 
 // TestClaudeBYOCConnectorUsesNativeSessionSocketForWakeUps was withdrawn for
-// P4b-own (system/connector.md §4.3, interfaces/p4b-own.yaml, dev-notes
-// 045f1ac): it required a content-free numbered `Teamup: N unread … (wake N)`
+// own-session delivery because it required a content-free numbered `Teamup: N unread … (wake N)`
 // socket wake, no body in the prompt, and the unread summary as the prompt
 // hook's additionalContext; §4.3 removes the wake loop and that context and
-// lands the FMT-31 batch, accepted by the UserPromptSubmit hook. Its kept
-// properties are in cmd/teamup-core/p4b_own_blackbox_test.go (tag p4bown):
-// the socket auth and user frames (TestP4bOwnSocketAcceptedByHook), one
+// lands the formatted mail batch, accepted by the UserPromptSubmit hook. Its kept
+// properties are in cmd/teamup-core/claude_own_delivery_blackbox_test.go (tag p4bown):
+// the socket auth and user frames (TestClaudeOwnDeliverySocketAcceptedByHook), one
 // hand-over with no repeat, and no additionalContext.
 
 // assertClaudePromptContext runs the UserPromptSubmit hook and checks the
@@ -376,17 +374,14 @@ func claudeToolText(result *mcp.CallToolResult) string {
 
 // TestManagedClaudeConnectorWakeUpBlackBox and
 // TestManagedClaudeConnectorDriverFailureBlackBox, with their private driver
-// fixture, were withdrawn for P6-1 (system/host.md §8/§9, connector.md §1,
-// dev-notes d75a42a; P6 R-38). They started the managed connector with
+// fixture, covered the retired private driver. They started the managed connector with
 // --session-id/--binding-id/--driver-socket and the managed-context
 // protocol, attached through the attach tool, published activity from the
 // connector, rotated binding/acquisition authority, and woke through the
-// driver socket. P6-1 replaces all of that: the managed start reads
+// driver socket. The managed start reads
 // TEAMUP_MANAGED_* and attaches by subject with hello/joined on the managed
-// link (worker-host acceptance tests with tag workerhost); busy/idle come from the
-// host; binding and acquisition IDs are deleted (R-38); managed landing is
-// the link's land/land_result (P4b acceptance). The kept property, one
-// stable member across a connector restart, is B13d.
+// link. The workerhost acceptance tests cover host-owned activity, delivery
+// through land/land_result, and a stable member across connector restarts.
 
 // blackboxAdmission is what a send returns in the mailbox model: the admitted
 // message with one read state per recipient, and no per-recipient delivery.

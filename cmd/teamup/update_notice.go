@@ -18,7 +18,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
-// Update notice (AT-507). The bounds are internal and documented in
+// Update notice. The bounds are internal and documented in
 // install.md §6b: the answer is reused for 24 hours and a read takes at most
 // 5 seconds in total.
 const (
@@ -43,7 +43,7 @@ func updateCheckPath(root string) string {
 }
 
 // clearUpdateCheck makes the next `teamup status` read the release source
-// again (UN-4).
+// again.
 func clearUpdateCheck(root string) { _ = os.Remove(updateCheckPath(root)) }
 
 // Seams for tests: the core that answers `status` and the update check.
@@ -60,7 +60,7 @@ func (c childExit) Error() string { return fmt.Sprintf("the core exited with sta
 
 // runStatusWithNotice runs the core's `status` and then adds the update
 // notice: one line after the status block, or an `updates` field in --json.
-// The status block is complete before the release read starts (UN-3).
+// The status block is complete before the release read starts.
 func runStatusWithNotice(args []string) error {
 	path, err := statusCore()
 	if err != nil {
@@ -147,15 +147,15 @@ func updateLine(updates []updateNotice) string {
 	return "Update available: " + strings.Join(items, ", ") + ". Run: teamup update"
 }
 
-// checkForUpdates answers UN-1 from the cache or one release read. ok is
-// false when there is no answer; the caller then shows nothing (UN-3).
+// checkForUpdates reads update availability from the cache or one release read. ok is
+// false when there is no answer; the caller then shows nothing.
 func checkForUpdates(root string) (updates []updateNotice, ok bool) {
 	doc, err := toolchain.Read(root)
 	if err != nil {
 		return nil, false
 	}
 	// One 5 s bound covers the whole check: the installed-version read and
-	// the release read (UN-2, UN-3). A part whose installed version can't be
+	// the release read. A part whose installed version can't be
 	// read inside it is left out.
 	ctx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
 	defer cancel()

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Integration tests of scripts/install.sh (AT-506 A-1 to A-5) against a fake
+# Integration tests of scripts/install.sh against a fake
 # release source, with real release builds, in disposable homes.
 #
 #   scripts/install-test/run.sh [WORKDIR]
@@ -7,7 +7,7 @@
 # WORKDIR (default: a new folder under $TMPDIR) holds the built releases, the
 # fake source and one disposable HOME per case; it is removed at the end.
 # TEAMUP_INSTALL_TEST_SHELLS (default "sh bash-posix dash" where present)
-# lists the shells A-1 runs under.
+# lists the shells used for the fresh install test.
 set -uo pipefail
 
 here=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -134,24 +134,24 @@ if [[ -z $shells ]]; then
 fi
 shell_words() { case $1 in bash-posix) echo 'bash --posix' ;; *) echo "$1" ;; esac; }
 
-# A-5: POSIX. shellcheck runs when installed (SHELLCHECK overrides its path); A-1 runs under every shell below.
+# POSIX. shellcheck runs when installed (SHELLCHECK overrides its path); the fresh install runs under each shell below.
 new_case a5-shellcheck
 sc=${SHELLCHECK:-$(command -v shellcheck || true)}
 if [[ -n $sc ]]; then
   expect "shellcheck -s sh passes" "$sc" -s sh "$script"
 else
-  printf 'SKIP A-5 shellcheck: not installed\n'
+  printf 'SKIP shellcheck: not installed\n'
 fi
 expect "bash --posix parses the script" bash --posix -n "$script"
-if command -v dash >/dev/null; then expect "dash parses the script" dash -n "$script"; else printf 'SKIP A-5 dash: not installed\n'; fi
+if command -v dash >/dev/null; then expect "dash parses the script" dash -n "$script"; else printf 'SKIP dash: not installed\n'; fi
 
-# A-7: every release carries install.sh, listed in SHA256SUMS (IS-9)
+# Every release carries install.sh, listed in SHA256SUMS
 new_case a7-published
 expect "install.sh is an asset" test -f "$work/r-$stable1/install.sh"
 expect "install.sh is the repository script" cmp "$work/r-$stable1/install.sh" "$script"
 expect "install.sh is listed in SHA256SUMS" grep -q "^$(sha256sum "$script" | cut -d' ' -f1)  install.sh$" "$work/r-$stable1/SHA256SUMS"
 
-# A-1: fresh install with the defaults, under every shell (IS-3 to IS-7)
+# Fresh install with the defaults, under every shell
 for sh_name in $shells; do
   new_case "a1-$sh_name"
   mode=plain
@@ -180,7 +180,7 @@ for sh_name in $shells; do
   stop_rooms
 done
 
-# A-2: options and questions (IS-3)
+# Options and questions
 new_case a2-dev-webui
 with_dev
 run_install sh --channel dev --plugins webui --yes --dir "$proj"
@@ -231,7 +231,7 @@ expect "asked nothing" bash -c '! grep -q "?" "$1"' _ "$out"
 stop_rooms
 mode=plain
 
-# A-3: refusals
+# Refusals
 new_case a3-unknown-option
 run_install sh --bogus --dir "$proj"
 expect_rc 2
@@ -330,7 +330,7 @@ expect_line "✗ Download teamup: couldn't reach the release list."
 expect "the release source isn't printed" bash -c '! grep -q "127.0.0.1" "$1"' _ "$out"
 expect "temporary folder removed" no_temp_left
 
-# A-4: run again updates, and a later run adds a plugin (IS-6)
+# Run again updates, and a later run adds a plugin
 new_case a4-update
 run_install sh --yes --plugins webui --dir "$proj"
 expect_rc 0
@@ -349,7 +349,7 @@ expect_line "Teamup $stable2 is ready in $proj."
 stop_rooms
 only_stable
 
-# A-8: a step's reason is its last stderr line, never a stdout line (IS-6).
+# A step's reason is its last stderr line, never a stdout line.
 # A stand-in launcher whose `update` prints success lines to stdout around a failure on stderr.
 new_case a8-stderr-reason
 fake=$work/case-a8-stderr-reason/fake
@@ -377,7 +377,7 @@ expect "no stdout line named as the reason" bash -c '! grep -q "^✗.*teamup.web
 expect "temporary folder removed" no_temp_left
 only_stable
 
-# A-8: a plain re-run in a dev project stays dev (IS-11)
+# A plain re-run in a dev project stays dev
 new_case a8-dev-rerun
 with_dev
 run_install sh --channel dev --plugins webui --yes --dir "$proj"

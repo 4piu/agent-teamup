@@ -9,7 +9,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
-// plainError is an error whose text the host wrote for people (H-1): it may
+// plainError is an error whose text the host wrote for people : it may
 // reach a result or a reason as it is.
 type plainError string
 
@@ -19,7 +19,7 @@ var errHostRestarted error = plainError("The host restarted during this command.
 
 const roomCouldntApply = "The room couldn't apply this change."
 
-// kindPhrase completes the fixed sentence for an unexpected error (H-1).
+// kindPhrase completes the fixed sentence for an unexpected error.
 var kindPhrase = map[string]string{
 	"create": "create the agent", "add_existing": "add the conversation", "start": "start the agent",
 	"stop": "stop the agent", "clear": "clear the conversation", "compact": "compact the conversation",
@@ -39,7 +39,7 @@ func unexpectedText(kind string) string {
 }
 
 // peopleText returns the text for an error that becomes a command's result
-// text (H-1). Only text written for people passes; anything else is replaced
+// text. Only text written for people passes; anything else is replaced
 // by the kind's fixed sentence and logged with the command (log may be nil).
 func peopleText(log func(string), commandID, kind, member string, err error) string {
 	var userAction *adapter.UserActionError
@@ -64,14 +64,14 @@ func peopleText(log func(string), commandID, kind, member string, err error) str
 	return unexpectedText(kind)
 }
 
-// roomRefusalText is H-7: a room refusal (a 4xx) is shown by its message alone.
+// roomRefusalText returns only the message for a room refusal (4xx).
 func roomRefusalText(log func(string), step string, err error) (string, bool) {
 	var refusal *teamup.ResponseError
 	if !errors.As(err, &refusal) {
 		return "", false
 	}
 	if refusal.Status < 400 || refusal.Status >= 500 {
-		// A 5xx is no refusal: the step stays pending and is retried (R-26).
+		// A 5xx is no refusal: the step stays pending and is retried.
 		return "", false
 	}
 	if log != nil {

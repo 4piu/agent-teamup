@@ -271,7 +271,7 @@ func TestPromptLifecycle(t *testing.T) {
 	if err = a.AbortTurn(ctx, subject); err != nil {
 		t.Fatal(err)
 	}
-	// The cancelled result answers the turn, so it is taken (COPILOTTAKE B-1).
+	// The cancelled result answers the turn, so it is taken.
 	takeEvent(t, events, adapter.Taken)
 	takeEvent(t, events, adapter.Idle)
 	if err = a.Land(ctx, "r3", "third"); err != nil {

@@ -13,7 +13,7 @@ import (
 )
 
 // stmtCacheSize is how many prepared statements one connection keeps: twice
-// the 54 distinct texts the room ran across all 13 profiled actions (AT-453),
+// the 54 distinct texts the room ran across all 13 profiled actions,
 // so an eviction costs one parse and the room holds at most
 // maxOpenConns * stmtCacheSize statements.
 const stmtCacheSize = 128
@@ -34,7 +34,7 @@ func init() {
 }
 
 // cacheDriver wraps a driver so each connection reuses the statements it has
-// already prepared, keyed by SQL text (AT-471).
+// already prepared, keyed by SQL text.
 type cacheDriver struct {
 	inner driver.Driver
 	size  int
@@ -71,7 +71,7 @@ type cacheConn struct {
 }
 
 // nativelyPrepared reports whether the driver holds a native statement for
-// stmt, the single statements it reuses (PS-5): for a script, a comment, or a
+// stmt, the single statements it reuses : for a script, a comment, or a
 // text with anything after its statement the driver keeps only the text and
 // parses again on every run, so such a statement is never worth a cache slot.
 // A driver that doesn't show it is treated as not caching: the room then runs
@@ -97,7 +97,7 @@ func nativelyPrepared(stmt driver.Stmt) bool {
 }
 
 // acquire returns a prepared statement for the text and whether it is a
-// separate, one-run statement (PS-3) that release finalizes.
+// separate, one-run statement  that release finalizes.
 func (c *cacheConn) acquire(ctx context.Context, query string) (entry *cacheEntry, temp bool, err error) {
 	c.mu.Lock()
 	if element, ok := c.entries[query]; ok {
@@ -158,12 +158,12 @@ func (c *cacheConn) prepare(ctx context.Context, query string) (driver.Stmt, err
 }
 
 // release ends a run: the statement goes back to the cache idle, or, when it
-// was a one-off, is finalized (PS-3, PS-4). The driver resets it and clears
+// was a one-off, is finalized. The driver resets it and clears
 // its arguments when the run's rows are closed or its exec is done.
 //
 // A run that failed doesn't go back: the driver can leave arguments bound
 // after a failed bind or a failed rows close, and a cached statement must hold
-// none from an earlier run (PS-4). It is finalized and leaves the cache; the
+// none from an earlier run. It is finalized and leaves the cache; the
 // run's own error is what the caller sees.
 func (c *cacheConn) release(entry *cacheEntry, temp, failed bool) {
 	if temp {
@@ -265,7 +265,7 @@ func (c *cacheConn) NewBackup(destination string) (*sqlite.Backup, error) {
 	return backuper.NewBackup(destination)
 }
 
-// Close finalizes every cached statement, then closes the connection (PS-7).
+// Close finalizes every cached statement, then closes the connection.
 func (c *cacheConn) Close() error {
 	c.mu.Lock()
 	c.closed = true

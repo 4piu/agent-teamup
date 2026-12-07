@@ -303,7 +303,7 @@ func TestMentionsMemberFilterDedupesAndPages(t *testing.T) {
 	}
 }
 
-// A3: an excerpt never splits a mention span. Each end shrinks to exclude
+// an excerpt never splits a mention span. Each end shrinks to exclude
 // a span it would cut, and widens only when the first match is inside it.
 func TestSearchExcerptKeepsMentionSpansWhole(t *testing.T) {
 	// No space between each span and its neighbour, so the word-start rule
@@ -413,4 +413,4 @@ func TestSearchExcerptCarriesTextStart(t *testing.T) {
 	}
 }
 
-// A4: a delivery-closed notice keeps the text as it was at closure.
+// a delivery-closed notice keeps the text as it was at closure.

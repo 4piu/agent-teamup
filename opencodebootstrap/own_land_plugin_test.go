@@ -101,7 +101,7 @@ const unload = await plugin.setup(ctx);
 await tools.get("status").execute({}, {sessionID});
 `
 
-func TestP4dOwnPluginAdmissionUsesExactResolvedItem(t *testing.T) {
+func TestOpenCodeOwnPluginAdmissionUsesExactResolvedItem(t *testing.T) {
 	const id = "bat_00000000000000000000000004"
 	for _, order := range []string{"event first", "resolve first", "no event"} {
 		t.Run(order, func(t *testing.T) {
@@ -133,7 +133,7 @@ func TestP4dOwnPluginAdmissionUsesExactResolvedItem(t *testing.T) {
 	}
 }
 
-func TestP4dOwnPluginUncertainAndRefused(t *testing.T) {
+func TestOpenCodeOwnPluginUncertainAndRefused(t *testing.T) {
 	for _, mode := range []string{"wrong id", "wrong session", "no resolution", "rejected", "late resolution", "late rejection"} {
 		t.Run(mode, func(t *testing.T) {
 			body := `prompt = async input => {`

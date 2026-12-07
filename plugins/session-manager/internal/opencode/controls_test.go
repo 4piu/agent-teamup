@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestP63ControlRequests(t *testing.T) {
+func TestControlRequests(t *testing.T) {
 	const id = "ses_0123456789abcdefghijklmnop"
 	interrupted := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

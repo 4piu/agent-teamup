@@ -11,7 +11,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 )
 
-func TestP4dOwnPortFramesAndOutcomes(t *testing.T) {
+func TestOpenCodeOwnDeliveryPortFramesAndOutcomes(t *testing.T) {
 	for _, busy := range []bool{false, true} {
 		for _, urgent := range []bool{false, true} {
 			owner, _ := newOwnerFixture(t, true)
@@ -43,7 +43,7 @@ func TestP4dOwnPortFramesAndOutcomes(t *testing.T) {
 	}
 }
 
-func TestP4dOwnPortUncertainAndResultValidation(t *testing.T) {
+func TestOpenCodeOwnDeliveryPortUncertainAndResultValidation(t *testing.T) {
 	owner, _ := newOwnerFixture(t, true)
 	owner.onLand = func(mailLandEvent) error { return nil }
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)

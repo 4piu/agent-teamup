@@ -178,7 +178,7 @@ func RebuildLanding(b LandingBatch, messages []Message, cfg LandingSettings) (Pr
 }
 
 // ErrLandingRouteCapacity means the current presentation cannot be admitted
-// even after removing Seen. The actor handles it as DT-37 refusal.
+// even after removing Seen. The actor handles it as a refusal that re-plans the batch.
 var ErrLandingRouteCapacity = errors.New("landing metadata exceeds native route capacity")
 
 // RebuildLandingAttempt applies the ruled re-landing overflow policy through

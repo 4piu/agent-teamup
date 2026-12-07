@@ -1,4 +1,4 @@
-// Package adapter defines the frozen P6 seam between worker actors and apps.
+// Package adapter defines the interface between worker actors and apps.
 package adapter
 
 import (
@@ -47,7 +47,7 @@ const (
 	Exited
 	Error
 	// Taken reports that the app took the prompt landed with RequestID into a
-	// turn (host.md §8). It never repeats for a request.
+	// turn. It never repeats for a request.
 	Taken
 	// Limited reports that the turn just ended because the account is at its
 	// usage limit; it replaces the Idle or Error that would end the turn.
@@ -71,8 +71,8 @@ type Event struct {
 	// traces it with worker/request identity without changing lifecycle behavior.
 	TraceNote string
 	Kind      EventKind
-	// Failed marks an Idle that ends a turn the app reported as failed
-	// (TURNFAIL TF-3); Err carries the app's error text for the host log.
+	// Failed marks an Idle that ends a turn the app reported as failed.
+	// Err carries the app's error text for the host log.
 	Failed    bool
 	Err       error
 	RequestID string

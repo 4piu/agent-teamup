@@ -20,7 +20,7 @@ func (hungPresentationRoom) PresentationSettings(ctx context.Context) (settings.
 	return settings.Settings{}, ctx.Err()
 }
 
-// STATUSBOUND B-1, B-2: a status call whose room read never answers answers
+// A status call whose room read never answers answers
 // the unreachable error at the bound, on both Codex entry points.
 func TestStatusAnswersWhenTheRoomStopsAnswering(t *testing.T) {
 	oldReads := connectorchat.StatusReadBudget

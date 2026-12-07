@@ -340,7 +340,7 @@ func TestCompleteDomainDrainRevokesSessionsWithinSharedDeadline(t *testing.T) {
 	}
 }
 
-// enrollAndAttach models a BYOC connector after P3: explicit join, then the
+// enrollAndAttach models a BYOC connector via explicit join, then the
 // lookup-only reattach.
 func enrollAndAttach(server *childServer, request chat.AgentSessionRequest) (chat.AgentAttachment, error) {
 	if _, err := server.repository.EnrollAgent(context.Background(), chat.JoinRequest{

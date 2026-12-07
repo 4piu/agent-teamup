@@ -15,7 +15,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/identity"
 )
 
-// The person-run connector's setup files (spec AB-18 to AB-20, install.md §9).
+// The person-run connector's setup files.
 const (
 	setupServerName     = "teamup"
 	setupMarkerKey      = "TEAMUP_ANTIGRAVITY_CONNECTOR"
@@ -28,7 +28,7 @@ const (
 )
 
 // hookEvents are the five events Teamup hooks, in rendering order. PreToolUse
-// is never hooked (AB-5).
+// is never hooked.
 var hookEvents = []string{"SessionStart", "PreInvocation", "PostInvocation", "PostToolUse", "Stop"}
 
 type InstallState string
@@ -54,11 +54,11 @@ type SetupChange struct {
 // SetupPlan lists the files in output order and the lines to print after them.
 type SetupPlan struct {
 	Changes []SetupChange
-	// Notes are printed on standard output after the file lines (AB-19's rule-kept line).
+	// Notes are printed on standard output after the file lines.
 	Notes []string
 }
 
-// UserSettingsPath is the Antigravity CLI's user settings file (AB-18).
+// UserSettingsPath is the Antigravity CLI's user settings file.
 func UserSettingsPath(home string) string {
 	return filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
 }
@@ -93,7 +93,7 @@ func PlanUninstall(projectRoot, home string) (SetupPlan, error) {
 }
 
 // PlanProjectUninstall removes only the two workspace entries, as `teamup
-// destroy` does; the user's permission rule is untouched (AB-19).
+// destroy` does; the user's permission rule is untouched.
 func PlanProjectUninstall(projectRoot string) (SetupPlan, error) {
 	if !filepath.IsAbs(projectRoot) {
 		return SetupPlan{}, errors.New("project root must be an absolute path")
@@ -499,8 +499,7 @@ func renderHooksFile(before []byte, executable string, install bool) ([]byte, er
 	return finishRender(before, original, document, install)
 }
 
-// renderUserSettings adds or checks the permission rule. Uninstall keeps it
-// (AB-19); the second result reports whether the rule is present afterwards.
+// renderUserSettings adds or checks the permission rule. Uninstall keeps it. The second result reports whether the rule is present afterwards.
 func renderUserSettings(before []byte, install bool) ([]byte, bool, error) {
 	document, err := decodeObject(before)
 	if err != nil {
@@ -597,7 +596,7 @@ func atomicWriteSetup(path string, data []byte, mode, dirMode os.FileMode) error
 	return connectorchat.PublishConfigFile(temporaryPath, path)
 }
 
-// SetupInspection is what `teamup check` shows about the setup (AB-20).
+// SetupInspection is what `teamup check` shows about the setup.
 type SetupInspection struct {
 	State       InstallState
 	RuleFile    string
@@ -605,7 +604,7 @@ type SetupInspection struct {
 }
 
 // InspectSetup compares the entries with the install rendering for this
-// launcher and room (AB-20): a stale launcher path or another project's room
+// launcher and room : a stale launcher path or another project's room
 // ID reads invalid.
 func InspectSetup(projectRoot, home, executable, roomID string) SetupInspection {
 	inspection := SetupInspection{State: InstallInvalid, RuleFile: UserSettingsPath(home)}

@@ -24,7 +24,7 @@ func ownQueueScript(t *testing.T, body string) string {
 	return path
 }
 
-func TestP4cOwnQueueContractOutcomes(t *testing.T) {
+func TestCodexOwnDeliveryQueueContractOutcomes(t *testing.T) {
 	for _, tc := range []struct{ name, body, state, diagnostic string }{
 		{"accepted amid output", `printf 'notice\nQueued message receipt-1\nmore output\n'`, "succeeded", ""},
 		{"refused exit", `printf 'queue unavailable\nsecond line\n' >&2; exit 7`, "failed", "Codex didn't accept the mail: queue unavailable."},
@@ -41,7 +41,7 @@ func TestP4cOwnQueueContractOutcomes(t *testing.T) {
 	}
 }
 
-func TestP4cOwnQueueTimeoutDiagnostic(t *testing.T) {
+func TestCodexOwnDeliveryQueueTimeoutDiagnostic(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	got := runNativeQueue(ctx, ownQueueScript(t, "exec sleep 30"), testThreadID, "mail")
@@ -50,7 +50,7 @@ func TestP4cOwnQueueTimeoutDiagnostic(t *testing.T) {
 	}
 }
 
-func TestP4cOwnQueueOutputBuffersAreBounded(t *testing.T) {
+func TestCodexOwnDeliveryQueueOutputBuffersAreBounded(t *testing.T) {
 	t.Run("stdout", func(t *testing.T) {
 		body := `head -c 65536 /dev/zero | tr '\000' x
 printf '\nQueued message beyond-limit\n'`
@@ -70,7 +70,7 @@ exit 5`
 	})
 }
 
-func TestP4cOwnQueueExecFailureIsRefusedWithDiagnostic(t *testing.T) {
+func TestCodexOwnDeliveryQueueExecFailureIsRefusedWithDiagnostic(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the queue fixture and exec error oracle use POSIX shell scripts and errno")
 	}
@@ -85,7 +85,7 @@ func TestP4cOwnQueueExecFailureIsRefusedWithDiagnostic(t *testing.T) {
 	}
 }
 
-func TestP4cOwnQueuePreservesNativeArgumentsAtCapacity(t *testing.T) {
+func TestCodexOwnDeliveryQueuePreservesNativeArgumentsAtCapacity(t *testing.T) {
 	path := ownQueueScript(t, `[ "$#" = 5 ] && [ "$1" = queue ] && [ "$2" = --thread ] && [ "$3" = '`+testThreadID+`' ] && [ "$4" = --message ] || exit 9
 [ "${#5}" = 131071 ] || exit 8
 printf 'Queued message capacity-ok\n'`)
@@ -95,7 +95,7 @@ printf 'Queued message capacity-ok\n'`)
 	}
 }
 
-func TestP4cOwnQueueTimeoutIsThirtySeconds(t *testing.T) {
+func TestCodexOwnDeliveryQueueTimeoutIsThirtySeconds(t *testing.T) {
 	if queueCommandTimeout != 30*time.Second {
 		t.Fatalf("queue timeout = %s", queueCommandTimeout)
 	}
@@ -107,7 +107,7 @@ func (*ownStatusRoom) RecentProblems() []string {
 	return []string{"persistent warning", "2026-10-29T13:00:00.000Z newest problem", "2026-10-29T12:00:00.000Z older problem"}
 }
 
-func TestP4cOwnStatusIncludesRecentProblems(t *testing.T) {
+func TestCodexOwnDeliveryStatusIncludesRecentProblems(t *testing.T) {
 	room := &ownStatusRoom{newRouterTestRoom(testThreadID)}
 	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return room, nil })
 	t.Cleanup(func() { _ = connector.Close(context.Background()) })

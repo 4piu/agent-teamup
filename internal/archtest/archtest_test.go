@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/4piu/agent-teamup/testenv"
 )
 
 // Rule 2: installed hosts own template application rules and app names.
@@ -58,6 +60,9 @@ func importsWhere(t *testing.T, dir string, skip func(rel string) bool) map[stri
 			return err
 		}
 		if entry.IsDir() {
+			if testenv.IsNestedGitRepository(root, path) {
+				return filepath.SkipDir
+			}
 			if rel, relErr := filepath.Rel(root, path); relErr == nil && skip(rel) {
 				return filepath.SkipDir
 			}
@@ -117,7 +122,7 @@ func TestChatImportsNeitherConfigProviderNorAnyPlugin(t *testing.T) {
 // root module. Skipped, with the reason: plugins/ holds the plugins themselves
 // (separate modules), third_party/ is vendored code, acceptance/ and
 // experiments/ are black-box and exploratory harnesses outside the product,
-// and dev-notes/ and the build and node directories hold no room code.
+// and nested repositories and build and dependency directories hold no room code.
 func TestNoRoomPackageImportsTheSessionManagerOrTheWebUI(t *testing.T) {
 	forbidden := func(path string) bool {
 		for _, plugin := range []string{"/plugins/session-manager", "/plugins/webui"} {
@@ -128,7 +133,7 @@ func TestNoRoomPackageImportsTheSessionManagerOrTheWebUI(t *testing.T) {
 		return false
 	}
 	skipped := map[string]bool{"plugins": true, "third_party": true, "acceptance": true, "experiments": true,
-		"dev-notes": true, "build": true, "node_modules": true, ".git": true, ".teamup": true, ".opencode": true}
+		"build": true, "node_modules": true, ".git": true, ".teamup": true, ".opencode": true}
 	files := importsWhere(t, ".", func(rel string) bool { return skipped[rel] })
 	if bad := violations(files, forbidden); len(bad) > 0 {
 		t.Fatalf("a room package imports a plugin:\n%s", strings.Join(bad, "\n"))
@@ -144,7 +149,7 @@ func TestViolationsReportsAForbiddenImport(t *testing.T) {
 	}
 }
 
-// P4 A28: the room core and HTTP layer must not depend on connectors.
+// The room core and HTTP layer must not depend on connectors.
 func TestRoomImportsNoConnector(t *testing.T) {
 	forbidden := func(path string) bool {
 		return path == module+"/internal/connectors" || strings.HasPrefix(path, module+"/internal/connectors/")
@@ -156,7 +161,7 @@ func TestRoomImportsNoConnector(t *testing.T) {
 	}
 }
 
-// P4a-1 stores raw JSON; neither layer may decode the opaque body.
+// Both layers store raw JSON without decoding the opaque body.
 func TestClientRecordFilesNeverDecode(t *testing.T) {
 	for _, name := range []string{"internal/chat/client_record.go", "internal/httpapi/client_record.go"} {
 		data, err := os.ReadFile(filepath.Join("..", "..", name))
@@ -191,7 +196,7 @@ func TestRecordGuardSeesDecoderMutations(t *testing.T) {
 	}
 }
 
-// P4a-2: the planner is pure and the actor is the only client-record writer.
+// the planner is pure and the actor is the only client-record writer.
 func TestLandingPlannerImportsNoHTTPClockOrLocalRoom(t *testing.T) {
 	files := imports(t, "internal/connectors/connectorchat")
 	for path, names := range files {

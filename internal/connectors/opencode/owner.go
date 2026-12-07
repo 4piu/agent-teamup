@@ -15,7 +15,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/settings"
 )
 
-// C3: a BYOC bridge reports ready before any core session, joins explicitly,
+// a BYOC bridge reports ready before any core session, joins explicitly,
 // and reattaches an enrolled conversation once at startup. The bridge serves
 // one plugin-verified session for its whole life; its landings are addressed
 // to that session, so attachment replacement never reroutes them.
@@ -62,7 +62,7 @@ type byocOwner struct {
 	onPin    func(connectorchat.PinnedMember, bool) error
 	onLand   func(mailLandEvent) error
 	// lastActivity is the latest prompt, tool call, execution event or
-	// hand-over, as UnixNano; the idle bridge stops by it (R-4).
+	// hand-over, as UnixNano; the idle bridge stops by it.
 	lastActivity atomic.Int64
 	// idleBoundOverride replaces the idle bound in tests, as nanoseconds.
 	idleBoundOverride atomic.Int64
@@ -818,7 +818,7 @@ func (o *byocOwner) touch() { o.lastActivity.Store(time.Now().UnixNano()) }
 
 // idleBound is how long a bridge may go without activity: the member's
 // low_delay_ms, never shorter than the fetch interval; the default low delay
-// applies while no room is attached or low delay is off (connector.md §4.2).
+// applies while no room is attached or low delay is off.
 func (o *byocOwner) idleBound() time.Duration {
 	if override := time.Duration(o.idleBoundOverride.Load()); override > 0 {
 		return override
@@ -849,7 +849,7 @@ func (o *byocOwner) idleBound() time.Duration {
 const idleRecheck = time.Second
 
 // watchIdle calls stop once the bridge has had no activity for the idle bound
-// and no batch is in flight (R-4). The plugin then starts a new bridge at the
+// and no batch is in flight. The plugin then starts a new bridge at the
 // session's next prompt or tool call.
 func (o *byocOwner) watchIdle(ctx context.Context, stop func()) {
 	o.touch()

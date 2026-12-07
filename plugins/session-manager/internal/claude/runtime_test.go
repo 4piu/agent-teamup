@@ -54,7 +54,7 @@ func usedOf(r Runtime) int64 {
 	return r.Context.UsedTokens
 }
 
-// Recorded Claude Code 2.1.288 streams (model-free, AT-26 evidence 3496ab3):
+// Recorded Claude Code 2.1.288 streams :
 // the last root call's input plus cache tokens, its model's window, the
 // cumulative cost and the harness version. Unknown fields are ignored.
 func TestRuntimeFromRecordedStreams(t *testing.T) {

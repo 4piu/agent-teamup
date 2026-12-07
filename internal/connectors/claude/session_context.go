@@ -16,8 +16,7 @@ const maxHookInputBytes = 1 << 20
 
 // RunSessionContext is Teamup's Claude command hook. On SessionStart it tells
 // the agent its current Claude session ID, which every Teamup tool call
-// carries (P6, temporary until Claude supplies conversation identity per
-// call). On every installed lifecycle event it also records the session's
+// carries until Claude supplies conversation identity per call. On every installed lifecycle event it also records the session's
 // last turn-level observation for the connector. It never blocks
 // Claude: malformed input prints nothing and succeeds, and a record that
 // cannot be written is reported on diagnostics while the hook still succeeds.

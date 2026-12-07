@@ -16,7 +16,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
 
-// The subprocess uses the production Go encoder and P3 pin serializer, not a
+// The subprocess uses the production Go encoder and pin serializer, not a
 // JavaScript imitation of the connector. The fake SDK exercises the generated
 // extension's actual pre-tool hook, chat.join request and native enqueue.
 func TestOwnPinBoundary(t *testing.T) {

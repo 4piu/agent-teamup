@@ -11,7 +11,7 @@ import (
 
 const failedReason = "Claude Code's last turn failed. The details are in the host's log."
 
-// U-2 (TF-3, TF-5): a failed turn shows a reason and logs the app's text;
+// A failed turn shows a reason and logs the app's text;
 // it stays through the next turn and clears when a later turn ends well.
 func TestFailedTurnShowsReasonUntilALaterTurnEndsWell(t *testing.T) {
 	var logs, ended []string
@@ -40,7 +40,7 @@ func TestFailedTurnShowsReasonUntilALaterTurnEndsWell(t *testing.T) {
 	}
 }
 
-// U-2 (TF-2): a sign-in failure stops the worker in needs_you and the mail
+// A sign-in failure stops the worker in needs_you and the mail
 // not yet taken is dropped, so the connector holds it.
 func TestAuthFailureWhileALandingIsQueuedNeedsYou(t *testing.T) {
 	type landed struct{ id, reason string }
@@ -69,7 +69,7 @@ func TestAuthFailureWhileALandingIsQueuedNeedsYou(t *testing.T) {
 	}
 }
 
-// TF-5: only an event that ends a turn is traced as ending one.
+// Only an event that ends a turn is traced as ending one.
 func TestTurnEndsAreTracedOnlyForTurnsThatOpened(t *testing.T) {
 	var ended []string
 	a, _, _, _, _ := autoresumeActor(t, runningLimitWorker(), func(o *ActorOptions) {
@@ -101,7 +101,7 @@ func TestTurnEndsAreTracedOnlyForTurnsThatOpened(t *testing.T) {
 	}
 }
 
-// TF-5: stopping the worker with a turn open ends it as lost; an Error with no turn open writes no row.
+// Stopping the worker with a turn open ends it as lost; an Error with no turn open writes no row.
 func TestStopWithATurnOpenEndsItLost(t *testing.T) {
 	var ended []string
 	a, _, app, _, _ := autoresumeActor(t, runningLimitWorker(), func(o *ActorOptions) {
@@ -125,7 +125,7 @@ func TestStopWithATurnOpenEndsItLost(t *testing.T) {
 	}
 }
 
-// TF-5: a host-initiated stop with a turn open ends it as lost, so the next
+// A host-initiated stop with a turn open ends it as lost, so the next
 // launch's start-up Idle can't end it under the old batch.
 func TestHostStopWithATurnOpenEndsItLostOnce(t *testing.T) {
 	var ended []string

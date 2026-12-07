@@ -15,8 +15,7 @@ var (
 	}
 )
 
-// TraceText returns a reason for a delivery trace line (connector.md §5,
-// host.md §8, T-3). Only Teamup's own fixed reasons are written; any other
+// TraceText returns a reason for a delivery trace line. Only Teamup's own fixed reasons are written; any other
 // reason, whatever its words, is replaced by TraceUnrecorded, so no content
 // from outside can reach a trace. The reason itself reaches the problems log
 // and Diagnostics where the code already reports it.

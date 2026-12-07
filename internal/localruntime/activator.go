@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// DefaultReadinessTimeout is the core-local startup budget. R1 activation
+// DefaultReadinessTimeout is the core-local startup budget. Activation
 // orchestration uses this while holding LifecycleLock through its health probe.
 const DefaultReadinessTimeout = 10 * time.Second
 

@@ -18,7 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// F-1 uses the actual encoder and OS pipe. Only the receipt duration is
+// This case uses the actual encoder and OS pipe. Only the receipt duration is
 // shortened; prompt size remains a legal production landing.
 func f1Port(encoder *Encoder, entered chan struct{}) *ownDeliveryPort {
 	return newOwnDeliveryPort(func(land landPayload) error {

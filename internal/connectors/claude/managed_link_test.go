@@ -23,7 +23,7 @@ const testManagedMember = "mem_00000000000000000000000000"
 
 func managedLinkServer(t *testing.T, serve func(*net.UnixConn)) managedlink.Launch {
 	if runtime.GOOS == "windows" {
-		t.Skip("the managed-link fixture uses the Unix transport; Windows managed links belong to AT-526")
+		t.Skip("the managed-link fixture requires a Unix socket")
 	}
 	t.Helper()
 	dir, err := os.MkdirTemp(os.TempDir(), "ml-")

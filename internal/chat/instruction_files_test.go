@@ -238,7 +238,7 @@ func TestConfigChangedIsAddressedToEachAffectedService(t *testing.T) {
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM messages WHERE sender_member_id=?", 0, teamupMemberID)
 }
 
-// AT-368: the picture family is saved in the same revision as the other
+// The picture family is saved in the same revision as the other
 // details; absent keeps it, "" clears it, and bad values are refused.
 func TestAvatarFamilyIsSavedWithTheRevisionAndValidated(t *testing.T) {
 	room := newRoomFixture(t)

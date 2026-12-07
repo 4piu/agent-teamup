@@ -37,7 +37,7 @@ type actorBackend struct {
 	bad                        string
 	seenStatus, saveStatus     int
 	summaryReads, messageReads int
-	// withoutUsage serves a summary lacking its usage list (UL-8).
+	// withoutUsage serves a summary lacking its usage list.
 	withoutUsage bool
 }
 
@@ -407,7 +407,7 @@ func TestDeliveryActorRefusalWaitsForAnotherEvaluation(t *testing.T) {
 	}
 }
 
-// M-1, M-2: paused mail reads nothing, however many messages arrive, and
+// Paused mail reads nothing, however many messages arrive, and
 // resuming makes exactly one summary read before the landing proceeds.
 func TestDeliveryActorPausedMailReadsNothingAndResumeReadsOnce(t *testing.T) {
 	f := newActorFixture(t)
@@ -606,7 +606,7 @@ func TestDeliveryActorFailedWholeReadSaveSurvivesSessionChange(t *testing.T) {
 	f.backend.mu.Lock()
 	f.backend.saveStatus = 0
 	f.backend.mu.Unlock()
-	// Paused mail reads nothing (M-1); the all-read advance runs on resume.
+	// Paused mail reads nothing; the all-read advance runs on resume.
 	f.pause(false)
 	f.pump()
 	if len(f.actor.record.SeenPending) != 0 || f.actor.record.DeliveredThrough != 1 {
@@ -739,7 +739,7 @@ func TestDeliveryActorSeenLossEpisodeIsBoundedPersistentAndNeverGates(t *testing
 	}
 }
 
-// LANDWHOLE L-1, L-3: a message far over the old 4 KiB cut lands whole, and
+// A message far over the old 4 KiB cut lands whole, and
 // every shown message goes to Seen when its landing is accepted.
 func TestDeliveryActorLandsALargeMessageWholeAndMarksItSeen(t *testing.T) {
 	f := newActorFixture(t)
@@ -764,7 +764,7 @@ func TestDeliveryActorLandsALargeMessageWholeAndMarksItSeen(t *testing.T) {
 	}
 }
 
-// UL-8: a summary without its usage list is refused, not read as empty.
+// A summary without its usage list is refused, not read as empty.
 func TestDeliverySummaryWithoutUsageIsRefused(t *testing.T) {
 	f := newActorFixture(t)
 	if _, _, err := f.room.deliverySummary(f.room.ctx, 0, 0); err != nil {

@@ -116,7 +116,7 @@ func TestReadRejectsUnknownDuplicateAndUnsafeSelection(t *testing.T) {
 	}
 }
 
-// install.md §7: every origin kind records the path its table names, so a
+// every origin kind records the path its table names, so a
 // record of any kind is valid and `teamup version` can always show a path.
 func TestSourcePathRulesPerKind(t *testing.T) {
 	root := t.TempDir()

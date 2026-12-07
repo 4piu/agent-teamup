@@ -83,7 +83,7 @@ func installedLauncherFixturePath(home, localAppData string) string {
 	return filepath.Join(home, ".local", "bin", "teamup")
 }
 
-// A-1 (install.md §4 rule 3): a build that doesn't run as the launcher never
+// A build that doesn't run as the launcher never
 // replaces the working one.
 func TestSelfUpdateKeepsTheLauncherWhenTheBuildDoesNotRun(t *testing.T) {
 	useGoCaches(t)
@@ -109,7 +109,7 @@ func TestSelfUpdateKeepsTheLauncherWhenTheBuildDoesNotRun(t *testing.T) {
 	}
 }
 
-// A-2 (install.md §5.3): a run holds its lock from the moment its folder
+// A run holds its lock from the moment its folder
 // exists, so a second run started while the first is still copying never
 // sweeps the first run's folder away.
 func TestSecondRunDoesNotSweepAFolderThatIsStillBeingFilled(t *testing.T) {
@@ -159,7 +159,7 @@ func TestSecondRunDoesNotSweepAFolderThatIsStillBeingFilled(t *testing.T) {
 	}
 }
 
-// A-5 (install.md §8 rule 2): plugin lines are sorted by plugin ID and each
+// Plugin lines are sorted by plugin ID and each
 // has the stated form for its kind, with the path never empty.
 func TestVersionOriginLinesAreSortedAndInTheStatedForm(t *testing.T) {
 	commit := "0123456789abcdef0123456789abcdef01234567"

@@ -12,8 +12,7 @@ import (
 // stays "not tracked": no entries are backfilled (M1 wire §2).
 
 // A full read is whole even when the configured limit was later lowered
-// below the stored message (P-9 whole-item path; HTTP documents carry no
-// budget).
+// below the stored message. HTTP documents carry no byte budget.
 func TestFullReadIsWholeAboveLoweredLimit(t *testing.T) {
 	room := newRoomFixture(t)
 	request := basicMessageRequest(room, "large-before-lowering", []string{room.boot.Human.ID})

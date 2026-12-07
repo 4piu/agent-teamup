@@ -8,7 +8,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 )
 
-// INPUTCHECK A-1 and A-2, route: the hold's BYOC tool path.
+// Route: the hold's BYOC tool path.
 func TestInputCheckHoldRoute(t *testing.T) {
 	connectortest.RunMatrix(t, func(t *testing.T, cell connectortest.Cell) (string, int) {
 		owner, fixture := newHoldFixture(t, true, true)

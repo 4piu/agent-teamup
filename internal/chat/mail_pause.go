@@ -6,7 +6,7 @@ import (
 	"fmt"
 )
 
-// SetMailPaused is internal until P6 exposes Pause and Resume commands.
+// SetMailPaused updates whether the member can receive automatic mail.
 func (r *Repository) SetMailPaused(ctx context.Context, memberID string, paused bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

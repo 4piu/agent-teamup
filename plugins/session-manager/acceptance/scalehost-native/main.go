@@ -1,6 +1,6 @@
 //go:build acceptance
 
-// Model-free native wire peers for SCALEHOST A-3/A-11. They implement only
+// Model-free native wire peers for candidate polling tests. They implement only
 // capability/list reads; every other native operation fails visibly.
 package main
 

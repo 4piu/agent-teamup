@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// QCLOSE A-1: every cutoff withdraws both sides of the member's open questions.
+// Every cutoff withdraws both sides of the member's open questions.
 func TestCutoffWithdrawsQuestionBatches(t *testing.T) {
 	for _, route := range []string{"dismiss", "leave", "remove", "system"} {
 		t.Run(route, func(t *testing.T) {

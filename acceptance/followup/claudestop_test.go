@@ -343,7 +343,7 @@ func TestClaudestopCapabilityReport(t *testing.T) {
 	if !found {
 		t.Fatalf("CLAUDESTOP_SETUP_FAILURE: the report lists no claude-stream-json adapter")
 	}
-	raw, err := os.ReadFile(filepath.Join(r.f.repoRoot(), "protocol", "p6-3.yaml"))
+	raw, err := os.ReadFile(filepath.Join(r.f.repoRoot(), "protocol", "opencode-management.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}

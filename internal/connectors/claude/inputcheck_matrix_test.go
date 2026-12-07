@@ -9,7 +9,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 )
 
-// INPUTCHECK A-1 and A-2, route: the Claude MCP server (BYOC; roomForTool takes the room).
+// Route: the Claude MCP server (BYOC; roomForTool takes the room).
 func TestInputCheckClaudeMCPRoute(t *testing.T) {
 	connectortest.RunMatrix(t, func(t *testing.T, cell connectortest.Cell) (string, int) {
 		var taken atomic.Int32
@@ -28,7 +28,7 @@ func TestInputCheckClaudeMCPRoute(t *testing.T) {
 	})
 }
 
-// INPUTCHECK A-4, route: the Claude MCP server's published schemas.
+// Schema check for the Claude MCP server's published schemas.
 func TestInputCheckClaudeSchemas(t *testing.T) {
 	connector, err := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return nil, connectortest.ErrRoomTaken })
 	if err != nil {

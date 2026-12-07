@@ -12,7 +12,7 @@ import (
 )
 
 // pruneInterval is how often a pruning pass runs, and so how long an event can
-// outlive event_retention_ms (room.md R-6). pruneBatchRows bounds one write
+// outlive event_retention_ms. pruneBatchRows bounds one write
 // transaction, so a pass never holds the room write lock for long.
 const (
 	pruneInterval  = time.Hour
@@ -22,7 +22,7 @@ const (
 	pruneYield = 2 * time.Millisecond
 )
 
-// ledgers are the request ledgers that expire after idempotency_ttl_ms (R-10),
+// ledgers are the request ledgers that expire after idempotency_ttl_ms,
 // each with the column holding its age and the key that names one row.
 var ledgers = []struct{ table, age, key string }{
 	{"idempotency_records", "created_at_us", "idempotency_record_id"},
@@ -89,7 +89,7 @@ func (r *Repository) Prune(ctx context.Context) error {
 
 // pruneEventsBatch removes up to pruneBatchRows events from the lowest stored
 // sequence, wherever it sits against the floor, and raises the floor over them
-// (room.md R-5, SCALEFLOOR B-1). The newest service.runtime.updated
+// The newest service.runtime.updated
 // of each service stays. It reports whether more may qualify.
 func (r *Repository) pruneEventsBatch(ctx context.Context) (bool, error) {
 	r.mu.Lock()
@@ -149,7 +149,7 @@ SELECT sequence FROM durable_events WHERE sequence<=? AND `+keep+`)`, top); err 
 }
 
 // pruneLedgerBatch deletes up to pruneBatchRows rows of one request ledger
-// older than idempotency_ttl_ms (room.md R-10).
+// older than idempotency_ttl_ms.
 func (r *Repository) pruneLedgerBatch(ctx context.Context, table, age, key string) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

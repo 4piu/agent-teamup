@@ -119,8 +119,8 @@ func runNoArgumentPTY(t *testing.T, binary, directory string) {
 	}
 }
 
-// T-11 and T-12 exercise the real launcher on an isolated Linux terminal.
-func TestAT441TerminalMenuPTY(t *testing.T) {
+// These cases exercise the real launcher on an isolated Linux terminal.
+func TestTerminalMenuSetupResizeAndMousePTY(t *testing.T) {
 	bin := t.TempDir()
 	launcher := filepath.Join(bin, "teamup")
 	if output, err := exec.Command("go", "build", "-o", launcher, ".").CombinedOutput(); err != nil {

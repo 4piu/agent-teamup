@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/testenv"
 )
 
 // Gates that are not live harness checks and so have no manifest row.
@@ -50,8 +52,11 @@ func TestManifestCoversEveryLiveGatedTest(t *testing.T) {
 			return err
 		}
 		if entry.IsDir() {
+			if testenv.IsNestedGitRepository(root, path) {
+				return filepath.SkipDir
+			}
 			switch entry.Name() {
-			case ".git", "dev-notes", "node_modules", "third_party", "build", ".teamup":
+			case ".git", "node_modules", "third_party", "build", ".teamup":
 				return filepath.SkipDir
 			}
 			return nil

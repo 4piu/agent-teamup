@@ -29,7 +29,7 @@ func statusText(t *testing.T, result *mcp.CallToolResult) string {
 	return result.Content[0].(*mcp.TextContent).Text
 }
 
-// B-1, B-2: a read that never answers ends at the read budget, not the whole bound.
+// A read that never answers ends at the read budget, not the whole bound.
 func TestRunStatusEndsAHungReadAtTheReadBudget(t *testing.T) {
 	diagnostics := shortStatusBounds(t, 5*time.Second, 100*time.Millisecond)
 	start := time.Now()
@@ -49,7 +49,7 @@ func TestRunStatusEndsAHungReadAtTheReadBudget(t *testing.T) {
 	}
 }
 
-// B-1: a connection wait that never ends is cut at the overall bound.
+// A connection wait that never ends is cut at the overall bound.
 func TestRunStatusEndsAHungConnectionAtTheOverallBound(t *testing.T) {
 	shortStatusBounds(t, 150*time.Millisecond, 100*time.Millisecond)
 	start := time.Now()

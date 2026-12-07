@@ -9,7 +9,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
 )
 
-// R-24 / D-R24: only the recorded native shapes can require human action.
+// Only the recorded native shapes can require human action.
 func TestClassifyClaudeNativeEvidence(t *testing.T) {
 	for _, row := range []struct {
 		name, frames, stderr string

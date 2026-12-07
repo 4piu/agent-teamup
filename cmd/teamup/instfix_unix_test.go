@@ -18,7 +18,7 @@ import (
 	"github.com/4piu/agent-teamup/opencodebootstrap"
 )
 
-// A-3 (install.md §5.3 rule 5): SIGTERM during the source copy ends the run
+// SIGTERM during the source copy ends the run
 // and removes its folder. The handler must already be installed then; without
 // it the signal would kill the process and leave the folder behind.
 func TestSigtermDuringTheSourceCopyRemovesTheRunFolder(t *testing.T) {
@@ -44,9 +44,9 @@ func TestSigtermDuringTheSourceCopyRemovesTheRunFolder(t *testing.T) {
 	}
 }
 
-// A-4 (install.md §9 rule 5): install --from with the core refreshes an
+// Install --from with the core refreshes an
 // existing Teamup-owned OpenCode plugin from the new core, as the prebuilt
-// path does. Connectors intentionally refuse on Windows (AT-522 R-18).
+// path does. Connectors intentionally refuse on Windows.
 func TestInstallFromRefreshesAStaleOwnedOpenCodePlugin(t *testing.T) {
 	repository, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {

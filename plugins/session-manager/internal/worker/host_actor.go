@@ -30,7 +30,7 @@ type ActorOptions struct {
 	TraceLimited       func(string, []json.RawMessage)
 	TraceNote          func(requestID, note string)
 	UsageFailure       func(error)
-	// TurnEnded records how the turn that took a landing ended: completed, failed or limited (TF-5).
+	// TurnEnded records how the turn that took a landing ended: completed, failed or limited.
 	TurnEnded         func(requestID, outcome string)
 	AppName           string
 	CapabilityRefusal func(string) string
@@ -38,7 +38,7 @@ type ActorOptions struct {
 	ModelStep         func(context.Context, string, WorkerRecord, json.RawMessage) (string, *string, error)
 	Environment       func(member, nonce string) []string
 	Log               func(string)
-	// Landed reports the end of a queued landing (host.md §8): started when
+	// Landed reports the end of a queued landing: started when
 	// the app took the prompt into a turn, else dropped with the reason.
 	Landed func(requestID string, started bool, reason string)
 }
@@ -64,7 +64,7 @@ type ActorEvent struct {
 type Landing struct{ Nonce, RequestID, Prompt string }
 type Startup struct {
 	Purpose, RestartPolicy string
-	// ServerStartedAtUS is the room's server_started_at_us (host.md §10): a
+	// ServerStartedAtUS is the room's server_started_at_us: a
 	// start or clear created at or after it isn't covered by the policy.
 	ServerStartedAtUS int64
 }
@@ -166,7 +166,7 @@ type Actor struct {
 	startObservations startObservations
 	lostLinkNonce     string
 	// turnOpen is true from a Busy until the event that ends that turn; an
-	// event that names no request ends a traced turn only while it is set (TF-5).
+	// event that names no request ends a traced turn only while it is set.
 	turnOpen          bool
 	reportPending     bool
 	backgroundTasks   int
@@ -202,7 +202,7 @@ type Actor struct {
 	waitingModel    *teamup.HostCommand
 	applyingModel   *teamup.HostCommand
 	resumeAfterJoin bool
-	// system/host.md §10: restart_policy covers only what the restart
+	// restart_policy covers only what the restart
 	// interrupted. admittedAt holds when the room admitted each start or
 	// clear this actor was given; launched records that the app was started.
 	admittedAtUS map[string]int64
@@ -295,7 +295,7 @@ func newActor(ctx context.Context, s *HostStore, w WorkerRecord, app adapter.Ada
 		a.resuming = true
 		a.resumeAfterJoin = options.StartApp == nil && op.Kind == "change_model" && op.Commit.State != "committed"
 		if w.State == "limited" && op.Kind == "change_model" {
-			// L-9 leaves the old process down. The next launch will apply
+			// A failed launch leaves the old process down. The next launch will apply
 			// the last committed pair, including after an interrupted switch.
 			a.worker.LaunchNonce = nil
 			a.resumeAfterJoin = false
@@ -574,7 +574,7 @@ func (a *Actor) handleEvent(ctx context.Context, e ActorEvent) error {
 	}
 	if e.Startup != nil && a.worker.State != "limited" && a.operation == nil && a.launched && a.launchCovered(*e.Startup) && e.Startup.Purpose == "server_start" && e.Startup.RestartPolicy == "off" {
 		// A start the room admitted before this server start launched the app
-		// during Connect; policy off covers it, so stop it (host.md §10).
+		// during Connect; policy off covers it, so stop it.
 		if err := a.stopCoveredLaunch(ctx); err != nil {
 			return err
 		}
@@ -820,7 +820,7 @@ func (a *Actor) signalInput() {
 }
 
 // stopApp is the one place the host stops the app. A turn still open then is
-// lost to the trace, so a later start-up Idle can't end it (TF-5).
+// lost to the trace, so a later start-up Idle can't end it.
 func (a *Actor) stopApp(ctx context.Context, s adapter.Subject) error {
 	err := a.app.Stop(ctx, s)
 	if err == nil {
@@ -863,7 +863,7 @@ func (a *Actor) write(ctx context.Context, w WorkerRecord, op *operationRecord) 
 		a.backgroundTasks = 0
 	}
 	if w.State != "running" && a.turnOpen {
-		// The host stopped the worker, or its link was lost, with a turn open (TF-5).
+		// The host stopped the worker, or its link was lost, with a turn open.
 		a.endOpenTurn("lost")
 	}
 	changed := reportStateChanged(a.worker, w)
@@ -1127,9 +1127,9 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 		return a.handleAppEvent(ctx, adapter.Event{Kind: adapter.Exited}, true)
 	}
 	// Claude's stopped result precedes the next queued landing's Taken. Its
-	// Idle ends that turn, not the worker's pending native work (CLAUDESTOP C-4).
+	// Idle ends that turn, not the worker's pending native work.
 	if e.Kind == adapter.Idle && a.app.ID() == "claude-stream-json" && len(a.queued) > 0 {
-		// The result still ends a turn for same-account peers (AUTORESUME L-7).
+		// The result still ends a turn for same-account peers.
 		// Its queued landing keeps only this worker busy.
 		if a.worker.State == "running" && a.accountFree != nil {
 			a.accountFree()
@@ -1164,7 +1164,7 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 		w.Reason = nil
 		switch {
 		case e.Kind == adapter.Idle && e.Failed:
-			// A failed turn that isn't the person's to fix stays visible until a later turn ends well (TF-3).
+			// A failed turn that isn't the person's to fix stays visible until a later turn ends well.
 			w.Reason = stringPtr(a.options.AppName + "'s last turn failed. The details are in the host's log.")
 		case e.Kind == adapter.Busy && a.worker.State == "running" && value(a.worker.Reason) == a.options.AppName+"'s last turn failed. The details are in the host's log.":
 			w.Reason = a.worker.Reason
@@ -1253,7 +1253,7 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 	return a.loseApp(ctx, e.Err)
 }
 
-// logUnexpected writes the raw error of a replaced setup reason (H-2).
+// logUnexpected writes the raw error of a replaced setup reason.
 func (a *Actor) logUnexpected(err error) {
 	if a.options.Log == nil {
 		return
@@ -1648,7 +1648,7 @@ func (a *Actor) finishUndo(ctx context.Context) error {
 		}
 		if s.Status == "not_undone" {
 			notUndone = append(notUndone, notUndoneStep{Step: s.Step, Reason: s.Reason, Detail: value(s.Detail)})
-			// H-5: a sentence already in the text is not said again.
+			// A sentence already in the text is not said again.
 			if sentence := undoSentence(op.Kind, a.options.AppName, s); !strings.Contains(text, sentence) {
 				text = strings.TrimSpace(text + " " + sentence)
 			}

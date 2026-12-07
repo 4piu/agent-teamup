@@ -139,8 +139,7 @@ func (p *PluginPackages) locks() (func(), *apiError) {
 	return func() { lifecycle.Release(); acquisition.Release() }, nil
 }
 
-// channel is the release channel the project follows, read at each use
-// (AT-505 RC-10); a project without a pin yet follows stable.
+// channel is the release channel the project follows, read at each use. A project without a pin yet follows stable.
 func (p *PluginPackages) channel() (string, error) {
 	doc, err := toolchain.Read(p.root)
 	if errors.Is(err, os.ErrNotExist) {

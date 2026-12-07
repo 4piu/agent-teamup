@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A fake GitHub release source for scripts/install-test/run.sh (AT-506).
+"""A fake GitHub release source for scripts/install-test/run.sh.
 
 Usage: fake_release_source.py STATE_FILE CERT KEY PORT_FILE
 

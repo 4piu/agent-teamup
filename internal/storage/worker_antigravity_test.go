@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// AT-345: migration 0052 lets a worker report name antigravity-acp and keeps
+// Migration 0052 lets a worker report name antigravity-acp and keeps
 // every existing row.
 func TestWorkerAntigravityMigrationAdmitsTheAppAndKeepsReports(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")

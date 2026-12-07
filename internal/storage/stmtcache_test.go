@@ -101,7 +101,7 @@ func memoryDSN(t *testing.T) string {
 	return "file:" + filepath.Join(t.TempDir(), "cache.sqlite3") + "?_journal_mode=wal&_busy_timeout=5000"
 }
 
-// A-1 (PS-1): the same text on one connection is prepared once.
+// The same text on one connection is prepared once.
 func TestStatementIsPreparedOncePerConnection(t *testing.T) {
 	db, counting := openCounted(t, stmtCacheSize, memoryDSN(t))
 	db.SetMaxOpenConns(1)
@@ -130,7 +130,7 @@ func TestStatementIsPreparedOncePerConnection(t *testing.T) {
 	}
 }
 
-// A-2 (PS-2): 129 distinct texts evict the least recently used one.
+// 129 distinct texts evict the least recently used one.
 func TestCacheIsBoundedAndEvictsTheLeastRecentlyUsed(t *testing.T) {
 	db, counting := openCounted(t, stmtCacheSize, memoryDSN(t))
 	db.SetMaxOpenConns(1)
@@ -166,7 +166,7 @@ func TestCacheIsBoundedAndEvictsTheLeastRecentlyUsed(t *testing.T) {
 	}
 }
 
-// A-3 (PS-3): a text in use is never shared; the second run is separate.
+// A text in use is never shared; the second run is separate.
 func TestTextInUseIsNeverSharedAndNeverEvictedWhileOpen(t *testing.T) {
 	db, counting := openCounted(t, 2, memoryDSN(t))
 	db.SetMaxOpenConns(1)
@@ -230,7 +230,7 @@ func TestTextInUseIsNeverSharedAndNeverEvictedWhileOpen(t *testing.T) {
 	}
 }
 
-// A-4 (PS-4): a finished read holds no snapshot, so a checkpoint completes.
+// A finished read holds no snapshot, so a checkpoint completes.
 func TestFinishedReadDoesNotHoldBackACheckpoint(t *testing.T) {
 	dsn := memoryDSN(t)
 	db, _ := openCounted(t, stmtCacheSize, dsn)
@@ -270,7 +270,7 @@ func TestFinishedReadDoesNotHoldBackACheckpoint(t *testing.T) {
 	}
 }
 
-// A-5 (PS-6): errors and schema changes behave as without the cache.
+// Errors and schema changes behave as without the cache.
 func TestCachedStatementsKeepErrorsAndSeeSchemaChanges(t *testing.T) {
 	cachedDB, _ := openCounted(t, stmtCacheSize, memoryDSN(t))
 	plain, err := sql.Open("sqlite", memoryDSN(t))
@@ -322,7 +322,7 @@ func TestCachedStatementsKeepErrorsAndSeeSchemaChanges(t *testing.T) {
 	}
 }
 
-// PS-5 and PS-1: only a statement the driver retains natively occupies a
+// Only a statement the driver retains natively occupies a
 // cache slot; a script, or a text with anything after its statement (which the
 // driver parses again at every run), runs as before and holds no slot.
 func TestOnlyNativelyRetainedStatementsAreCached(t *testing.T) {
@@ -330,7 +330,7 @@ func TestOnlyNativelyRetainedStatementsAreCached(t *testing.T) {
 		`SELECT 42`, `SELECT 42;`, `SELECT 42 -- trailing comment`, `SELECT 42 WHERE ';' = ';'`, `SELECT 1 /* a; b */ + 41`,
 		`SELECT 42 AS "a;b";`, "SELECT 42\n",
 	}
-	// A text with anything after its statement end runs uncached, as before (PS-5).
+	// A text with anything after its statement end runs uncached, as before.
 	notCached := []string{
 		"SELECT 42;\n", `SELECT 42; `, "SELECT 42; -- c", "SELECT 42 ;\n-- c\n/* d */ \n",
 		`SELECT 42; SELECT 43`, `SELECT 42;;`, "SELECT 42; -- c\nSELECT 43", `-- only a comment`,
@@ -375,7 +375,7 @@ func TestOnlyNativelyRetainedStatementsAreCached(t *testing.T) {
 	}
 }
 
-// PS-4: a run that failed leaves no argument bound in the cache: its statement
+// A run that failed leaves no argument bound in the cache: its statement
 // is finalized and the next run prepares a fresh one, with the original error.
 // The two arms are independent: neither can hide the other.
 func TestFailedRunsDoNotReturnABoundStatementToTheCache(t *testing.T) {
@@ -434,7 +434,7 @@ func TestFailedRunsDoNotReturnABoundStatementToTheCache(t *testing.T) {
 	})
 }
 
-// A-6 (PS-7): closing finalizes everything; the store closes cleanly.
+// Closing finalizes everything; the store closes cleanly.
 func TestCloseFinalizesEveryCachedStatement(t *testing.T) {
 	db, counting := openCounted(t, stmtCacheSize, memoryDSN(t))
 	for i := 0; i < 20; i++ {
@@ -464,7 +464,7 @@ func TestCloseFinalizesEveryCachedStatement(t *testing.T) {
 	}
 }
 
-// A-7 (PS-1, PS-3, PS-4): concurrent use, same and different texts, over several connections.
+// Concurrent use, same and different texts, over several connections.
 func TestCacheUnderConcurrentUse(t *testing.T) {
 	db, _ := openCounted(t, 4, memoryDSN(t))
 	db.SetMaxOpenConns(8)
@@ -541,7 +541,7 @@ func TestDriverShowsWhetherItHoldsANativeStatement(t *testing.T) {
 	}
 }
 
-// PS-6: results and errors are those of the driver without the cache, for
+// Results and errors are those of the driver without the cache, for
 // texts whose tail or lexing is unusual.
 func TestCachedResultsAndErrorsMatchPlainSQLite(t *testing.T) {
 	cachedDB, _ := openCounted(t, stmtCacheSize, memoryDSN(t))

@@ -54,7 +54,7 @@ func TestACompletedTurnWithoutAnUpdateIsTakenBeforeItIsIdle(t *testing.T) {
 }
 
 // Any stop reason ends the landing's turn: Copilot answered it, so the
-// message is taken (COPILOTTAKE B-1).
+// message is taken.
 func TestATurnThatEndsWithAnyStopReasonIsTaken(t *testing.T) {
 	for _, stop := range []string{"cancelled", "refusal", "max_tokens", "max_turn_requests"} {
 		t.Run(stop, func(t *testing.T) {

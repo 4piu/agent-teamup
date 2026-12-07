@@ -1,5 +1,5 @@
 #!/bin/sh
-# Teamup installer (AT-506): installs the `teamup` command, sets up a folder,
+# The Teamup installer installs the `teamup` command, sets up a folder,
 # connects the coding tools it finds and installs the plugins you tick.
 #
 #   curl -fsSL https://github.com/4piu/agent-teamup/releases/latest/download/install.sh | sh
@@ -95,7 +95,7 @@ if [ "$plugins_given" = 1 ]; then
   fi
 fi
 
-# --- IS-1 this computer, IS-2 tools -------------------------------------------
+# --- system and required tools -------------------------------------------
 
 os=$(uname -s 2>/dev/null || echo unknown)
 arch=$(uname -m 2>/dev/null || echo unknown)
@@ -124,7 +124,7 @@ else
 fi
 [ -n "${HOME:-}" ] || fail "Check this computer" "HOME isn't set."
 
-# --- IS-3 questions -----------------------------------------------------------
+# --- questions -----------------------------------------------------------
 
 have_tty=0
 if [ "$yes" = 0 ] && ( exec </dev/tty ) 2>/dev/null; then
@@ -284,7 +284,7 @@ END {
 }' <"$1"
 }
 
-# IS-11: in a folder that is already a project, no --channel means the
+# In a folder that is already a project, no --channel means the
 # recorded channel, and the question isn't asked.
 if [ -f "${dir:-.}/.teamup/project.json" ]; then
   pin=${dir:-.}/.teamup/toolchain.json
@@ -325,7 +325,7 @@ if [ "$plugins_given" = 0 ]; then
   fi
 fi
 
-# --- IS-4 download and check --------------------------------------------------
+# --- download and check --------------------------------------------------
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/teamup-install.XXXXXX") || fail "Download teamup" "couldn't make a temporary folder."
 
@@ -463,7 +463,7 @@ if [ -z "$want_sum" ] || [ "$want_sum" != "$got_sum" ]; then
 fi
 printf '✓ Download teamup %s\n' "$version"
 
-# --- IS-5 install the command -------------------------------------------------
+# --- install the command -------------------------------------------------
 
 bin_dir=$HOME/.local/bin
 mkdir -p "$tmp/unpacked"
@@ -478,7 +478,7 @@ fi
 printf '✓ Install the teamup command\n'
 teamup=$bin_dir/teamup
 
-# --- IS-6 set up the folder ---------------------------------------------------
+# --- set up the folder ---------------------------------------------------
 
 # step NAME CMD...: run quietly; on failure print the command's last error line.
 step() {
@@ -516,7 +516,7 @@ fi
 step "Choose the $channel channel" "$teamup" update --channel "$channel"
 
 if [ "$fresh" = 1 ]; then
-  # IS-10: this script did the set-up and core steps; setup's "already done"
+  # This script did the set-up and core steps; setup's "already done"
   # lines for them would be misleading.
   printf '✓ Install Teamup %s (%s)\n' "$version" "$channel"
   { "$teamup" setup; echo $? >"$tmp/setup.rc"; } |
@@ -535,7 +535,7 @@ if [ "$want_agents" = 1 ]; then
   printf '✓ Install Agent manager\n'
 fi
 
-# --- IS-7 closing lines -------------------------------------------------------
+# --- closing lines -------------------------------------------------------
 
 printf 'Teamup %s is ready in %s.\n' "$version" "$dir"
 if [ "$want_webui" = 1 ]; then

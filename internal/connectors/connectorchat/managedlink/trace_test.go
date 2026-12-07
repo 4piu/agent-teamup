@@ -39,7 +39,7 @@ func landTraced(t *testing.T, after func(c net.Conn, enc *json.Encoder, d *json.
 	return room, result
 }
 
-// T-2 (connector half): a normal landing leaves link, land, receipt and start
+// A normal landing leaves link, land, receipt and start
 // rows, with one batch ID, in order (the acceptance row is the actor's).
 func TestManagedLinkTracesALandingFromLinkUpToStart(t *testing.T) {
 	room, result := landTraced(t, func(c net.Conn, enc *json.Encoder, d *json.Decoder, id string) {
@@ -65,7 +65,7 @@ func TestManagedLinkTracesALandingFromLinkUpToStart(t *testing.T) {
 	}
 }
 
-// T-2: a drop and a lost link each leave a land_dropped row for the batch.
+// A drop and a lost link each leave a land_dropped row for the batch.
 func TestManagedLinkTracesADropAndALostLink(t *testing.T) {
 	room, _ := landTraced(t, func(c net.Conn, enc *json.Encoder, d *json.Decoder, id string) {
 		_ = enc.Encode(map[string]any{"type": "land_dropped", "request_id": id, "reason": "The app gave a reason."})

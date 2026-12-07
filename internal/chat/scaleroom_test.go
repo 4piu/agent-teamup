@@ -528,7 +528,7 @@ func TestAttachmentTotalsLeaveOutOtherMembersPrivateMail(t *testing.T) {
 }
 
 // A driver that cuts its own rows at one page plus one still gives the exact
-// page when another filter removes the first rows it gathered (R-13).
+// page when another filter removes the first rows it gathered.
 func TestHistoryDriversCutAtAPageWithoutLosingFilteredMatches(t *testing.T) {
 	room := newRoomFixture(t)
 	involved, _, err := room.repo.FindOrCreateAgent(room.ctx, AgentSubject{Namespace: "fixture/x", Value: "involved"}, "Involved", "")
@@ -586,8 +586,7 @@ func TestHistoryDriversCutAtAPageWithoutLosingFilteredMatches(t *testing.T) {
 	}
 }
 
-// A report that carries a rebind is a change even when nothing else differs
-// (room.md R-1).
+// A report that carries a rebind is a change even when nothing else differs.
 func TestWorkerReportWithARebindAppendsAStateEvent(t *testing.T) {
 	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "scaleroom-rebind")
@@ -622,7 +621,7 @@ func TestWorkerReportWithARebindAppendsAStateEvent(t *testing.T) {
 	}
 }
 
-// R-14: an attachment is admitted with its message's accepted sequence, so the
+// An attachment is admitted with its message's accepted sequence, so the
 // list can walk by sequence without joining messages.
 func TestAttachmentAdmissionStoresTheMessageSequence(t *testing.T) {
 	room := newRoomFixture(t)
@@ -687,8 +686,7 @@ func TestMentionDriverCutKeepsTheInvolvingMatch(t *testing.T) {
 
 // A room whose floor was raised before pruning existed holds old events at or
 // below it. The pass takes those too, keeps what is newer than the retention
-// window, keeps each service's newest runtime event, and never lowers the floor
-// (SCALEFLOOR B-1, B-2).
+// window, keeps each service's newest runtime event, and never lowers the floor.
 func TestPruneTakesOldEventsBelowTheFloor(t *testing.T) {
 	room := longLeaseRoom(t)
 	service := mustGenerateID(t, "svc")

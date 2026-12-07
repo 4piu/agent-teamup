@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// AT-162 case 1: `watch` started while the server is stopped only
+// `watch` started while the server is stopped only
 // waits. It never starts the server (same oracle as
 // TestReadOnlyCommandsNeverStartTheServer: `status` stays
 // not_running) and it does not return; it tells the user on stderr that it
@@ -77,7 +77,7 @@ func TestWatchOnStoppedServerNeverStartsIt(t *testing.T) {
 	}
 }
 
-// AT-162 case 2: passive reads are not use. With the server running (started
+// Passive reads are not use. With the server running (started
 // by one use) and its idle time at the harness's short TEAMUP_TEST_IDLE_TIMEOUT
 // (200ms), reads polled through the idle expiry leave it running while they
 // last and do not postpone its stop: once they end the server stops.

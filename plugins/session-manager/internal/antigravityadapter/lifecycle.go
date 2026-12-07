@@ -15,7 +15,7 @@ import (
 )
 
 // frameGate holds the session/update frames of a launch until the load's
-// answer says how many were the replayed transcript (AG-7 step 2); later ones
+// answer says how many were the replayed transcript; later ones
 // are live and go to handle, in order.
 type frameGate struct {
 	mu     sync.Mutex
@@ -54,7 +54,7 @@ func (g *frameGate) open(replayed int) {
 }
 
 // turnFrames keeps the live frames since the last landing, the oldest dropped
-// first beyond maximumTurnTrace (host.md §9).
+// first beyond maximumTurnTrace.
 type turnFrames struct {
 	mu     sync.Mutex
 	frames []json.RawMessage
@@ -98,7 +98,7 @@ func errorEnvelope(code int64, message string) json.RawMessage {
 	return out
 }
 
-// contextUsage is AG-12.
+// contextUsage decodes context-window usage.
 func contextUsage(raw json.RawMessage, session string) *adapter.ContextUsage {
 	var frame struct {
 		Session string `json:"sessionId"`
@@ -151,7 +151,7 @@ func offeredModes(modes map[string]any) []string {
 	return ids
 }
 
-// Start is AG-7.
+// Start launches and resumes a managed conversation.
 func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.Event, error) {
 	if err := adapter.CheckAppProgram("Antigravity", a.Executable, "agy"); err != nil {
 		return nil, err
@@ -208,7 +208,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	if err != nil {
 		if a.Classify(err) == adapter.Recoverable {
 			// A signed-out app answers a load with a recoverable error; the
-			// models read tells (AG-7).
+			// models read tells.
 			if _, modelsErr := a.readModels(ctx); modelsErr != nil && a.Classify(modelsErr) == adapter.AuthRequired {
 				return nil, modelsErr
 			}
@@ -261,11 +261,11 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	return events, nil
 }
 
-// pollUsage reads the windows and reports them whole (AG-15).
+// pollUsage reads the windows and reports them whole.
 func (a *Adapter) pollUsage(ctx context.Context, publish func(adapter.Event), skipped *skipLog, failed func(error)) []adapter.LimitWindow {
 	windows, err := a.readUsage(ctx, skipped)
 	if err != nil {
-		// AT-359 QS-6: the host's trace keeps one line per worker and error an hour.
+		// The host's trace keeps one line per worker and error an hour.
 		if failed != nil && !errors.Is(err, context.Canceled) {
 			failed(err)
 		}
@@ -296,7 +296,7 @@ func (a *Adapter) Attach(_ context.Context, l adapter.Launch) (<-chan adapter.Ev
 	return nil, errors.New(textNotRunning)
 }
 
-// Land is AG-9.
+// Land sends a prompt to the managed conversation.
 func (a *Adapter) Land(ctx context.Context, requestID, prompt string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -363,7 +363,7 @@ func (a *Adapter) Land(ctx context.Context, requestID, prompt string) error {
 	return nil
 }
 
-// failedTurn is AG-14: a prompt that ended in a JSON-RPC error is a usage
+// A prompt that ended in a JSON-RPC error is a usage
 // limit when a window reads 0% remaining, otherwise an error.
 func (a *Adapter) failedTurn(requestID string, remote *acp.ControllerError, err error, publish func(adapter.Event), frames *turnFrames, taken func()) []adapter.Event {
 	failure := adapter.Event{Kind: adapter.Error, Err: err, RequestID: requestID, TraceNote: fmtPromptFailed(remote.Code)}
@@ -400,7 +400,7 @@ func capFrames(frames []json.RawMessage) []json.RawMessage {
 	return frames
 }
 
-// AbortTurn is AG-10.
+// AbortTurn cancels the active turn.
 func (a *Adapter) AbortTurn(ctx context.Context, _ adapter.Subject) error {
 	a.mu.Lock()
 	if !a.runningLocked() {
@@ -416,7 +416,7 @@ func (a *Adapter) AbortTurn(ctx context.Context, _ adapter.Subject) error {
 	return err
 }
 
-// SetModel and ReadModel are AG-11.
+// SetModel and ReadModel use the session configuration.
 func (a *Adapter) SetModel(ctx context.Context, _ adapter.Subject, model string, effort adapter.Effort) error {
 	a.mu.Lock()
 	if !a.runningLocked() {
@@ -447,7 +447,7 @@ func (a *Adapter) ReadModel(context.Context, adapter.Subject) (string, adapter.E
 	return a.model, nil, nil
 }
 
-// Stop is AG-18.
+// Stop ends the managed process.
 func (a *Adapter) Stop(ctx context.Context, _ adapter.Subject) error {
 	a.mu.Lock()
 	n, cancel, done, relay, poller := a.native, a.cancel, a.observerDone, a.relayDone, a.poller

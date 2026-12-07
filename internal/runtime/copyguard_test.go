@@ -291,7 +291,7 @@ func TestCopyguardGoneForeignDescriptorReconciles(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Ensure must pass stale reconciliation and reach executable selection. This
-	// unit fixture deliberately has no installed core; the real start is I-1.
+	// unit fixture deliberately has no installed core; the start journey covers the installed core.
 	_, err = Ensure(ctx, root)
 	if err == nil || localruntime.IsRootRefusal(err) {
 		t.Fatalf("stale copy blocked startup: %v", err)

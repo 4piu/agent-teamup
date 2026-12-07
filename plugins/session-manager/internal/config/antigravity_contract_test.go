@@ -32,7 +32,7 @@ func compiledSchema(t *testing.T, name string) *jsonschema.Schema {
 	return schema
 }
 
-// AG-20: antigravity-acp takes danger-full-access and no base_instructions,
+// Antigravity-acp takes danger-full-access and no base_instructions,
 // in the host's checks and in the room's template schema.
 func TestAntigravityTemplateRules(t *testing.T) {
 	profile := func(sandbox, instructions string) Document {

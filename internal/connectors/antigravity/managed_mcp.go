@@ -1,5 +1,5 @@
 // Package antigravity is Teamup's managed connector for Antigravity workers
-// (host.md §29, AG-3): a stdio MCP server that Antigravity starts from the
+// It is a stdio MCP server that Antigravity starts from the
 // entry the session manager gives it in session/load. It serves the tools
 // and instructions of the OpenCode managed connector under its own name.
 package antigravity

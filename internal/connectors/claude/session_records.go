@@ -14,7 +14,7 @@ import (
 // A session's record files (event, runtime and S3 records, with their lock
 // and temporary files) are removed when its member is removed from the room,
 // and at each connector start for every session no running Claude Code
-// process holds (connector.md §4.3, R-10).
+// process holds.
 
 var sessionRecordName = regexp.MustCompile(`^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(json|runtime\.json|s3\.json|lock|(?:(?:json|runtime\.json|s3\.json)\.)?[^.]+\.tmp)$`)
 

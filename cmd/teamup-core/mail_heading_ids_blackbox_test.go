@@ -10,20 +10,16 @@ import (
 	"time"
 )
 
-// Mail heading IDs (contract implementation/2026-10-30-mail-heading-ids-
-// contract-claude.md, H-1 to H-3): every landed item's first line carries the
+// Every landed item's first line carries the
 // IDs a reply needs, so a fresh worker can answer with `send` without a
 // room_snapshot call.
 //
 //	channel item:  — <msg id> · #<channel name> (<channel id>) · <name> (<member id>) · <time>
 //	room mail:     — <msg id> · private · Teamup · <time>   (no ID: not a reply target)
 //
-// The route is a real server and two real OpenCode bridges (the same landing prompt
-// reaches every app, P4 R-31). A (sender) sends B (recipient) a message with a
-// short reply deadline in #global; B's first landing is the channel item
-// (HD-1). B does not reply, so at the deadline the room sends B its reminder
-// (P5 R-7), which lands as a private item from the room's own sender (HD-2,
-// HD-3). A private channel accepts mail only from the room's sender (P5 R-16),
+// The route is a real server and two real OpenCode bridges. All apps receive the same landing prompt. A (sender) sends B (recipient) a message with a
+// short reply deadline in #global; B's first landing is the channel item. B does not reply, so at the deadline the room sends B its reminder,
+// which lands as a private item from the room's own sender. A private channel accepts mail only from the room's sender,
 // so the reminder is the one way a private item reaches a member.
 const mailHeadingTeamupSenderID = "mem_7f3n8j4q2x6r9t0v5w1y2z3a4b"
 

@@ -3,7 +3,7 @@
 //
 // Decision: a generated, pinned set of fully-qualified emoji, checked by
 // exact lookup. Serves: owner decision 2, any standard emoji from a picker.
-// Evidence: a "one grapheme cluster" rule accepts "a" (review R4); the exact
+// Evidence: a "one grapheme cluster" rule accepts "a"; the exact
 // set covers flags, skin tones, keycaps and ZWJ sequences without a
 // heuristic. Alternative: a fixed short set, which the owner rejected. Cost:
 // one generated table, and a manual bump when a newer Emoji version is

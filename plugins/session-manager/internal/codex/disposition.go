@@ -6,7 +6,7 @@ import (
 	"errors"
 )
 
-// P3b B4 conversation disposition. These calls and classifiers are
+// Native conversation disposition. These calls and classifiers are
 // CANDIDATES: the session manager registers them as verified only after an
 // owner-approved disposable probe on the pinned version (B4 note §6). Until
 // then no production removal sends them.

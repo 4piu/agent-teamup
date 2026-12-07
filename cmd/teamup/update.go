@@ -21,8 +21,8 @@ import (
 const updateUsage = "usage: teamup update [--channel stable|dev]"
 
 // runUpdate brings the teamup command, the core and every installed
-// first-party plugin up to the newest release in the project's channel
-// (AT-505 RC-9). It reports one line per part.
+// first-party plugin up to the newest release in the project's channel.
+// It reports one line per part.
 func runUpdate(args []string) error {
 	channel := ""
 	for i := 0; i < len(args); i++ {
@@ -53,7 +53,7 @@ func runUpdate(args []string) error {
 }
 
 // installedManagerVersion is the version of the teamup command that
-// `teamup update` replaces, ~/.local/bin/teamup (RC-9), or "none".
+// `teamup update` replaces, ~/.local/bin/teamup, or "none".
 func installedManagerVersion() string {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

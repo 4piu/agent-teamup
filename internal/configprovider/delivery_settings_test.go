@@ -23,7 +23,7 @@ func TestMemberOverridesReportEveryBadKeyBeforeCrossFieldValidation(t *testing.T
 	}
 }
 
-// L-7: the two removed keys are refused in a member file with their reason.
+// The two removed keys are refused in a member file with their reason.
 func TestMemberFileRefusesRemovedLandingKeysWithTheirReason(t *testing.T) {
 	room, err := settings.NewSnapshot(settings.Defaults())
 	if err != nil {

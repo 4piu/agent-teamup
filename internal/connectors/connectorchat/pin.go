@@ -78,7 +78,7 @@ func (owner *PinOwner) ApplyJoin(pin PinnedMember, replayed bool) (bool, error) 
 }
 
 // PinnedMember names the durable member a connector is bound to. The epoch is
-// retained process-locally for P6 readers but is not part of the P3 pin wire.
+// retained process-locally for the process lifetime and is omitted from the pin file.
 type PinnedMember struct {
 	MemberID       string `json:"member_id"`
 	AuthorityEpoch int64  `json:"-"`

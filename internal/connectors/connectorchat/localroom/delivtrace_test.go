@@ -40,7 +40,7 @@ func countPrefix(lines []string, prefix string) int {
 	return n
 }
 
-// T-1: each gate that stops a landing maps to its held reason, named once.
+// Each gate that stops a landing maps to its held reason, named once.
 func TestDeliveryTraceNamesEachHoldOnce(t *testing.T) {
 	f := newActorFixture(t)
 	lines := f.traced()
@@ -108,7 +108,7 @@ func TestDeliveryTraceRecordsClientRecordLoadAndSave(t *testing.T) {
 	}
 }
 
-// T-1: an unchanged hold is written again every ten minutes, not before.
+// An unchanged hold is written again every ten minutes, not before.
 func TestDeliveryTraceRepeatsAnUnchangedHoldEveryTenMinutes(t *testing.T) {
 	f := newActorFixture(t)
 	lines := f.traced()
@@ -127,7 +127,7 @@ func TestDeliveryTraceRepeatsAnUnchangedHoldEveryTenMinutes(t *testing.T) {
 	}
 }
 
-// T-1: a pause is named once, with or without waiting mail, and again only
+// A pause is named once, with or without waiting mail, and again only
 // after it clears and returns.
 func TestDeliveryTraceNamesAPauseOnce(t *testing.T) {
 	for name, withMail := range map[string]bool{"empty": false, "with mail": true} {
@@ -158,7 +158,7 @@ func TestDeliveryTraceNamesAPauseOnce(t *testing.T) {
 	}
 }
 
-// T-1: a step that lands or has no mail writes no hold; the plan is traced.
+// A step that lands or has no mail writes no hold; the plan is traced.
 func TestDeliveryTraceLandingAndIdleWriteNoHold(t *testing.T) {
 	f := newActorFixture(t)
 	lines := f.traced()
@@ -176,7 +176,7 @@ func TestDeliveryTraceLandingAndIdleWriteNoHold(t *testing.T) {
 	}
 }
 
-// T-1: a batch in flight and a retry wait are held with their batch.
+// A batch in flight and a retry wait are held with their batch.
 func TestDeliveryTraceNamesBatchHolds(t *testing.T) {
 	f := newActorFixture(t)
 	lines := f.traced()
@@ -197,7 +197,7 @@ func TestDeliveryTraceNamesBatchHolds(t *testing.T) {
 }
 
 // Interfaces: the trace file is private, rotated at 1 MiB keeping one old file,
-// and never in Recent problems (A-4's connector half).
+// and never in Recent problems.
 func TestRoomTraceWritesPrivateRotatingFile(t *testing.T) {
 	f := newActorFixture(t)
 	root := diagnosticProject(t)
@@ -225,7 +225,7 @@ func TestRoomTraceWritesPrivateRotatingFile(t *testing.T) {
 	}
 }
 
-// T-5: a trace that can't be written is dropped, with one diagnostic an hour.
+// A trace that can't be written is dropped, with one diagnostic an hour.
 func TestRoomTraceFailureIsDroppedWithOneDiagnostic(t *testing.T) {
 	f := newActorFixture(t)
 	root := t.TempDir()
@@ -257,7 +257,7 @@ func (failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
 	return nil, errors.New("connection refused")
 }
 
-// T-1: a room that can't be read, or whose session is gone, holds with "room
+// A room that can't be read, or whose session is gone, holds with "room
 // not loaded" while mail is known to be waiting. (landingBlock's "no session"
 // is behind the same session check and only reachable in a race.)
 func TestDeliveryTraceNamesRoomNotLoaded(t *testing.T) {
@@ -283,7 +283,7 @@ func TestDeliveryTraceNamesRoomNotLoaded(t *testing.T) {
 	}
 }
 
-// T-1: a batch the app is working on, and one handed over on another route,
+// A batch the app is working on, and one handed over on another route,
 // are held with their batch and route.
 func TestDeliveryTraceNamesBatchInFlightAndOtherRoute(t *testing.T) {
 	f := newActorFixture(t)
@@ -306,7 +306,7 @@ func TestDeliveryTraceNamesBatchInFlightAndOtherRoute(t *testing.T) {
 	}
 }
 
-// T-1: the policy gates are named: a priority switched off, and a delay that
+// The policy gates are named: a priority switched off, and a delay that
 // has not yet elapsed.
 func TestDeliveryTraceNamesPolicyHolds(t *testing.T) {
 	f := newActorFixture(t)
@@ -335,7 +335,7 @@ func TestDeliveryTraceNamesPolicyHolds(t *testing.T) {
 	}
 }
 
-// T-1: a record save waiting to retry, a failed read and the one-step skip are
+// A record save waiting to retry, a failed read and the one-step skip are
 // named.
 func TestDeliveryTraceNamesSaveReadAndSkipHolds(t *testing.T) {
 	f := newActorFixture(t)
@@ -370,7 +370,7 @@ func TestDeliveryTraceNamesSaveReadAndSkipHolds(t *testing.T) {
 	}
 }
 
-// T-1: the session gates of a landing name "no session" (a room that is not
+// The session gates of a landing name "no session" (a room that is not
 // connected) and "not the current session" (an actor on an older generation).
 func TestDeliveryTraceNamesSessionGates(t *testing.T) {
 	f := newActorFixture(t)
@@ -393,7 +393,7 @@ func TestDeliveryTraceNamesSessionGates(t *testing.T) {
 	}
 }
 
-// T-1 with BIGDELETE M-1: paused mail reads nothing, yet its hold is named
+// Paused mail reads nothing, yet its hold is named
 // even though no summary has been read.
 func TestDeliveryTraceNamesPausedHoldWithoutReadingMail(t *testing.T) {
 	f := newActorFixture(t)

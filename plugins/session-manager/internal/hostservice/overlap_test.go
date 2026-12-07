@@ -1,6 +1,6 @@
 package hostservice
 
-// R-2: a capability build and a requested conversation read never read the same app at the same time, in either order.
+// A capability build and a requested conversation read never read the same app at the same time, in either order.
 
 import (
 	"context"
@@ -103,7 +103,7 @@ func (a *slowUnavailable) Capabilities(ctx context.Context) (adapter.Capabilitie
 	return adapter.Capabilities{}, errors.New("unavailable")
 }
 
-// R-11: a retry of an unavailable app that spans several heartbeats is not followed at once by another retry the running one covered.
+// A retry of an unavailable app that spans several heartbeats is not followed at once by another retry the running one covered.
 func TestSlowUnavailableRetryIsNotRepeatedBeforeTheInterval(t *testing.T) {
 	advance := frozenClock(t)
 	b, room, _ := serviceFixture(t)

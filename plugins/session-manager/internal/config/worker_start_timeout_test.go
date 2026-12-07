@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// system/host.md §2: inclusive bounds, no zero alias, and replacement applies
+// inclusive bounds, no zero alias, and replacement applies
 // to the next start while a previous immutable document retains its value.
 func TestWorkerStartTimeoutSetting(t *testing.T) {
 	base := baseDocument(t)

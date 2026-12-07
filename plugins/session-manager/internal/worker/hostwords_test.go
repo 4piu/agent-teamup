@@ -54,7 +54,7 @@ func resultOf(room *actorRoom, id string) teamup.WorkerCommandResult {
 	return room.results[id]
 }
 
-// A-1 and A-2 (H-1): an unexpected error is replaced by the kind's sentence
+// An unexpected error is replaced by the kind's sentence
 // and goes to the log; text written for people passes unchanged.
 func TestHostWordsUnexpectedEffectErrorIsReplacedAndLogged(t *testing.T) {
 	for _, row := range []struct {
@@ -85,7 +85,7 @@ func TestHostWordsUnexpectedEffectErrorIsReplacedAndLogged(t *testing.T) {
 	}
 }
 
-// A-1: a failed remove carries the sentence in its reason as well.
+// A failed remove carries the sentence in its reason as well.
 func TestHostWordsFailedRemoveReasonIsPlain(t *testing.T) {
 	a, app, room, log := wordsActor(t, runningWorker())
 	app.err = errors.New("boom: x")
@@ -102,7 +102,6 @@ func TestHostWordsFailedRemoveReasonIsPlain(t *testing.T) {
 	}
 }
 
-// A-3 (H-2).
 func TestHostWordsSetupReason(t *testing.T) {
 	got, err := needsYouText(setupRequired, "Claude Code", "")
 	if err != nil || got != "Claude Code needs setup on this machine. The details are in the host's log. Then press Start." {
@@ -138,7 +137,7 @@ func TestHostWordsLostAppSetupReasonKeepsOnlyUserActionText(t *testing.T) {
 	}
 }
 
-// A-4 (H-3, H-5): a restart during a create is worded once.
+// A restart during a create is worded once.
 func TestHostWordsRestartDuringCreateReadsOnce(t *testing.T) {
 	r, err := resolvePendingEffect(context.Background(), pendingInput("create_conversation"), &pendingApp{})
 	if err != nil || r.FailureText != "The host restarted during this command." {
@@ -165,7 +164,7 @@ func TestHostWordsRestartDuringCreateReadsOnce(t *testing.T) {
 	}
 }
 
-// H-5: an undo sentence the opening text already holds isn't repeated.
+// An undo sentence the opening text already holds isn't repeated.
 func TestHostWordsFinishUndoSaysEachSentenceOnce(t *testing.T) {
 	text := "Couldn't undo: removing the new conversation (the host restarted during this step)."
 	op := operationRecord{MemberID: "member", CommandID: "cr", Kind: "create", Args: []byte(`{}`), Phase: "undo", FailureText: &text, Snapshot: []byte(`{}`), Commit: roomCommit{State: "none"}, StartedAtUS: 1,
@@ -187,7 +186,7 @@ func TestHostWordsFinishUndoSaysEachSentenceOnce(t *testing.T) {
 	}
 }
 
-// A-8 (host side of H-7): the room's refusal is the failure text, by its message.
+// The room's refusal is the failure text, by its message.
 func TestHostWordsRoomRefusalIsShownByItsMessage(t *testing.T) {
 	for _, row := range []struct {
 		name string
@@ -242,8 +241,8 @@ func (r roomOverHTTP) PutWorkerReport(ctx context.Context, member string, body j
 	return r.client.PutWorkerReport(ctx, member, body)
 }
 
-// A-8 (H-7, host half): the room's exact answers to a rebind, through the real
-// client, become the command's failure text; a 500 stays pending (R-26).
+// The room's exact answers to a rebind, through the real
+// client, become the command's failure text; a 500 stays pending.
 func TestHostWordsRoomAnswersThroughTheRealClient(t *testing.T) {
 	const movedBody = `{"error":{"code":"subject_conflict","message":"This agent moved to another conversation while the command ran.","details":{}}}`
 	const occupiedBody = `{"error":{"code":"subject_conflict","message":"Another agent is already on this conversation.","details":{}}}`
@@ -307,7 +306,7 @@ func TestHostWordsRoomAnswersThroughTheRealClient(t *testing.T) {
 	}
 }
 
-// AT-346 U-3: a refused model is a needs-you reason with the app's own message.
+// A refused model is a needs-you reason with the app's own message.
 func TestHostWordsModelRefusedReason(t *testing.T) {
 	long := strings.Repeat("é", 600)
 	for _, row := range []struct{ name, message, want string }{

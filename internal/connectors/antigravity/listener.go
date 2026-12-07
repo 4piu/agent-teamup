@@ -13,7 +13,7 @@ import (
 
 var batchIDPattern = regexp.MustCompile(`^bat_[0-9a-z]{26}$`)
 
-// hookListener is the connector's hook socket for one conversation (AB-4).
+// hookListener is the connector's hook socket for one conversation.
 type hookListener struct {
 	listener net.Listener
 	wg       sync.WaitGroup
@@ -53,7 +53,7 @@ func (l *hookListener) serve(conversation string, euid int, port *port, peerUID 
 }
 
 // serveHookConnection reads one request line, answers within 1 s, and closes
-// without an answer for anything malformed (AB-4).
+// without an answer for anything malformed.
 func serveHookConnection(connection net.Conn, conversation string, port *port) {
 	_ = connection.SetDeadline(time.Now().Add(hookServeTimeout))
 	line, err := bufio.NewReaderSize(io.LimitReader(connection, hookRequestMaxBytes+1), hookRequestMaxBytes+1).ReadBytes('\n')

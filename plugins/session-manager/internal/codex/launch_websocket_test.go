@@ -168,7 +168,7 @@ func TestUnixLaunchHelperProcess(t *testing.T) {
 	os.Exit(0)
 }
 
-// TURNFAIL TF-6: the launch the adapter uses carries the usage hooks to the controller.
+// The launch the adapter uses carries the usage hooks to the controller.
 func TestLaunchUnixCarriesTheUsageHooks(t *testing.T) {
 	workspace := privateDir(t)
 	home := privateDir(t)

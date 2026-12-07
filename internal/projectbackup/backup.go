@@ -129,7 +129,7 @@ func CreateWithSettings(ctx context.Context, projectRoot, projectID, target stri
 	var prior string
 	var oldManifest Manifest
 	// A manifest may become unreadable after enumeration. Such a folder is
-	// still unowned under R-10; try the next newest readable backup.
+	// still unowned; try the next newest readable backup.
 	for len(previous) > 0 {
 		candidate := previous[len(previous)-1]
 		data, readErr := os.ReadFile(filepath.Join(candidate, "manifest.json"))

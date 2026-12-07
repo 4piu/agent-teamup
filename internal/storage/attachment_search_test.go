@@ -2,7 +2,7 @@ package storage
 
 import "testing"
 
-// ATTACHSEARCH U-1: migration 0049 records each message's file names in send
+// Migration 0049 records each message's file names in send
 // order and indexes them with the text.
 func TestAttachmentSearchMigrationRecordsAndIndexesFileNames(t *testing.T) {
 	path := privateDBPath(t)

@@ -301,7 +301,7 @@ func (controller *Controller) MoveSession(ctx context.Context, sessionID, direct
 const catalogPollInterval = 250 * time.Millisecond
 
 // catalogSettleBound and catalogDeadlineMargin bound the wait for a settled
-// catalog (AT-346 MC-2): it ends 5 s after the call starts, or 2 s before the
+// catalog : it ends 5 s after the call starts, or 2 s before the
 // caller's deadline if that is earlier. The catalog settles in under a second
 // in practice.
 //
@@ -333,7 +333,7 @@ func enabledCatalogKey(data []json.RawMessage) string {
 // server response is allowed to contain additive model metadata, but the
 // identity, display name, and native variants exposed to Teamup are bounded.
 //
-// AT-346 MC-1/MC-2: the answer is the set two reads in a row agree on; the
+// The answer is the set two reads in a row agree on; the
 // caller's deadline (or catalogSettleBound without one) ends the wait.
 //
 // Decision: an empty catalog is read again until the caller's deadline.
@@ -344,9 +344,9 @@ func enabledCatalogKey(data []json.RawMessage) string {
 // catalog that is really empty answers within one poll interval of the
 // caller's deadline; without a deadline it is read once, as before.
 func (controller *Controller) ListModels(ctx context.Context) ([]ModelOption, error) {
-	// AT-346 MC-1: OpenCode fills its catalog in stages (the first non-empty
+	// OpenCode fills its catalog in stages (the first non-empty
 	// answer, about 0.45 s after start, lacks every opencode-go model), so the
-	// answer is the set two reads in a row agree on. MC-2: one bound, the
+	// answer is the set two reads in a row agree on. One bound applies to
 	// earlier of catalogSettleBound after the call starts and
 	// catalogDeadlineMargin before the caller's deadline, so the caller's later
 	// steps keep their time. One read is always made.
@@ -731,7 +731,7 @@ func (controller *Controller) readCatalog(ctx context.Context, response *catalog
 }
 
 // ReadModels makes one read of the catalog and returns its enabled models,
-// without waiting for the catalog to settle (AT-403): the caller that waits
+// without waiting for the catalog to settle : the caller that waits
 // for one provider to appear reads again itself.
 func (controller *Controller) ReadModels(ctx context.Context) ([]ModelOption, error) {
 	var response catalogResponse

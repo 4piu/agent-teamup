@@ -18,7 +18,7 @@ func (hungRoom) Snapshot(ctx context.Context) (map[string]any, error) {
 	return nil, ctx.Err()
 }
 
-// STATUSBOUND B-1, B-2, B-3: a status call whose room read never answers
+// A status call whose room read never answers
 // answers the unreachable error at the bound, and the next call works.
 func TestStatusAnswersWhenTheRoomStopsAnswering(t *testing.T) {
 	oldReads := connectorchat.StatusReadBudget

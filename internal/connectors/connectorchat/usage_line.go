@@ -8,7 +8,7 @@ import (
 )
 
 // UsageEntry is one window of the member's app at or above the room's
-// warning percent, as the member summary lists it (room.md §13).
+// warning percent, as the member summary lists it.
 type UsageEntry struct {
 	App           string  `json:"app"`
 	BucketID      string  `json:"bucket_id"`
@@ -34,7 +34,7 @@ const maxUsageLineRunes = 512
 var usageModelsSuffix = regexp.MustCompile(`(?i)(?:^|\s+)models$`)
 
 // usageModelGroup names the model group of an Antigravity bucket, shortened as
-// the page does (page.md UW-6); empty for any other bucket.
+// the page does; empty for any other bucket.
 func usageModelGroup(e UsageEntry) string {
 	const prefix = "antigravity."
 	if !strings.HasPrefix(e.BucketID, prefix) || len(e.BucketID) == len(prefix) {
@@ -64,7 +64,7 @@ func usageWindowName(e UsageEntry) string {
 }
 
 // UsageLine is the plain fact the landing prompt states for one window
-// (connector.md §3.5): the app, the window, the percent and the reset.
+// : the app, the window, the percent and the reset.
 func UsageLine(e UsageEntry) (string, error) {
 	window := usageWindowName(e)
 	if group := usageModelGroup(e); group != "" {

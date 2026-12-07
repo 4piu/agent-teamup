@@ -10,7 +10,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/settings"
 )
 
-// The idle pass (AT-459, room.md section 11): an agent that is idle with no
+// The idle pass : an agent that is idle with no
 // background work while it owes a reply is reminded once; if it stays idle the
 // sender is told once. It changes no reply_state. What was reminded or noticed
 // is kept in memory only: after a restart a receipt may be reminded once more.
@@ -59,7 +59,7 @@ const (
 )
 
 // idleTimes carries the idle settings one evaluation reads: the two waits and
-// the two switches (room.md section 11, I-3 to I-5, B-1 to B-4).
+// the two switches.
 type idleTimes struct {
 	reminder, notice   time.Duration
 	remindOn, noticeOn bool
@@ -85,7 +85,7 @@ func evalIdle(c idleCandidate, start time.Time, marks idleMarks, now time.Time, 
 		if marks.noticed {
 			return idleNone, time.Time{}
 		}
-		// I-5, B-3: the sender's text goes only while the notice is on.
+		// The sender's text goes only while the notice is on.
 		if !t.noticeOn {
 			return idleNone, time.Time{}
 		}
@@ -111,11 +111,11 @@ func evalIdle(c idleCandidate, start time.Time, marks idleMarks, now time.Time, 
 		return idleRemind, time.Time{}
 	}
 	// A sent notice only deduplicates the sender's mail; an unsent reminder
-	// stays available (B-4).
+	// stays available.
 	if marks.noticed || !t.noticeOn {
 		return idleNone, time.Time{}
 	}
-	// I-4, B-2: the notice goes the first time the member is quiet at or
+	// The notice goes the first time the member is quiet at or
 	// after the notice wait, counted from the reminder, or from the start
 	// point while reminders are off; a busy turn in between doesn't cancel it.
 	from := marks.remindedAt
@@ -147,7 +147,7 @@ type idleSince struct {
 }
 
 // trackQuietLocked keeps when a member entered its idle category across
-// further reports that leave it there (room.md section 11, I-1, I-5).
+// further reports that leave it there.
 func (r *Repository) trackQuietLocked(memberID string, stored *Worker, report WorkerReport) {
 	if r.idleQuietSince == nil {
 		r.idleQuietSince = make(map[string]idleSince)
@@ -164,7 +164,7 @@ func (r *Repository) trackQuietLocked(memberID string, stored *Worker, report Wo
 
 // idleStartLocked is when the candidate's member entered its category. With no
 // entry (the room just started) it is seeded once from the stored report time
-// and then kept (I-8).
+// and then kept.
 func (r *Repository) idleStartLocked(c idleCandidate) time.Time {
 	category := "quiet"
 	if c.state != "running" {
@@ -193,7 +193,7 @@ func (r *Repository) ReconcileIdleReminders(ctx context.Context) error {
 func (r *Repository) idlePassLocked(ctx context.Context) error {
 	times := idleTimesFrom(r.settings.Get())
 	if !times.remindOn && !times.noticeOn {
-		// B-4: with both switches off the pass sends nothing and waits on nothing.
+		// With both switches off the pass sends nothing and waits on nothing.
 		r.armIdleAt(time.Time{})
 		return nil
 	}
@@ -387,7 +387,7 @@ func (r *Repository) armIdleAt(at time.Time) {
 
 func (r *Repository) armIdleRetry() { r.armIdleAt(r.clock.Now().Add(time.Second)) }
 
-// onIdleSettingsChanged re-times waiting reminders and notices (I-9).
+// onIdleSettingsChanged re-times waiting reminders and notices.
 func (r *Repository) onIdleSettingsChanged() {
 	r.mu.Lock()
 	defer r.mu.Unlock()

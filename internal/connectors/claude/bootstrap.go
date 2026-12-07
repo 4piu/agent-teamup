@@ -349,7 +349,7 @@ func (e mixedHookGroupError) Error() string {
 // classifyTeamupHandlers counts a hook group's handlers that are Teamup's: the
 // event's mcp_tool handler for tool, and the session-context command hook. other
 // reports a handler that is neither. A group with only Teamup handlers is
-// Teamup-owned whatever its input, timeout, matcher or executable path (R-23a);
+// Teamup-owned whatever its input, timeout, matcher or executable path;
 // one that also holds another handler is the user's.
 func classifyTeamupHandlers(entry any, tool string, hasTool bool) (tools, contexts int, other bool) {
 	group, ok := entry.(map[string]any)
@@ -425,7 +425,7 @@ func renderClaudeSettings(before []byte, install bool, executable string) ([]byt
 			}
 		}
 		// Teamup's command hook: on SessionStart it tells the agent its
-		// session ID (P6); on each listed event it records the session's last
+		// session ID; on each listed event it records the session's last
 		// lifecycle observation. An empty executable (inspection) keeps an
 		// existing owned command hook as is.
 		contextCommand := "teamup " + sessionContextArgs

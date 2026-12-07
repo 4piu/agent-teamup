@@ -57,7 +57,7 @@ func fmtBool(v bool) string {
 }
 
 // Agents keep running intent across a restart that switched bundles, and
-// lose it when the owner stops the service (R3, core side).
+// lose it when the owner stops the service.
 func TestRestartAcrossBundleSwitchKeepsIntentionalStopCount(t *testing.T) {
 	fixture, host, paths := newHostFixture(t, false, false)
 	ctx := context.Background()

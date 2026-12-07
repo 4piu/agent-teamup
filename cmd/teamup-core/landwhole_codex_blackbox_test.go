@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// LANDWHOLE A-1, Codex own session (L-1, L-2): capacity 131 071 bytes. Ten
+// Codex's own session has a capacity of 131 071 bytes. Ten
 // messages of 16 000 bytes: the newest that fit land whole and the rest are
 // counted. One 200 000-byte message (max_message_bytes raised) does not fit
 // and is a count.

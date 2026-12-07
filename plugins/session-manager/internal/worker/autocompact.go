@@ -88,7 +88,7 @@ func adapterCapabilityRefusal(c adapter.Capabilities, app, kind string) string {
 
 // capabilitiesForModel is capabilities for the read that words a failed start
 // of a worker on model: an app that can wait for the model's provider to
-// appear in its model list does so (host.md O-6).
+// appear in its model list does so.
 func (a *Actor) capabilitiesForModel(ctx context.Context, model string) (adapter.Capabilities, error) {
 	app, ok := a.app.(interface {
 		CapabilitiesForModel(context.Context, string) (adapter.Capabilities, error)

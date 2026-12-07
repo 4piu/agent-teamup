@@ -265,7 +265,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 		t.Fatalf("close mailbox CLI agent=%d", code)
 	}
 
-	// P3 resets a future cursor to the current watermark. Observe one frame
+	// The stream resets a future cursor to the current watermark. Observe one frame
 	// and stop this owned scratch watch; a reset is not a CLI usage failure.
 	var watermark struct {
 		Through int64 `json:"through_sequence"`
@@ -374,7 +374,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 						t.Fatal(err)
 					}
 					if frame.Event == "live.snapshot" {
-						// LIVEFIRST L-2: a stream starts with one live.snapshot; for a valid
+						// A stream starts with one live.snapshot; for a valid
 						// cursor it is not a reset and carries no cursor.
 						var snapshot struct {
 							Data map[string]json.RawMessage `json:"data"`
@@ -412,7 +412,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	expectDurables(live)
 
 	harness.mustRun(t, project, "stop")
-	// S1: the watch's reconnect is passive. It waits for a server and never
+	// the watch's reconnect is passive. It waits for a server and never
 	// starts one, so the room stays down until the next use.
 	time.Sleep(600 * time.Millisecond)
 	if state := statusField(harness.mustRun(t, project, "status"), "State"); state != "not_running" {
@@ -424,7 +424,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 		"--to", human, "--text", "after restart last", "--json"))
 	// The send started the server; the watch resumes after its last published
 	// sequence, with no reset or duplicate. A further send checks live again.
-	// The resumed stream starts with its own non-reset live.snapshot (L-2).
+	// The resumed stream starts with its own non-reset live.snapshot.
 	streams, sawDurable = 2, false
 	expectDurables(afterRestart, lastRestart)
 	if snapshots != 2 {

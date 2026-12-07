@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// missingFolderError carries the stored path, which LG-1 logs verbatim.
+// missingFolderError carries the stored path, for logging verbatim.
 type missingFolderError string
 
 func (err missingFolderError) Error() string { return string(err) }
@@ -19,7 +19,7 @@ func (a *Actor) markFolderMissing(w *WorkerRecord, err missingFolderError) {
 	a.joined = false
 }
 
-// nextRecoveryDelay implements R-25 without an attempt counter or retry limit.
+// nextRecoveryDelay backs off without an attempt counter or retry limit.
 // The actor owns the previous delay and resets it to zero for a new cycle.
 // Scheduling and durable recovery state stay in that actor, not in a second
 // recovery loop or mutable policy object.
@@ -35,7 +35,7 @@ func nextRecoveryDelay(previous time.Duration) time.Duration {
 
 // recoveryWarning evaluates the current threshold on every warning check. The
 // actor supplies recovering_since and its current clock; no warning is retained
-// across states or recovery cycles here. R-25's boundary is strictly greater.
+// across states or recovery cycles here. The warning boundary is strictly greater.
 func recoveryWarning(state, app string, since, now time.Time, threshold time.Duration) string {
 	if state != "recovering" || now.Sub(since) <= threshold {
 		return ""
@@ -43,8 +43,8 @@ func recoveryWarning(state, app string, since, now time.Time, threshold time.Dur
 	return fmt.Sprintf("Can't reach %s. Still trying.", app)
 }
 
-// needsYouText is R-23's complete text table, not an error classifier. In
-// particular an unclassified failure has no needs-you text: R-24 keeps it in
+// needsYouText maps classified reasons to display text. In
+// particular an unclassified failure has no needs-you text: it stays in
 // recovery. Adapters still need native evidence before returning any class.
 func needsYouText(class failureClass, app, detail string) (string, error) {
 	switch class {

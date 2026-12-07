@@ -471,7 +471,7 @@ func TestCoordinatorRoomAdministrationAndOwnerOnlyProfile(t *testing.T) {
 	if err != nil || dismissed.Member.Membership != MemberDismissed {
 		t.Fatalf("coordinator dismissal = %#v, %v", dismissed, err)
 	}
-	// P3 contract change: reattach never restores a dismissed member; only an
+	// Reattach never restores a dismissed member; only an
 	// explicit new join does.
 	if _, err := room.attachAgent(testAgentRequest("worker")); !errors.Is(err, ErrMemberDismissed) {
 		t.Fatalf("reattach restored a dismissed member: %v", err)

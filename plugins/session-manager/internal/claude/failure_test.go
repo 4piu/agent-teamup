@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// H10: the reused controller preserves native failure evidence, including a
+// the reused controller preserves native failure evidence, including a
 // deleted-conversation result with no terminal_reason, before protocol exit.
 func TestControllerRecordsNativeFailureEvidence(t *testing.T) {
 	for _, row := range []struct {

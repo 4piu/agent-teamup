@@ -69,7 +69,7 @@ func legacyOwners() map[string]string {
 
 func TestMembershipMigrationRetiresDismissedAndBackfillsBindings(t *testing.T) {
 	path := openLegacyMembershipFixture(t, legacyOwners())
-	// Inspect the historical backfill before P6 removes its authority stores.
+	// Inspect the historical backfill before the authority stores are removed.
 	store := openTestStoreWithMigrations(t, path, migrationPrefixFS(t, 37))
 	db := store.DB()
 

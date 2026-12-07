@@ -42,7 +42,7 @@ type ownLandPort struct {
 }
 
 // ownLandCapacity is the measured OpenCode floor: the largest request every
-// tested build accepted (connector.md §4).
+// tested build accepted.
 const ownLandCapacity = 1048576
 
 func (p *ownLandPort) RouteID() string                    { return p.routeID }

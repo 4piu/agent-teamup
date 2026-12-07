@@ -224,6 +224,6 @@ func TestCodexTransientAttachmentChurnHasNoDurableMessageNoiseBlackBox(t *testin
 			t.Fatalf("presence churn made durable noise: before=%v after=%v", baseline, got)
 		}
 	}
-	// S1: a lease is presence, not demand; the member checks above already
+	// a lease is presence, not demand; the member checks above already
 	// show the transient attachments left no session behind.
 }

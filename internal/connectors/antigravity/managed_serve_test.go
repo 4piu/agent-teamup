@@ -15,12 +15,12 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// AT-345 A-2: agy holds session/load until the connector answers MCP, and the
+// Agy holds session/load until the connector answers MCP, and the
 // host cannot answer the link's hello until that load returns. RunManagedMCP
 // must therefore list its 24 tools while the hello is unanswered.
 func TestRunManagedMCPListsToolsWhileTheLinkIsUnanswered(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the managed-link fixture uses the Unix transport; Windows managed links belong to AT-526")
+		t.Skip("the managed-link fixture requires a Unix socket")
 	}
 	dir, err := os.MkdirTemp("", "ag")
 	if err != nil {

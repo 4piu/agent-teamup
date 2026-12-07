@@ -83,7 +83,7 @@ func TestDismissalCutsOffEveryOldEffect(t *testing.T) {
 		t.Errorf("attach after dismissal = %v", err)
 	}
 
-	// Cohorts of archived channels are removed too (Q3).
+	// Cohorts of archived channels are removed too.
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM channel_cohort_members WHERE member_id = ?", 0, agent.Member.ID)
 }
 

@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// The per-message loaders AT-468 replaced with page loaders (message_page.go),
+// The older per-message loaders replaced by page loaders (message_page.go),
 // kept here as the reference the page loaders must match byte for byte.
 
 func legacyLoadMessage(ctx context.Context, database queryer, viewer, messageID string, afterEnvelope ...func()) (Message, error) {

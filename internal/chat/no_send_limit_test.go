@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// FU-2: no send is refused for rate. The default room admits 200 sends from
+// No send is refused for rate. The default room admits 200 sends from
 // one actor with no pause between them.
 func TestSendHasNoRateLimit(t *testing.T) {
 	room := newRoomFixture(t)

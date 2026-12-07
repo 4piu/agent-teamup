@@ -167,7 +167,7 @@ func runWakeSourceFixture(t *testing.T, connectorSource, driverSource, wakes str
 }
 
 // Own sessions reject obsolete hint frames without native input.
-func TestP4dOwnPluginRejectsLegacyWake(t *testing.T) {
+func TestOpenCodeOwnPluginRejectsLegacyWake(t *testing.T) {
 	for _, method := range []string{"mailbox.wake", "room.instructions.changed"} {
 		t.Run(method, func(t *testing.T) {
 			connector := strings.Replace(wakeFakeConnector, `method: "mailbox.wake"`, `method: "`+method+`"`, 1)

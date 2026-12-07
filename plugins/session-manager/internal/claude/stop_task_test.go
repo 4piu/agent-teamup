@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// C-3: only the two observed interruption results are normal turn endings.
+// Only the two observed interruption results are normal turn endings.
 func TestStopTaskResultObservations(t *testing.T) {
 	for _, row := range []struct {
 		name, subtype, reason, want string
@@ -45,7 +45,7 @@ func TestStopTaskResultObservations(t *testing.T) {
 	}
 }
 
-// C-2: managed interruption has no Submit delivery ledger or target UUID.
+// Managed interruption has no Submit delivery ledger or target UUID.
 func TestStopTaskNativeControlOutcomes(t *testing.T) {
 	for _, outcome := range []string{"success", "error", "timeout"} {
 		t.Run(outcome, func(t *testing.T) {

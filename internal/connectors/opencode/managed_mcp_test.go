@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-func TestP63ManagedToolCatalog(t *testing.T) {
+func TestManagedToolCatalog(t *testing.T) {
 	room := newPersistentFakeRoom(connectorchat.Attachment{MemberID: "mem_test", NativeSubject: "ses_0123456789abcdefghijklmnop"})
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -51,7 +51,7 @@ func TestP63ManagedToolCatalog(t *testing.T) {
 	}
 }
 
-func TestP63ManagedDeliveryWaitsForCatalog(t *testing.T) {
+func TestManagedDeliveryWaitsForCatalog(t *testing.T) {
 	room := newPersistentFakeRoom(connectorchat.Attachment{MemberID: "mem_test", NativeSubject: "ses_0123456789abcdefghijklmnop"})
 	server := managedServer(room, t.TempDir())
 	catalogued := managedCatalogued(server)
@@ -89,7 +89,7 @@ func TestP63ManagedDeliveryWaitsForCatalog(t *testing.T) {
 	}
 }
 
-func TestP63ManagedCatalogFallback(t *testing.T) {
+func TestManagedCatalogFallback(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	root := t.TempDir()
@@ -125,7 +125,7 @@ func TestP63ManagedCatalogFallback(t *testing.T) {
 	}
 }
 
-func TestP63FailedCatalogDoesNotReleaseDelivery(t *testing.T) {
+func TestFailedCatalogDoesNotReleaseDelivery(t *testing.T) {
 	room := newPersistentFakeRoom(connectorchat.Attachment{})
 	server := managedServer(room, t.TempDir())
 	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {

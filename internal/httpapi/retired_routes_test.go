@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// P2 D14: the replaced project and room settings routes are gone, so every
+// The replaced project and room settings routes are gone, so every
 // method on them is a plain 404, not a 405 from the method-mismatch twins.
 func TestRetiredSettingsRoutesAreNotFound(t *testing.T) {
 	fixture := newAPIFixture(t, nil)

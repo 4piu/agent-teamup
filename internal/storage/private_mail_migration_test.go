@@ -2,7 +2,7 @@ package storage
 
 import "testing"
 
-// P5-1 R-16/R-19: rebuilding members preserves references and member data;
+// Rebuilding members preserves references and member data;
 // the room identity exists once and each member has at most one mail channel.
 func TestPrivateMailMigration(t *testing.T) {
 	for _, populated := range []bool{false, true} {

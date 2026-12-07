@@ -77,7 +77,7 @@ type liveSubscriber struct {
 	sessionID string
 	// position is the highest durable sequence this stream has sent or read
 	// through; -1 for a subscriber that reads no durable events. Pruning never
-	// passes the lowest position (room.md R-5).
+	// passes the lowest position.
 	position           int64
 	wake               chan struct{}
 	durableWake        chan struct{}

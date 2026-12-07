@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// AT-402: error reports go to the built-in project, so the room has no
+// Error reports go to the built-in project, so the room has no
 // setting for them; a stored value is a problem line like any unknown key.
 func TestErrorReportsAddressIsNoSettingAnyMore(t *testing.T) {
 	_, _, problems := decodeSettings([]byte(`{"format_version":2,"error_reports_address":"https://k@h.example/1"}`))

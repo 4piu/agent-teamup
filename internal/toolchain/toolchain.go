@@ -26,7 +26,7 @@ import (
 const FormatVersion = 2
 const Platform = runtime.GOOS + "_" + runtime.GOARCH
 
-// Release channels a project may follow; an absent channel is stable (AT-505 RC-8).
+// Release channels a project may follow; an absent channel is stable.
 const (
 	ChannelStable = "stable"
 	ChannelDev    = "dev"
@@ -343,7 +343,7 @@ func (doc Document) Validate() error {
 	return nil
 }
 
-// validateSourceRef checks the recorded origin path (install.md §7): an
+// validateSourceRef checks the recorded origin path: an
 // absolute path for dir, file and local, the HTTPS address for url, and the
 // package selector for release.
 func validateSourceRef(source, reference string) error {

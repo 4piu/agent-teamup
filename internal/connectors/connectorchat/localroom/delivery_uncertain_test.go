@@ -84,7 +84,7 @@ func TestDeliveryActorRepeatedImmediateUncertaintyIsBounded(t *testing.T) {
 		f.now = start.Add(time.Duration(tick) * 500 * time.Millisecond)
 		f.pump()
 		// Fetch interval 1 s, low delay 2 s: two hand-overs one interval apart,
-		// then one per low delay from the start of the previous one (R-6, R-8).
+		// then one per low delay from the start of the previous one.
 		want := 1
 		if tick >= 2 {
 			want = 2 + (tick-2)/4

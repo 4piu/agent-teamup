@@ -28,7 +28,7 @@ func openRetired(t *testing.T) (*Provider, string) {
 	return p, root
 }
 
-// A-1: a problem already in the folder doesn't refuse an unrelated write.
+// A problem already in the folder doesn't refuse an unrelated write.
 func TestConfigWriteOldProblemDoesNotRefuse(t *testing.T) {
 	p, _ := openRetired(t)
 	const chn = "instructions/channels/chn_1.md"
@@ -53,7 +53,7 @@ func TestConfigWriteOldProblemDoesNotRefuse(t *testing.T) {
 	}
 }
 
-// A-2: a refusal names only the problem the write adds.
+// A refusal names only the problem the write adds.
 func TestConfigWriteRefusalNamesOnlyNewProblem(t *testing.T) {
 	p, _ := openRetired(t)
 	_, problems, err := p.WriteSection("settings", p.Current().Revision, map[string]json.RawMessage{"normal_delay_ms": json.RawMessage("-5")})

@@ -110,7 +110,7 @@ func (ir *idleRoom) wantCounts(t *testing.T, when string, reminders, notices int
 
 const day = 24 * time.Hour
 
-// A-1 (I-1, I-3, I-4): one reminder after 15 minutes, one notice 5 minutes
+// One reminder after 15 minutes, one notice 5 minutes
 // later, nothing more; the texts are the specified ones.
 func TestIdleReminderThenNoticeOnce(t *testing.T) {
 	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
@@ -138,11 +138,11 @@ func TestIdleReminderThenNoticeOnce(t *testing.T) {
 	ir.clock.Advance(time.Hour)
 	ir.pass(t)
 	ir.wantCounts(t, "an hour later", 1, 1)
-	// I-7: the idle mails change no reply state.
+	// The idle mails change no reply state.
 	assertCountArgs(t, ir.store.DB(), `SELECT count(*) FROM message_receipts WHERE message_id=? AND member_id=? AND reply_state IS NULL AND open_reply_by_us IS NOT NULL`, 1, ir.requestID, ir.worker.Member.ID)
 }
 
-// A-2 (I-1): background work keeps the member from being quiet; the reminder
+// Background work keeps the member from being quiet; the reminder
 // counts from the report that made it quiet.
 func TestIdleBackgroundWorkDelaysReminder(t *testing.T) {
 	ir := newIdleRoom(t, "running", sp("idle"), 2, day)
@@ -169,7 +169,7 @@ func TestIdleQuietStartSurvivesRepeatedQuietReports(t *testing.T) {
 	ir.wantCounts(t, "16 min", 1, 0)
 }
 
-// A-3 (I-4): the reminder's own wake (a busy turn) doesn't cancel the notice:
+// The reminder's own wake (a busy turn) doesn't cancel the notice:
 // idle again without a reply, the sender is told once; no second reminder.
 func TestIdleNoticeSurvivesBusyTurnAfterReminder(t *testing.T) {
 	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
@@ -205,7 +205,7 @@ func TestIdleNoticeWaitsForQuietAfterNoticeTime(t *testing.T) {
 	ir.wantCounts(t, "quiet again", 1, 1)
 }
 
-// I-4: busy, then a reply closes the receipt: no notice.
+// Busy, then a reply closes the receipt: no notice.
 func TestIdleReplyDuringBusyTurnSuppressesNotice(t *testing.T) {
 	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
 	ir.clock.Advance(15 * time.Minute)
@@ -222,7 +222,7 @@ func TestIdleReplyDuringBusyTurnSuppressesNotice(t *testing.T) {
 	ir.wantCounts(t, "after the reply", 1, 0)
 }
 
-// A-4 (I-2): a reply before the reminder is due leaves nothing to remind.
+// A reply before the reminder is due leaves nothing to remind.
 func TestIdleReplyEndsReminder(t *testing.T) {
 	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
 	ir.clock.Advance(time.Minute)
@@ -234,7 +234,7 @@ func TestIdleReplyEndsReminder(t *testing.T) {
 	ir.wantCounts(t, "after reply", 0, 0)
 }
 
-// A-5 (I-7): when the deadline passes first, only section 11's mail is sent.
+// When the deadline passes first, only section 11's mail is sent.
 func TestIdleDeadlineFirstSendsOnlyDeadlineMail(t *testing.T) {
 	ir := newIdleRoom(t, "running", sp("idle"), 0, 10*time.Minute)
 	ir.clock.Advance(10 * time.Minute)
@@ -247,7 +247,7 @@ func TestIdleDeadlineFirstSendsOnlyDeadlineMail(t *testing.T) {
 	assertString(t, ir.store.DB(), `SELECT reply_state FROM message_receipts WHERE message_id=? AND member_id=?`, "reminded", ir.requestID, ir.worker.Member.ID)
 }
 
-// A-6 (I-5, I-6): a stopped worker's sender is told once after 15 minutes and
+// A stopped worker's sender is told once after 15 minutes and
 // the worker is not reminded; limited, recovering, starting and paused
 // members are left alone.
 func TestIdleStoppedTellsSenderOnce(t *testing.T) {
@@ -338,7 +338,7 @@ func TestIdleLeavesOtherStatesAndPausedMembersAlone(t *testing.T) {
 	})
 }
 
-// A-7 (I-9): a setting change re-times a waiting reminder and notice.
+// A setting change re-times a waiting reminder and notice.
 func TestIdleSettingsAreLive(t *testing.T) {
 	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
 	timers := ir.scheduler.Count()
@@ -354,7 +354,7 @@ func TestIdleSettingsAreLive(t *testing.T) {
 	ir.wantCounts(t, "3 min", 1, 1)
 }
 
-// I-8: reminded state is in memory; after a restart one more of each at most.
+// Reminded state is in memory; after a restart one more of each at most.
 func TestIdleStateIsNotDurable(t *testing.T) {
 	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
 	ir.clock.Advance(15 * time.Minute)
@@ -366,7 +366,7 @@ func TestIdleStateIsNotDurable(t *testing.T) {
 	ir.wantCounts(t, "second pass", 2, 0)
 }
 
-// I-10 (A-10): the pass reads open deadlines through the existing index.
+// The pass reads open deadlines through the existing index.
 func TestIdleCandidateQueryUsesOpenDeadlineIndex(t *testing.T) {
 	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
 	rows, err := ir.store.DB().Query("EXPLAIN QUERY PLAN " + idleCandidatesQuery)
@@ -422,7 +422,7 @@ func (ir *idleRoom) reportWithModel(t *testing.T, state string, sub *string, mod
 	}
 }
 
-// F-1: a further report in the same state doesn't restart the wait, for a
+// A further report in the same state doesn't restart the wait, for a
 // stopped worker and for a quiet one, also after a restart.
 func TestIdleWaitSurvivesRepeatedSameStateReports(t *testing.T) {
 	for _, tc := range []struct {
@@ -503,7 +503,7 @@ func TestIdleTimerAloneDeliversReminder(t *testing.T) {
 	ir.wantCounts(t, "timer", 1, 0)
 }
 
-// I-4: a member that is stopped at the notice time gets the third text, at
+// A member that is stopped at the notice time gets the third text, at
 // the reminder plus the notice wait (not later, from the stop plus the reminder wait).
 func TestIdleNoticeForWorkerStoppedAfterReminder(t *testing.T) {
 	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
@@ -533,7 +533,7 @@ func (ir *idleRoom) setSwitches(remind, notice bool) {
 	ir.repo.settings.UpdateForTest(func(s *settings.Settings) { s.IdleReminder, s.IdleNotice = remind, notice })
 }
 
-// AT-500 A-2 (B-1, B-2): with the reminder off no reminder goes, and the
+// With the reminder off no reminder goes, and the
 // sender's notice goes once, idle_notice_after_ms (5 minutes) after the
 // quiet start rather than after a reminder.
 func TestIdleReminderOffSendsNoReminderAndNoticeFromQuietStart(t *testing.T) {
@@ -550,7 +550,7 @@ func TestIdleReminderOffSendsNoReminderAndNoticeFromQuietStart(t *testing.T) {
 	ir.wantCounts(t, "an hour later", 0, 1)
 }
 
-// AT-500 A-3 (B-2, B-3): with the notice off the reminder goes as today and
+// With the notice off the reminder goes as today and
 // no mail goes to the sender, for a quiet member or a stopped one.
 func TestIdleNoticeOffSendsOnlyTheReminder(t *testing.T) {
 	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
@@ -571,7 +571,7 @@ func TestIdleNoticeOffSendsOnlyTheReminder(t *testing.T) {
 	}
 }
 
-// AT-500 B-3: a stopped member's text waits the notice wait while reminders
+// A stopped member's text waits the notice wait while reminders
 // are off, and the reminder wait while they are on.
 func TestIdleStoppedTextWaitFollowsReminderSwitch(t *testing.T) {
 	ir := newIdleRoom(t, "stopped", nil, 0, day)
@@ -589,7 +589,7 @@ func TestIdleStoppedTextWaitFollowsReminderSwitch(t *testing.T) {
 	}
 }
 
-// AT-500 A-5 (B-4): a receipt quiet past its reminder point with the switch
+// A receipt quiet past its reminder point with the switch
 // off gets its reminder once at the pass after the switch goes on.
 func TestIdleReminderSwitchedOnLiveSendsOnce(t *testing.T) {
 	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
@@ -611,7 +611,7 @@ func TestIdleReminderSwitchedOnLiveSendsOnce(t *testing.T) {
 	ir.wantCounts(t, "pass after the notice", 1, 1)
 }
 
-// AT-500 B-4: a sent notice leaves an unsent reminder available once the
+// A sent notice leaves an unsent reminder available once the
 // reminder switch goes on; a later pass changes neither total.
 func TestIdleSentNoticeDoesNotSuppressNewlyEnabledReminder(t *testing.T) {
 	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
@@ -628,7 +628,7 @@ func TestIdleSentNoticeDoesNotSuppressNewlyEnabledReminder(t *testing.T) {
 	ir.wantCounts(t, "a later pass", 1, 1)
 }
 
-// AT-500 B-4: turning a switch off stops mails not yet sent; with both off the
+// Turning a switch off stops mails not yet sent; with both off the
 // idle timer is not armed.
 func TestIdleSwitchedOffStopsPendingMailsAndTimer(t *testing.T) {
 	ir := newIdleRoom(t, "running", sp("idle"), 0, day)

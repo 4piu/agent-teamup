@@ -32,7 +32,7 @@ func inProject(t *testing.T) (root, projectID string) {
 	return root, selected.Binding.ProjectID
 }
 
-// A-6 (install.md §10 rule 7): a backup that finds a referenced attachment
+// A backup that finds a referenced attachment
 // file already missing still completes, says so, and exits 1; exit 2 is for
 // usage errors only.
 func TestBackupWithAMissingAttachmentExitsOne(t *testing.T) {
@@ -90,7 +90,7 @@ func TestBackupWithAMissingAttachmentExitsOne(t *testing.T) {
 	}
 }
 
-// A-8 (install.md §9 rule 1): run directly with no TEAMUP_MANAGER_EXECUTABLE,
+// Run directly with no TEAMUP_MANAGER_EXECUTABLE,
 // the core resolves teamup on PATH and prints its absolute path, or the stated
 // PATH text when there is none.
 func TestConnectorInstallPrintsTheAbsoluteLauncherPathOrThePATHText(t *testing.T) {

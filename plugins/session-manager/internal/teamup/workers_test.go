@@ -27,7 +27,7 @@ func workerClient(t *testing.T, transport roundTripFunc) *Client {
 	return &Client{document: doc, http: &http.Client{Transport: transport}}
 }
 
-// R-26: replay uses the persisted bytes, including whitespace and field order.
+// Replay uses the persisted bytes, including whitespace and field order.
 // The transport does not re-encode a report or generate an idempotency key.
 func TestPutWorkerReportExactReplay(t *testing.T) {
 	body := json.RawMessage(`{ "adapter":"claude-stream-json", "state":"starting", "sub_state":null, "reason":null, "model":null, "effort":null, "context":null, "autocompact":null, "limits":[],"resumes_at":null, "recovering_since":null, "background_tasks":0, "rebind":{"command_id":"` + workerTestCommand + `","subject":{"namespace":"claude","value":"new"}} }`)
@@ -109,7 +109,7 @@ func TestWorkerClientPendingCapabilityAndResult(t *testing.T) {
 	}
 }
 
-// R-26's actor must distinguish a definite refusal from an unknown answer.
+// The worker must distinguish a definite refusal from an unknown answer.
 func TestWorkerClientPreservesRefusalsAndUnknownOutcomes(t *testing.T) {
 	body, err := json.Marshal(WorkerReport{Adapter: "claude-stream-json", State: "starting", Limits: []RuntimeLimitWindow{}})
 	if err != nil {

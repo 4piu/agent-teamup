@@ -145,8 +145,8 @@ func TestConfigWritesAndReloadAreOperatorOnlyAndRoutesAbsentWhenUnconfigured(t *
 	_ = session.RoleOperator
 }
 
-// F-2: a removed setting is invalid input at the HTTP boundary.
-func TestP4fSettingsWriteRefusesRemovedKeys(t *testing.T) {
+// A removed setting is invalid input at the HTTP boundary.
+func TestSettingsWriteRefusesRemovedKeys(t *testing.T) {
 	fixture, _ := newConfigFixture(t)
 	var document ConfigDocument
 	decodeResponse(t, fixture.api.request(http.MethodGet, "/v1/config", "", fixture.operator, nil), &document)
@@ -160,7 +160,7 @@ func TestP4fSettingsWriteRefusesRemovedKeys(t *testing.T) {
 	}
 }
 
-// U-1: file changes are visible on every folder read without a reload.
+// File changes are visible on every folder read without a reload.
 func TestSetreloadFilesEdited(t *testing.T) {
 	f, root := newConfigFixture(t)
 	check := func(want bool) {

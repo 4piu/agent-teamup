@@ -408,7 +408,7 @@ await finish({ before, afterBad, signals, total: runtimes().length, status, good
 }
 
 // A bridge starts for a joined session, or once per session for its
-// onboarding text; one that did not join stops after its onboarding (R-3).
+// onboarding text; one that did not join stops after its onboarding.
 func TestPluginStartsBridgesOnlyForJoinedSessions(t *testing.T) {
 	result := runRuntimeFixture(t, `
 for (const n of [1, 2, 3]) await joinAs(sessionNamed(n));

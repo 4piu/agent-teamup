@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// TIDYUP U-4: all supported states survive; unsupported data is never converted.
+// All supported states survive; unsupported data is never converted.
 func TestQuestionReplyMigration(t *testing.T) {
 	for _, unsupported := range []bool{false, true} {
 		t.Run(fmt.Sprint(unsupported), func(t *testing.T) {

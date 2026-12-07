@@ -240,7 +240,7 @@ func ownedPluginParts(data []byte) (string, string, bool) {
 		return "", "", false
 	}
 	// The older release named the project core ./.teamup/bin/teamup-core; the
-	// same Teamup-owned entry now names the release's core (R-23a).
+	// same Teamup-owned entry now names the release's core.
 	if executable == legacyManagedCoreExecutable {
 		executable = managedCoreExecutable
 	}

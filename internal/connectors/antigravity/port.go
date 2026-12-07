@@ -13,13 +13,13 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 )
 
-// Capacities (AB-17, internal, documented): the transcript kept 191 985 bytes
+// The measured capacities are based on a native probe. The transcript kept 191 985 bytes
 // of a 256 KiB paste, and a Stop `reason` was recorded intact up to 48 961.
 const (
 	tmuxCapacity  = 191984
 	hooksCapacity = 48960
 	// acceptanceWait is how long a hand-over may wait for the hook that shows
-	// Antigravity took it (AB-8, AB-13; internal, documented).
+	// Antigravity took it.
 	acceptanceWait = 60 * time.Second
 )
 
@@ -46,7 +46,7 @@ const (
 	offerTakenByStop
 )
 
-// offer is the hooks route's one prompt (AB-9).
+// offer is the hooks route's one prompt.
 type offer struct {
 	text    string
 	batchID string
@@ -64,7 +64,7 @@ type submission struct {
 	accepted chan struct{}
 }
 
-// port is the delivery port of both routes (AB-16). The room's actor owns the
+// port is the delivery port of both routes. The room's actor owns the
 // durable batch and its retries; the port owns one native hand-over.
 type port struct {
 	route    routeKind
@@ -72,7 +72,7 @@ type port struct {
 	handOver func(context.Context, connectorchat.Prompt) error
 	wait     time.Duration
 	newTimer timerFunc
-	// notice runs at the first hooks hand-over of the process (AB-14).
+	// notice runs at the first hooks hand-over of the process.
 	notice func()
 	// publish sends an observed activity to the room; it runs outside mu, in
 	// order, on its own goroutine, so a slow room never delays a hook answer.
@@ -190,7 +190,7 @@ func (p *port) submitTmux(parent context.Context, prompt connectorchat.Prompt, i
 }
 
 // awaitReceipt waits for the hook that shows Antigravity took the prompt. Only
-// time while the conversation is idle counts (AB-8); a busy one holds a
+// time while the conversation is idle counts; a busy one holds a
 // pasted prompt in its own queue.
 func (p *port) awaitReceipt(ctx context.Context, pending *submission) localroom.DeliveryResult {
 	remaining := p.wait
@@ -286,7 +286,7 @@ func (p *port) finishLocked(o *offer, outcome localroom.DeliveryOutcome) {
 	}
 }
 
-// takeLocked marks the offer taken and starts its 60 s acceptance timer (AB-13).
+// takeLocked marks the offer taken and starts its 60 s acceptance timer.
 func (p *port) takeLocked(o *offer, state offerState) {
 	if o.stop != nil {
 		o.stop()
@@ -316,7 +316,7 @@ func (p *port) takeLocked(o *offer, state offerState) {
 }
 
 // Lookup answers accepted when an accepting request for any hand-over of the
-// batch arrived in this process (AB-16).
+// batch arrived in this process.
 func (p *port) Lookup(context.Context, connectorchat.LandingBatch) localroom.DeliveryResult {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -374,7 +374,7 @@ func (p *port) enqueue(item outbound, publish func(localroom.AgentStatus), trace
 }
 
 // HandleHook takes one hook request of the active conversation and returns
-// the answer's `print` value (AB-7, AB-10 to AB-12, AB-15).
+// the answer's `print` value.
 func (p *port) HandleHook(request HookRequest) string {
 	p.mu.Lock()
 	answer, item, publish, trace, ok := p.handleLocked(request)
@@ -457,7 +457,7 @@ func encodeAnswer(value any) string {
 	return strings.TrimRight(out.String(), "\n")
 }
 
-// observeLocked applies AB-15: the newest observation wins.
+// observeLocked keeps the newest observation.
 func (p *port) observeLocked(request HookRequest, continued bool) (outbound, bool) {
 	observed, err := time.Parse(time.RFC3339Nano, request.ObservedAt)
 	if err != nil || (p.hasObs && observed.Before(p.observed)) {

@@ -2,7 +2,7 @@ package storage
 
 import "testing"
 
-// AT-71 K1: the rebuild that admits the coordinator requester role keeps every
+// The rebuild that admits the coordinator requester role keeps every
 // command, its effect epoch and cutoff, the sequence high-water mark and the
 // rows that reference commands; the room-action session columns start null.
 func TestCoordinatorRoleMigrationPreservesCommandsAndAddsSessionColumns(t *testing.T) {

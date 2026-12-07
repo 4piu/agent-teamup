@@ -66,7 +66,7 @@ func (a *Actor) modelStep(ctx context.Context, step string, w WorkerRecord, args
 	if step == "set_model" {
 		if err := a.app.SetModel(bound, a.subject(), request.Model, request.Effort); err != nil {
 			// Claude has started its own turn: this error guarantees that no
-			// settings write occurred, so there is nothing to undo (M-3).
+			// settings write occurred, so there is nothing to undo.
 			if errors.Is(err, claude.ErrNotIdle) {
 				return "", nil, err
 			}

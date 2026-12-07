@@ -10,7 +10,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
-// A-5 (H-4): each refusal reads exactly as the spec words it.
+// Each refusal reads exactly as the spec words it.
 func TestHostWordsRefusals(t *testing.T) {
 	app := &limitAdapter{folder: t.TempDir(), caps: adapter.Capabilities{Models: []adapter.ModelChoice{{Model: "requested"}}, Autocompact: &adapter.AutocompactRange{Min: 100000, Max: 1000000}}}
 	factories := map[string]Factory{config.CodexAdapterID: func() adapter.Adapter { return app }}

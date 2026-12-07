@@ -329,7 +329,7 @@ func TestUnsupportedSourceKindsFailBeforeInspection(t *testing.T) {
 	}
 }
 
-// AT-503 A-3: a name outside webui and session-manager is refused before any build.
+// A name outside webui and session-manager is refused before any build.
 func TestInstallFromRefusesUnknownPluginName(t *testing.T) {
 	source := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(source, "cmd", "teamup"), 0o755); err != nil {

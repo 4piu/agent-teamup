@@ -567,7 +567,7 @@ func TestQuestionBatchChannelDeletePurges(t *testing.T) {
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM pragma_foreign_key_check", 0)
 }
 
-// TIDYUP U-1: bypass QCLOSE to expose an inconsistent open batch.
+// Bypass QCLOSE to expose an inconsistent open batch.
 func TestQuestionBatchSubmitInactiveAskerIsInvariant(t *testing.T) {
 	room := newQARoom(t)
 	sent := room.ask(t, "invariant-ask", sampleBatch(room.boot.Human.ID))
@@ -593,7 +593,7 @@ func TestQuestionBatchSubmitInactiveAskerIsInvariant(t *testing.T) {
 	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM messages WHERE reply_to_message_id=?`, 0, sent.Message.ID)
 }
 
-// TIDYUP U-2: ledger JSON is outside the table's reply CHECK.
+// Ledger JSON is outside the table's reply CHECK.
 func TestQuestionBatchReplayRefusesUnsupportedResult(t *testing.T) {
 	for _, status := range []string{"asker_unavailable", "sent"} {
 		t.Run(status, func(t *testing.T) {

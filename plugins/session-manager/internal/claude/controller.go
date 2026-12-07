@@ -829,7 +829,7 @@ func (c *Controller) baselineTranscript() error {
 }
 
 // TranscriptUnreadableError is a Launch refused because the end of the
-// conversation's transcript couldn't be read: history is never guessed (L-10).
+// conversation's transcript couldn't be read: history is never guessed.
 type TranscriptUnreadableError struct{ Err error }
 
 func (e *TranscriptUnreadableError) Error() string {

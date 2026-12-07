@@ -552,7 +552,7 @@ func TestCodexAttachUsesTheCommittedRoomSnapshot(t *testing.T) {
 }
 
 // A closed room is not kept by its thread's idle state: the cache lets go of the
-// room it was reading policy from, and only of that room (R-5).
+// room it was reading policy from, and only of that room.
 func TestInstructionCacheReleasesOnlyTheRoomItReads(t *testing.T) {
 	first, second := newPolicyTestRoom("one"), newPolicyTestRoom("two")
 	cache := &instructionCache{}

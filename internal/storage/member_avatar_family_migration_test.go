@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// AT-368: migration 0053 adds the picture family and gives every member that
+// Migration 0053 adds the picture family and gives every member that
 // already chose a picture the thumbs family, so it looks as it does today.
 func TestMemberAvatarFamilyMigrationKeepsChosenPictures(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
@@ -47,7 +47,7 @@ func TestMemberAvatarFamilyMigrationKeepsChosenPictures(t *testing.T) {
 	}
 }
 
-// AT-368 A-1: a room at 0052 with one member that chose a picture and one that
+// A room at 0052 with one member that chose a picture and one that
 // did not, opened by the current build.
 func TestMemberAvatarFamilyMigrationOnARoomAt0052(t *testing.T) {
 	path := privateDBPath(t)

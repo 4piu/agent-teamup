@@ -9,7 +9,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 )
 
-// INPUTCHECK A-1 and A-2, route: the one-call CLI (RunOneCall).
+// Route: the one-call CLI (RunOneCall).
 func TestInputCheckOneCallRoute(t *testing.T) {
 	connectortest.RunMatrix(t, func(t *testing.T, cell connectortest.Cell) (string, int) {
 		acquired := 0

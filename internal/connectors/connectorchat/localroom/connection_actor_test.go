@@ -13,7 +13,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
 
-// system/connector §1 / P4 R-38: a route's transient refusal is not a
+// A route's transient refusal is not a
 // connection failure. In particular Seen cannot replace its own session.
 func TestConnectionSeen503DoesNotBootstrap(t *testing.T) {
 	calls := 0

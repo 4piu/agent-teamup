@@ -44,7 +44,7 @@ func TestManagedDeliveryGateUsesHostWorkerState(t *testing.T) {
 	}
 }
 
-// B-5: the same batch is landed again, with its next attempt.
+// The same batch is landed again, with its next attempt.
 func TestManagedPortReplaysTheSameBatchID(t *testing.T) {
 	if (&managedDeliveryPort{}).ReplayMode() != localroom.ReplaySameID {
 		t.Fatal("a re-landing must keep the batch ID")

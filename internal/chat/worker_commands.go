@@ -530,7 +530,7 @@ func (r *Repository) ListOpenWorkerCommands(ctx context.Context, actor Actor, li
 	return r.listWorkerCommands(ctx, actor, "", true, limit, before)
 }
 
-// D-R47: role, member (history only), bounds and cursor, then a single ordered
+// Role, member (history only), bounds and cursor, then a single ordered
 // read. A closed command remains a valid cursor for the changing open set.
 func (r *Repository) listWorkerCommands(ctx context.Context, actor Actor, memberID string, open bool, limit int, before string) (OpenCommandPage, error) {
 	r.mu.Lock()

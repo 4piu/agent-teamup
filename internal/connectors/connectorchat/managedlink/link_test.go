@@ -335,7 +335,7 @@ func submitAsync(t *testing.T, launch Launch) (*Link, <-chan localroom.DeliveryR
 	return link, done, cancel
 }
 
-// host.md §8 / SEENSTART B-1, B-4: `queued` only says the app has the prompt;
+// `queued` only says the app has the prompt;
 // the landing is accepted when the host reports it taken into a turn.
 func TestManagedLandingIsAcceptedOnlyWhenTheAppTakesItIn(t *testing.T) {
 	release := make(chan struct{})
@@ -364,8 +364,8 @@ func TestManagedLandingIsAcceptedOnlyWhenTheAppTakesItIn(t *testing.T) {
 	}
 }
 
-// B-5: a drop or a closed link leaves the batch unaccepted, to be landed again.
-// A drop is a definite "not taken"; a lost link is uncertain (SCALECONN R-6).
+// A drop or a closed link leaves the batch unaccepted, to be landed again.
+// A drop is a definite "not taken"; a lost link is uncertain.
 func TestManagedLandingDroppedOrLostLinkIsNeverAccepted(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -393,7 +393,7 @@ func TestManagedLandingDroppedOrLostLinkIsNeverAccepted(t *testing.T) {
 	}
 }
 
-// B-7: no take-in deadline. The link stays open and the caller's context alone
+// No take-in deadline. The link stays open and the caller's context alone
 // ends the wait, without closing the link.
 func TestManagedLandingWaitsPastTheReceiptWindowUntilCancelled(t *testing.T) {
 	window := managedLinkTimeout
@@ -456,7 +456,7 @@ func expectUnsettled(t *testing.T, done <-chan localroom.DeliveryResult, why str
 	}
 }
 
-// A-6: a take-in frame for another request never settles the landing; the
+// A take-in frame for another request never settles the landing; the
 // right one does, and a repeat for it is ignored without closing the link.
 func TestManagedLandingIgnoresTakeInForAnotherRequest(t *testing.T) {
 	release := make(chan struct{})
@@ -487,7 +487,7 @@ func TestManagedLandingIgnoresTakeInForAnotherRequest(t *testing.T) {
 	}
 }
 
-// B-1/I-1: a take-in frame that arrives before `queued` is ignored.
+// A take-in frame that arrives before `queued` is ignored.
 func TestManagedLandingIgnoresTakeInBeforeQueued(t *testing.T) {
 	release := make(chan struct{})
 	launch := managedLinkServer(t, func(c net.Conn) {
@@ -519,7 +519,7 @@ func TestManagedLandingIgnoresTakeInBeforeQueued(t *testing.T) {
 	}
 }
 
-// host.md §8: at most one take-in verdict per request. A second frame for a
+// at most one take-in verdict per request. A second frame for a
 // settled request is dropped, so it can never fill the verdict slot.
 func TestManagedLinkTakesOnlyTheFirstVerdictPerRequest(t *testing.T) {
 	armed := make(chan struct{})

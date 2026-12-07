@@ -41,7 +41,7 @@ type ownDeliveryPort struct {
 	tracing        bool
 	pending        *ownSubmission
 	// The headers of every hand-over of the batch in flight, and whether any of
-	// them reached the conversation (R-9). lookedUp marks the next Submit as a
+	// them reached the conversation. lookedUp marks the next Submit as a
 	// replay of the same batch rather than a new one.
 	lineage        []string
 	landed         bool
@@ -177,7 +177,7 @@ func (p *ownDeliveryPort) Submit(parent context.Context, prompt connectorchat.Pr
 
 // awaitReceipt waits for the hook that shows the app took the prompt. Only
 // time while the session reports idle counts against receiptTimeout; a busy
-// session holds a pasted prompt in its input queue (R-9).
+// session holds a pasted prompt in its input queue.
 func (p *ownDeliveryPort) awaitReceipt(ctx context.Context, pending *ownSubmission) localroom.DeliveryResult {
 	remaining := p.receiptTimeout
 	for {
@@ -238,7 +238,7 @@ func (p *ownDeliveryPort) observe(input sessionEventInput, status localroom.Agen
 		return
 	}
 	// The prompt carries the header, which may sit mid-line: Claude Code joins
-	// queued pastes without a newline (R-9).
+	// queued pastes without a newline.
 	for _, header := range p.lineage {
 		if !strings.Contains(*input.Prompt, header) {
 			continue

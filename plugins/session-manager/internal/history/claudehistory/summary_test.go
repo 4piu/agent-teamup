@@ -30,7 +30,7 @@ func TestSummaryForwardBound(t *testing.T) {
 	}
 }
 
-// R-3 permits at most 1 MiB from the start, including record delimiters.
+// The reader permits at most 1 MiB from the start, including record delimiters.
 func TestSummaryOneMiBBoundary(t *testing.T) {
 	const limit = 1 << 20
 	const record = `{"cwd":"/project","type":"user","message":{"content":"hello"}}` + "\n"

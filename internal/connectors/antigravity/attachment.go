@@ -16,9 +16,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// The person-run connector (spec AT-348). Identity of every call is the
-// call's `_meta` conversation ID (AB-1); one attachment is active per process
-// (AB-2).
+// The person-run connector. Identity of every call is the
+// call's `_meta` conversation ID; one attachment is active per process.
 const (
 	ByocAdapterID      = "teamup.antigravity"
 	ByocAdapterVersion = "1"
@@ -343,7 +342,7 @@ func (a *attachment) roomForTool() (Room, error) {
 	return room, err
 }
 
-// startDelivery chooses the route once (AB-3) and runs the delivery loop.
+// startDelivery chooses the route once  and runs the delivery loop.
 func (a *attachment) startDelivery(room Room) error {
 	route := a.router.route(room, a)
 	if route.kind == "" {
@@ -387,7 +386,7 @@ func (a *attachment) startDelivery(room Room) error {
 }
 
 // deliverLoop listens for the conversation's hooks, installs the port once it
-// listens (AB-4) and drains the room when delivery ends.
+// listens  and drains the room when delivery ends.
 func (a *attachment) deliverLoop(ctx context.Context, room Room, starter interface {
 	StartDelivery(localroom.DeliveryPort) error
 }, port *port) {

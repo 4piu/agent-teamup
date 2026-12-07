@@ -35,7 +35,7 @@ type fakeNative struct {
 	usage                                       opencode.Usage
 	usageErr                                    error
 	usageReads                                  chan struct{}
-	// AT-403: what single reads of the catalog answer, in order; the last
+	// What single reads of the catalog answer, in order; the last
 	// answer repeats. readCalls counts them.
 	reads     [][]opencode.ModelOption
 	readCalls int
@@ -185,7 +185,7 @@ func TestLandAndEventLifecycle(t *testing.T) {
 		event(t, es, adapter.Busy)
 		f.events <- opencode.ExecutionEvent{Kind: kind, SessionID: sid, ErrorType: "unknown", Error: "unknown: it broke"}
 		_, e := next(t, es, adapter.Idle, adapter.Error)
-		// TURNFAIL TF-3: only a failed execution is marked, with the app's text.
+		// Only a failed execution is marked, with the app's text.
 		if e.Kind != adapter.Idle || e.Failed != (kind == opencode.EventFailed) || e.Failed && (e.Err == nil || e.Err.Error() != "unknown: it broke") {
 			t.Fatalf("%s: %+v", kind, e)
 		}
@@ -321,7 +321,7 @@ func TestCreateRollbackAndCapabilitiesCandidates(t *testing.T) {
 	}
 }
 
-func TestP63StartDoesNotWaitForMCPHandshake(t *testing.T) {
+func TestStartDoesNotWaitForMCPHandshake(t *testing.T) {
 	f := newFake()
 	a := fakeAdapter(t, f)
 	_, err := a.Start(context.Background(), launch())
@@ -334,7 +334,7 @@ func TestP63StartDoesNotWaitForMCPHandshake(t *testing.T) {
 	}
 }
 
-// A-4: only positive absence of stored sign-in requires user action.
+// Only positive absence of stored sign-in requires user action.
 func TestOCOFFLINEStartClassification(t *testing.T) {
 	for _, tc := range []struct {
 		name          string

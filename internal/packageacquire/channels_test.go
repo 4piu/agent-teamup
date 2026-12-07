@@ -101,7 +101,7 @@ func TestChannelFiltering(t *testing.T) {
 			t.Fatalf("%s catalog: %+v", c.channel, catalog)
 		}
 	}
-	// A dev older than the newest stable loses to the stable (RC-7).
+	// A dev older than the newest stable loses to the stable.
 	server = releaseServer(t,
 		fakeRelease("v0.1.1", false, false, "0.1.1", Platform()),
 		fakeRelease("dev", true, false, "0.1.1-dev.202612060600", Platform()),

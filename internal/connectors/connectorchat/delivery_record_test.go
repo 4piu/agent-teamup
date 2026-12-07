@@ -38,7 +38,7 @@ func checkDeliverySchema(t *testing.T, body []byte) {
 	}
 }
 
-// R-43: measure the shipping encoder, including its HTML escaping, rather
+// Measure the shipping encoder, including its HTML escaping, rather
 // than an independent test serialization of a similar record.
 func TestDeliveryRecordMaxSettingsCompactJSONIsBounded(t *testing.T) {
 	r := EmptyDeliveryRecord()

@@ -16,7 +16,7 @@ const usage401 = "failed to fetch codex rate limits: GET https://chatgpt.com/bac
 const usageSignedOut = "codex account authentication required to read rate limits"
 
 func TestUsageReadUnauthorizedPredicate(t *testing.T) {
-	// SO-1 (U-1): -32600 with the recorded message is a sign-in refusal; another -32600 message, or the message under another code, is not.
+	// -32600 with the recorded message is a sign-in refusal; another -32600 message, or the message under another code, is not.
 	for _, c := range []struct {
 		code int
 		msg  string
@@ -46,7 +46,7 @@ func TestUsageReadUnauthorizedPredicate(t *testing.T) {
 	}
 }
 
-// U-5 (TF-6): the poller reports a 401 usage read once, and a timeout not at all.
+// The poller reports a 401 usage read once, and a timeout not at all.
 func TestUsagePollerReportsSignInRefusalOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var reported []error
@@ -84,7 +84,7 @@ func TestUsagePollerReportsSignInRefusalOnce(t *testing.T) {
 	})
 }
 
-// U-1 (SO-1): the poller reports a -32600 sign-in refusal once, publishes no windows, and ignores another -32600 message.
+// The poller reports a -32600 sign-in refusal once, publishes no windows, and ignores another -32600 message.
 func TestUsagePollerReportsSignedOutRefusalOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var reported []error

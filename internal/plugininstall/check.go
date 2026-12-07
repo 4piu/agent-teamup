@@ -53,7 +53,7 @@ func checkBundle(ctx context.Context, source string) (plugins.Manifest, error) {
 	if err != nil || !safeRelative(executableRel) || executableRel == "manifest.json" {
 		return empty, fmt.Errorf("plugin executable must be inside the local bundle")
 	}
-	// SC-1 runs first so a declared schema that is a link or otherwise
+	// The schema check runs first so a declared schema that is a link or otherwise
 	// unusable is reported with its config_schemas context.
 	schemas, err := checkDeclaredSchemas(source, manifest)
 	if err != nil {
@@ -73,7 +73,7 @@ func checkBundle(ctx context.Context, source string) (plugins.Manifest, error) {
 	return manifest, nil
 }
 
-// checkDeclaredSchemas applies SC-1: every declared settings schema is a
+// checkDeclaredSchemas checks that every declared settings schema is a
 // present, usable bundle file. It returns the schemas by config file key.
 func checkDeclaredSchemas(source string, manifest plugins.Manifest) (map[string][]byte, error) {
 	keys := make([]string, 0, len(manifest.ConfigSchemas))
@@ -103,7 +103,7 @@ func checkDeclaredSchemas(source string, manifest plugins.Manifest) (map[string]
 	return schemas, nil
 }
 
-// checkDefaultsAgainstSchema applies SC-2, after the member rules have vetted
+// checkDefaultsAgainstSchema checks defaults after the member rules have vetted
 // the defaults file: the defaults pass the schema declared for the plugin's
 // own settings file.
 func checkDefaultsAgainstSchema(source string, manifest plugins.Manifest, schemas map[string][]byte) error {

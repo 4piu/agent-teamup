@@ -134,7 +134,7 @@ func diagnosticLogs(f *actorFixture) int {
 
 // Later hand-overs are spaced from the start of the previous one, not from when
 // its outcome arrived: a hand-over that takes 45 s still leaves low_delay_ms
-// between starts (R-8).
+// between starts.
 func TestDeliveryActorSpacingRunsFromTheStartOfTheHandOver(t *testing.T) {
 	f := newActorFixture(t)
 	setBoundSettings(t, f, 30000, 600000)
@@ -163,7 +163,7 @@ func TestDeliveryActorSpacingRunsFromTheStartOfTheHandOver(t *testing.T) {
 }
 
 // The unconfirmed text is shown once per batch, however many times it is
-// offered again, and again for the next batch that stays unconfirmed (R-6).
+// offered again, and again for the next batch that stays unconfirmed.
 func TestDeliveryActorUnconfirmedTextOncePerBatch(t *testing.T) {
 	f := newActorFixture(t)
 	setBoundSettings(t, f, 30000, 600000)
@@ -251,7 +251,7 @@ func TestDeliveryActorNotTakenReasonIsLoggedOncePerDrop(t *testing.T) {
 	}
 }
 
-// Drops mixed with uncertain outcomes: only the uncertain ones count (R-6).
+// Drops mixed with uncertain outcomes: only the uncertain ones count.
 func TestDeliveryActorOnlyUncertainOutcomesCountTowardTheBound(t *testing.T) {
 	f := newActorFixture(t)
 	setBoundSettings(t, f, 30000, 600000)

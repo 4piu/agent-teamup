@@ -41,7 +41,7 @@ func (b *queueOutputBuffer) Write(p []byte) (int, error) {
 // One Codex connector process is one route.
 var ownQueueRouteID = localroom.NewRouteID("codex-queue")
 
-// ownQueuePort hands the shared actor's saved FMT-31 batch to Codex. The
+// ownQueuePort hands the shared actor's saved formatted mail batch to Codex. The
 // native queue owns turn-boundary scheduling; observed activity never gates it.
 type ownQueuePort struct{ room *localRoom }
 
@@ -72,7 +72,7 @@ func (p ownQueuePort) Submit(ctx context.Context, prompt connectorchat.Prompt, _
 	}
 }
 func (ownQueuePort) Lookup(context.Context, connectorchat.LandingBatch) localroom.DeliveryResult {
-	// Codex provides no restart check on this route. R-38 owns the replay.
+	// Codex provides no restart check on this route. The shared delivery actor owns replay.
 	return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain}
 }
 

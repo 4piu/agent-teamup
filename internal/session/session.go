@@ -110,7 +110,7 @@ type IssueRequest struct {
 	ActingServiceID string
 	// MemberEpoch is the acting member's authority epoch when an agent
 	// session is issued. It is recorded only; nothing authorizes against it
-	// until P1.
+	// until expiry handling is implemented.
 	MemberEpoch int64
 }
 

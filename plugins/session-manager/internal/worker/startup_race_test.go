@@ -9,7 +9,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
-// system/host.md §10: restart_policy covers only what the restart interrupted.
+// restart_policy covers only what the restart interrupted.
 // A `start` admitted after the server started is honoured even when the host
 // dispatches it (during Connect) before its startup pass.
 func TestUserStartDuringConnectSurvivesServerStartPolicy(t *testing.T) {
@@ -171,7 +171,7 @@ func hostWithPendingStart(t *testing.T, w WorkerRecord, createdAt, serverStart, 
 	return v
 }
 
-// host.md §10: the policy covers a start created before the room process
+// the policy covers a start created before the room process
 // started (server_started_at_us); one created at or after it is honoured,
 // whether the host is created before or after it and whenever it dispatches
 // it. The host's own start is never the boundary.
@@ -207,7 +207,7 @@ func TestPendingStartIsJudgedAgainstTheRoomsServerStart(t *testing.T) {
 }
 
 // Only a start or clear supersedes the policy; another command admitted
-// before the startup pass doesn't (Rex, P2-2). The worker is a carried
+// before the startup pass doesn't. The worker is a carried
 // running/run one.
 func TestUnrelatedCommandDoesNotCancelPolicyOff(t *testing.T) {
 	for _, c := range []struct {
@@ -264,7 +264,7 @@ func TestStartCreatedExactlyAtServerStartIsHonoured(t *testing.T) {
 	}
 }
 
-// host.md §10: a start the room admitted before this server start is covered
+// a start the room admitted before this server start is covered
 // by restart_policy even when the host launched it during Connect. Under
 // policy off the app it launched is stopped, whether the connector joined
 // before the startup pass or after it; later starts keep running.

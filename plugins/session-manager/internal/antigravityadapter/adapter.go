@@ -1,5 +1,5 @@
 // Package antigravityadapter implements the worker seam for Antigravity's
-// `agy acp` on the shared ACP controller (host.md §29).
+// `agy acp` on the shared ACP controller.
 package antigravityadapter
 
 import (
@@ -24,12 +24,12 @@ const (
 	AdapterID        = "antigravity-acp"
 	SubjectNamespace = "antigravity"
 
-	// maximumTurnTrace bounds the frames kept for one refused turn (host.md §9):
+	// maximumTurnTrace bounds the frames kept for one refused turn:
 	// the oldest are dropped first.
 	maximumTurnTrace = 256 << 10
 )
 
-// Texts (host.md §29).
+// Texts.
 const (
 	textNotRunning    = "Antigravity is not running."
 	textBusy          = "Antigravity is busy."
@@ -63,7 +63,7 @@ type Adapter struct {
 	// Launch and Run replace the controller launch and the `agy` commands in tests.
 	Launch Launcher
 	Run    Runner
-	// TraceNote writes one delivery-trace note (S-4); requestID is the landing
+	// TraceNote writes one delivery-trace note; requestID is the landing
 	// whose turn is running, or "" outside a turn. Nil writes nothing.
 	TraceNote func(requestID, note string)
 	// UsageBound, when positive, replaces the usage read's bound (tests).
@@ -120,7 +120,7 @@ func (a *Adapter) setRequest(id string) {
 	a.requestMu.Unlock()
 }
 
-// permissionAnswer is AG-8: the first offered allow_once option, else cancelled.
+// permissionAnswer chooses the first offered allow_once option, else cancelled.
 func (a *Adapter) permissionAnswer(params json.RawMessage) string {
 	var request struct {
 		Options []struct {
@@ -193,7 +193,7 @@ func (a *Adapter) Capabilities(ctx context.Context) (adapter.Capabilities, error
 	return c, nil
 }
 
-// candidates is AG-4: the project's own rows of the one-answer list, newest first.
+// candidates returns the project's own rows of the one-answer list, newest first.
 func (a *Adapter) candidates(ctx context.Context, n Native) ([]adapter.Candidate, error) {
 	rows, err := n.ListSessionCatalog(ctx, a.Project)
 	if err != nil {
@@ -237,7 +237,7 @@ func (a *Adapter) Candidates(ctx context.Context) ([]adapter.Candidate, error) {
 	return out, err
 }
 
-// Create is AG-5: a session made and given its model, with no prompt sent.
+// Create creates a session and sets its model without sending a prompt.
 func (a *Adapter) Create(ctx context.Context, folder string, _ map[string]json.RawMessage, model string, effort adapter.Effort) (adapter.Subject, error) {
 	if effort != nil {
 		return adapter.Subject{}, adapter.ErrUnsupported
@@ -290,12 +290,12 @@ func (*Adapter) ArchiveSession(context.Context, adapter.Subject) error {
 	return adapter.ErrUnsupported
 }
 
-// DeleteSession is AG-17; the worker's process is already stopped.
+// DeleteSession deletes a session after its worker stops.
 func (a *Adapter) DeleteSession(ctx context.Context, s adapter.Subject) error {
 	return a.clean(ctx, s.Value)
 }
 
-// Classify is AG-16.
+// Classify maps native errors to worker failure categories.
 func (*Adapter) Classify(err error) adapter.Class {
 	var script *adapter.ScriptProgramError
 	if errors.As(err, &script) {

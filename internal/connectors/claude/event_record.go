@@ -285,7 +285,7 @@ func (connector *Connector) publishNewerStatus(ctx context.Context, room Room, s
 }
 
 // removeRecords removes this session's record files after its member was
-// removed from the room (R-10); a failure is reported once.
+// removed from the room; a failure is reported once.
 func (connector *Connector) removeRecords() {
 	connector.mu.Lock()
 	root := connector.recordRoot

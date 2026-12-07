@@ -86,7 +86,7 @@ type messageAdmission struct {
 
 // SendMessage admits an immutable message. It authenticates/fences the sender
 // durably, but read APIs below deliberately leave transport authentication to
-// R3 so one policy is not duplicated between repository and HTTP layers.
+// so one policy is not duplicated between repository and HTTP layers.
 func (r *Repository) SendMessage(ctx context.Context, actor Actor, request SendMessageRequest) (_ SendMessageResult, err error) {
 	var renamed []string
 	defer func() {

@@ -1,4 +1,4 @@
-// Package codexadapter implements the P6-2a worker seam on the native controller.
+// Package codexadapter implements the managed worker adapter on the native controller.
 // Each actor owns one instance and one app-server per launch.
 package codexadapter
 
@@ -257,7 +257,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	events, publish, relayDone := nativeEvents(eventCtx)
 	buckets := &limitBuckets{}
 	n, err := a.launchWith(ctx, l.Folder, args, func(err error) {
-		// The usage read says the sign-in is gone: the same failure as a turn's unauthorized (TF-6).
+		// The usage read says the sign-in is gone: the same failure as a turn's unauthorized.
 		publish(adapter.Event{Kind: adapter.Error, Err: &authFailure{text: nativeMessage(err).Error()}})
 	}, l.UsageFailure, func(ws []codex.RuntimeLimitWindow) { buckets.publish(ws, publish) })
 	if err != nil {
@@ -375,7 +375,7 @@ func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor u
 			}
 			event := observed.event
 			if event.Method == "account/rateLimits/updated" {
-				// A push whose windows are both null reports nothing (X-4).
+				// A push whose windows are both null reports nothing.
 				at := event.ObservedAt
 				if at.IsZero() {
 					at = time.Now().UTC()
@@ -416,7 +416,7 @@ func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor u
 				continue
 			}
 			if event.Method == "item/started" {
-				// Codex took a landed prompt into a turn (host.md §8). Other
+				// Codex took a landed prompt into a turn. Other
 				// items, and user messages Teamup didn't land, carry no clientId we sent.
 				var item struct {
 					ThreadID string `json:"threadId"`
@@ -486,11 +486,11 @@ func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor u
 	}
 }
 
-// readTimeout bounds the account read made when a turn is refused (X-2).
+// readTimeout bounds the account read made when a turn is refused.
 const readTimeout = 5 * time.Second
 
-// publishLimited reports a turn refused for the usage limit (X-1): the account
-// is read once for the window that refused it (X-2) and its windows are
+// publishLimited reports a turn refused for the usage limit : the account
+// is read once for the window that refused it  and its windows are
 // reported before the turn.
 func (a *Adapter) publishLimited(ctx context.Context, n Native, publish func(adapter.Event), buckets *limitBuckets, request string, frames []json.RawMessage, usageFailure func(error)) {
 	event := adapter.Event{Kind: adapter.Limited, RequestID: request, RawFrames: frames}
@@ -513,7 +513,7 @@ func (a *Adapter) publishLimited(ctx context.Context, n Native, publish func(ada
 		}
 		latest(false)
 		if event.ResetAt.IsZero() && read.OrdinaryUsageAllowed != nil && !*read.OrdinaryUsageAllowed {
-			// The app says usage isn't allowed: a rounded 99 is still a refusal (X-2).
+			// The app says usage isn't allowed: a rounded 99 is still a refusal.
 			latest(true)
 		}
 		if len(read.Windows) > 0 {
@@ -582,7 +582,7 @@ func (b *limitBuckets) replaceLocked(windows []codex.RuntimeLimitWindow) []adapt
 	return b.full()
 }
 
-// maximumTurnTrace bounds the frames kept for one turn (AUTORESUME L-11): the
+// maximumTurnTrace bounds the frames kept for one turn : the
 // oldest are dropped first.
 const maximumTurnTrace = 256 << 10
 
@@ -758,8 +758,7 @@ func (a *Adapter) Classify(err error) adapter.Class {
 	return adapter.Recoverable
 }
 
-// authFailure is a turn Codex failed because the account isn't signed in
-// (TURNFAIL TF-1); its text is the app's own message.
+// authFailure is a turn Codex failed because the account isn't signed in. Its text is the app's own message.
 type authFailure struct{ text string }
 
 func (e *authFailure) Error() string { return e.text }

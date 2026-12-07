@@ -178,7 +178,7 @@ func TestApprovalWaitOtherTurnHookDoesNotEndIt(t *testing.T) {
 	expectStatuses(t, fixture, "waiting", "busy")
 }
 
-// U-1 and U-2 over every order: after each step a pending wait reads waiting,
+// This checks every event order. After each step a pending wait reads waiting,
 // a hook without a pending wait changes nothing, and routing never differs
 // from a rollout-only observer fed the same rollout lines.
 func TestApprovalWaitEveryOrder(t *testing.T) {
@@ -354,7 +354,7 @@ func TestSessionEventManagedConnectorAnswersEmpty(t *testing.T) { // U-3
 	}
 }
 
-// U-4: setup files.
+// Setup files.
 func hooksFile(t *testing.T, root string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(root, ".codex", "hooks.json"))
@@ -581,7 +581,7 @@ func TestCodexInstallRefreshesAnOlderOwnedGroupInPlace(t *testing.T) { // U-4
 	}
 }
 
-// CW-10: recording is in memory; the room is told later by the observer loop.
+// Recording is in memory; the room is told later by the observer loop.
 func TestRoomSessionEventNeverWaitsOnThePublication(t *testing.T) {
 	room := &localRoom{rollout: newRolloutObserver(testThreadID), wake: make(chan struct{}, 1)}
 	done := make(chan struct{})

@@ -114,7 +114,7 @@ func TestBackgroundTasksReportAfterCreateCommitRetry(t *testing.T) {
 	}
 }
 
-// H-1: the adapter has not sent a task list for the new process when the
+// The adapter has not sent a task list for the new process when the
 // connector joins. Its first running report must have an empty count.
 func TestBackgroundTasksResetAfterProcessExit(t *testing.T) {
 	w := sampleWorker()

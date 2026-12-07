@@ -48,7 +48,7 @@ func execTmux(executable string) tmuxRunner {
 	}
 }
 
-// tmuxSubmitter hands a prompt to the pane as a bracketed paste plus Enter (AB-6).
+// tmuxSubmitter hands a prompt to the pane as a bracketed paste plus Enter.
 type tmuxSubmitter struct {
 	run    tmuxRunner
 	pane   string
@@ -98,7 +98,7 @@ func tmuxFailure(command string, code int, definite bool) error {
 	return &tmuxError{definite: definite, text: fmt.Sprintf("Antigravity didn't take the mail: tmux %s failed (exit %d).", command, code)}
 }
 
-// newTmuxSubmitter checks the pane is usable (AB-3) and returns its submitter.
+// newTmuxSubmitter checks the pane is usable  and returns its submitter.
 func newTmuxSubmitter(pane string, parent int) (*tmuxSubmitter, error) {
 	if pane == "" {
 		return nil, errors.New("Antigravity is not running in a tmux pane")

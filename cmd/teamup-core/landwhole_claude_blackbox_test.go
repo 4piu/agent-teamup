@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// LANDWHOLE A-1, Claude Code own session (L-1, L-2): a message of
+// In a Claude Code own session, a message of
 // 16 384 bytes and ten of 16 000 bytes land whole, with no pointer line and no
 // count line.
 func TestLandwholeA1ClaudeWholeBodies(t *testing.T) {

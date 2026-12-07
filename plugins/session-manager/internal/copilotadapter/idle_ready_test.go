@@ -13,19 +13,19 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 )
 
-// TestIdleMeansNextLandIsAdmitted is the AT-224 property: after AbortTurn, a Land
+// TestIdleMeansNextLandIsAdmitted checks that after AbortTurn, a Land
 // either answers "Copilot is busy." or succeeds, never the controller's unresolved-task
-// refusal, and a Land that succeeds is preceded by the Idle event. AT224_U2_CYCLES sets
+// refusal, and a Land that succeeds is preceded by the Idle event. COPILOT_IDLE_ADMISSION_CYCLES sets
 // the cycles (default 200; the card's gate runs 20000 under -race).
 func TestIdleMeansNextLandIsAdmitted(t *testing.T) {
 	// The cycle test cares about admission, not the log: don't spend the settle wait on every cycle.
 	defer func(d time.Duration) { logSettle = d }(logSettle)
 	logSettle = 0
 	cycles := 200
-	if v := os.Getenv("AT224_U2_CYCLES"); v != "" {
+	if v := os.Getenv("COPILOT_IDLE_ADMISSION_CYCLES"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 {
-			t.Fatalf("AT224_U2_CYCLES=%q", v)
+			t.Fatalf("COPILOT_IDLE_ADMISSION_CYCLES=%q", v)
 		}
 		cycles = n
 	}

@@ -15,7 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// P6 (temporary, until Claude Code supplies conversation identity per call;
+// This is temporary until Claude Code supplies conversation identity per call;
 // upstream #41836). Every Claude BYOC room tool carries a required session_id
 // that the agent copies from the SessionStart context line Teamup's command
 // hook injects. The router serves exactly one current conversation: the
@@ -371,7 +371,7 @@ func (router *Router) switchTo(ctx context.Context, subject string) error {
 
 // hookOrigin rejects calls the model made to a hook-only entry point: model
 // tool calls carry Claude's claudecode/toolUseId metadata, hook calls do not
-// (P4 evidence on the tested path). Under P6's relaxed threat model this
+// The router's threat model allows this
 // stops ordinary model use; an origin the SDK cannot distinguish (an explicit
 // null _meta, never observed) is an accepted residual risk.
 func hookOrigin(request *mcp.CallToolRequest) error {

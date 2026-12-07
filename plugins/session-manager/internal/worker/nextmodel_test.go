@@ -210,7 +210,7 @@ func TestNextModelWaitingIsLostOnHostRestart(t *testing.T) {
 	}
 }
 
-// A-7: the reference below models user-visible state only; it neither invokes
+// The reference below models user-visible state only; it neither invokes
 // actor admission helpers nor inspects the actor's waiting-change fields.
 func TestNextModelReferenceModel(t *testing.T) {
 	for seed := int64(0); seed < 32; seed++ {

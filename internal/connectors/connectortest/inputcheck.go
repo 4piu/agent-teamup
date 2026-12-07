@@ -12,8 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// INPUTCHECK (AT-189, implementation/2026-11-05-inputcheck-tool-inputs-checked-first-
-// contract-claude.md A-1 and A-2): the matrix of tool inputs every route is run
+// The matrix of tool inputs every route is run
 // through. A route's test supplies a harness that calls one tool and reports the
 // refusal text and how many times the route took a room.
 
@@ -42,7 +41,7 @@ func send(extra string) string {
 }
 
 // Refused cells: each is refused by the tool's own check, before any room is
-// taken (I-1), with a message naming the field.
+// taken, with a message naming the field.
 var Refused = []Cell{
 	{"send bad idempotency key", "send", strings.Replace(send(""), "inputcheck-1", "bad key!", 1), "idempotency_key"},
 	{"send bad format", "send", send(`,"format":"text/html"`), "format"},
@@ -59,7 +58,7 @@ var Refused = []Cell{
 	{"history unknown field", "history", `{"limit":5,"bogus":1}`, "bogus"},
 }
 
-// Accepted cells: valid inputs and an omitted limit reach the room once (I-3).
+// Accepted cells: valid inputs and an omitted limit reach the room once.
 var Accepted = []Cell{
 	{Name: "send", Tool: "send", Args: send("")},
 	{Name: "history omitted limit", Tool: "history", Args: `{}`},
@@ -173,7 +172,7 @@ func ListTools(t *testing.T, server *mcp.Server, meta mcp.Meta) []*mcp.Tool {
 	return listed.Tools
 }
 
-// AssertInputSchemas is INPUTCHECK A-4: a route's published input schemas state
+// AssertInputSchemas checks that a route's published input schemas state
 // the local bounds of the Interfaces table: `limit` 1 to 100 on history, inbox,
 // question_batches and worker_history; the `format` enum of send; `answers` with
 // at least one item on question_batch_submit; and an idempotency_key pattern that

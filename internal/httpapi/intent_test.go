@@ -270,7 +270,7 @@ func queryString(t *testing.T, store *storage.Store, query string, args ...any) 
 	return value
 }
 
-func TestP6ActivityKeepsAnActiveRequestInflightButServicesStayPassive(t *testing.T) {
+func TestActivityKeepsAnActiveRequestInflightButServicesStayPassive(t *testing.T) {
 	f, gate := gatedFixture(t)
 	operator, _ := bootstrapOperator(t, f, true)
 	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})

@@ -41,7 +41,7 @@ type Release struct {
 	ChecksumURL string
 }
 
-// Release channels (AT-505 RC-6).
+// Release channels.
 const (
 	ChannelStable = "stable"
 	ChannelDev    = "dev"
@@ -53,7 +53,7 @@ const devTag = "dev"
 // ValidChannel reports whether value names a release channel.
 func ValidChannel(value string) bool { return value == ChannelStable || value == ChannelDev }
 
-// Platform is the asset platform of this program, <GOOS>_<GOARCH> (RC-3, RC-5).
+// Platform is the asset platform of this program, <GOOS>_<GOARCH>.
 func Platform() string { return toolchain.Platform }
 
 var stableTagPattern = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
@@ -111,7 +111,7 @@ func resolveRelease(ctx context.Context, client *http.Client, apiBase, channel, 
 	return result, nil
 }
 
-// readReleases reads the project's release list, the bounded pages RC-6
+// readReleases reads the project's release list, the bounded pages it
 // discovery uses.
 func readReleases(ctx context.Context, client *http.Client, apiBase string) ([]releaseDocument, error) {
 	var all []releaseDocument
@@ -143,7 +143,7 @@ func newestRelease(releases []releaseDocument, channel, name, platform string) (
 
 // NewestVersions reads the release list once and returns, for each named
 // package that has a release for this computer in channel, its newest
-// version (AT-507 UN-1, UN-2). A package without one is absent from the map.
+// version. A package without one is absent from the map.
 func NewestVersions(ctx context.Context, client *http.Client, apiBase, channel string, packages []string) (map[string]string, error) {
 	if !ValidChannel(channel) {
 		return nil, fmt.Errorf("unsupported channel %s", channel)
@@ -167,7 +167,7 @@ func NewestVersions(ctx context.Context, client *http.Client, apiBase, channel s
 	return out, nil
 }
 
-// channelRelease applies RC-6 to one release and returns its asset for the
+// channelRelease returns its asset for the
 // platform. The dev release carries its version in its asset names.
 func channelRelease(document releaseDocument, channel, name, platform string) (Release, bool) {
 	if document.Draft {
@@ -223,7 +223,7 @@ func releaseAssets(document releaseDocument, name, version, platform string) (Re
 }
 
 // CompareVersions orders two versions by Semantic Versioning 2.0 precedence
-// (RC-7): it returns 1, 0 or -1.
+// It returns 1, 0 or -1.
 func CompareVersions(a, b string) int {
 	coreA, preA, _ := strings.Cut(a, "-")
 	coreB, preB, _ := strings.Cut(b, "-")
@@ -291,7 +291,7 @@ func trimZero(value string) string {
 	return value
 }
 
-// DevBase is the base version of the next dev (RC-2): the patch after
+// DevBase is the base version of the next dev : the patch after
 // the highest stable tag vX.Y.Z in tags, or 0.1.0 when there is none.
 func DevBase(tags []string) string {
 	best := ""

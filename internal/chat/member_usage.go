@@ -52,7 +52,7 @@ func usageApp(window RuntimeLimitWindow) string {
 }
 
 // usageModelGroup is the part of an Antigravity bucket's label that names its
-// model group, shortened as the page does (page.md UW-6); empty for any other app.
+// model group, shortened as the page does; empty for any other app.
 func usageModelGroup(window RuntimeLimitWindow) string {
 	const prefix = "antigravity."
 	if !strings.HasPrefix(window.BucketID, prefix) || len(window.BucketID) == len(prefix) {
@@ -72,7 +72,7 @@ var usageModelsSuffix = regexp.MustCompile(`(?i)(?:^|\s+)models$`)
 var usageKindOrder = map[string]int{"five_hour": 0, "weekly": 1, "other": 2}
 
 // memberUsage returns the member's usage windows at or above the room's
-// warning percent (UL-1 to UL-4): the window groups the member itself has a
+// warning percent : the window groups the member itself has a
 // stored reading of, read from every member of the room that shares them.
 func (r *Repository) memberUsage(ctx context.Context, memberID string) ([]UsageEntry, error) {
 	members, err := r.ListMembers(ctx)
@@ -80,7 +80,7 @@ func (r *Repository) memberUsage(ctx context.Context, memberID string) ([]UsageE
 		return nil, fmt.Errorf("read usage windows: %w", err)
 	}
 	if !r.settings.Get().UsageWarning {
-		// B-5: while the warning is off, deliveries carry no usage.
+		// While the warning is off, deliveries carry no usage.
 		return []UsageEntry{}, nil
 	}
 	now := r.now()

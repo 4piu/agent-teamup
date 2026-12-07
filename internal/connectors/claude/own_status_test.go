@@ -15,7 +15,7 @@ type ownDiagnosticRoom struct {
 
 func (r *ownDiagnosticRoom) RecentProblems() []string { return r.problems }
 
-func TestP4bOwnStatusRecentProblems(t *testing.T) {
+func TestClaudeOwnDeliveryStatusRecentProblems(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		lines     []string

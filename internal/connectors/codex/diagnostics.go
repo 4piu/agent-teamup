@@ -154,7 +154,7 @@ func managedExecutables(data []byte) (string, string, string, bool) {
 }
 
 // inspectAttachHook reports installed only when the hooks file is exactly the
-// install rendering: all four Teamup groups in their current shape (CW-8).
+// install rendering: all four Teamup groups in their current shape.
 func inspectAttachHook(path string) InstallState {
 	data, _, existed, err := readBootstrapFile(path)
 	if err != nil {

@@ -100,7 +100,7 @@ func (r *router) Run(ctx context.Context, input io.Reader, output io.Writer) err
 
 // RunBYOCMCP is `teamup connector antigravity mcp`.
 func RunBYOCMCP(ctx context.Context, input io.Reader, output io.Writer) error {
-	// The installed room ID is optional (install.md §9, AB-18): when present it
+	// The installed room ID is optional : when present it
 	// must be valid and match the project the connector runs in.
 	roomID := os.Getenv(setupRoomEnv)
 	if roomID != "" {

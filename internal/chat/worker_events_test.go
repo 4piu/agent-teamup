@@ -41,7 +41,7 @@ func TestWorkerEventProjectionAndVisibility(t *testing.T) {
 	}
 }
 
-func TestP6ServiceEventsAreHiddenFromAgents(t *testing.T) {
+func TestServiceEventsAreHiddenFromAgents(t *testing.T) {
 	for _, kind := range []string{"service.enablement.updated", "service.runtime.updated", "service.resources.reset", "service.resource.updated", "service.command.accepted", "service.command.dispatched", "service.command.succeeded", "service.command.failed", "service.command.outcome_unknown"} {
 		if (EventViewer{MemberID: "mem_00000000000000000000000000", Kind: ViewerAgent}).sees(PublicDurableEvent{EventType: kind}) {
 			t.Errorf("agent saw %s", kind)
@@ -49,7 +49,7 @@ func TestP6ServiceEventsAreHiddenFromAgents(t *testing.T) {
 	}
 }
 
-func TestP6ServiceEventsReachPeopleAndServices(t *testing.T) {
+func TestServiceEventsReachPeopleAndServices(t *testing.T) {
 	for _, kind := range []ViewerKind{ViewerPerson, ViewerService} {
 		for _, member := range []string{"", "mem_00000000000000000000000000"} {
 			for _, event := range []string{"service.enablement.updated", "service.runtime.updated", "service.resources.reset", "service.resource.updated", "service.command.accepted", "service.command.dispatched", "service.command.failed", "service.command.outcome_unknown", "service.command.succeeded"} {

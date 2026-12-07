@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// U-7: the activity update is a live projection, never a durable report.
+// The activity update is a live projection, never a durable report.
 func TestWorkerviewActivityHTTP(t *testing.T) {
 	f := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
 	host, directory := installHTTPWorkerHost(t, f)
@@ -57,7 +57,7 @@ func TestWorkerviewActivityHTTP(t *testing.T) {
 	}
 }
 
-// U-8: access denial precedes member and cursor validation.
+// Access denial precedes member and cursor validation.
 func TestWorkerviewConversationHTTPRefusals(t *testing.T) {
 	f := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
 	operator, _ := bootstrapOperator(t, f, true)

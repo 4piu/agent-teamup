@@ -152,7 +152,7 @@ func pageReads() []pageRead {
 	}
 }
 
-// A-1 (QP-1) and A-4 (QP-5): a page costs at most 12 statements however many
+// A page costs at most 12 statements however many
 // messages and however much each carries, and the statement texts don't vary.
 func TestMessagePageStatementCountIsFixed(t *testing.T) {
 	type variant struct {
@@ -188,7 +188,7 @@ func TestMessagePageStatementCountIsFixed(t *testing.T) {
 	}
 }
 
-// A-2 (QP-2): a page carries what the per-message loaders gave, field for field,
+// A page carries what the per-message loaders gave, field for field,
 // for an empty viewer, a person and an agent.
 func TestMessagePageMatchesPerMessageLoaders(t *testing.T) {
 	pr := newPageRoom(t, 12, true)
@@ -272,7 +272,7 @@ func TestInboxAndQuestionBatchPagesMatchPerMessageLoaders(t *testing.T) {
 	}
 }
 
-// QP-4: a mention of an unknown member fails the whole read as ErrInvariant,
+// A mention of an unknown member fails the whole read as ErrInvariant,
 // as the per-message loader did.
 func TestMessagePageFailsWholeOnAnInvariantError(t *testing.T) {
 	pr := newPageRoom(t, 4, false)
@@ -288,7 +288,7 @@ func TestMessagePageFailsWholeOnAnInvariantError(t *testing.T) {
 	}
 }
 
-// A-3 (QP-3): a write between the page query and its lookups isn't seen by any
+// A write between the page query and its lookups isn't seen by any
 // message of the page.
 func TestMessagePageReadsOneSnapshot(t *testing.T) {
 	pr := newPageRoom(t, 6, false)
@@ -325,7 +325,7 @@ func TestMessagePageReadsOneSnapshot(t *testing.T) {
 	}
 }
 
-// A-5 (MS-1, MS-2): listing members costs the same statements whatever the
+// Listing members costs the same statements whatever the
 // number of live sessions and members, and gives what the per-member
 // projection gave.
 func TestMemberListStatementCountIsFixed(t *testing.T) {
@@ -483,7 +483,7 @@ func legacyOnline(t *testing.T, room *roomFixture) map[string]bool {
 }
 
 // The per-message loading this replaced goes far past the bound, so the count
-// above does fail for it (A-1 fails before the fix).
+// above does fail for it.
 func TestPerMessageLoadingExceedsThePageBound(t *testing.T) {
 	pr := newPageRoom(t, 30, false)
 	counter := &countingQueryer{db: pr.tx(t)}

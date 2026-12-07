@@ -142,7 +142,7 @@ func TestManagedEntryAttachesBeforeAnyToolCall(t *testing.T) {
 
 func TestManagedLaunchRequiresHostSubjectNamespace(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the managed-link fixture uses the Unix transport; Windows managed links belong to AT-526")
+		t.Skip("the managed-link fixture requires a Unix socket")
 	}
 	values := map[string]string{"TEAMUP_MANAGED_LINK": "/tmp/host-link.sock", "TEAMUP_MANAGED_MEMBER": testManagedMember, "TEAMUP_MANAGED_NONCE": strings.Repeat("a", 64), "TEAMUP_MANAGED_SUBJECT": managedSubjectNamespace + ":" + testSessionID}
 	get := func(key string) string { return values[key] }

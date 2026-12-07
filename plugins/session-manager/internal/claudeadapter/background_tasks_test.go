@@ -15,16 +15,14 @@ import (
 	"github.com/google/uuid"
 )
 
-// These are the envelope and task-list fields from the two AT-459 probe streams:
-// claude-p413-background-turn.jsonl (all frames) and claude-local-stub.jsonl
-// (outbound frames only), recorded in dev-notes at c724816.
+// The fixtures replay Claude's background-agent and shell-task updates.
 func TestBackgroundTasksClaudeReplay(t *testing.T) {
 	for _, fixture := range []struct {
 		path    string
 		changes map[int][]int
 	}{
-		{"testdata/at459-bash.jsonl", map[int][]int{4: {1}, 12: {0}}},
-		{"testdata/at459-agent.jsonl", map[int][]int{8: {1}, 22: {0}}},
+		{"testdata/background_shell_tasks.jsonl", map[int][]int{4: {1}, 12: {0}}},
+		{"testdata/background_agent_tasks.jsonl", map[int][]int{8: {1}, 22: {0}}},
 	} {
 		t.Run(fixture.path, func(t *testing.T) {
 			project := t.TempDir()

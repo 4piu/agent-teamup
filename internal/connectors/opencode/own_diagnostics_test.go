@@ -15,7 +15,7 @@ func (*diagnosticOwnerRoom) RecentProblems() []string {
 	return []string{"persistent warning", "2026-10-29T14:00:00.000Z newest", "2026-10-29T13:00:00.000Z older"}
 }
 
-func TestP4dOwnStatusRecentProblems(t *testing.T) {
+func TestOpenCodeOwnDeliveryStatusRecentProblems(t *testing.T) {
 	room := &diagnosticOwnerRoom{newOwnerRoom("mem_00000000000000000000000004", nil)}
 	defer room.Close(context.Background())
 	for _, budget := range []int64{settings.Defaults().MaxToolResultBytes, 16} {

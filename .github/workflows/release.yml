@@ -1,7 +1,7 @@
 name: Release
 
 # Stable releases build from vX.Y.Z tags. Dev builds from main on push or
-# manual dispatch when the release's commit differs (AT-511).
+# manual dispatch when the release's commit differs.
 on:
   push:
     branches:

@@ -29,7 +29,7 @@ func (r inputCheckRoom) send(ctx context.Context, request sendRequest) (map[stri
 	return r.fakeRoom.send(ctx, request)
 }
 
-// INPUTCHECK A-1 and A-2, route: the Codex MCP connector (the managed profile
+// Route: the Codex MCP connector (the managed profile
 // shares these handlers; the managed gate needs a real room policy, which a
 // counting fake does not provide). A tool that attaches on demand is counted by
 // the room factory; send and the room-administration tools run on a bound thread
@@ -60,7 +60,7 @@ func TestInputCheckCodexConnectorRoute(t *testing.T) {
 	})
 }
 
-// INPUTCHECK A-1 and A-2, route: the Codex router (BYOC; the room is taken by begin).
+// Route: the Codex router (BYOC; the room is taken by begin).
 func TestInputCheckCodexRouterRoute(t *testing.T) {
 	meta := mcp.Meta{threadIDMetaKey: testThreadID}
 	connectortest.RunMatrix(t, func(t *testing.T, cell connectortest.Cell) (string, int) {
@@ -80,7 +80,7 @@ func TestInputCheckCodexRouterRoute(t *testing.T) {
 	})
 }
 
-// INPUTCHECK A-4, routes: the Codex connector's and the Codex router's published schemas.
+// Schema check for the Codex connector's and the Codex router's published schemas.
 func TestInputCheckCodexSchemas(t *testing.T) {
 	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return nil, connectortest.ErrRoomTaken })
 	t.Cleanup(func() { _ = connector.Close(context.Background()) })

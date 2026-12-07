@@ -55,8 +55,8 @@ type WorkerHistoryInput struct {
 	Before   string `json:"before,omitempty"`
 }
 
-// WorkerToolSchema uses the committed interface for the P6 inputs. The full
-// cross-app tool generator is P4f; no app maintains its own worker schema.
+// WorkerToolSchema uses the committed interface for worker inputs. The full
+// schema is shared across apps. No app maintains its own worker schema.
 func WorkerToolSchema(tool string) map[string]any {
 	var document map[string]any
 	if err := json.Unmarshal(protocol.OpenAPIV1, &document); err != nil {

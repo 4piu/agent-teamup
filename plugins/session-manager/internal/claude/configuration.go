@@ -100,7 +100,7 @@ func (c *Controller) ListModels(ctx context.Context) ([]ModelOption, error) {
 	return options, nil
 }
 
-// ApplyEffort is the model-free native primitive observed in the P6 Claude
+// ApplyEffort is the model-free native primitive observed in the Claude
 // probe: apply_flag_settings {settings:{effortLevel}}, then get_settings.
 // The adapter validates against a fresh ListModels before calling this: Claude
 // itself acknowledges invalid levels, so a success answer is never proof that

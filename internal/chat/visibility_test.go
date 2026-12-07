@@ -2,7 +2,7 @@ package chat
 
 import "testing"
 
-// R-20: the SQL and Go seams must agree for every viewer class, including a
+// The SQL and Go seams must agree for every viewer class, including a
 // service carrying a member ID. Empty viewers never acquire private access.
 func TestChannelVisibilityTable(t *testing.T) {
 	r := newRoomFixture(t)

@@ -1,6 +1,6 @@
 name: CI
 
-# GitHub runs this only on pull requests and by hand, never on push (AT-505 RC-11).
+# GitHub runs this only on pull requests and by hand, never on push.
 on:
   workflow_dispatch:
   pull_request:

@@ -451,7 +451,7 @@ func (server *childServer) shutdownHTTP(httpServer *http.Server) error {
 }
 
 func (server *childServer) initializeDomain() error {
-	// The room process's start, before any command can be created (host.md §10).
+	// The room process's start, before any command can be created.
 	serverStartedAtUS := time.Now().UnixMicro()
 	paths, err := localruntime.ResolvePaths(server.projectRoot, server.projectID)
 	if err != nil {

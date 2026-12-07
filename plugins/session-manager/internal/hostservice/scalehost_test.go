@@ -38,7 +38,7 @@ func startCounting(t *testing.T) (*countingApp, *serviceRoom) {
 	return app, room
 }
 
-// SCALEHOST R-1: heartbeats never read a list; a request or an elapsed refresh interval does.
+// Heartbeats never read a list; a request or an elapsed refresh interval does.
 func TestHeartbeatsNeverReadConversationLists(t *testing.T) {
 	advance := frozenClock(t)
 	app, room := startCounting(t)
@@ -68,7 +68,7 @@ func waitReads(t *testing.T, app *countingApp, want int32) {
 	}
 }
 
-// SCALEHOST R-2: requests during a read cause exactly one more read.
+// Requests during a read cause exactly one more read.
 func TestRequestsDuringAReadCauseOneMoreRead(t *testing.T) {
 	frozenClock(t)
 	b, base, _ := serviceFixture(t)
@@ -102,7 +102,7 @@ func TestRequestsDuringAReadCauseOneMoreRead(t *testing.T) {
 	}
 }
 
-// SCALEHOST R-11: an unavailable app's capability read is retried only after a refresh interval.
+// An unavailable app's capability read is retried only after a refresh interval.
 func TestUnavailableAppIsReadAgainOnlyAfterTheRefreshInterval(t *testing.T) {
 	advance := frozenClock(t)
 	r, p, done, _, _ := startRefreshService(t, context.DeadlineExceeded)

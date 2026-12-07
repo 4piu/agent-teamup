@@ -345,7 +345,7 @@ func (buffer *lockedBuffer) Bytes() []byte {
 	return append([]byte(nil), buffer.b.Bytes()...)
 }
 
-func TestP4eOwnBridgeVersion(t *testing.T) {
+func TestCopilotOwnDeliveryBridgeVersion(t *testing.T) {
 	if BridgeProtocolVersion != 2 {
 		t.Fatalf("bridge version = %d; want 2", BridgeProtocolVersion)
 	}

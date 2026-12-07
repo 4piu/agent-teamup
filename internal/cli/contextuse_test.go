@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// A-4: worker observations take precedence over owner-run observations, while
+// Worker observations take precedence over owner-run observations, while
 // branch, subagents and the compaction suffix still belong to runtime.
 func TestContextuseManagedMemberCells(t *testing.T) {
 	states := []struct{ state, sub, activity string }{

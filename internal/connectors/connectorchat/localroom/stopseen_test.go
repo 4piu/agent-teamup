@@ -15,7 +15,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
 
-// U-1: real repository and HTTP handler; only the endpoint belongs to the test.
+// Real repository and HTTP handler; only the endpoint belongs to the test.
 func TestStopSeenHeartbeatDuringDrainKeepsSession(t *testing.T) {
 	var bootstraps atomic.Int32
 	room, repo, ready, _ := mailboxCoreRoomsObserved(t, func(r *http.Request) {
@@ -62,7 +62,7 @@ func TestStopSeenHeartbeatDuringDrainKeepsSession(t *testing.T) {
 	}
 }
 
-// U-2 runs the real actor with a held stream and blocks the successor bootstrap
+// This case runs the real actor with a held stream and blocks the successor bootstrap
 // so duplicate and retired triggers can be checked at the retirement boundary.
 func TestStopSeenConnectedTriggerTable(t *testing.T) {
 	for _, tc := range []struct {

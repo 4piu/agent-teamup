@@ -164,7 +164,7 @@ func listMessages(ctx context.Context, database queryer, filter MessageFilter, a
 
 // historyQuerySQL is the page query and its arguments for a validated filter.
 func historyQuerySQL(filter MessageFilter, expression string) (string, []any) {
-	// One index drives the walk (room.md R-13), so a page costs the matches it
+	// One index drives the walk, so a page costs the matches it
 	// walks and not the room's history. Every other filter stays a predicate.
 	driver := historyDriver(filter, expression)
 	query := driver.with + strings.SplitN(messageSelect, "\nFROM messages m", 2)[0] + driver.from +

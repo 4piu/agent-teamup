@@ -17,7 +17,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 )
 
-// C3: the BYOC branch of the shared hold child (Amp and Pi plugins). It
+// the BYOC branch of the shared hold child (Amp and Pi plugins). It
 // reports ready before any core session, joins only explicitly, reattaches an
 // enrolled conversation once at startup, and keeps every native delivery
 // addressed to the one conversation the child was started for.

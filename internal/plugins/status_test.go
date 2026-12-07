@@ -11,7 +11,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
-// P7 R-1 / W-1a: titles follow the launched pin ahead of a selected update.
+// Titles follow the launched pin ahead of a selected update.
 func TestPluginStatusDisplayName(t *testing.T) {
 	for _, test := range []struct {
 		name       string

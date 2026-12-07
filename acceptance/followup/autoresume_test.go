@@ -766,7 +766,7 @@ func TestAutoresumeWireConformance(t *testing.T) {
 			}
 		}
 	}
-	yamlRaw, err := os.ReadFile(filepath.Join(root, "protocol", "p6-1.yaml"))
+	yamlRaw, err := os.ReadFile(filepath.Join(root, "protocol", "worker-management.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}

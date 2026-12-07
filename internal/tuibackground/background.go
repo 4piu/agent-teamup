@@ -24,14 +24,14 @@ func init() {
 		lipgloss.SetHasDarkBackground(Dark(os.Getenv, os.Stdin, os.Stdout, backgroundWait))
 		return
 	}
-	// Every other command never draws the UI; settle dark so the library never asks (U-3).
+	// Every other command never draws the UI; settle dark so the library never asks.
 	lipgloss.SetHasDarkBackground(true)
 }
 
 func isTerminal(f *os.File) bool { return f != nil && isatty.IsTerminal(f.Fd()) }
 
 // Dark decides once whether the terminal background is dark: COLORFGBG first, then one
-// terminal query bounded by wait, and dark when neither answers (U-1).
+// terminal query bounded by wait, and dark when neither answers.
 func Dark(getenv func(string) string, stdin, stdout *os.File, wait time.Duration) bool {
 	if dark, ok := colorFGBGDark(getenv("COLORFGBG")); ok {
 		return dark

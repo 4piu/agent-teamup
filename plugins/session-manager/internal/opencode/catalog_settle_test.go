@@ -32,7 +32,7 @@ func stagedCatalog(t *testing.T, stages [][]string) (*Controller, *atomic.Int32)
 	return &Controller{workspace: workspace, baseURL: parsed, password: "secret", client: server.Client()}, &reads
 }
 
-// AT-346 U-4 / MC-1: the answer is the set two reads in a row agree on.
+// The answer is the set two reads in a row agree on.
 func TestListModelsWaitsForASettledCatalog(t *testing.T) {
 	c, reads := stagedCatalog(t, [][]string{{}, {"a"}, {"a", "b"}, {"a", "b"}})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -43,7 +43,7 @@ func TestListModelsWaitsForASettledCatalog(t *testing.T) {
 	}
 }
 
-// AT-346 U-4 / MC-2: a catalog still changing at the deadline answers its
+// A catalog still changing at the deadline answers its
 // last non-empty read, with a trace note.
 func TestListModelsAnswersTheLastReadWithANoteWhenUnsettled(t *testing.T) {
 	c, _ := stagedCatalog(t, [][]string{{"a"}, {"a", "b"}, {"a", "b", "c"}, {"a", "b", "c", "d"}, {"a", "b", "c", "d", "e"}, {"a", "b", "c", "d", "e", "f"}})
@@ -63,7 +63,7 @@ func shortenCatalogBounds(bound, margin time.Duration) func() {
 	return func() { catalogSettleBound, catalogDeadlineMargin = oldBound, oldMargin }
 }
 
-// MC-2: the last non-empty read answers even when the final read is empty.
+// The last non-empty read answers even when the final read is empty.
 func TestListModelsAnswersTheLastNonEmptyReadAfterAFinalEmptyOne(t *testing.T) {
 	c, _ := stagedCatalog(t, [][]string{{"a"}, {"a", "b"}, {}})
 	var notes []string
@@ -75,7 +75,7 @@ func TestListModelsAnswersTheLastNonEmptyReadAfterAFinalEmptyOne(t *testing.T) {
 	}
 }
 
-// MC-1 and MC-2 without a caller deadline: the first non-empty read is not
+// Without a caller deadline, the first non-empty read is not
 // final, and an unsettled catalog answers its last read at the settle bound.
 func TestListModelsWithoutADeadlineSettlesAndIsBounded(t *testing.T) {
 	c, reads := stagedCatalog(t, [][]string{{"a"}, {"a", "b"}, {"a", "b"}})

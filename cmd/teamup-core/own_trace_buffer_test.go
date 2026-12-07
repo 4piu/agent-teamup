@@ -8,7 +8,7 @@ import (
 )
 
 // codexWakeTraceBuffer is a lock-guarded stderr capture for the own-session
-// black-box rooms. P4f removed the wake tracing that first defined it; the
+// black-box rooms. The removal of wake tracing that first defined it; the
 // rooms still capture the connector's stderr with it.
 type codexWakeTraceBuffer struct {
 	mu     sync.Mutex

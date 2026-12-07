@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// R-25: this is a visible live setting, with inclusive bounds and no zero alias.
+// This is a visible live setting, with inclusive bounds and no zero alias.
 func TestRecoveryWarningSetting(t *testing.T) {
 	base := baseDocument(t)
 	for _, row := range []struct {

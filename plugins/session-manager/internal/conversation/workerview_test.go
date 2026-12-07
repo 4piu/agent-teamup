@@ -54,7 +54,7 @@ func TestRecordedActivity(t *testing.T) {
 				shell = shell || strings.HasPrefix(v, "Running ")
 				edit = edit || strings.HasPrefix(v, "Editing ")
 			}
-			if app == "codex" && !found["Running printf AT320_NATIVE"] {
+			if app == "codex" && !found["Running printf NATIVE_FORMAT_NATIVE"] {
 				t.Fatalf("native command not extracted: %v", found)
 			}
 			if !shell || !edit || !found["Writing"] || !found["Thinking"] {

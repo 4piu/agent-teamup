@@ -14,7 +14,7 @@ import (
 )
 
 // A stream that missed more than max_replay_events starts with the reset
-// snapshot; one inside the bound replays the changes it missed (room.md R-7).
+// snapshot; one inside the bound replays the changes it missed.
 func TestEventStreamReplayIsBoundedByMaxReplayEvents(t *testing.T) {
 	fixture := newAPIFixture(t, nil)
 	handle, _ := bootstrapOperator(t, fixture, true)

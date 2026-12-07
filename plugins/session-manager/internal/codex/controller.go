@@ -35,7 +35,7 @@ var (
 type LaunchOptions struct {
 	// Usage receives model-free account reads and enables polling for this process.
 	Usage func([]RuntimeLimitWindow)
-	// UsageUnauthorized is called once when a usage read is refused for sign-in (TURNFAIL TF-6).
+	// UsageUnauthorized is called once when a usage read is refused for sign-in.
 	UsageUnauthorized func(error)
 	UsageFailure      func(error)
 	Executable        string

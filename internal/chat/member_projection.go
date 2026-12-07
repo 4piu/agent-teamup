@@ -55,7 +55,7 @@ func (r *Repository) projectMemberLocked(ctx context.Context, database queryer, 
 }
 
 // projectMembersLocked projects a list of members with one online set and one
-// statement each for the agents' delivery state and worker reports (AT-468).
+// statement each for the agents' delivery state and worker reports.
 func (r *Repository) projectMembersLocked(ctx context.Context, database queryer, members []Member) error {
 	if len(members) == 0 {
 		return nil

@@ -10,8 +10,7 @@ import (
 	"time"
 )
 
-// A transcript that can't be read at a turn's end is never guessed at
-// (AUTORESUME L-10, A-12): the turn has the stream signal alone, the host's
+// A transcript that can't be read at a turn's end leaves the turn with only the stream signal. The host's
 // log names the failure, and the next read starts from the file's end as it
 // was then, so the unread refusal is not carried to a later turn.
 func TestTranscriptUnreadableOrShorterAtTurnEnd(t *testing.T) {

@@ -70,7 +70,6 @@ func verifyMenuContains(t *testing.T, view string, phrases ...string) {
 	}
 }
 
-// T-1.
 func TestTerminalMenuRegions(t *testing.T) {
 	m := menuFixture(t)
 	for i, body := range []string{"▸ Open the room in your browser", "Name", "▸ teamup.example-bridge", "▸ Find problems"} {
@@ -98,7 +97,6 @@ func TestTerminalMenuRegions(t *testing.T) {
 	}
 }
 
-// T-2.
 func TestTerminalMenuMinimumSize(t *testing.T) {
 	m := newTUIModel(testCommand(t, commandFixture{Exit: 1}))
 	m.Update(tea.WindowSizeMsg{Width: 39, Height: 10})
@@ -162,7 +160,6 @@ func TestTerminalMenuSizeBounds(t *testing.T) {
 	}
 }
 
-// T-3 and T-4.
 func TestTerminalMenuPanelAndFormResize(t *testing.T) {
 	m := menuFixture(t)
 	menuKey(m, '2')
@@ -235,7 +232,6 @@ func TestTerminalMenuOutputResizeAndScroll(t *testing.T) {
 	}
 }
 
-// T-5.
 func TestTerminalMenuHomeStates(t *testing.T) {
 	m := menuFixture(t)
 	m.cwd = t.TempDir()
@@ -315,7 +311,6 @@ func TestTerminalMenuFailedSetupPrerequisite(t *testing.T) {
 	verifyMenuContains(t, m.View(), "→ Initialise this folder")
 }
 
-// T-6.
 func TestTerminalMenuHomeSummary(t *testing.T) {
 	m := menuFixture(t)
 	for _, a := range []tuiAction{
@@ -360,7 +355,6 @@ func TestTerminalMenuHomeNeedsYouWording(t *testing.T) {
 	}
 }
 
-// T-7.
 func TestTerminalMenuKeys(t *testing.T) {
 	m := menuFixture(t)
 	for _, key := range []struct {
@@ -477,7 +471,6 @@ func TestTerminalMenuReadOnlyActionsStartDirectly(t *testing.T) {
 	}
 }
 
-// T-8.
 func TestTerminalMenuRefreshKeepsMemberSelection(t *testing.T) {
 	m := menuFixture(t)
 	menuKey(m, '2')
@@ -506,7 +499,6 @@ func TestTerminalMenuRefreshClampsAfterAgentListShrinks(t *testing.T) {
 	verifyMenuContains(t, m.View(), "▸ Ada")
 }
 
-// T-9.
 func TestTerminalMenuWorkerFailureLeavesPluginsUsable(t *testing.T) {
 	dir := t.TempDir()
 	m := menuFixture(t)
@@ -534,7 +526,6 @@ func TestTerminalMenuWorkerFailureLeavesPluginsUsable(t *testing.T) {
 	verifyMenuContains(t, strings.Join(strings.Fields(m.View()), " "), "Confirm command", "plugin enable test.off")
 }
 
-// T-10.
 func TestTerminalMenuPlainTextMatchesColour(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	if !newTUIModel(testCommand(t, commandFixture{Exit: 1})).noColor {

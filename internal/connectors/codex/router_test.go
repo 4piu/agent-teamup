@@ -187,7 +187,7 @@ func TestRouterPromotesPullOnlyCallerWithoutAnotherCall(t *testing.T) {
 	if promoted.sendCalls != 0 || b.sendCalls != 1 {
 		t.Fatal("promotion repeated the committed foreground effect")
 	}
-	// S1: the foreground call is a use; the promotion only probes.
+	// the foreground call is a use; the promotion only probes.
 	if len(passiveCalls) != 2 || passiveCalls[0] || !passiveCalls[1] {
 		t.Fatalf("factory intents (passive?) = %v, want [false true]", passiveCalls)
 	}
@@ -1481,7 +1481,7 @@ func TestRouterServesAnyNumberOfThreadsAndEvictsIdleState(t *testing.T) {
 
 // A thread with a call in flight, and the thread of the active attachment, keep
 // their state however long ago they were last used; once idle they age out like
-// the rest (R-5).
+// the rest.
 func TestRouterNeverEvictsABusyOrActiveThread(t *testing.T) {
 	// Only testThreadID is joined; the others are refused but still take a slot.
 	room := newRouterTestRoom(testThreadID)

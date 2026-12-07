@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// C-28b: addressing, rather than channel membership, selects delivery mail.
+// Addressing, rather than channel membership, selects delivery mail.
 func TestAddressedDeliverySelectionWithoutMembership(t *testing.T) {
 	for _, left := range []bool{false, true} {
 		name := "never-joined"
@@ -100,7 +100,7 @@ func TestAddressedDeliverySelectionWithoutMembership(t *testing.T) {
 	}
 }
 
-// C-28: addressed message/Seen replay survives never joining and leaving.
+// Addressed message/Seen replay survives never joining and leaving.
 func TestAddressedDeliveryStreamWithoutMembership(t *testing.T) {
 	room := newRoomFixture(t)
 	recipient := mustAttachAgent(t, room, "stream-recipient")

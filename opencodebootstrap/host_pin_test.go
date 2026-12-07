@@ -27,7 +27,7 @@ func TestGeneratedOpenCodeHostKeepsPinAcrossEnsureBridgeReplacement(t *testing.T
 import { EventEmitter } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
 import { pathToFileURL } from "node:url";
-// P3 membership evidence and replacement hellos carry only the member ID.
+// Membership evidence and replacement hellos carry only the member ID.
 const oldPin={member_id:"mem_00000000000000000000000000"};
 const newPin={member_id:"mem_00000000000000000000000004"};
 const children=[];

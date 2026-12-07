@@ -11,7 +11,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 )
 
-// HostCommand is the normative P6-1 host command, not a service operation.
+// HostCommand is a command addressed to a managed worker.
 type HostCommand struct {
 	ID        string          `json:"command_id"`
 	MemberID  string          `json:"member_id"`
@@ -67,7 +67,7 @@ func ReportLimitWindows(windows []adapter.LimitWindow) []RuntimeLimitWindow {
 }
 
 // Nullable fields are required on the wire; only rebind may be omitted. Reason
-// is the R-23/R-25 display text, rather than an adapter classification code.
+// carries display text.
 type WorkerReport struct {
 	Autocompact     any                  `json:"autocompact"`
 	Adapter         string               `json:"adapter"`
@@ -129,7 +129,7 @@ type WorkerCommandResult struct {
 }
 
 // PutWorkerReport sends the exact body already persisted by the actor before
-// an in-flight remote commit. Do not marshal it again: R-26 requires identical
+// an in-flight remote commit. Do not marshal it again: retry requires identical
 // request replay. This method never retries or decides whether to undo.
 func (client *Client) PutWorkerReport(ctx context.Context, memberID string, body json.RawMessage) error {
 	if !json.Valid(body) {

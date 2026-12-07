@@ -241,8 +241,7 @@ func ParseOpenCode(id, kind string, raw []byte) []adapter.HistoryItem {
 }
 
 // ParseOpenCodeParts projects a session_message row. An assistant row whose
-// inline content is empty takes its content from parts, in the order given
-// (AT-371 OC-1); a row with inline content ignores them.
+// inline content is empty takes its content from parts, in the order given. A row with inline content ignores them.
 func ParseOpenCodeParts(id, kind string, raw []byte, parts []OpenCodePart) []adapter.HistoryItem {
 	var data struct {
 		Text    string

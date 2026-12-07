@@ -41,7 +41,7 @@ func TestFourHarnessAttachmentsBlackBox(t *testing.T) {
 					MemberID string `json:"member_id"`
 				} `json:"attachment"`
 			}
-			// P4b-own (connector.md §4.3, §5): the Claude own session has no
+			// The Claude own session has no
 			// route here, so its status ends with `Recent problems:` carrying
 			// the no-route diagnostic; the receipt before it is unchanged.
 			receiptText, problems, hasProblems := strings.Cut(status, "\nRecent problems:")

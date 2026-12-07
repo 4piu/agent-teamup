@@ -10,7 +10,7 @@ import (
 	"unicode/utf8"
 )
 
-// workerRunningBusy is the sole room-side busy predicate (WV-12a).
+// workerRunningBusy is the sole room-side busy predicate.
 func workerRunningBusy(w *Worker) bool {
 	return w != nil && w.State == "running" && w.SubState != nil && *w.SubState == "busy"
 }

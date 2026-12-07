@@ -462,7 +462,7 @@ func (server *Server) installPluginPackage(w http.ResponseWriter, r *http.Reques
 	}
 	encoded, _ := json.Marshal(body)
 	// Admission serializes plugin changes, while the target ID makes controls on
-	// that plugin obey the same PP-3 rules as a release install.
+	// that plugin obey the same upload checks as a release install.
 	target := id
 	if p := server.pluginPackages; p != nil {
 		p.stageMu.Lock()

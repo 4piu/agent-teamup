@@ -2,7 +2,7 @@ package worker
 
 import "testing"
 
-// R-21 / D-R21: expectations are the complete frozen state × command table.
+// Expectations are the complete frozen state × command table.
 func TestCommandRefusalTable(t *testing.T) {
 	commands := []string{"start", "stop", "clear", "compact", "change_model", "stop_task"}
 	stopped := "The worker isn't running. Start it first."
@@ -31,7 +31,7 @@ func TestCommandRefusalTable(t *testing.T) {
 				}
 			})
 		}
-		// R-31: Remove is allowed even when native work is unavailable.
+		// Remove is allowed even when native work is unavailable.
 		if got, err := commandRefusal(row.state, row.subState, row.reason, "remove"); got != "" || err != nil {
 			t.Fatalf("remove from %s: %q %v", row.state, got, err)
 		}
@@ -57,7 +57,7 @@ func TestCommandRefusalRejectsInvalidInternalInputs(t *testing.T) {
 	}
 }
 
-// H3/H8: state refusals must win over capability refusals.
+// state refusals must win over capability refusals.
 func TestClaudeCapabilityRefusalsAfterStateAdmission(t *testing.T) {
 	for _, row := range []struct{ state, subState, kind, want string }{
 		{"stopped", "", "compact", "The worker isn't running. Start it first."},

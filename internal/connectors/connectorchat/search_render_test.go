@@ -82,7 +82,7 @@ func TestHistorySearchForwardPagingAndWholeMatchAnnotation(t *testing.T) {
 	}
 }
 
-// ATTACHSEARCH U-3: a search result lists every file by name and marks the
+// A search result lists every file by name and marks the
 // matched spans of the names that matched.
 func TestHistorySearchMarksMatchedFileNames(t *testing.T) {
 	message := renderTestMessage("msg_files", 10, "chn_a", "2026-10-11T00:00:00Z", "see attached")

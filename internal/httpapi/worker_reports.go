@@ -150,7 +150,7 @@ func (server *Server) listHosts(writer http.ResponseWriter, request *http.Reques
 }
 
 // refreshHostCandidates asks a connected host to read its conversation lists
-// now (SCALEHOST R-7).
+// now.
 func (server *Server) refreshHostCandidates(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
 	writer.Header().Set("Cache-Control", "no-store")
 	if !server.workerCaller(writer, request, actor, false) {

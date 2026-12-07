@@ -21,7 +21,7 @@ func (r refusal) APIErrorCode() string { return r.code }
 
 // An idle connector learns of its member's removal when its reattach is refused
 // with the room's 403 "removed from the room" answer; it then removes the
-// session's record files at once (R-10). Any other 403 leaves them.
+// session's record files at once. Any other 403 leaves them.
 func TestRemovedMemberRefusalRemovesTheSessionRecords(t *testing.T) {
 	for _, test := range []struct {
 		name    string

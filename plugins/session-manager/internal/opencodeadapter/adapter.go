@@ -62,7 +62,7 @@ type Adapter struct {
 	// request whose landing it answers, the landings it answers that aren't
 	// yet reported taken, whether it has shown the model call accepted, the
 	// landings delivered before it opened or while another turn ran (each
-	// waits for its own turn), and its frames (AT-346 OQ-5).
+	// waits for its own turn), and its frames.
 	executing       bool
 	executionAsk    string
 	pendingAsks     []string
@@ -155,7 +155,7 @@ func (a *Adapter) Capabilities(ctx context.Context) (adapter.Capabilities, error
 
 // CapabilitiesForModel is Capabilities for the read that words a failed start
 // of a worker on model: a catalog without the model's provider, while that
-// provider's sign-in is active, is read again before it is believed (O-6).
+// provider's sign-in is active, is read again before it is believed.
 func (a *Adapter) CapabilitiesForModel(ctx context.Context, model string) (adapter.Capabilities, error) {
 	return a.capabilitiesFor(ctx, model)
 }
@@ -586,7 +586,7 @@ func (a *Adapter) Classify(err error) adapter.Class {
 
 // modelAccepted reports whether an event-stream frame shows the model call
 // was accepted: a part carrying the model's output, or a step that ended.
-// session.inbox.delivered and session.step.started don't (AT-346 OQ-5).
+// session.inbox.delivered and session.step.started don't.
 func modelAccepted(raw json.RawMessage) bool {
 	var frame struct {
 		Type string `json:"type"`
@@ -645,7 +645,7 @@ func (a *Adapter) observe(usageReader *usageReader, publish func(adapter.Event),
 		if id, ok := a.landings[e.InboxID]; ok {
 			delete(a.landings, e.InboxID)
 			// Delivery isn't acceptance: the mail is reported taken when the
-			// model call is (OQ-5), and waits for its own turn when another
+			// model call is, and waits for its own turn when another
 			// turn is running.
 			switch {
 			case !a.executing:
@@ -705,7 +705,7 @@ func (a *Adapter) observe(usageReader *usageReader, publish func(adapter.Event),
 	// worker stays busy meanwhile and takes no landing.
 	a.mu.Unlock()
 	event := adapter.Event{Kind: adapter.Limited, RequestID: request, RawFrames: frames}
-	// A 402 is a refused model, not a usage limit (AT-346 OQ-1): no read needed.
+	// A 402 is a refused model, not a usage limit : no read needed.
 	if e.ErrorType == "provider.quota" && e.ErrorStatus == 402 {
 		usageReader.Trigger()
 		a.refuseModel(publish, request, frames, e.ErrorMessage)
@@ -731,7 +731,7 @@ func (a *Adapter) observe(usageReader *usageReader, publish func(adapter.Event),
 			}
 		}
 		// A successful read with no limited meter means the account isn't at
-		// a limit, so the quota refusal is about the model (OQ-1).
+		// a limit, so the quota refusal is about the model.
 		if err == nil && !limited && e.ErrorType == "provider.quota" {
 			a.refuseModel(publish, request, frames, e.ErrorMessage)
 			return
@@ -743,7 +743,7 @@ func (a *Adapter) observe(usageReader *usageReader, publish func(adapter.Event),
 	a.mu.Unlock()
 }
 
-// refuseModel ends the turn as the app's refusal of the model (OQ-2): an Error
+// refuseModel ends the turn as the app's refusal of the model : an Error
 // whose Classify is ModelRefused, with the raw frames for the host log.
 func (a *Adapter) refuseModel(publish func(adapter.Event), request string, frames []json.RawMessage, message string) {
 	a.mu.Lock()
@@ -753,12 +753,12 @@ func (a *Adapter) refuseModel(publish func(adapter.Event), request string, frame
 }
 
 // limitFailure reports whether an execution failure type is the account's
-// allowance or a provider still refusing after OpenCode's own retries (O-1).
+// allowance or a provider still refusing after OpenCode's own retries.
 func limitFailure(errorType string) bool {
 	return errorType == "provider.free-limit" || errorType == "provider.quota" || errorType == "provider.rate-limit"
 }
 
-// maximumTurnTrace bounds the frames kept for one execution (AUTORESUME L-11):
+// maximumTurnTrace bounds the frames kept for one execution :
 // the oldest are dropped first.
 const maximumTurnTrace = 256 << 10
 
@@ -782,8 +782,8 @@ func (t *turnTrace) take() []json.RawMessage {
 	return out
 }
 
-// providerWaitBound and providerWaitInterval are AT-403's wait for a provider
-// that a settled catalog lacks (host.md O-6): OpenCode builds its catalog in
+// providerWaitBound and providerWaitInterval bound the wait for a provider
+// that a settled catalog lacks: OpenCode builds its catalog in
 // stages, and a partial stage can repeat itself, so two equal reads don't show
 // the catalog is complete. Both are internal; both are variables only
 // so a test can shorten it.

@@ -10,9 +10,9 @@ import (
 
 const p413PromptID = "dd8d3aa8-267a-4520-9c0c-13299972e6b4"
 
-func TestP413SelfStartedTurnReportsBusyAndIdle(t *testing.T) {
+func TestSelfStartedTurnReportsBusyAndIdle(t *testing.T) {
 	// P-413 stdout lines 3–17, with local paths and credential metadata redacted.
-	frames := recording(t, "p413-background-turn.jsonl")
+	frames := recording(t, "background_completion_turn.jsonl")
 	c := runtimeController()
 	c.managed = true
 	c.stdin = &boundedWriter{count: -1}
@@ -43,7 +43,7 @@ func TestP413SelfStartedTurnReportsBusyAndIdle(t *testing.T) {
 	}
 }
 
-func TestP413LandedTurnReportsBusyOnce(t *testing.T) {
+func TestLandedTurnReportsBusyOnce(t *testing.T) {
 	c := runtimeController()
 	c.managed = true
 	c.stdin = &boundedWriter{count: -1}
@@ -67,7 +67,7 @@ func TestP413LandedTurnReportsBusyOnce(t *testing.T) {
 	}
 }
 
-func TestP413QueuedLandingAcrossSelfStartedResult(t *testing.T) {
+func TestQueuedLandingAcrossSelfStartedResult(t *testing.T) {
 	for _, anotherSelfStart := range []bool{false, true} {
 		name := "queued prompt starts next"
 		if anotherSelfStart {
@@ -75,7 +75,7 @@ func TestP413QueuedLandingAcrossSelfStartedResult(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			const queuedID = "33333333-3333-4333-8333-333333333333"
-			frames := recording(t, "p413-background-turn.jsonl")
+			frames := recording(t, "background_completion_turn.jsonl")
 			c := runtimeController()
 			c.managed = true
 			c.stdin = &boundedWriter{count: -1}

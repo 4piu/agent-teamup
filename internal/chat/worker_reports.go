@@ -203,7 +203,7 @@ VALUES(?,?,?,?) ON CONFLICT(host_id) DO UPDATE SET default_folder=excluded.defau
 }
 
 // hostReportChanged reports whether the capability report differs from the
-// stored one (room.md R-2). Candidates compare as a set, so a reorder is not a
+// stored one. Candidates compare as a set, so a reorder is not a
 // change.
 func hostReportChanged(stored *CapabilityReport, report CapabilityReport) bool {
 	if stored == nil {
@@ -234,7 +234,7 @@ func canonicalHostReport(report CapabilityReport) string {
 }
 
 // workerReportKey is the part of a report that makes a new worker.state hint
-// (room.md R-1): state, sub-state, reason, model, effort and the set of
+// : state, sub-state, reason, model, effort and the set of
 // usage windows and resume time. Observation time, context and adapter alone do not change it.
 // Reports are compared by this opaque key, so the diff never reads a worker's
 // state as a decision of its own.
@@ -260,7 +260,7 @@ func workerReportKey(state string, subState, reason, model, effort *string, limi
 }
 
 // workerReportIsNew is the only place that decides whether an accepted report
-// appends a worker.state hint (room.md R-1): it does when no report was stored,
+// appends a worker.state hint: it does when no report was stored,
 // the report carries a rebind, or the stored and incoming change keys differ.
 // It compares values and never interprets a state.
 func workerReportIsNew(stored *Worker, report WorkerReport) bool {
@@ -384,7 +384,7 @@ func reportMemberTx(ctx context.Context, tx *sql.Tx, memberID string) (Member, e
 	return member, nil
 }
 
-// D-R17 runs in the same transaction as the report and its durable hint.
+// The delivery update runs in the same transaction as the report and its durable hint.
 func rebindWorkerSubjectTx(ctx context.Context, tx *sql.Tx, memberID string, rebind WorkerRebind) error {
 	var commandMember, kind string
 	var fromNamespace, fromValue sql.NullString

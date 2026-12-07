@@ -13,7 +13,7 @@ type deadlineItem struct {
 	replyBy                                int64
 }
 
-// An open deadline is a receipt whose open_reply_by_us is set (room.md R-11);
+// An open deadline is a receipt whose open_reply_by_us is set;
 // it is cleared when the receipt leaves "open", so the set never grows with
 // closed deadlines.
 const replyDeadlineDueQuery = `SELECT e.message_id,e.member_id,m.sender_member_id,m.content_text,e.open_reply_by_us FROM message_receipts e INDEXED BY message_receipts_open_deadline JOIN messages m ON m.message_id=e.message_id WHERE e.owes_reply=1 AND e.open_reply_by_us IS NOT NULL AND e.open_reply_by_us<=? AND NOT EXISTS(SELECT 1 FROM channel_deletions cd WHERE cd.channel_id=m.channel_id) ORDER BY e.open_reply_by_us,e.message_id,e.member_id`

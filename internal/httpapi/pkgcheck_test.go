@@ -364,7 +364,7 @@ func TestPKGCHECKInstallLoadsOnlyOwnSettings(t *testing.T) {
 	}
 }
 
-// SCHEMACHECK U-2: staging refuses a package whose declared schema is missing
+// Staging refuses a package whose declared schema is missing
 // and one whose defaults fail its own schema, as any unusable package.
 func TestSCHEMACHECKStagingRefusals(t *testing.T) {
 	for _, name := range []string{"missing schema", "defaults fail own schema"} {

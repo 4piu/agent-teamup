@@ -11,11 +11,10 @@ import (
 )
 
 const (
-	// maximumTurnTrace bounds the raw frames kept for one turn (AUTORESUME
-	// L-11): the oldest are dropped first.
+	// maximumTurnTrace bounds the raw frames kept for one turn by dropping the oldest frames first.
 	maximumTurnTrace = 256 << 10
 	// maximumTranscriptTail bounds how much of the end of the transcript is
-	// read at a turn's end to find the usage-limit record (L-10).
+	// read at a turn's end to find the usage-limit record.
 	maximumTranscriptTail = 256 << 10
 )
 
@@ -28,7 +27,7 @@ type LimitedTurn struct {
 	RequestID string
 	ResetAt   time.Time
 	Frames    []json.RawMessage
-	// TraceNote is why the transcript couldn't be judged, if so (L-10).
+	// TraceNote is why the transcript couldn't be judged, if so.
 	TraceNote string
 }
 
@@ -43,7 +42,7 @@ type UsageWindow struct {
 }
 
 // turnRecord is the raw record and identity of the turn in progress. A turn is
-// read from the app's result frames alone (AUTORESUME L-11): its frames are
+// read from the app's result frames alone : its frames are
 // every frame after the previous result (or from the process start) up to and
 // including its own, and its request is the landed prompt its result's
 // user_message_uuid names. A result without one ends a turn the app started
@@ -164,7 +163,7 @@ type transcriptScan struct {
 	boundary int64 // the size observed: the next turn's records start here
 	ok       bool  // false when the end of the file could not be observed
 	// err is why the file could not be judged: unreadable, or shorter than
-	// from. The turn then has the stream signal alone (L-10); boundary is
+	// from. The turn then has the stream signal alone; boundary is
 	// still the file's end when ok.
 	err error
 }
@@ -174,7 +173,7 @@ type transcriptScan struct {
 var errTranscriptShrank = errors.New("the conversation file is shorter than where it was last read")
 
 // transcriptEnd is the size of the transcript before the app starts; a
-// missing file is empty (L-10).
+// missing file is empty.
 func transcriptEnd(path string) (int64, error) {
 	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -192,7 +191,7 @@ func transcriptEnd(path string) (int64, error) {
 }
 
 // scanTranscript looks, in the bytes of the conversation transcript after
-// from, for the app's synthetic usage-limit record (L-10). The reset is the
+// from, for the app's synthetic usage-limit record. The reset is the
 // newest such record's rate_limit_info.resetsAt, else its quotaLimits
 // resetsAt, else zero. The file is observed once: its size at that moment
 // bounds the read and is returned as the boundary, so a record appended

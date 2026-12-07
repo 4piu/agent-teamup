@@ -15,18 +15,18 @@ import (
 )
 
 // logSettle is the wait between a prompt's result and the read of the
-// session's event log (COPILOTLIMIT G-2): Copilot appends the turn's
+// session's event log : Copilot appends the turn's
 // session.error a few milliseconds around the result. A variable only so a
 // stress test of the landing cycle needn't spend it on every cycle.
 var logSettle = 200 * time.Millisecond
 
-// maximumTurnTrace bounds the lines kept for one refused turn (host.md §9):
+// maximumTurnTrace bounds the lines kept for one refused turn:
 // the oldest are dropped first.
 const maximumTurnTrace = 256 << 10
 
 const unreadableLogNote = "Copilot's session log couldn't be read; the turn's end was judged from its answer alone."
 
-// sessionLog is the starting point of one turn in Copilot's event log (G-1).
+// sessionLog is the starting point of one turn in Copilot's event log.
 type sessionLog struct {
 	path  string
 	start int64
@@ -47,7 +47,7 @@ func logPathFor(session string) (string, error) {
 	return filepath.Join(home, "session-state", session, "events.jsonl"), nil
 }
 
-// markLog notes the size of the session's log before the prompt is sent (G-1).
+// markLog notes the size of the session's log before the prompt is sent.
 func markLog(session string) sessionLog {
 	path, err := logPathFor(session)
 	if err != nil {
@@ -69,7 +69,7 @@ func markLog(session string) sessionLog {
 }
 
 // judge reports how the turn that just ended, with the given request, is
-// judged from the lines the log gained since the mark (G-2 to G-4).
+// judged from the lines the log gained since the mark.
 func (l sessionLog) judge(requestID string) adapter.Event {
 	idle := adapter.Event{Kind: adapter.Idle, RequestID: requestID}
 	if !l.ok {
@@ -112,7 +112,7 @@ func (l sessionLog) judge(requestID string) adapter.Event {
 		return idle
 	}
 	// Every error tied to the turn is checked for a limit before any other
-	// error is put on record (G-2); the first other error gives the note.
+	// error is put on record; the first other error gives the note.
 	var other *record
 	for i, r := range errs {
 		if r.Data.OriginatingMessage != message {

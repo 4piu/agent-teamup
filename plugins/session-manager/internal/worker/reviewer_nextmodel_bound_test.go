@@ -22,7 +22,7 @@ func TestReviewerNextModelResultWaitDoesNotBlockStopPastBound(t *testing.T) {
 			if len(app.sets) != 1 || app.model != "second" {
 				t.Fatalf("native operation has not completed: sets=%v model=%s", app.sets, app.model)
 			}
-			// M-4 bounds how long later commands wait once M-2 starts.
+			// The bound applies to later commands once the model change starts.
 			// Both the native switch and read-back already completed above.
 			clock = clock.Add(time.Minute)
 			stop := cmd("stop", "stop")

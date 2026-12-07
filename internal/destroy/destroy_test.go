@@ -955,7 +955,7 @@ func TestDestroyRemovesClaudeEventRecords(t *testing.T) {
 	}
 }
 
-// U-9 (AT-348): destroy plans and removes the two Antigravity workspace entries
+// Destroy plans and removes the two Antigravity workspace entries
 // as uninstall does, keeps foreign entries and never touches the user rule.
 func TestDestroyRemovesAntigravityWorkspaceEntriesAndKeepsForeignOnes(t *testing.T) {
 	root := testRoot(t)

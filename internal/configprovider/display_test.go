@@ -8,11 +8,11 @@ import (
 	"github.com/4piu/agent-teamup/internal/settings"
 )
 
-// TestU1DisplayRows (AT-500 S-3, S-4, T-1): every key has its display row in
+// TestEverySettingHasADisplayRow : every key has its display row in
 // the spec's order, its label, its shown-with switch and its meaning exactly
 // as written there, and each bound equals what settings.ValidationErrors
 // accepts.
-func TestU1DisplayRows(t *testing.T) {
+func TestEverySettingHasADisplayRow(t *testing.T) {
 	type row struct {
 		name, group, label, unit string
 		min, max, never          *int64
@@ -102,10 +102,10 @@ func TestU1DisplayRows(t *testing.T) {
 	}
 }
 
-// TestAT500SwitchesDefaultOnAndRefuseNonBoolean (AT-500 A-1, S-1): the three
+// TestReminderAndUsageSwitchesDefaultOnAndRefuseNonBoolean : the three
 // switches default to true, take true or false, and anything else is the
 // problem line "settings.json: <key>: must be true or false".
-func TestAT500SwitchesDefaultOnAndRefuseNonBoolean(t *testing.T) {
+func TestReminderAndUsageSwitchesDefaultOnAndRefuseNonBoolean(t *testing.T) {
 	for _, e := range EntriesOf(DefaultRoom()) {
 		switch e.Key {
 		case "idle_reminder", "idle_notice", "usage_warning":

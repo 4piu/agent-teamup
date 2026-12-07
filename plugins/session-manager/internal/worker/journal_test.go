@@ -12,7 +12,7 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
-// This fake models D-R17: old->new applies once; already-new is a no-op 204.
+// In this fake, old->new applies once; already-new is a no-op 204.
 // Its counter measures applied subject transitions, not HTTP attempts.
 type fakeRebindRoom struct {
 	subject           string

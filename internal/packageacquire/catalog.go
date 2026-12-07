@@ -21,7 +21,7 @@ type PluginReleases struct {
 }
 
 // ReadPluginCatalog lists the first-party plugin releases of channel for this
-// computer (RC-5, RC-6).
+// computer.
 func ReadPluginCatalog(ctx context.Context, client *http.Client, apiBase, channel string) PluginCatalog {
 	return readPluginCatalog(ctx, client, apiBase, channel, Platform())
 }

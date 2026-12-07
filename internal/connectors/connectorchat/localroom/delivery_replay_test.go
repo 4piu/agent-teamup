@@ -11,7 +11,7 @@ type sameIDActorPort struct{ *actorPort }
 
 func (sameIDActorPort) ReplayMode() ReplayMode { return ReplaySameID }
 
-func TestP4dDeliveryActorSameIDReplayAcrossUncertaintyAndRestart(t *testing.T) {
+func TestDeliveryActorSameIDReplayAcrossUncertaintyAndRestart(t *testing.T) {
 	for _, restart := range []bool{false, true} {
 		f := newActorFixture(t)
 		f.actor.port = sameIDActorPort{f.port}
@@ -37,7 +37,7 @@ func TestP4dDeliveryActorSameIDReplayAcrossUncertaintyAndRestart(t *testing.T) {
 	}
 }
 
-func TestP4dDeliveryActorOtherPortsReplayUnderNewID(t *testing.T) {
+func TestDeliveryActorOtherPortsReplayUnderNewID(t *testing.T) {
 	f := newActorFixture(t)
 	f.port.outcome = DeliveryUncertain
 	f.add("urgent", 40)

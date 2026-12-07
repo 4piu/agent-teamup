@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// A-1: a terminal that never answers colour queries shows the first screen and takes keys at once.
+// A terminal that never answers colour queries shows the first screen and takes keys at once.
 func TestNoArgumentPTYSilentTerminalIsFast(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "teamup")
 	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
@@ -56,7 +56,7 @@ func TestNoArgumentPTYSilentTerminalIsFast(t *testing.T) {
 	}
 }
 
-// A-5: another command on a terminal that never answers finishes at once and asks nothing.
+// Another command on a terminal that never answers finishes at once and asks nothing.
 func TestHelpPTYSilentTerminalAsksNothing(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "teamup")
 	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {

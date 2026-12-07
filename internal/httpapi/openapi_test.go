@@ -179,7 +179,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 	serviceContextProperties := serviceContextSchema["properties"].(map[string]any)
 	serviceContextRequired := serviceContextSchema["required"].([]any)
 	// Five required lifecycle fields, plus the optional configuration the room
-	// hands the plugin (P2 D2).
+	// hands the plugin.
 	if _, hasConfig := serviceContextProperties["config"]; len(serviceContextProperties) != 6 || !hasConfig || len(serviceContextRequired) != 5 || containsJSONText(serviceContextRequired, "config") {
 		t.Fatalf("ServiceContext must expose its five required lifecycle fields and the optional config: %#v", serviceContextSchema)
 	}
@@ -358,7 +358,7 @@ func TestOpenAPIConfigSchemasAreClosedAndCarryTheErrorCodes(t *testing.T) {
 	}
 }
 
-// F3: every bootstrap and join response states the room's protocol and its
+// every bootstrap and join response states the room's protocol and its
 // minimum, and a teamup_updated refusal carries both in its details.
 func TestOpenAPIBootstrapResponsesStateTheRoomProtocol(t *testing.T) {
 	data, err := os.ReadFile("../../protocol/openapi-v1.json")

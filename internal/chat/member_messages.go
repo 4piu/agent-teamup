@@ -172,7 +172,7 @@ type InstructionChanges struct {
 }
 
 // InstructionChangesAfter answers which instructions the member has not
-// landed (room.md §13.7). Each source remembers its latest change even
+// landed. Each source remembers its latest change even
 // after that event is pruned. ThroughSequence is the watermark the answer
 // read through, whether or not anything changed.
 func (r *Repository) InstructionChangesAfter(ctx context.Context, memberID string, after int64) (InstructionChanges, error) {

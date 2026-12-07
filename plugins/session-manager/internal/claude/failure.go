@@ -61,7 +61,7 @@ func (o FailureObservation) Failure(stderr string) error {
 }
 
 // NativeFailure carries only evidence for the two Claude shapes recorded in
-// D-R24. A result with any other shape remains an unclassified native failure.
+// the decoder. A result with any other shape remains an unclassified native failure.
 type NativeFailure struct {
 	auth        bool
 	unavailable bool

@@ -167,7 +167,7 @@ func TestReconnectWorkerFencesOnTerminalOutcomeWithoutSelfWait(t *testing.T) {
 	room.options.HeartbeatInterval = time.Second
 	ctx, cancel := context.WithCancel(context.Background())
 	room.cancel = cancel
-	// S1: the heartbeat is passive, so it hands the lost session to the
+	// the heartbeat is passive, so it hands the lost session to the
 	// dormant loop, whose passive reattach meets the terminal outcome.
 	room.group.Add(2)
 	go func() {

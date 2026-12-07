@@ -34,7 +34,7 @@ const (
 	// DeliveryNotTaken is a definite "the app did not take the prompt" (a managed
 	// app that dropped it before take-in). Unlike an uncertain outcome it cannot
 	// have reached the conversation, so it doesn't count toward the hand-over
-	// bound and shows no diagnostic (SCALECONN R-6).
+	// bound and shows no diagnostic.
 	DeliveryNotTaken DeliveryOutcome = "not_taken"
 )
 
@@ -123,7 +123,7 @@ type deliveryActor struct {
 	limitObservation            *deliveryEvent
 	completedAdmission          string
 	completedNativeIDs          []string
-	// Hand-over state of the batch in flight, in memory only (connector.md §3.7).
+	// Hand-over state of the batch in flight, in memory only.
 	handed     int
 	batchRoute string
 	waiting    bool
@@ -442,7 +442,7 @@ func (a *deliveryActor) handle(ctx context.Context, e deliveryEvent) {
 			if a.handed > 0 {
 				a.handed--
 			}
-			// The reason is shown once per drop (connector.md §5); the "hasn't
+			// The reason is shown once per drop; the "hasn't
 			// confirmed" wait text is not, because nothing is being waited on.
 			if e.result.Err != nil {
 				a.log(e.result.Err.Error())
@@ -465,7 +465,7 @@ func (a *deliveryActor) handle(ctx context.Context, e deliveryEvent) {
 		a.retryAt = a.submitStartedAt.Add(time.Duration(a.interval()) * time.Millisecond)
 		if a.handed >= 2 {
 			// After the second uncertain hand-over on a route the batch waits and
-			// is offered again at most once per low_delay_ms (R-6, R-8).
+			// is offered again at most once per low_delay_ms.
 			spacing := a.holdSpacing()
 			if !a.waiting {
 				a.waiting = true
@@ -675,7 +675,7 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 			return
 		}
 	}
-	// Paused mail reads nothing (connector.md §3.3): the actor only keeps the
+	// Paused mail reads nothing: the actor only keeps the
 	// "waiting to be checked" mark, and the one read happens on resume.
 	paused := connectorchat.MailPaused(a.room)
 	if paused {
@@ -702,7 +702,7 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 	if a.record.Batch != nil {
 		if a.port != nil && !a.nativeActive && a.pending == nil && a.batchRoute != "" && a.port.RouteID() != a.batchRoute {
 			// A new route: the batch goes to Lookup first, then may be handed over
-			// twice at the normal spacing on it (R-6).
+			// twice at the normal spacing on it.
 			a.batchRoute = ""
 			a.clearHandover()
 			a.needsSubmission = false
@@ -714,7 +714,7 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 	}
 	if paused {
 		// Paused mail reads nothing, so whether mail waits is unknown: the
-		// hold is named without that check (T-1).
+		// hold is named without that check.
 		a.holdNamed("mail paused")
 		return
 	}
@@ -854,7 +854,7 @@ func deliveryDueKind(s connectorchat.LandingSummary, cfg settings.Settings, now 
 	return due, kind, nil
 }
 
-// mailOff names the waiting mail whose priority is switched off (T-1).
+// mailOff names the waiting mail whose priority is switched off.
 func mailOff(s connectorchat.LandingSummary, cfg settings.Settings) string {
 	var off []string
 	if s.Normal.Count > 0 && cfg.NormalDelayMS < 0 {
@@ -866,7 +866,7 @@ func mailOff(s connectorchat.LandingSummary, cfg settings.Settings) string {
 	return strings.Join(off, ", ")
 }
 
-// holdSaving names a record save that is waiting to retry (T-1).
+// holdSaving names a record save that is waiting to retry.
 func (a *deliveryActor) holdSaving(now time.Time) {
 	at := a.retryAt
 	if at.IsZero() {
@@ -875,7 +875,7 @@ func (a *deliveryActor) holdSaving(now time.Time) {
 	a.hold("saving the delivery record, retry at", " "+at.UTC().Format(traceTime))
 }
 
-// failHold records a failed read as a problem and names it as the hold (T-1).
+// failHold records a failed read as a problem and names it as the hold.
 func (a *deliveryActor) failHold(err error) {
 	a.fail(err)
 	a.hold("couldn't read waiting mail", ": "+logrotate.TraceText(err.Error()))
@@ -1260,7 +1260,7 @@ func (a *deliveryActor) landingBlock() string {
 	return ""
 }
 
-// holdBatch advances a batch in flight and names why it did not move (T-1).
+// holdBatch advances a batch in flight and names why it did not move.
 func (a *deliveryActor) holdBatch(ctx context.Context, now time.Time) {
 	b := a.record.Batch
 	switch {
@@ -1290,7 +1290,7 @@ func (a *deliveryActor) holdBatch(ctx context.Context, now time.Time) {
 const traceTime = "2006-01-02T15:04:05.000Z"
 
 // holdRepeat is how often an unchanged hold is written again, so a reader of
-// the trace sees it is still current (T-1).
+// the trace sees it is still current.
 const holdRepeat = 10 * time.Minute
 
 // hold writes `held: <reason>[detail]` once, again when the reason (the key,
@@ -1307,8 +1307,7 @@ func (a *deliveryActor) hold(key string, detail ...string) {
 // holdNamed writes the hold without asking whether mail is known to wait.
 func (a *deliveryActor) holdNamed(key string, detail ...string) {
 	now := a.now()
-	// A pause is named once until it clears, whatever other holds come between
-	// (T-1); other holds repeat.
+	// A pause is named once until it clears, whatever other holds come between. Other holds repeat.
 	if key == "mail paused" {
 		if a.pauseNamed {
 			return

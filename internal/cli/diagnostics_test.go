@@ -149,7 +149,7 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 			expectedRoutes, expectedStatus = 0, "own-session landing verified (P4d-own); managed route staged to P6-3"
 		}
 		if connector.AdapterID == teamupantigravity.ByocAdapterID {
-			expectedRoutes, expectedStatus = 2, "probe verified (AT-345)"
+			expectedRoutes, expectedStatus = 2, "probe verified"
 			if connector.PermissionRule == nil || !connector.PermissionRule.Present ||
 				connector.PermissionRule.File != teamupantigravity.UserSettingsPath(home) {
 				t.Fatalf("Antigravity permission rule = %#v", connector.PermissionRule)

@@ -233,7 +233,7 @@ func TestReloadWithAnUnreadableDatabaseDoesNotSayNotAMember(t *testing.T) {
 	}
 }
 
-// PAGETIDY U-1: the production document carries the six display fields on
+// The production document carries the six display fields on
 // every entry, null rather than absent, in the table's order, for the
 // operator (the service shares that path) and for an agent.
 func TestConfigDocumentCarriesDisplayFields(t *testing.T) {
@@ -255,7 +255,7 @@ func TestConfigDocumentCarriesDisplayFields(t *testing.T) {
 		if len(decoded.Entries) != len(expected) {
 			t.Fatalf("%s: %d entries, want %d", name, len(decoded.Entries), len(expected))
 		}
-		// AT-500 A-1, S-2: shown_with is on every entry, the switch's key for
+		// shown_with is on every entry, the switch's key for
 		// the four dependants and an explicit null for the rest.
 		dependants := map[string]string{"idle_timeout_ms": "on_demand", "idle_reminder_after_ms": "idle_reminder",
 			"idle_notice_after_ms": "idle_notice", "usage_warn_percent": "usage_warning"}

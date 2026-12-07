@@ -269,7 +269,7 @@ func renderCodexHooks(before []byte, install bool) ([]byte, error) {
 			groups = append(groups, owned)
 		case install && !reflect.DeepEqual(groups[found], owned):
 			// An older release's Teamup hook is still Teamup's: refresh it in
-			// place (R-23a), whatever its input fields, matcher or timeout.
+			// place, whatever its input fields, matcher or timeout.
 			groups[found] = owned
 		case !install:
 			groups = append(groups[:found], groups[found+1:]...)
@@ -290,7 +290,7 @@ func renderCodexHooks(before []byte, install bool) ([]byte, error) {
 	return append(encoded, '\n'), nil
 }
 
-// codexOwnedHooks are the Teamup-owned hook groups, one per event (CW-7).
+// codexOwnedHooks are the Teamup-owned hook groups, one per event.
 var codexOwnedHooks = []codexHookSpec{
 	{event: "SessionStart", tool: "attach"},
 	{event: "PermissionRequest", tool: "session_event", name: "permission_request"},

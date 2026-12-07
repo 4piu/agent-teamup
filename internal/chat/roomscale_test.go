@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// pagedInbox is what paging the whole inbox gives: the baseline of B-2.
+// pagedInbox is what paging the whole inbox gives..
 func pagedInbox(t *testing.T, room *roomFixture, member string) map[string][]Message {
 	t.Helper()
 	byChannel := map[string][]Message{}
@@ -28,7 +28,7 @@ func pagedInbox(t *testing.T, room *roomFixture, member string) map[string][]Mes
 	}
 }
 
-// B-1 / A-5: admission writes the three values.
+// Admission writes the three values.
 func TestRoomscaleAdmissionWritesColumns(t *testing.T) {
 	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "roomscale-admission")
@@ -50,7 +50,7 @@ func TestRoomscaleAdmissionWritesColumns(t *testing.T) {
 	assertCount(t, db, "SELECT count(*) FROM messages WHERE reply_to_message_id IS NULL AND reply_to_sender_member_id IS NOT NULL", 0)
 }
 
-// B-2 / A-1: the summary equals what paging the whole inbox gives.
+// The summary equals what paging the whole inbox gives.
 func TestRoomscaleUnreadSummaryEqualsPagedInbox(t *testing.T) {
 	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "roomscale-unread")
@@ -112,7 +112,7 @@ func TestRoomscaleUnreadSummaryEqualsPagedInbox(t *testing.T) {
 	}
 }
 
-// B-3 / A-2: Mentions reads the sequence index and lists a message once.
+// Mentions reads the sequence index and lists a message once.
 func TestRoomscaleMentionsUseSequenceIndex(t *testing.T) {
 	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "roomscale-mentions")
@@ -153,7 +153,7 @@ func TestRoomscaleMentionsUseSequenceIndex(t *testing.T) {
 	}
 }
 
-// B-4 / A-3: the replies branch reads the reply-sender index.
+// The replies branch reads the reply-sender index.
 func TestRoomscaleRepliesUseReplySenderIndex(t *testing.T) {
 	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "roomscale-replies")
@@ -186,7 +186,7 @@ func TestRoomscaleRepliesUseReplySenderIndex(t *testing.T) {
 	}
 }
 
-// B-5 / A-4: a search in one channel is driven by that channel's sequence index.
+// A search in one channel is driven by that channel's sequence index.
 func TestRoomscaleChannelSearchWalksTheChannel(t *testing.T) {
 	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "roomscale-search")
@@ -223,7 +223,7 @@ func TestRoomscaleChannelSearchWalksTheChannel(t *testing.T) {
 	}
 }
 
-// B-7 / A-8: the answered list reads newest first.
+// The answered list reads newest first.
 func TestRoomscaleQuestionBatchesNewestFirst(t *testing.T) {
 	room := newQARoom(t)
 	var ids []string

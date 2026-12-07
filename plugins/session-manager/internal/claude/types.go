@@ -58,7 +58,7 @@ type LaunchOptions struct {
 	// Taken receives the command UUID of a managed prompt Claude started.
 	Taken func(commandUUID string)
 	// Limited receives a turn that ended at the account's usage limit, in
-	// place of the idle or error Observe would get for it (AUTORESUME L-10).
+	// place of the idle or error Observe would get for it.
 	Limited func(LimitedTurn)
 	// Usage receives usage windows from stream frames and model-free get_usage
 	// answers. Providing it enables process-lifetime usage polling.
@@ -72,7 +72,7 @@ type LaunchOptions struct {
 	Transcript func(sessionID string) string
 	// Idle receives a turn that ended free of the limit but whose transcript
 	// couldn't be judged, in place of the Observe "idle" it would get; note
-	// says why (L-10).
+	// says why.
 	Idle func(requestID, note string)
 	// Failed is the same for a turn that ended in an error result.
 	Failed func(err error, requestID, note string)

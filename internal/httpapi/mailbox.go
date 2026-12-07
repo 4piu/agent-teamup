@@ -71,7 +71,7 @@ func (server *Server) listInbox(writer http.ResponseWriter, request *http.Reques
 	writeJSON(writer, http.StatusOK, map[string]any{"messages": messages, "has_more": page.HasMore, "next_after_sequence": page.NextAfterSequence, "unseen_total": page.Counts.UnseenTotal, "unseen_urgent": page.Counts.UnseenUrgent})
 }
 
-// getUnread answers the caller's per-channel unread summary (ROOMSCALE B-2).
+// getUnread answers the caller's per-channel unread summary.
 func (server *Server) getUnread(writer http.ResponseWriter, request *http.Request, snapshot session.Session, _ chat.Actor) {
 	memberID, ok := actingMember(writer, request, snapshot)
 	if !ok {

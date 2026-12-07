@@ -306,7 +306,7 @@ func TestPluginPackageRemovePreservesSettings(t *testing.T) {
 				if failure == nil || failure.Code != "plugin_stop_failed" || !selected {
 					t.Fatalf("failure %+v selected=%v", failure, selected)
 				}
-				// AT-454: a plugin's persistent off is Disable, so the refusal says so.
+				// A plugin's persistent off is Disable, so the refusal says so.
 				if failure.Message != "It couldn't be disabled, so it wasn't removed. Try again." {
 					t.Fatalf("failure text = %q", failure.Message)
 				}
@@ -657,7 +657,7 @@ func TestNoProtectReleaseShape(t *testing.T) {
 	}
 }
 
-// A-4: the room's release read follows the project's channel at each read.
+// The room's release read follows the project's channel at each read.
 func TestPluginReleaseReadFollowsProjectChannel(t *testing.T) {
 	p, _ := packageProject(t)
 	const dev = "0.1.1-dev.202612060600"

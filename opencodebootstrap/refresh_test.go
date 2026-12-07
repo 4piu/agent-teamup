@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// CR-1 (P8 R-23a) for OpenCode: the owner's plugin from the live project was
+// The owner's plugin from the live project was
 // written by the older release. It names the project core as
 // ./.teamup/bin/teamup-core and carries no room pin. The fixture is the
 // release's own plugin with that one line changed and a fresh digest, because
@@ -42,7 +42,7 @@ func crProject(t *testing.T) (root, path string) {
 	return root, path
 }
 
-func TestCR1OlderReleasePluginIsRefreshedInPlace(t *testing.T) {
+func TestOlderReleasePluginIsRefreshedInPlace(t *testing.T) {
 	root, path := crProject(t)
 	other := filepath.Join(root, ".opencode", "plugins", "mine.js")
 	if err := os.WriteFile(other, []byte("export default {}\n"), 0o644); err != nil {
@@ -72,7 +72,7 @@ func TestCR1OlderReleasePluginIsRefreshedInPlace(t *testing.T) {
 	}
 }
 
-func TestCR1OlderReleasePluginInstallAndUninstall(t *testing.T) {
+func TestOlderReleasePluginInstallAndUninstall(t *testing.T) {
 	root, path := crProject(t)
 	plan, err := PlanBootstrap(root, "/new/release/bin/teamup", "prj_00000000000000000000000000")
 	if err != nil {
@@ -91,7 +91,7 @@ func TestCR1OlderReleasePluginInstallAndUninstall(t *testing.T) {
 	}
 }
 
-func TestCR1ForeignPluginIsStillRefused(t *testing.T) {
+func TestForeignPluginIsStillRefused(t *testing.T) {
 	root, path := crProject(t)
 	if err := os.WriteFile(path, []byte("export default {}\n"), 0o644); err != nil {
 		t.Fatal(err)

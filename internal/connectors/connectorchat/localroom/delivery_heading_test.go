@@ -8,7 +8,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
 
-// H-2: the serving snapshot's kind must reach the landing presentation, even
+// The serving snapshot's kind must reach the landing presentation, even
 // when a private channel has a display name and a non-empty channel ID.
 func TestDeliveryHeadingUsesSnapshotChannelKind(t *testing.T) {
 	f := newActorFixture(t)

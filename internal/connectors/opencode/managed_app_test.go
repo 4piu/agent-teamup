@@ -17,7 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// AT-345 AG-3: another managed app's connector is this connector under its
+// Another managed app's connector is this connector under its
 // own server name, with the same tools and instruction text; the tools-late
 // diagnostic names that app.
 func TestManagedServerForAnotherAppKeepsToolsAndInstructions(t *testing.T) {
@@ -159,13 +159,13 @@ func serveFirstClient(t *testing.T, run func(ctx context.Context, in io.Reader, 
 	return session, hello
 }
 
-// AT-345: Antigravity holds its session load until the connector answers MCP,
+// Antigravity holds its session load until the connector answers MCP,
 // and the host, busy in that load, cannot answer the link's hello. A
 // ServeFirst connector answers initialize and tools/list while the link is
 // still unanswered.
 func TestServeFirstConnectorAnswersMCPBeforeTheLinkOpens(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the managed-link fixture uses the Unix transport; Windows managed links belong to AT-526")
+		t.Skip("the managed-link fixture requires a Unix socket")
 	}
 	session, hello := serveFirstClient(t, func(ctx context.Context, in io.Reader, out io.Writer, launch managedlink.Launch, root string) error {
 		return RunManagedMCPFor(ctx, in, out, launch, root, ManagedApp{ServerName: "teamup-antigravity", AdapterID: "antigravity-acp", AdapterVersion: "1", SubjectNamespace: "antigravity", AppName: "Antigravity", ServeFirst: true})
@@ -185,7 +185,7 @@ func TestServeFirstConnectorAnswersMCPBeforeTheLinkOpens(t *testing.T) {
 // then says why it has no room yet.
 func TestServeFirstToolCallWaitsThenNamesTheCause(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the managed-link fixture uses the Unix transport; Windows managed links belong to AT-526")
+		t.Skip("the managed-link fixture requires a Unix socket")
 	}
 	old := roomWaitBound
 	roomWaitBound = 300 * time.Millisecond

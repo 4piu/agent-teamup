@@ -58,7 +58,7 @@ func TestReviewerNativeTurnFramesRunFromThePreviousResult(t *testing.T) {
 				if turn.RequestID != "" {
 					t.Fatalf("native turn names %q", turn.RequestID)
 				}
-				// L-11 (23ae120): the preceding caller's closing lifecycle frame
+				// The preceding caller's closing lifecycle frame
 				// belongs to this turn; nothing of the caller's turn before its
 				// result does.
 				if len(turn.Frames) == 0 || string(turn.Frames[0]) != completed {

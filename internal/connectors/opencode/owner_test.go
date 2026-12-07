@@ -605,7 +605,7 @@ func TestBYOCBridgeIsReadyBeforeAttachment(t *testing.T) {
 	}
 }
 
-// A BYOC bridge sends the FMT-31 batch and handles its matching result while
+// A BYOC bridge sends the formatted mail batch and handles its matching result while
 // continuing to serve requests on the same bridge.
 func TestBYOCBridgeRoundTripsMailLanding(t *testing.T) {
 	inputReader, inputWriter := io.Pipe()
@@ -821,7 +821,7 @@ func (room *ownerRoom) QuestionBatches(context.Context, connectorchat.QuestionBa
 }
 
 // A bridge with no prompt, tool call, execution event or hand-over for the idle
-// bound exits cleanly; ping frames are not activity (R-4).
+// bound exits cleanly; ping frames are not activity.
 func TestBYOCBridgeStopsWhenIdle(t *testing.T) {
 	inputReader, inputWriter := io.Pipe()
 	outputReader, outputWriter := io.Pipe()
@@ -863,7 +863,7 @@ func TestBYOCBridgeStopsWhenIdle(t *testing.T) {
 }
 
 // A bridge with a batch in flight is not stopped by the idle bound; once the
-// batch ends and the bound has passed it stops (R-4).
+// batch ends and the bound has passed it stops.
 func TestBYOCIdleWatchWaitsForABatchInFlight(t *testing.T) {
 	o := newBYOCOwner(context.Background(), "ses_idle", func(setup, _ context.Context) (ownedRoom, error) {
 		return nil, localroom.ErrNotEnrolled
@@ -895,7 +895,7 @@ func TestBYOCIdleWatchWaitsForABatchInFlight(t *testing.T) {
 
 // The bound is read again while the bridge waits: settings that arrive after
 // the bridge started (the room attaches later) shorten a wait begun on a long
-// default bound (R-4).
+// default bound.
 func TestBYOCIdleWatchFollowsASettingThatArrivesLater(t *testing.T) {
 	o := newBYOCOwner(context.Background(), "ses_idle", func(setup, _ context.Context) (ownedRoom, error) {
 		return nil, localroom.ErrNotEnrolled

@@ -23,7 +23,7 @@ func (room *Room) deliverySummary(ctx context.Context, delivered, instructions i
 	if err != nil {
 		return connectorchat.LandingSummary{}, generation, err
 	}
-	// UL-8: a summary without its usage list is malformed, like any other.
+	// A summary without its usage list is malformed, like any other.
 	if received.Usage == nil {
 		return connectorchat.LandingSummary{}, generation, errors.New("the room's member summary has no usage list")
 	}

@@ -1,9 +1,9 @@
--- Teamup host store, schema version 4. Normative (system/host.md). Edited in place.
+-- Teamup host store, schema version 4.
 -- File: <project>/.teamup/data/host/<host_id>.sqlite3, mode 0600, one per host service.
 -- At open: if the meta row is absent and no other table exists, create this schema in one transaction.
 -- Any other shape (old tables, another schema_version, another room_id or host_id) is refused and the host
 -- doesn't start: `The worker store is from an older Teamup. Run the release upgrade first. (<path>)`
--- (P6 R-39). No migration code: the owner's stores are converted by hand at the install (AT-345).
+-- No automatic migration: the owner's stores are converted by hand at the install.
 -- Times are microseconds since the Unix epoch, UTC. JSON columns hold compact UTF-8 JSON.
 
 PRAGMA foreign_keys = ON;
@@ -46,7 +46,7 @@ CREATE TABLE workers (
 );
 CREATE UNIQUE INDEX workers_subject ON workers (subject_namespace, subject_value) WHERE subject_value IS NOT NULL;
 
--- At most one operation in progress per worker (P6 R-26, D-R26). Deleted when the operation ends
+-- At most one operation in progress per worker. Deleted when the operation ends
 -- and its outcome row is written, in the same transaction.
 CREATE TABLE operation (
   member_id      TEXT    PRIMARY KEY REFERENCES workers (member_id) ON DELETE CASCADE,
@@ -64,7 +64,7 @@ CREATE TABLE operation (
 );
 
 -- Finished outcomes. A row is deleted only when a pending-command list fetched after its acked_at_us
--- no longer contains its command (host.md §6), so the table holds only commands in flight or just acked.
+-- no longer contains its command, so the table holds only commands in flight or just acked.
 CREATE TABLE outcomes (
   command_id     TEXT    PRIMARY KEY,
   member_id      TEXT    NOT NULL,

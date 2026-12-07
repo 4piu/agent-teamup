@@ -200,7 +200,7 @@ func agentMemberCount(t *testing.T, harness *runtimeHarness, projectPath string)
 
 // The real bridge reports ready unjoined, creates no member until an explicit
 // join and resumes that enrollment after bridge restart; another root session
-// cannot inherit it. P4d-own delivery oracles live in p4d_own_blackbox_test.go.
+// cannot inherit it. Delivery behavior is checked in opencode_own_delivery_blackbox_test.go.
 func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 	if testing.Short() {
 		t.Skip("process fixture")
@@ -270,7 +270,7 @@ func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 	if state := waitBlackboxReadState(t, harness, projectPath, sent.Message.ID, memberID, "seen"); state != "seen" {
 		t.Fatalf("a whole-body inbox read left the read state at %q, want seen", state)
 	}
-	// R-22: the acknowledge tool is gone.
+	// The acknowledge tool is gone.
 	if receipt, message := openCodeIdentityTool(first, "chat.acknowledge", `{"ids":["`+sent.Message.ID+`"]}`); message == "" && receipt != "" {
 		t.Fatalf("the acknowledge tool still answers: %q", receipt)
 	}
@@ -318,7 +318,7 @@ func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 	}
 }
 
-// Identity-only P3 membership reader for this bounded join/resume case. Other
+// Identity-only membership reader for this bounded join/resume case. Other
 // legacy wake fixtures keep their recorded baseline until separately assigned.
 func openCodeIdentityResponse(b *openCodeBridge, method, payload string) copilotBridgeFrame {
 	b.t.Helper()

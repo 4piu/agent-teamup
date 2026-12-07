@@ -7,7 +7,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 )
 
-// INPUTCHECK A-4, OpenCode bridge: the input schemas the generated plugin
+// The OpenCode bridge's input schemas the generated plugin
 // registers for the model carry the same bounds as the managed MCP server.
 func TestInputCheckOpenCodeBridgeSchemas(t *testing.T) {
 	result := runRuntimeFixture(t, `await finish({ schemas: Object.fromEntries([...tools].map(([name, tool]) => [name, tool.input])) });`)

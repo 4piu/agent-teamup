@@ -5,9 +5,8 @@ import (
 	"database/sql"
 )
 
-// RequestHostCandidates appends host.candidates_requested for a connected host
-// (room.md §14, SCALEHOST R-7). It checks the caller first, then that the host
-// is connected, and changes nothing else.
+// RequestHostCandidates appends host.candidates_requested for a connected host.
+// It checks caller authorization before checking the host connection.
 func (r *Repository) RequestHostCandidates(ctx context.Context, actor Actor, hostID, hostName string, connected bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

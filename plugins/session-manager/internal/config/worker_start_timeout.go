@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// WorkerStartTimeout is system/host.md §2's join setting. The actor reads the
+// WorkerStartTimeout is the worker join timeout. The actor reads the
 // current document once per start; reloads affect the next start, not a wait
 // already in progress. This is distinct from the adapter's fixed 15s bound.
 func (document Document) WorkerStartTimeout() (time.Duration, error) {

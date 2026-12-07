@@ -255,7 +255,7 @@ func TestClaudeInstalledMCPLaunchesTestOwnedManager(t *testing.T) {
 		t.Fatalf("Teamup MCP tools = %v, want %s; scan=%v stderr=%s", names, want, scanner.Err(), stderr.String())
 	}
 
-	// P1b containment: MCP initialization alone enrolls nothing. Listing the
+	// MCP initialization alone enrolls nothing. Listing the
 	// room through the CLI must show no agent member.
 	harness.mustRun(t, projectPath, "start") // hold the server: reads never start it or extend its 200ms test idle timeout
 	if _, err := decodeLiveRoster(
@@ -263,7 +263,7 @@ func TestClaudeInstalledMCPLaunchesTestOwnedManager(t *testing.T) {
 		[]byte(harness.mustRun(t, projectPath, "channels", "--json")), false); err != nil {
 		t.Fatalf("initialization alone enrolled a member: %v; stderr=%s", err, stderr.String())
 	}
-	// P6: an unjoined conversation is refused and creates no member; an
+	// an unjoined conversation is refused and creates no member; an
 	// explicit join enrolls and attaches it.
 	await := func(id int) string {
 		for scanner.Scan() {
@@ -291,7 +291,7 @@ func TestClaudeInstalledMCPLaunchesTestOwnedManager(t *testing.T) {
 		t.Fatalf("join = %s", joined)
 	}
 	waitForLiveRoster(t, harness, projectPath, true, stderr)
-	// S1: after an explicit down, an attached connector's background traffic
+	// after an explicit down, an attached connector's background traffic
 	// (heartbeat, events, status) never restarts the server; it waits dormant.
 	harness.mustRun(t, projectPath, "stop")
 	time.Sleep(1500 * time.Millisecond)
@@ -589,7 +589,7 @@ func TestClaudeConversationSwitchLeavesNoZombieMember(t *testing.T) {
 	}
 
 	switched := call(3, fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"session_check","arguments":{"native_subject":%q}}}`, uuid.NewString()))
-	// P6: the switch is recorded and takes the previous conversation offline.
+	// the switch is recorded and takes the previous conversation offline.
 	if strings.Contains(switched, `"isError":true`) || !strings.Contains(switched, `"matched":true`) {
 		t.Fatalf("conversation switch = %s", switched)
 	}

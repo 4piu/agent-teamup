@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// room.md §§2–4: admission belongs to the service, dispatch to one session.
+// admission belongs to the service, dispatch to one session.
 func TestCommandAcceptedSurvivesSessionAndUnknownIsFinal(t *testing.T) {
 	fixture, host, first := newServiceCommandFixture(t)
 	ctx := context.Background()

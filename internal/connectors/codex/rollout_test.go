@@ -273,7 +273,7 @@ func TestCodexRolloutPathTakesTheNewestMatchingFile(t *testing.T) {
 	}
 }
 
-// The followed rollout is kept while it can be read (R-1); once it is gone the
+// The followed rollout is kept while it can be read; once it is gone the
 // next search, at least rolloutSearchSpacing later, moves to the newer file.
 func TestRolloutObserverMovesToANewerIdleFile(t *testing.T) {
 	home := t.TempDir()
@@ -391,7 +391,7 @@ func TestRolloutSearchIsBounded(t *testing.T) {
 
 // The followed path is searched for once. It is searched again, at most once
 // per rolloutSearchSpacing, when the file at that path is no longer the same
-// file (replaced under the same name), and not while it can still be read (R-1).
+// file (replaced under the same name), and not while it can still be read.
 func TestRolloutObserverSearchesAgainOnlyWhenTheFollowedFileIsNotTheSameFile(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("CODEX_HOME", home)

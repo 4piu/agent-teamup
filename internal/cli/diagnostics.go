@@ -51,7 +51,7 @@ type diagnosticsConnector struct {
 	InstallState     string             `json:"install_state"`
 	NativeRoutes     []diagnosticsRoute `json:"native_routes"`
 	// PermissionRule is the Antigravity user setting that lets Teamup's tools
-	// run without a prompt (spec AB-20); other connectors have none.
+	// run without a prompt; other connectors have none.
 	PermissionRule *diagnosticsRule `json:"permission_rule,omitempty"`
 }
 

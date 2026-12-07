@@ -44,7 +44,7 @@ func workerviewEventCount(t *testing.T, room *roomFixture) int {
 	return n
 }
 
-// U-7 covers every clearing transition and all three live projection paths.
+// These cases cover every clearing transition and all three live projection paths.
 func TestWorkerviewActivityLifecycle(t *testing.T) {
 	room := newRoomFixture(t)
 	host, actor, id := workerviewWorker(t, room)
@@ -187,7 +187,7 @@ func TestWorkerviewActivityOwnershipAndBounds(t *testing.T) {
 	}
 }
 
-// U-8: access and input order, bounded joining, exactly-once handoff, host
+// Access and input order, bounded joining, exactly-once handoff, host
 // errors, expiry and session fencing. Timers are controlled, never slept out.
 func TestWorkerviewRelayRefusalsJoiningAndAnswers(t *testing.T) {
 	scheduler := &fakeLiveScheduler{}
@@ -347,7 +347,7 @@ func TestWorkerviewHostEndHookAndAbsoluteDeadline(t *testing.T) {
 	requireWorkerError(t, pending.err, "host_no_answer")
 }
 
-// Alice's final U-7 arms: ignored idle writes and non-person live projection.
+// These cases check ignored idle writes and non-person live projection.
 func TestWorkerviewActivityFinalRulings(t *testing.T) {
 	room := newRoomFixture(t)
 	host, actor, id := workerviewWorker(t, room)

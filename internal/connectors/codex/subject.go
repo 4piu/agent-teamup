@@ -75,7 +75,7 @@ func validateCodexRootThread(subject string) error {
 // lexically greatest name breaks a tie, so a later file replaces an older one.
 // It looks first in the date folders of the thread's creation day and the days
 // on either side (a thread ID is a UUID v7), and in the whole sessions tree
-// only when those hold no match (connector.md §4.1, R-1).
+// only when those hold no match.
 func codexRolloutPath(subject string) (string, error) {
 	home, err := codexStateHome()
 	if err != nil {

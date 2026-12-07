@@ -269,7 +269,7 @@ func TestOwnPortLateHookOfEarlierHandOverIsAcceptedByLookup(t *testing.T) {
 }
 
 // A hook that shows an earlier hand-over of the batch accepts it at once, also
-// while a later hand-over's wait is running (R-9).
+// while a later hand-over's wait is running.
 func TestOwnPortEarlierHandOverHookAcceptsWhileALaterWaitRuns(t *testing.T) {
 	first := ownTestPrompt()
 	second := connectorchat.Prompt{BatchID: "bat_00000000000000000000000002", Text: strings.ReplaceAll(first.Text, "0001", "0002")}
@@ -303,7 +303,7 @@ func TestOwnPortEarlierHandOverHookAcceptsWhileALaterWaitRuns(t *testing.T) {
 }
 
 // Claude Code joins queued pastes without a newline, so a batch's header may sit
-// in the middle of a line of the submitted prompt; it is still accepted (R-9).
+// in the middle of a line of the submitted prompt; it is still accepted.
 func TestOwnPortHeaderInTheMiddleOfALineAccepts(t *testing.T) {
 	first := ownTestPrompt()
 	second := connectorchat.Prompt{BatchID: "bat_00000000000000000000000002", Text: strings.ReplaceAll(first.Text, "0001", "0002")}

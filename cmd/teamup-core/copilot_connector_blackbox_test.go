@@ -327,7 +327,7 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 	if inbox.Error != nil || !bytes.Contains(inbox.Payload, []byte("for Copilot inbox")) {
 		t.Fatalf("inbox=%s error=%+v", inbox.Payload, inbox.Error)
 	}
-	// R-22: the acknowledge tool is gone.
+	// The acknowledge tool is gone.
 	if ack := resumed.request(t, "chat.acknowledge", map[string]any{"ids": []string{operatorMessage.Message.ID}}); ack.Error == nil {
 		t.Fatalf("the acknowledge tool still answers: %s", ack.Payload)
 	}
@@ -516,7 +516,7 @@ func TestGeneratedCopilotExtensionRealBridgeNativeEnqueueBlackBox(t *testing.T) 
 	if err != nil {
 		t.Fatalf("generated extension did not enter session.send: %v\n%s", err, processOutput.String())
 	}
-	// P4 whole-batch handover carries the actual addressed root, batch ID,
+	// Whole-batch handover carries the actual addressed root, batch ID,
 	// each item ID and complete body. Acceptance marks Seen without acknowledging.
 	var send map[string]any
 	if json.Unmarshal(sendData, &send) != nil || len(send) != 3 || send["mode"] != "enqueue" || send["source"] != "agent-teamup" {

@@ -3,7 +3,7 @@ package worker
 
 import "fmt"
 
-// admitCommand keeps R-21's state decision ahead of R-22's adapter decision.
+// admitCommand checks worker state before adapter capabilities.
 // The actor invokes this when the command reaches the head of its queue. It
 // neither starts native work nor changes state; those steps remain actor-owned.
 func admitCommand(state, subState, reason, kind string, capabilityRefusal func(string) string) (string, error) {
@@ -14,7 +14,7 @@ func admitCommand(state, subState, reason, kind string, capabilityRefusal func(s
 	return capabilityRefusal(kind), nil
 }
 
-// commandRefusal is R-21's state decision, before adapter capabilities. It is
+// commandRefusal checks worker state independently of adapter capabilities. It is
 // side-effect free so the actor can check it when a queued command reaches the
 // head of its channel, against the state at that time. Empty text means allowed.
 // Errors here identify invalid internal inputs, not a native refusal.

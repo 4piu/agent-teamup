@@ -291,7 +291,7 @@ func TestMaxCandidatesBoundsTheListAndSkippedFilesDoNotCount(t *testing.T) {
 }
 
 // A conversation file that can't be read refuses the start with the frozen
-// text, as a user-visible failure the worker recovers from (L-10, A-12).
+// text, as a user-visible failure the worker recovers from.
 func TestClaudeStartRefusedWhenTranscriptUnreadable(t *testing.T) {
 	project, config := t.TempDir(), t.TempDir()
 	subject := adapter.Subject{Namespace: Namespace, Value: uuid.NewString()}
@@ -315,7 +315,7 @@ func TestClaudeStartRefusedWhenTranscriptUnreadable(t *testing.T) {
 }
 
 // A turn the transcript couldn't judge reaches the host as Idle or Limited
-// with the request and the note, nothing else changed (L-10, A-12).
+// with the request and the note, nothing else changed.
 func TestClaudeTurnNoteReachesTheEvent(t *testing.T) {
 	var opts claude.LaunchOptions
 	project := t.TempDir()

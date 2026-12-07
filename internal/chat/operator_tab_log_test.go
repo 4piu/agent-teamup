@@ -9,7 +9,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/session"
 )
 
-// AT-473 OL-4: each person-tab admission logs its connection, the tab and the
+// Each person-tab admission logs its connection, the tab and the
 // connection it replaces ("none" for the first), and never a handle.
 func TestPersonTabAdmissionLogsWhatItReplaces(t *testing.T) {
 	room := newRoomFixture(t)

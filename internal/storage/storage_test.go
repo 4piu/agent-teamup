@@ -730,7 +730,7 @@ FROM delivery_creation_sequences ORDER BY sequence`)
 VALUES('del_00000000000000000000000008')`)
 }
 
-// Historical command finality schema before the P6 session-only method.
+// Historical command finality schema before conversations became session-only.
 func TestServiceCommandSchemaEnforcesStateShapesAndIdentityBindings(t *testing.T) {
 	store := openTestStoreWithMigrations(t, privateDBPath(t), migrationPrefixFS(t, 37))
 	db := store.DB()

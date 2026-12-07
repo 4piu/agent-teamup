@@ -42,7 +42,7 @@ func TestClientRecordHTTPRawBoundsAndSelf(t *testing.T) {
 	}
 }
 
-func TestP4aOpenAPIRecordAndQuerySchemas(t *testing.T) {
+func TestOpenAPIRecordAndQuerySchemas(t *testing.T) {
 	raw, err := os.ReadFile("../../protocol/openapi-v1.json")
 	if err != nil {
 		t.Fatal(err)

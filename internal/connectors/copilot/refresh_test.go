@@ -10,7 +10,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 )
 
-// CR-1 (P8 R-23a) for Copilot: the extension the older release wrote (c7d27ec9,
+// The extension the older release wrote (c7d27ec9,
 // rendered by that release's own writer; no owner project carries one).
 const crRoom = "prj_944npx4t8rjawqzgn8pa0gers4"
 
@@ -31,7 +31,7 @@ func crProject(t *testing.T) (root, path string) {
 	return root, path
 }
 
-func TestCR1OlderReleaseExtensionIsRefreshedInPlace(t *testing.T) {
+func TestOlderReleaseExtensionIsRefreshedInPlace(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the captured older Linux release contains a Unix executable path and checksum")
 	}
@@ -70,7 +70,7 @@ func TestCR1OlderReleaseExtensionIsRefreshedInPlace(t *testing.T) {
 	}
 }
 
-func TestCR1ForeignExtensionIsStillRefused(t *testing.T) {
+func TestForeignExtensionIsStillRefused(t *testing.T) {
 	root, path := crProject(t)
 	if err := os.WriteFile(path, []byte("export {}\n"), 0o644); err != nil {
 		t.Fatal(err)

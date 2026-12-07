@@ -66,7 +66,7 @@ func prepareRoomCommit(route string, request json.RawMessage, persist func(roomC
 	return saved, nil
 }
 
-// resolveRoomCommit applies R-26 exactly once per actor invocation/connect.
+// resolveRoomCommit resolves an uncertain commit exactly once per actor invocation/connect.
 // On restart, none undoes, committed finishes, and in_flight replays the
 // persisted request. No answer leaves it in_flight; it must never cause undo.
 func resolveRoomCommit(ctx context.Context, saved roomCommit, persist func(roomCommit) error, send func(context.Context, string, json.RawMessage) error) (roomCommitDecision, error) {

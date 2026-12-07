@@ -122,7 +122,7 @@ func TestServiceContextProjectsRetainedIntentionalStopsUnderCurrentAuthority(t *
 	current = closeAndReplace(current, "operator_restart")
 	assertContext(current, 1, 1)
 	current = closeAndReplace(current, "server_shutdown")
-	// C4: old server_shutdown history stays stored but no longer counts.
+	// old server_shutdown history stays stored but no longer counts.
 	assertContext(current, 1, 1)
 	current = closeAndReplace(current, "server_stop")
 	assertContext(current, 1, 1)
@@ -270,7 +270,7 @@ func TestServiceSessionConditionalRevokeCannotFenceReplacement(t *testing.T) {
 	}
 }
 
-// room.md §2: ServiceContext carries the instant the room process started,
+// ServiceContext carries the instant the room process started,
 // fixed for the process and the same for every service session.
 func TestServiceContextCarriesTheRoomProcessStartForEverySession(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)

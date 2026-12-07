@@ -14,7 +14,7 @@ import (
 )
 
 // A status call answers within StatusConnectWait + StatusReadBudget of
-// arriving (connector.md §2): the wait for the connection comes first, then
+// arriving: the wait for the connection comes first, then
 // every room read the call makes shares one read budget. They are documented
 // internal bounds, not settings; they bound a fault, not normal use.
 var (

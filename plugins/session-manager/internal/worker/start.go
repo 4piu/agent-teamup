@@ -10,7 +10,7 @@ const appStartTimeout = 15 * time.Second
 
 // joinedCurrentLaunch is the host actor's join evidence, not MCP presence.
 // Endpoint authentication stays in the managed link; a link alone is not the
-// room-join success required by system/host.md §2.
+// room-join success required during worker startup.
 func joinedCurrentLaunch(currentNonce, incomingNonce string, roomJoined bool) bool {
 	return currentNonce != "" && incomingNonce == currentNonce && roomJoined
 }
@@ -28,7 +28,7 @@ type joinFailureAction struct {
 	outcome string
 }
 
-// failedJoin is system/host.md §§2–3's decision for a timeout or exit before
+// failedJoin handles a timeout or exit before
 // joining. The future actor performs Stop first, then the indicated undo or
 // recovery; this pure decision does not itself perform native/store effects.
 func failedJoin(kind string, committed bool) (joinFailureAction, error) {

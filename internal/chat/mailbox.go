@@ -147,7 +147,7 @@ type UnreadChannel struct {
 	FirstUnreadSequence  int64
 }
 
-// UnreadSummary is the inbox's unseen set grouped by channel (room.md §10.4).
+// UnreadSummary is the inbox's unseen set grouped by channel.
 type UnreadSummary struct {
 	ThroughSequence int64
 	Total           int64

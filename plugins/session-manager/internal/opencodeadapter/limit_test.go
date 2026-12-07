@@ -158,7 +158,7 @@ func TestOtherFailuresAreIdle(t *testing.T) {
 }
 
 const (
-	// The recorded 402 failure of 2026-11-29 (AT-346), message shortened.
+	// The recorded 402 failure of 2026-11-29, message shortened.
 	payAsYouGoMessage = "Insufficient balance. This request is pay-as-you-go, billed to OpenCode Models credits. OpenCode Go covers only requests to the OpenCode Go provider."
 	quota402Error     = `{"type":"provider.quota","message":"` + payAsYouGoMessage + `","status":402}`
 )

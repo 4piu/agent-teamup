@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-// T-2/T-4 (host half): a landing leaves received, sent and turn-started rows
+// A landing leaves received, sent and turn-started rows
 // with the batch ID, and a refusal and a drop leave theirs.
 func TestDeliveryTraceRecordsEachHostHop(t *testing.T) {
 	root := traceTestWorkspace(t)
@@ -48,7 +48,7 @@ func TestDeliveryTraceRecordsEachHostHop(t *testing.T) {
 	}
 }
 
-// T-4: every shipping app's landing is traced under its own name.
+// Every shipping app's landing is traced under its own name.
 func TestDeliveryTraceNamesEachApp(t *testing.T) {
 	root := traceTestWorkspace(t)
 	tr := newDeliveryTrace(root)
@@ -73,7 +73,7 @@ func TestDeliveryTraceNamesEachApp(t *testing.T) {
 	}
 }
 
-// TF-5: the end of the turn that took a landing follows its "turn started" row.
+// The end of the turn that took a landing follows its "turn started" row.
 func TestDeliveryTraceRecordsHowEachTurnEnded(t *testing.T) {
 	root := traceTestWorkspace(t)
 	tr := newDeliveryTrace(root)

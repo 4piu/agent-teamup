@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// ATTACHSEARCH U-2: search finds messages by their files' names.
+// Search finds messages by their files' names.
 func TestSearchMatchesFileNames(t *testing.T) {
 	room, _ := searchFixture(t, 512)
 	count := 0
@@ -26,7 +26,7 @@ func TestSearchMatchesFileNames(t *testing.T) {
 	nopdf := send("budget only")
 	both := send("report text", "a report.pdf", "x.bin", "report 2.txt")
 
-	// Admission records the names in the message's own insert (U-3).
+	// Admission records the names in the message's own insert.
 	for message, want := range map[string]string{q3.ID: "Q3 report.pdf", notes.ID: "Q3 report.pdf\nnotes.v2.tar.gz", nopdf.ID: ""} {
 		var got string
 		if err := room.store.DB().QueryRow(`SELECT file_names FROM messages WHERE message_id=?`, message).Scan(&got); err != nil || got != want {

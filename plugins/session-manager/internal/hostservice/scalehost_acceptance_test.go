@@ -60,7 +60,7 @@ func (r *scaleObservedRoom) Publish(context.Context, bool, []teamup.PublishedOpe
 	return nil
 }
 
-// A-5: actual host loop, store, actors and managed-link sockets. Only the
+// Actual host loop, store, actors and managed-link sockets. Only the
 // room transport and deliberately slow app are replaced.
 func TestSCALEHOSTA5BlockedReadCoalescesAndKeepsThirtyWorkerReports(t *testing.T) {
 	b, base, _ := serviceFixture(t)

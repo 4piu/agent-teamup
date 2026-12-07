@@ -597,7 +597,7 @@ func (p *Provider) commitLocked(name string, data []byte) (Change, []Problem, er
 	}
 	next, problems := stateFromFiles(candidate, p.opts)
 	// Only a problem the write adds refuses it; those already in the folder
-	// stay listed and logged (room.md §13.3).
+	// stay listed and logged.
 	_, present := stateFromFiles(p.state.files, p.opts)
 	known := map[Problem]bool{}
 	for _, pr := range present {

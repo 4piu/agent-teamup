@@ -7,7 +7,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 )
 
-// H11 / R-25: the retry policy is unbounded in attempts, bounded in delay.
+// the retry policy is unbounded in attempts, bounded in delay.
 func TestRecoveryBackoffNeverGivesUp(t *testing.T) {
 	want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second}
 	var delay time.Duration
@@ -26,7 +26,7 @@ func TestRecoveryBackoffNeverGivesUp(t *testing.T) {
 	}
 }
 
-// H11 / R-25: fake time crosses the strict boundary; every check uses the
+// fake time crosses the strict boundary; every check uses the
 // current setting, rather than a threshold captured when recovery started.
 func TestRecoveryWarningBoundaryAndLiveSetting(t *testing.T) {
 	since := time.Unix(1000, 0)
@@ -62,7 +62,7 @@ func TestRecoveryWarningBoundaryAndLiveSetting(t *testing.T) {
 	check("recovering", "")
 }
 
-// H10 / R-23: human-action text is available only for classified reasons.
+// human-action text is available only for classified reasons.
 // This does not grant Claude new quota/setup classification evidence.
 func TestNeedsYouText(t *testing.T) {
 	for _, row := range []struct {

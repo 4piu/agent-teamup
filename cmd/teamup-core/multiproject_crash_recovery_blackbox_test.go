@@ -27,7 +27,7 @@ type r8ProjectRuntime struct {
 	pid                                     int
 }
 
-func TestR8MultiProjectCrashLoopAndResourceRecovery(t *testing.T) {
+func TestMultiProjectCrashLoopAndResourceRecovery(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping process stress fixture")
 	}

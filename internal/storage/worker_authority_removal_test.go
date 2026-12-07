@@ -2,7 +2,7 @@ package storage
 
 import "testing"
 
-// R-2 removes the old worker authority stores rather than leaving an unused
+// Removing worker authority stores must not leave an unused
 // alternate authority available after the new worker command path is installed.
 func TestWorkerAuthorityStoresRemoved(t *testing.T) {
 	s := openTestStore(t, testProjectA, privateDBPath(t))

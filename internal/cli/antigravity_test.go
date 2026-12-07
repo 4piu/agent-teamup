@@ -10,7 +10,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
-// AG-3 / U-16: the managed route needs the host's complete launch variables.
+// The managed route needs the host's complete launch variables.
 func TestManagedAntigravityRequiresCompleteLaunchEnvironment(t *testing.T) {
 	const member, uuid = "mem_zvgx9grn9nn3xmggh61qp50dzg", "7feb2913-9f4c-49f3-a328-1a8f1dc67fbd"
 	for _, tc := range []struct{ name, link, member, nonce, subject string }{
@@ -55,7 +55,7 @@ func TestAntigravitySetupArgumentsGiveTheirUsageText(t *testing.T) {
 	}
 }
 
-// AB-5: the hook command prints {} and exits 0 whatever it is given.
+// The hook command prints {} and exits 0 whatever it is given.
 func TestAntigravityHookAlwaysPrintsAnEmptyAnswerAndExitsZero(t *testing.T) {
 	for _, input := range []string{"", "garbage", `{"hookEventName":"Stop","conversationId":"aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa","cwd":"/nowhere/at/all"}`} {
 		var out, errs bytes.Buffer
@@ -77,7 +77,7 @@ func TestManagedConnectorProjectAcceptsAntigravity(t *testing.T) {
 	}
 }
 
-// cli.md §8 / AB-18 / AB-19: output lines, notes and the kept rule.
+// output lines, notes and the kept rule.
 func TestAntigravityInstallAndUninstallOutput(t *testing.T) {
 	root, _ := inProject(t)
 	home := t.TempDir()

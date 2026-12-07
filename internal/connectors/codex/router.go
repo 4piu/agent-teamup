@@ -65,8 +65,7 @@ type threadSlot struct {
 	lastUsed uint64
 }
 
-// codexIdleThreads is how many idle threads keep their state (connector.md
-// §4.1, R-5); the least recently used idle thread beyond it is dropped.
+// codexIdleThreads is how many idle threads keep their state. The least recently used idle thread beyond it is dropped.
 const codexIdleThreads = 256
 
 type threadAttachment struct {
@@ -1151,7 +1150,7 @@ func (cache *instructionCache) activate(room mailboxRoom) {
 
 // release lets go of room once it is closed, so an idle thread's cache holds
 // its instructions and not the closed room with its whole context snapshot
-// (R-5: an idle thread's state stays small).
+// This keeps idle thread state small.
 func (cache *instructionCache) release(room mailboxRoom) {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()

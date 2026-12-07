@@ -197,10 +197,10 @@ func (connector *Connector) NewServer() *mcp.Server {
 		Instructions: instructions,
 		Capabilities: &mcp.ServerCapabilities{},
 	}
-	// Temporary (P1b): no attachment at MCP initialization. Early binding
+	// Temporary: no attachment at MCP initialization. Early binding
 	// enrolled every fresh chat, including one immediately abandoned by an
 	// in-process /resume; the owner chose deliberate enrollment instead. The
-	// BYOC redesign (P3) decides how enrolled conversations reattach;
+	// BYOC redesign decides how enrolled conversations reattach;
 	// startEarlyBind/earlyBind stay unwired until then.
 	server := mcp.NewServer(&claudeImplementation, options)
 	connectorchat.HideHookTools(server)
@@ -1379,7 +1379,7 @@ func RunBYOCMCP(ctx context.Context, input io.Reader, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	// P6: the router serves only the current conversation (the startup ID,
+	// the router serves only the current conversation (the startup ID,
 	// then the latest accepted SessionStart report), named per call by the
 	// required session_id; any other session_id is refused. Native push, when
 	// this process has a native route, goes to that conversation only.

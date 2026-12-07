@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// RecoveryWarning is R-25's live warning threshold. A caller reads the current
+// RecoveryWarning is the live retry warning threshold. A caller reads the current
 // document on each warning check; the actor must not cache a threshold at launch.
 func (document Document) RecoveryWarning() (time.Duration, error) {
 	if document.RecoveryWarningMs == nil {

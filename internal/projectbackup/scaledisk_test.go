@@ -33,7 +33,7 @@ func TestScaleDiskDefaultRetention(t *testing.T) {
 	}
 }
 
-// R-12's protection must also hold during the NEXT default backup. A --to
+// An explicit backup must stay protected during the NEXT default backup. A --to
 // path can have exactly the same stamp/manifest shape as an owned default.
 func TestExplicitStampBackupSurvivesLaterDefaultRetention(t *testing.T) {
 	setBackupHome(t)

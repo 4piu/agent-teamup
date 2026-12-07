@@ -8,7 +8,7 @@ import (
 )
 
 // sessionRuntime is the plugin's payload for the pinned OpenCode 2.0.22
-// Session.Info (AT-26 evidence 3496ab3, session-after-1.json).
+// Session.Info.
 const sessionRuntime = `{"observed_at":"2026-10-15T13:50:13.077Z","model_id":"anthropic/claude-haiku-4-5-20251001","variant":"default","cost_usd":0.0144714}`
 
 func TestDecodeRuntimeShapeAndRefusals(t *testing.T) {

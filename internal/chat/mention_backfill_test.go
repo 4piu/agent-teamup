@@ -320,7 +320,7 @@ func TestMentionBackfillRowsArePurgedWithTheirChannel(t *testing.T) {
 }
 
 // Matches naming one member are one candidate at the longest span, not
-// ambiguous (A5).
+// ambiguous.
 func TestMentionBackfillOneTargetIsACandidate(t *testing.T) {
 	room := newBackfillRoom(t)
 	renameMember(t, room.qaRoom, room.boot.Human.ID, "Hooman Z")

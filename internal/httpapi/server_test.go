@@ -68,7 +68,7 @@ func newAPIFixtureWithSessionConfig(t *testing.T, policy AgentBootstrapPolicy, s
 	return &apiFixture{t: t, handler: mux, store: store, repo: repository, server: server, sessions: manager}
 }
 
-// joinAndBootstrap models a BYOC connector after P3: an explicit join with a
+// joinAndBootstrap models a BYOC connector with an explicit join with a
 // fixture intent key, then the ordinary (reattach-only) bootstrap. The join
 // result is not checked here; the bootstrap response carries the outcome.
 func (f *apiFixture) joinAndBootstrap(body string) *httptest.ResponseRecorder {
@@ -535,7 +535,7 @@ func TestChannelDeleteRouteRejectsNonOwnerAndConsumesCreateKey(t *testing.T) {
 	}
 }
 
-func TestPhaseARouteConformanceMatrix(t *testing.T) {
+func TestPublishedRouteConformanceMatrix(t *testing.T) {
 	fixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
 	operator, humanID := bootstrapOperator(t, fixture, true)
 	agentBootstrap := fixture.joinAndBootstrap(`{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"matrix","display_name":"Worker"}`)
@@ -564,7 +564,7 @@ func TestPhaseARouteConformanceMatrix(t *testing.T) {
 	if stale.Code != http.StatusConflict {
 		t.Fatalf("stale member patch status=%d body=%s", stale.Code, stale.Body.String())
 	}
-	// AT-368: the picture family is saved in the member's revision.
+	// The picture family is saved in the member's revision.
 	family := fixture.request(http.MethodPatch, "/v1/members/"+agent.Member.ID,
 		fmt.Sprintf(`{"expected_revision":%d,"avatar_family":"robots","avatar_seed":"fox"}`, patched.Revision), operator, nil)
 	var familied memberDocument

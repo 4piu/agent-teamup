@@ -54,7 +54,7 @@ func connectorState(connector *Connector) (room Room, onboarded, pumping bool) {
 	return connector.room, connector.onboarded, connector.deliver != nil
 }
 
-// P1b containment: MCP initialization alone never enrolls a fresh chat; the
+// MCP initialization alone never enrolls a fresh chat; the
 // first Teamup tool attaches, as before C1.
 func TestBYOCInitializationDoesNotEnroll(t *testing.T) {
 	factory := &countingFactory{room: byocRoom()}

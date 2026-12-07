@@ -197,7 +197,7 @@ func (link *Link) read(reader *bufio.Reader) {
 			pending.result <- frame
 			link.mu.Unlock()
 		case "land_started", "land_dropped":
-			// host.md §8: at most once per request, after its `queued`. One for
+			// at most once per request, after its `queued`. One for
 			// another or an already settled request is ignored.
 			started := frame.Type == "land_started"
 			if frame != (managedLinkFrame{Type: frame.Type, RequestID: frame.RequestID, Reason: frame.Reason}) || started == (frame.Reason != "") {
@@ -225,7 +225,7 @@ func (link *Link) close(reason string) {
 }
 
 // traceLine writes one delivery-trace line once the link is bound to a room
-// (connector.md §5); it never blocks or fails delivery.
+// ; it never blocks or fails delivery.
 func (link *Link) traceLine(text string) {
 	link.traceMu.Lock()
 	trace := link.trace
@@ -342,8 +342,8 @@ func (link *Link) land(ctx context.Context, prompt connectorchat.Prompt, urgent 
 		return localroom.DeliveryResult{Outcome: outcome, Err: err}
 	}
 	// `queued` only says the app holds the prompt. The landing is accepted when
-	// the host reports a turn took it (SEENSTART B-1, B-4); until then it is in
-	// flight, with no deadline (B-7).
+	// the host reports a turn took it; until then it is in
+	// flight, with no deadline.
 	resolve := func(frame managedLinkFrame) localroom.DeliveryResult {
 		link.traceLine(fmt.Sprintf("land_result %s %s%s", prompt.BatchID, frame.ReceiptState, reasonSuffix(frame.Reason)))
 		if frame.ReceiptState == "queued" {
@@ -372,7 +372,7 @@ func (link *Link) land(ctx context.Context, prompt connectorchat.Prompt, urgent 
 
 // awaitTakeIn waits for the host's verdict on a queued landing. A drop, a lost
 // link or the caller's cancellation leave the batch unaccepted, to be landed
-// again once the worker is idle (B-5).
+// again once the worker is idle.
 func (link *Link) awaitTakeIn(ctx context.Context, pending *pendingLanding, batch string) localroom.DeliveryResult {
 	settle := func(frame managedLinkFrame) localroom.DeliveryResult {
 		if frame.Type == "land_started" {
@@ -405,7 +405,7 @@ type managedDeliveryPort struct {
 	name, appName string
 }
 
-// A re-landing keeps the batch and counts the next attempt (SEENSTART B-5).
+// A re-landing keeps the batch and counts the next attempt.
 func (port *managedDeliveryPort) RouteID() string             { return port.link.routeID }
 func (*managedDeliveryPort) ReplayMode() localroom.ReplayMode { return localroom.ReplaySameID }
 func (port *managedDeliveryPort) Name() string                { return port.name }

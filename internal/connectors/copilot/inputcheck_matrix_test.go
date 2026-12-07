@@ -10,7 +10,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 )
 
-// INPUTCHECK A-1 and A-2, route: the Copilot bridge owner (a "chat.<tool>" call).
+// Route: the Copilot bridge owner (a "chat.<tool>" call).
 func TestInputCheckCopilotBridgeRoute(t *testing.T) {
 	connectortest.RunMatrix(t, func(t *testing.T, cell connectortest.Cell) (string, int) {
 		o := ownerFixture(t)
@@ -28,7 +28,7 @@ func TestInputCheckCopilotBridgeRoute(t *testing.T) {
 	})
 }
 
-// INPUTCHECK A-1 and A-2, route: the Copilot managed MCP server.
+// Route: the Copilot managed MCP server.
 func TestInputCheckCopilotManagedRoute(t *testing.T) {
 	connectortest.RunMatrix(t, func(t *testing.T, cell connectortest.Cell) (string, int) {
 		var taken atomic.Int32
@@ -48,7 +48,7 @@ func containsRoomTaken(text string) bool {
 	return strings.Contains(text, connectortest.ErrRoomTaken.Error())
 }
 
-// INPUTCHECK A-4, route: the Copilot managed MCP server's published schemas.
+// Schema check for the Copilot managed MCP server's published schemas.
 func TestInputCheckCopilotSchemas(t *testing.T) {
 	server := managedServerWithRoom(func(context.Context) (*copilotRoom, error) { return nil, connectortest.ErrRoomTaken })
 	connectortest.AssertInputSchemas(t, connectortest.ListTools(t, server, nil))
