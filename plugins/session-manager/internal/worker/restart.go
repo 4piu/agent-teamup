@@ -56,7 +56,7 @@ type pendingEffectResolution struct {
 	NotUndone      *notUndoneStep
 }
 
-// resolvePendingEffect is host.md §4's effect resolution, called by the actor
+// resolvePendingEffect is the resolver for pending effects, called by the actor
 // before choosing undo or finish. It never repeats Create, SetModel, Compact or
 // AbortTurn. An error leaves the durable pending entry unresolved. The caller
 // persists the resolution before advancing; remote reports use the persisted

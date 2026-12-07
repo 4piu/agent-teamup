@@ -9,7 +9,7 @@ import (
 )
 
 // object is a JSON object that keeps its keys in file order, so setup edits
-// leave every other key where the person put it (install.md §9 rule 4).
+// leave every other key where the person put it.
 type object struct {
 	keys   []string
 	values map[string]any

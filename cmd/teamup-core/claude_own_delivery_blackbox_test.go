@@ -226,7 +226,7 @@ func (r *p4bRoom) waitSeen(id string, within time.Duration) {
 
 var p4bDiagLine = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z) (.+)$`)
 
-// diagnostics returns the texts of the §5 connector log lines.
+// diagnostics returns the texts of the connector log lines.
 func (r *p4bRoom) diagnostics() []string {
 	r.t.Helper()
 	data, err := os.ReadFile(filepath.Join(r.project, ".teamup", "logs", "connectors", r.member+".log"))
@@ -272,7 +272,7 @@ func countLines(lines []string, re *regexp.Regexp) int {
 
 // ---- cases ------------------------------------------------------------------
 
-// §4.3 socket route, accepted: the hand-over is one auth line and one user
+// socket route, accepted: the hand-over is one auth line and one user
 // line carrying the formatted mail prompt; nothing is Seen until the
 // UserPromptSubmit hook for this session carries the batch's header line;
 // then it is Seen and nothing repeats.
@@ -298,7 +298,7 @@ func TestClaudeOwnDeliverySocketAcceptedByHook(t *testing.T) {
 	}
 }
 
-// §4.3 uncertain: no matching hook within 60 s lands again under a new batch
+// uncertain: no matching hook within 60 s lands again under a new batch
 // ID (ReplayNewID), with the same message; the hook for the new batch
 // accepts it.
 func TestClaudeOwnDeliveryUncertaintyRetriesWithNewBatchID(t *testing.T) {
@@ -321,7 +321,7 @@ func TestClaudeOwnDeliveryUncertaintyRetriesWithNewBatchID(t *testing.T) {
 	r.waitSeen(id, 10*time.Second)
 }
 
-// §4.3 tmux route: with no socket and TMUX_PANE set, the route is checked
+// tmux route: with no socket and TMUX_PANE set, the route is checked
 // with display-message, and each hand-over is load-buffer (prompt on stdin),
 // paste-buffer -p -d, then send-keys Enter, in that order; the hook accepts.
 func TestClaudeOwnDeliveryTmuxRoute(t *testing.T) {
@@ -346,9 +346,9 @@ func TestClaudeOwnDeliveryTmuxRoute(t *testing.T) {
 	r.waitSeen(id, 10*time.Second)
 }
 
-// §4.3 no route: neither variable set: mail waits (nothing handed over, not
+// no route: neither variable set: mail waits (nothing handed over, not
 // Seen, still readable), and one diagnostic per start, shown under
-// `Recent problems:` in status (§5).
+// `Recent problems:` in status.
 func TestClaudeOwnDeliveryNoRouteWaitsWithOneDiagnostic(t *testing.T) {
 	r := newP4bRoom(t, "p4b-none", p4bRoute{sessionTail: "04", settings: map[string]int64{"normal_delay_ms": 1000}})
 	id := r.send("p4b-none-body", "")
@@ -408,7 +408,7 @@ func TestClaudeOwnDeliveryRouteConstructionFailures(t *testing.T) {
 	})
 }
 
-// §4.3 capacity 327 680: the whole batch fits the route, so a large batch is
+// capacity 327 680: the whole batch fits the route, so a large batch is
 // handed over whole (above Codex's argument limit) with no capacity diagnostic.
 // LANDWHOLE: land_message_bytes and land_batch_bytes no longer exist, so the
 // settings drop them; every expectation is unchanged.
@@ -430,7 +430,7 @@ func TestClaudeOwnDeliveryRespectsCapacity(t *testing.T) {
 	}
 }
 
-// §4.3 Removed: no own-session wake (no content-free `Teamup: N unread`
+// Removed: no own-session wake (no content-free `Teamup: N unread`
 // prompt on the socket) and no unread summary in the hook's
 // additionalContext.
 func TestClaudeOwnDeliveryNoWakeNoAdditionalContext(t *testing.T) {
@@ -463,7 +463,7 @@ func (r *p4bRoom) tmuxHandovers() int {
 	return strings.Count(string(data), "argv:send-keys")
 }
 
-// §4 busy gate per route (§4.3 "Busy"): the socket injects into a running
+// For a busy session, the socket injects into a running
 // turn, so normal mail waits for the turn to end while urgent mail is handed
 // over at once (a steer at the next tool boundary); tmux is Claude Code's own
 // queue, so a due landing is handed over at once while busy.

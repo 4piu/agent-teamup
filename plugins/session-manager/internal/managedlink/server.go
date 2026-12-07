@@ -1,4 +1,4 @@
-// Package managedlink serves host.md §8's authenticated managed link. Native
+// Package managedlink serves the authenticated managed link. Native
 // calls and worker state stay in the actor reached through Handler.
 package managedlink
 
@@ -49,7 +49,7 @@ type Server struct {
 
 // session is one welcomed connector link. Writes are serialized, and a
 // landing's started or dropped frame is held back until its land_result has
-// been written (host.md §8: only after `queued`).
+// been written (only after `queued`).
 type session struct {
 	conn     net.Conn
 	writeMu  sync.Mutex

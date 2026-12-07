@@ -6,7 +6,7 @@ import (
 )
 
 // The three own-session ports have different identity policies, but all must
-// retry without advancing the actor's clock to the next fetch check (§4).
+// retry without advancing the actor's clock to the next fetch check.
 func TestDeliveryActorOwnUncertaintyReevaluatesImmediately(t *testing.T) {
 	for _, tc := range []struct {
 		app  string

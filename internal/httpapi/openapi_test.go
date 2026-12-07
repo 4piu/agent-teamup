@@ -289,7 +289,7 @@ func TestOpenAPIEntityCollectionsHaveNoLifetimeCeiling(t *testing.T) {
 		"components/schemas/Snapshot/properties/channels",
 		"components/schemas/Snapshot/properties/cohorts",
 		"components/schemas/Snapshot/properties/instructions",
-		// A13 D6: service_change_burst is the only batch bound, so the schema promises no fixed cap.
+		// service_change_burst is the only batch bound, so the schema promises no fixed cap.
 		"components/schemas/ServiceChangesRequest/properties/changes",
 		// One result per change, so the response carries no fixed cap either.
 		"components/schemas/ServiceChangesResponse/properties/results",

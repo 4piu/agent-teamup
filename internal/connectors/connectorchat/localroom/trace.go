@@ -9,8 +9,8 @@ import (
 	"github.com/4piu/agent-teamup/internal/logrotate"
 )
 
-// traceMaxBytes is the connector trace file's documented bound (connector.md
-// §5): one old file is kept, about a week of normal traffic.
+// traceMaxBytes caps the connector trace. Rotation keeps one old file,
+// for about a week of normal traffic.
 const traceMaxBytes = 1 << 20
 
 // traceWarningEvery is the least time between "couldn't write" diagnostics.

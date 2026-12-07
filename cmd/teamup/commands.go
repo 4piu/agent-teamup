@@ -136,7 +136,7 @@ func runVersion(args []string) error {
 }
 
 // writeOrigins prints the core line, then one line per plugin sorted by plugin
-// ID (install.md §8 rule 2).
+// ID.
 func writeOrigins(w io.Writer, doc toolchain.Document) {
 	writeOrigin(w, "core", doc.Core.Origin)
 	ids := make([]string, 0, len(doc.Plugins))

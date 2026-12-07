@@ -308,7 +308,7 @@ func TestOpenCodeOwnDeliveryRefusedDiagnosticsNewestTen(t *testing.T) {
 	}
 }
 
-// Capture stderr as well as the native bridge frames; the §5 sink must match
+// Capture stderr as well as the native bridge frames; the connector log must match
 // the file byte for byte. This peer is the actual parent PID of the bridge.
 func p4dStartBridge(t *testing.T, h *runtimeHarness, path, subject, roomID string) (*openCodeBridge, *codexWakeTraceBuffer) {
 	t.Helper()

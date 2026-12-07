@@ -477,7 +477,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 		timerRace := harness.newProject(t, fmt.Sprintf("timer-race-%d", attempt))
 		// Leave enough scheduling margin for race-instrumented subprocesses. The
 		// second wait still crosses the configured idle deadline (300 ms from
-		// the hold request, room.md §5: no start-up grace), proving that a hold
+		// the hold request, without start-up grace), proving that a hold
 		// found by the drain check keeps the server up.
 		if output, err := harness.run(timerRace, []string{"TEAMUP_TEST_IDLE_TIMEOUT=300ms"}, "server", "ensure"); err != nil {
 			t.Fatalf("start timer-race server: %v\n%s", err, output)
@@ -535,14 +535,14 @@ func TestRuntimeStatusAndCurrentServerLog(t *testing.T) {
 		running.Compatibility != "compatible" || !running.Reachable || !running.LiveDataAvailable || !running.ManualHold {
 		t.Fatalf("running status = %#v", running)
 	}
-	// A12 item 2: the current start's log is logs/server.log, private to the owner.
+	// The current start's log is logs/server.log, private to the owner.
 	logPath := filepath.Join(root, ".teamup", "logs", "server.log")
 	if info, err := os.Stat(logPath); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("server log mode = %v, err = %v", info, err)
 	}
 	// The startup record file (latest-startup.json) is replaced by server.log
-	// (A12 item 2). Project, protocol, compatibility and manual hold stay
-	// covered by the status above. Answer to Q1: no record; the first line of
+	// from earlier starts. Project, protocol, compatibility and manual hold stay
+	// covered by the status above. The first line of
 	// server.log at each start is "Teamup <executable version> starting at
 	// <UTC RFC 3339>".
 	logData, err := os.ReadFile(logPath)
@@ -563,7 +563,7 @@ func TestRuntimeStatusAndCurrentServerLog(t *testing.T) {
 	}
 }
 
-// Answer to Q2 (accepted): if logs/server.log cannot be created the room still
+// If logs/server.log cannot be created the room still
 // starts, `start` exits 0 and says on stderr "Couldn't write
 // logs/server.log: <reason>. Teamup is running without a log." This replaces
 // the retired TestDiagnosticFailureDoesNotBlockStartup.

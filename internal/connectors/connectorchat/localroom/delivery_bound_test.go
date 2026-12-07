@@ -221,7 +221,7 @@ func TestDeliveryActorNotTakenIsNotUncertain(t *testing.T) {
 }
 
 // A drop's reason reaches the log and Recent problems once per drop (connector.md
-// §5); the "hasn't confirmed" wait text stays withheld.
+// log); the "hasn't confirmed" wait text stays withheld.
 func TestDeliveryActorNotTakenReasonIsLoggedOncePerDrop(t *testing.T) {
 	f := newActorFixture(t)
 	setBoundSettings(t, f, 30000, 600000)

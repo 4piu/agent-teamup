@@ -786,7 +786,7 @@ func testAgentRequest(subject string) AgentSessionRequest {
 
 // attachAgent is the fixture's agent attach. Managed requests use the managed
 // path. BYOC requests reattach, first enrolling a subject that has never been
-// managed and was never enrolled (as an explicit join or the M1 backfill
+// managed and was never enrolled (as an explicit join or the enrollment backfill
 // would); dismissed, managed or already enrolled subjects are left alone so
 // tests observe the real reattach contract.
 func (room *roomFixture) attachAgent(request AgentSessionRequest) (AgentAttachment, error) {

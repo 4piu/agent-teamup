@@ -339,7 +339,7 @@ fetch() {
   fi
 }
 
-# Newest release of the channel (install.md §6b rules 6 and 7), read from the
+# Newest release of the channel, read from the
 # release list page by page as the Go resolver does.
 # shellcheck disable=SC2016  # awk programs, not shell
 extract_awk='

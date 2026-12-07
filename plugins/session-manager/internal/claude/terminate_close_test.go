@@ -36,7 +36,7 @@ func TestPartialWriteTerminationIsAConfirmedExitForClose(t *testing.T) {
 }
 
 // A process that dies from a signal the manager did not send is still an error for Close: only terminate's own signal is
-// the expected end of a failed controller (reviewer T2).
+// the expected end of a failed controller.
 func TestUnexpectedSignalDeathIsStillACloseError(t *testing.T) {
 	controller := launchBlockingClaude(t)
 	if err := controller.cmd.Process.Kill(); err != nil {

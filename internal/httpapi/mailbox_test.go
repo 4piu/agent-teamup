@@ -261,7 +261,7 @@ func TestMailboxHTTPRemovedDeliveryRoutesAndFields(t *testing.T) {
 }
 
 // A UI's presentation reads and acknowledgments are passive: viewing a page
-// never extends the idle deadline (M1 wire §10).
+// never extends the idle deadline.
 func TestMailboxPresentationReadsAndAcknowledgmentsArePassive(t *testing.T) {
 	f := newMailboxAPIFixture(t)
 	gate := activity.New(activity.Config{IdleTimeout: time.Hour, Recheck: time.Millisecond})

@@ -227,7 +227,7 @@ func TestFinalizingRoutesCountWhileOpenAndFinishDuringDrain(t *testing.T) {
 		if malformed.Code != http.StatusBadRequest {
 			t.Fatalf("malformed header on acknowledge: %d", malformed.Code)
 		}
-		// The acknowledgment commits during repository drain (M1 wire §10).
+		// The acknowledgment commits during repository drain.
 		acknowledged := f.api.request(http.MethodPost, ackPath, ack, f.agentHandle, header)
 		if acknowledged.Code != http.StatusOK || !strings.Contains(acknowledged.Body.String(), `"state":"seen"`) {
 			t.Fatalf("header=%v: acknowledge during drain: %d %s", header, acknowledged.Code, acknowledged.Body)

@@ -285,7 +285,7 @@ func TestInspectSetupStates(t *testing.T) {
 	if got = InspectSetup(project, home, connectortest.NativeFixturePath("/opt/teamup"), testRoom); got.State != InstallInvalid {
 		t.Fatalf("edited = %+v", got)
 	}
-	// Another launcher or another project's room reads invalid (review finding 5).
+	// Another launcher or another project's room reads invalid.
 	installSetup(t, project, home, connectortest.NativeFixturePath("/opt/teamup"))
 	if got = InspectSetup(project, home, connectortest.NativeFixturePath("/usr/bin/teamup"), testRoom); got.State != InstallInvalid {
 		t.Fatalf("stale launcher = %+v", got)
@@ -322,7 +322,7 @@ func mustWrite(t *testing.T, path, text string) {
 	}
 }
 
-// Review finding 7: an entry with the marker but other args is not Teamup's.
+// An entry with the marker but other args is not Teamup's.
 func TestEntryWithOtherArgsIsForeign(t *testing.T) {
 	project, home := setupDirs(t)
 	mustWrite(t, workspaceMCPPath(project), `{"mcpServers":{"teamup":{"command":"teamup","args":["serve"],"env":{"TEAMUP_ANTIGRAVITY_CONNECTOR":"byoc-v1"}}}}`)

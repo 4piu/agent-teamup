@@ -18,7 +18,7 @@ func TestOpenCodeBootstrapAndPullOnCallRoundTrip(t *testing.T) {
 		t.Skip("skipping OpenCode connector process fixture in short mode")
 	}
 	harness := newRuntimeHarness(t)
-	// Setup files point at the absolute launcher that was invoked (install.md §9 rule 1); name it so the output does not depend on the machine.
+	// Setup files point at the absolute launcher that was invoked; name it so the output does not depend on the machine.
 	manager := testTeamupManager(t)
 	harness.env = append(harness.env, "TEAMUP_MANAGER_EXECUTABLE="+manager)
 	projectPath := harness.newProject(t, "opencode-connector")

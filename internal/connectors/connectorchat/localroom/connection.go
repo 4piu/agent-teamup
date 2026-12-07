@@ -151,7 +151,7 @@ const (
 	stopAttachment
 )
 
-// The §1 precedence applies while attaching/opening, not to ordinary route
+// Failure precedence applies while attaching/opening, not to ordinary route
 // retries. A refusal never falls through to a transport retry.
 func attachmentFailureAction(err error) attachmentAction {
 	if reconnectable(err) || serverStopping(err) {

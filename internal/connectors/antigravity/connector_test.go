@@ -442,7 +442,7 @@ func TestIdleLimitTextOnceAtTheFirstHooksHandOver(t *testing.T) {
 	}
 }
 
-// Review finding 6: a pin conflict is the join's error, as in the Claude connector.
+// A pin conflict is the join's error, as in the Claude connector.
 func TestJoinPinConflictIsTheJoinsError(t *testing.T) {
 	f := newFixture(t)
 	session := f.connect()

@@ -354,7 +354,7 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		}
 	}
 	// Configuration, attachments, the worker host store, and room plugin
-	// staging each hold only Teamup-owned files (install.md §§1.2 and 13).
+	// staging each hold only Teamup-owned files.
 	for _, owned := range []string{"config", filepath.Join("data", "attachments"), filepath.Join("data", "host"), pluginStagingDir} {
 		if err := claimOwnedTree(state, owned, allowedDirs, allowedFiles); err != nil {
 			return err

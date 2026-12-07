@@ -12,7 +12,7 @@ import (
 )
 
 // onlineMemberIDsLocked is who has a live session on this server (room.md
-// §6.6: a person or operator with a live session; an agent only with its
+// A person or operator with a live session; an agent only with its
 // current session and epoch). It reads the acting members of all live
 // sessions in one statement, whatever their number.
 func (r *Repository) onlineMemberIDsLocked(ctx context.Context, database queryer) (map[string]bool, error) {

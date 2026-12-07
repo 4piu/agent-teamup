@@ -16,7 +16,7 @@ import (
 const usageFreshWindow = 15 * time.Minute
 
 // UsageEntry is one usage window of a member's app that is at or above the
-// room's warning percent (room.md §13, the member summary's `usage`).
+// room's warning percent (the member summary's `usage`).
 type UsageEntry struct {
 	App           string     `json:"app"`
 	BucketID      string     `json:"bucket_id"`

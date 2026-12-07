@@ -101,7 +101,7 @@ func TestListModelsWithoutADeadlineSettlesAndIsBounded(t *testing.T) {
 	}
 }
 
-// Review finding 1: a catalog that changes on every slow read never turns the
+// A catalog that changes on every slow read never turns the
 // caller's deadline into an error.
 func TestListModelsNeverFailsAtTheCallersDeadlineAfterAModelWasSeen(t *testing.T) {
 	workspace := filepath.Clean(t.TempDir())

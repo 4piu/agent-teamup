@@ -112,7 +112,7 @@ func (c *Controller) ApplyEffort(ctx context.Context, effort string) (AppliedSet
 	return c.applyFlags(ctx, map[string]any{"effortLevel": effort})
 }
 
-// ApplyModelSettings is host.md §9's atomic native flag request. Its caller
+// ApplyModelSettings is an atomic native flag request. Its caller
 // validates user choices first and judges only the subsequent read-back pair.
 func (c *Controller) ApplyModelSettings(ctx context.Context, model string, effort *string) (AppliedSettings, error) {
 	if model == "" {

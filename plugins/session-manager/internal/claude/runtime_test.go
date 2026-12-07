@@ -267,7 +267,7 @@ func TestRuntimeRefusesAnotherSessionsAssistantFrame(t *testing.T) {
 
 // A result without a new root sample since the previous result updates the
 // cost only: the old used count keeps its time and is never published as
-// current again (Go-Reviewer F1). The turn-2 case: the recorded stream's
+// current again. The turn-2 case: the recorded stream's
 // second turn with message.usage removed from both root assistant frames.
 func TestRuntimeResultNeverReDatesAnOldSample(t *testing.T) {
 	controller := runtimeController()

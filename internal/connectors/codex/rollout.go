@@ -62,9 +62,8 @@ type rolloutObserver struct {
 	status   nativeActivity
 	read     int64 // bytes read, for bounding tests
 
-	// overlayMu guards display, wait and publish: hook calls (approval waits,
-	// connector.md §4.1) and polls run on different goroutines, and neither
-	// may hold it across file or network work.
+	// overlayMu guards display, wait and publish. Approval hooks and polls
+	// use different goroutines and release it before file or network work.
 	overlayMu sync.Mutex
 	display   nativeActivity
 	wait      *pendingWait

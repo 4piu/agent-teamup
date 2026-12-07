@@ -201,7 +201,7 @@ func TestSessionManagerDisableUsesTypedConfirmationAndYesArg(t *testing.T) {
 	}
 }
 
-// LR-U1: the status address comes from the web plugin's release data path.
+// The status address comes from the web plugin's release data path.
 func TestLRStatusShowsWebAddress(t *testing.T) {
 	for _, tc := range []struct{ name, data, want string }{
 		{"present", `{"port":4321}`, "http://127.0.0.1:4321/"},

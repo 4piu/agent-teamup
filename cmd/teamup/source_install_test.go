@@ -346,7 +346,7 @@ func TestInstallFromRefusesUnknownPluginName(t *testing.T) {
 	}
 }
 
-// LR-U2: use the real install entry point and fail after defaults publication.
+// Use the real install entry point and fail after defaults publication.
 func TestLRInstallRollbackRestoresPluginConfig(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("requires a native build of the session manager")
@@ -438,7 +438,7 @@ func TestLRInstallRollbackRestoresPluginConfig(t *testing.T) {
 }
 
 // A second run's sweep that starts after the first run created its folder but
-// before it locked it must not remove it (install.md §5.3 rule 1).
+// before it locked it must not remove it.
 func TestClaimRunFolderSweepNeverTakesUnlockedNewFolder(t *testing.T) {
 	root := t.TempDir()
 	second := make(chan string, 1)

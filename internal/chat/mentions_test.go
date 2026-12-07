@@ -134,7 +134,7 @@ func TestMentionDigestReplayAndRename(t *testing.T) {
 		t.Fatal(err)
 	}
 	// After a rename the exact send still replays: the stored text, and the
-	// mention with the current name (A4: the receipt echoes the document).
+	// mention with the current name (the receipt echoes the document).
 	renameMember(t, room, human, "Renamed")
 	replay, err := room.repo.SendMessage(room.ctx, room.askerActor, request)
 	if err != nil || !replay.Replayed || replay.Message.ID != sent.Message.ID || replay.Message.ContentText != text ||
@@ -367,7 +367,7 @@ func TestSearchExcerptKeepsMentionSpansWhole(t *testing.T) {
 	})
 }
 
-// checkExcerpt asserts the A3 invariants: within the limit, no split span,
+// checkExcerpt asserts the excerpt invariants: within the limit, no split span,
 // the first match shown, and text_start and ranges on the final cut.
 func checkExcerpt(t *testing.T, plain []rune, excerpt *SearchExcerpt, spans [][2]int, match [2]int, limit int) {
 	t.Helper()

@@ -113,7 +113,7 @@ func runSelfUpdate(args []string) error {
 }
 
 // checkBuiltLauncher refuses a build that doesn't run as the teamup launcher,
-// so a broken build never replaces the working one (install.md §4 rule 3).
+// so a broken build never replaces the working one.
 func checkBuiltLauncher(path string) error {
 	broken := errors.New("self-update: the built launcher doesn't run.")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -780,7 +780,7 @@ var _ = time.Second
 var afterRunFolderCreated func()
 
 // claimRunFolder sweeps the run folders left by killed runs and creates this
-// run's own folder with its lock held (install.md §5.3 rule 1). The sweep and
+// run's own folder with its lock held. The sweep and
 // the claim happen together under one exclusive lock on the build root, so a
 // sweep never sees a folder whose run has not locked it yet. The kernel
 // releases the root lock if the holder dies.

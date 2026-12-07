@@ -136,7 +136,7 @@ func (r *p4cOwnRoom) kill() {
 }
 
 // dumpOnFailure logs the evidence a failed case needs: each connector
-// process's stderr, the §5 log file and the codex calls.
+// process's stderr, the connector log file and the codex calls.
 func (r *p4cOwnRoom) dumpOnFailure() {
 	if !r.t.Failed() {
 		return
@@ -301,7 +301,7 @@ func (r *p4cOwnRoom) waitCalls(n int, within time.Duration) []p4cOwnCall {
 	}
 }
 
-// checkHandOver asserts §4.1's exact hand-over: `codex queue --thread <thread
+// checkHandOver asserts the exact hand-over: `codex queue --thread <thread
 // id> --message <prompt>` with the formatted mail prompt as one argument. It returns
 // the batch ID.
 func (r *p4cOwnRoom) checkHandOver(c p4cOwnCall) string {
@@ -332,7 +332,7 @@ func (r *p4cOwnRoom) waitSeen(id string, within time.Duration) {
 	}
 }
 
-// diagnostics returns the texts of the connector's §5 log lines
+// diagnostics returns the texts of the connector's log lines
 // (<project>/.teamup/logs/connectors/<member_id>.log, `<RFC 3339 UTC time with
 // milliseconds> <text>`, mode 0600), failing on a line of the wrong shape.
 var p4cOwnDiagLine = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z) (.+)$`)
@@ -369,7 +369,7 @@ func (r *p4cOwnRoom) diagnostics() []string {
 	return out
 }
 
-// waitDiagnostic waits for a §5 log line matching re.
+// waitDiagnostic waits for a connector log line matching re.
 func (r *p4cOwnRoom) waitDiagnostic(re *regexp.Regexp, within time.Duration) {
 	r.t.Helper()
 	deadline := time.Now().Add(within)
@@ -387,7 +387,7 @@ func (r *p4cOwnRoom) waitDiagnostic(re *regexp.Regexp, within time.Duration) {
 	}
 }
 
-// checkStderr asserts §5 "stderr: the same line": the diagnostic text is
+// checkStderr asserts diagnostic output on stderr: the diagnostic text is
 // also written to a connector process's stderr.
 func (r *p4cOwnRoom) checkStderr(text string) {
 	r.t.Helper()
@@ -493,7 +493,7 @@ func TestCodexOwnDeliveryLandsNormalMailWhileIdle(t *testing.T) {
 	}
 }
 
-// §4 busy gate, probe (5) Teamup half: the route is Codex's native queue, so a
+// For a busy session, the route is Codex's native queue, so a
 // due landing is handed over at once while Codex is busy (no wait for the
 // turn to end), and accepted.
 func TestCodexOwnDeliveryBusyNormalHandedAtOnce(t *testing.T) {
@@ -512,7 +512,7 @@ func TestCodexOwnDeliveryBusyNormalHandedAtOnce(t *testing.T) {
 	r.waitSeen(id, 10*time.Second)
 }
 
-// §4.1 "Busy, urgent": handed over at once through the queue; no steer on this
+// Urgent mail is handed over at once through the queue; no steer on this
 // route: every call the connector makes to codex is the queue hand-over.
 func TestCodexOwnDeliveryBusyUrgentQueuedNoSteer(t *testing.T) {
 	r := newP4cOwnRoom(t, "p4c-own-urgent", map[string]int64{"normal_delay_ms": 60000})
@@ -599,7 +599,7 @@ func TestCodexOwnDeliveryRefused(t *testing.T) {
 	}
 }
 
-// §4.1 "Uncertain", the 30 s bound: the call hangs past 30 s: uncertain; no
+// The 30 s uncertainty bound: the call hangs past 30 s: uncertain; no
 // restart check, so the same batch lands again (same messages, new batch ID),
 // and the message is Seen only after an accepted hand-over.
 func TestCodexOwnDeliveryUncertainTimeout(t *testing.T) {
@@ -612,7 +612,7 @@ func TestCodexOwnDeliveryUncertainTimeout(t *testing.T) {
 	r.setMode("accept")
 	r.waitDiagnostic(regexp.MustCompile(`^Codex didn't answer within 30 s; the mail will be handed over again\.$`), 45*time.Second)
 	calls := r.waitCalls(2, 90*time.Second)
-	// connector.md §4 (8dcd5be): the next hand-over is spaced from the start of
+	// The next hand-over is spaced from the start of
 	// the uncertain one, so after the 30 s wait (at least the 30 s default
 	// fetch_interval_ms) it follows at once, not a further interval later.
 	if took := time.Since(started); took < 29*time.Second {
@@ -627,7 +627,7 @@ func TestCodexOwnDeliveryUncertainTimeout(t *testing.T) {
 	r.waitSeen(id, 10*time.Second)
 }
 
-// §4.1 as ruled: an exec failure is refused, never uncertain: `Codex couldn't
+// An exec failure is refused, never uncertain: `Codex couldn't
 // be started: <error>.` in diagnostics, the batch cleared and re-planned, so
 // the mail lands once codex can be started.
 func TestCodexOwnDeliveryRefusedCannotStart(t *testing.T) {
@@ -655,7 +655,7 @@ func TestCodexOwnDeliveryRefusedCannotStart(t *testing.T) {
 	r.waitSeen(id, 10*time.Second)
 }
 
-// §4.1 "Size": capacity is 131 071 bytes of prompt (as ruled). With four
+// Capacity is 131 071 bytes of prompt. With four
 // 60 000-byte messages, the hand-over's --message argument stays within
 // 131 071 bytes, holds the newest message and counts the rest.
 // LANDWHOLE: the two land_* byte settings are removed, so they leave the
@@ -687,7 +687,7 @@ func TestCodexOwnDeliveryCapacity(t *testing.T) {
 	}
 }
 
-// §4.1 capacity boundary (as ruled): a prompt of exactly 131 071 bytes is
+// At the capacity boundary, a prompt of exactly 131 071 bytes is
 // handed over whole; a message whose prompt would be 131 072 bytes is planned
 // smaller (the argument stays within 131 071 bytes and the body is
 // not shown whole). The prompt overhead is measured from an earlier landing.

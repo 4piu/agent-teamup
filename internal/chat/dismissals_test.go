@@ -11,7 +11,7 @@ func dismissRequest(member Member, key string, deleteNative bool) DismissRequest
 	return DismissRequest{MemberID: member.ID, ExpectedRevision: member.Revision, Confirm: true, DeleteNativeSession: deleteNative, IdempotencyKey: key}
 }
 
-// C1 §6.1: a fault after any step of the cutoff rolls the whole dismissal back.
+// A fault after any step of the cutoff rolls the whole dismissal back.
 func TestDismissalCutoffIsAtomic(t *testing.T) {
 	for _, step := range cutoffSteps {
 		t.Run(step, func(t *testing.T) {
@@ -87,7 +87,7 @@ func TestDismissalCutsOffEveryOldEffect(t *testing.T) {
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM channel_cohort_members WHERE member_id = ?", 0, agent.Member.ID)
 }
 
-// C1 §6.3 and §6.5b: replay before the revision check, conflicts, options.
+// Dismissal replay: replay before the revision check, conflicts, options.
 func TestDismissalReplayIsExactAndOptionsAreNotUpgraded(t *testing.T) {
 	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "replay")
@@ -118,7 +118,7 @@ func TestDismissalReplayIsExactAndOptionsAreNotUpgraded(t *testing.T) {
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM member_dismissals", 1)
 }
 
-// C1 §6.8: an unconfirmed or stale request has no effect.
+// An unconfirmed or stale request has no effect.
 func TestDismissalNeedsConfirmationAndTheCurrentRevision(t *testing.T) {
 	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "confirm")
@@ -139,7 +139,7 @@ func TestDismissalNeedsConfirmationAndTheCurrentRevision(t *testing.T) {
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM member_control_requests", 0)
 }
 
-// C1 §6.7 and Q4: leave returns its response once; a managed leave owes a
+// Leave returns its response once; a managed leave owes a
 // remove for its exact binding; leave then dismiss gives one record.
 func TestLeaveIsFinalAndOnce(t *testing.T) {
 	room := newRoomFixture(t)

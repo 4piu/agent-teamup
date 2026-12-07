@@ -25,7 +25,7 @@ func TestCopilotConnectorBootstrapBlackBox(t *testing.T) {
 		t.Skip("skipping connector process fixture in short mode")
 	}
 	harness := newRuntimeHarness(t)
-	// Setup files point at the absolute launcher that was invoked (install.md §9 rule 1); name it so the output does not depend on the machine.
+	// Setup files point at the absolute launcher that was invoked; name it so the output does not depend on the machine.
 	manager := testTeamupManager(t)
 	harness.env = append(harness.env, "TEAMUP_MANAGER_EXECUTABLE="+manager)
 	projectPath := harness.newProject(t, "copilot-connector")
@@ -367,8 +367,7 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 	}
 }
 
-// The retired summary-wake push/restart/reattach tests are replaced by
-// current native Copilot C1/C3/C7/C8 coverage (Alice msg_d74d89ys8wr2r7dkwt60sj5xtw).
+// An ordinary Copilot session receives mail through the native enqueue route.
 func TestGeneratedCopilotExtensionRealBridgeNativeEnqueueBlackBox(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping generated extension composition fixture in short mode")

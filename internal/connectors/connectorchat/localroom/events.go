@@ -23,7 +23,7 @@ type serverEvent struct {
 }
 
 // openEvents is called only by the connection actor. A failed opening keeps
-// the issued handle unless §1's failure precedence requires a fresh attempt.
+// the issued handle unless attachment failure precedence requires a fresh attempt.
 func (room *Room) openEvents(ctx context.Context, current session) (io.ReadCloser, func(), error) {
 	watchCtx, finish, valid := room.beginEventWatch(ctx, current.generation)
 	if !valid {

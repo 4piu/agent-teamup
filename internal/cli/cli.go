@@ -378,7 +378,7 @@ func runAntigravityConnector(args []string, projectRoot string, stdin io.Reader,
 }
 
 // runAntigravitySetup writes or removes the project's Antigravity entries and
-// the user's permission rule (cli.md §8, install.md §9).
+// the user's permission rule.
 func runAntigravitySetup(install, dryRun bool, stdout, stderr io.Writer) int {
 	cwd, err := os.Getwd()
 	if err != nil {

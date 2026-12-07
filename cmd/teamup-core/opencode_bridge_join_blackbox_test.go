@@ -252,7 +252,7 @@ func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 		t.Fatalf("joined onboard carries more than identity: %v", onboard)
 	}
 
-	// §4.2 retires the summary-wake/drain oracle for own sessions. Delivery,
+	// Own sessions deliver formatted mail directly. Delivery,
 	// Seen and replay are now the tagged P4dOwn cases. This case retains only
 	// explicit enrollment, startup resume and distinct-session isolation.
 	// Explicit read, Seen and agent-send properties remain independent

@@ -36,7 +36,7 @@ type Options struct {
 	Migrations fs.FS
 	Now        func() time.Time
 	// RequireCurrentFormat prevents a production executable from silently
-	// upgrading pre-C6 room state. Custom migration tests may leave this false.
+	// upgrading room state from before extension seeding. Custom migration tests may leave this false.
 	RequireCurrentFormat bool
 
 	rebuildFaults *rebuildFaults

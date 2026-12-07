@@ -10,7 +10,7 @@ func pinOf(attachment AgentAttachment) *PinnedMember {
 	return &PinnedMember{MemberID: attachment.Member.ID, AuthorityEpoch: attachment.Member.AuthorityEpoch}
 }
 
-// The C1 barrier: M1 loses contact, is dismissed, J2 admits M2 for the same
+// The dismissal barrier: M1 loses contact, is dismissed, J2 admits M2 for the same
 // subject, and M1's delayed reconnect is refused before any lease.
 func TestPinnedReconnectNeverAttachesTheReplacement(t *testing.T) {
 	room := newRoomFixture(t)

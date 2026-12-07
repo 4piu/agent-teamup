@@ -1,4 +1,5 @@
-// Package claudeadapter implements host.md §9. One instance belongs to one
+// Package claudeadapter implements the Claude Code worker adapter.
+// One instance belongs to one
 // worker actor; the capability probe has its own short-lived controller.
 package claudeadapter
 

@@ -153,7 +153,7 @@ func (a *Actor) readJoinedModel(ctx context.Context) error {
 	return nil
 }
 
-// The §9 Claude ruling: an uncommitted setting lived only in the dead
+// For Claude, an uncommitted setting lived only in the dead
 // process. Restart has restored the stored pair; neither native model step
 // has an effect left to undo. Retain the local snapshot step for the journal.
 func (a *Actor) failLostModelChange(ctx context.Context) error {

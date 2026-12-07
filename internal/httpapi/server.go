@@ -419,7 +419,7 @@ const (
 	active  activityClass = true
 )
 
-// activityOf is a read-only classification before admission, per room §5.
+// activityOf determines whether a request counts as activity before admission.
 func (server *Server) activityOf(request *http.Request) activityClass {
 	if request.Method == http.MethodGet && request.URL.Path == "/v1/events" {
 		return passive

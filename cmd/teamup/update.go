@@ -87,7 +87,7 @@ type updatePart struct {
 
 // updateParts lists what `teamup update` and the update notice cover, in
 // order: the teamup command, the core, then installed first-party plugins by
-// ID (install.md §6a).
+// ID.
 func updateParts(ctx context.Context, doc toolchain.Document, pinned bool) []updatePart {
 	parts := []updatePart{{"teamup", "teamup", installedManagerVersionCtx(ctx)}, {"core", "core", ""}}
 	if pinned {

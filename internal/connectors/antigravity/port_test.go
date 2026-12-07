@@ -573,7 +573,7 @@ func TestCapacityAndEncodedSizePerRoute(t *testing.T) {
 	}
 }
 
-// Review finding 1: a slow room never delays a hook answer or the delivery side.
+// A slow room never delays a hook answer or the delivery side.
 func TestSlowStatusPublishNeitherDelaysHookAnswersNorBlocksSubmit(t *testing.T) {
 	clock := &fakeClock{}
 	p := hooksPort(clock)
@@ -604,7 +604,7 @@ func TestSlowStatusPublishNeitherDelaysHookAnswersNorBlocksSubmit(t *testing.T) 
 	waitFor(t, "ordered publication", func() bool { mu.Lock(); defer mu.Unlock(); return len(got) == 3 })
 }
 
-// Review finding 2: no goroutine outlives its offer.
+// No goroutine outlives its offer.
 func TestOffersLeaveNoGoroutineBehind(t *testing.T) {
 	clock := &fakeClock{}
 	p := hooksPort(clock)
@@ -622,7 +622,7 @@ func TestOffersLeaveNoGoroutineBehind(t *testing.T) {
 	waitFor(t, "goroutines to end", func() bool { return runtime.NumGoroutine() <= before+3 })
 }
 
-// Review finding 3 (Method "taken by PreInvocation"): only the hand-over's ID accepts.
+// Only the hand-over's ID accepts.
 func TestTakenByPreInvocationIsNotAcceptedWithoutTheHandOversID(t *testing.T) {
 	for _, event := range []string{"PostInvocation", "PostToolUse", "PreInvocation", "SessionStart"} {
 		p := hooksPort(&fakeClock{})
@@ -643,7 +643,7 @@ func TestTakenByPreInvocationIsNotAcceptedWithoutTheHandOversID(t *testing.T) {
 	}
 }
 
-// Review finding 4 (Method "taken by Stop"): only the next PreInvocation accepts.
+// Only the next PreInvocation accepts.
 func TestTakenByStopIsNotAcceptedByOtherEvents(t *testing.T) {
 	p := hooksPort(&fakeClock{})
 	s := submitAsync(t, p, context.Background(), prompt(batchA), false)

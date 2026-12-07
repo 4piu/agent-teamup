@@ -27,7 +27,7 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	harness := newRuntimeHarness(t)
 	// Keep the recovered room available for the passive roster read after reconnect.
 	harness.env = append(harness.env, "TEAMUP_TEST_IDLE_TIMEOUT=30s")
-	// Setup files point at the absolute launcher that was invoked (install.md §9 rule 1); name it so the output does not depend on the machine.
+	// Setup files point at the absolute launcher that was invoked; name it so the output does not depend on the machine.
 	manager := testTeamupManager(t)
 	harness.env = append(harness.env, "TEAMUP_MANAGER_EXECUTABLE="+manager)
 	// Installation only resolves the harness executable. Shadow any user Codex

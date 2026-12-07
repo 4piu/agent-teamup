@@ -9,7 +9,7 @@ import (
 )
 
 // A send admitted before the mailbox cutover has no entries. Its exact replay
-// stays "not tracked": no entries are backfilled (M1 wire §2).
+// stays "not tracked": no entries are backfilled.
 
 // A full read is whole even when the configured limit was later lowered
 // below the stored message. HTTP documents carry no byte budget.

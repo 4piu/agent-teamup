@@ -19,7 +19,7 @@ import (
 )
 
 // Update notice. The bounds are internal and documented in
-// install.md §6b: the answer is reused for 24 hours and a read takes at most
+// The answer is reused for 24 hours and a read takes at most
 // 5 seconds in total.
 const (
 	updateCheckTTL     = 24 * time.Hour

@@ -47,7 +47,7 @@ type Activation struct {
 
 // ReportInstalled does what a prebuilt install does after its commit: it
 // refreshes an existing Teamup-owned OpenCode plugin from the new core and
-// reports connectors still running an older build (install.md §9 rule 5).
+// reports connectors still running an older build.
 // A deferred install calls it once the new toolchain record is durable.
 func ReportInstalled(out io.Writer, projectRoot string, activation Activation) {
 	target := filepath.Join(projectRoot, ".teamup", "programs", "core", toolchain.ProgramName("teamup-core"))

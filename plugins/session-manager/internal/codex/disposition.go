@@ -8,7 +8,7 @@ import (
 
 // Native conversation disposition. These calls and classifiers are
 // CANDIDATES: the session manager registers them as verified only after an
-// owner-approved disposable probe on the pinned version (B4 note §6). Until
+// disposable probe that deleted its native session on the pinned version. Until
 // then no production removal sends them.
 
 // ArchiveThread asks the app-server to archive one exact thread. A lost

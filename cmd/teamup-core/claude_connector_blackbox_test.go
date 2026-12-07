@@ -55,7 +55,7 @@ func TestClaudeBootstrapWithoutAdapterPermissionBlackBox(t *testing.T) {
 		t.Skip("skipping managed Claude authorization black box in short mode")
 	}
 	harness := newRuntimeHarness(t)
-	// Setup files point at the absolute launcher that was invoked (install.md §9 rule 1); name it so the output does not depend on the machine.
+	// Setup files point at the absolute launcher that was invoked; name it so the output does not depend on the machine.
 	manager := testTeamupManager(t)
 	harness.env = append(harness.env, "TEAMUP_MANAGER_EXECUTABLE="+manager)
 	projectPath := harness.newProject(t, "claude-managed-authorization")
@@ -124,7 +124,7 @@ func TestClaudeBootstrapWithoutAdapterPermissionBlackBox(t *testing.T) {
 		t.Fatalf("idempotent install changed Claude settings\nfirst=%s\nsecond=%s\nerr=%v", firstSettings, secondSettings, err)
 	}
 	// The --compatibility-submit on/off/preserve checks were withdrawn for
-	// connector.md §4.3 removes the flag and compatibility.go.
+	// The retired flag and compatibility file must stay absent.
 
 	uninstalled := harness.mustRun(t, projectPath, "connector", "claude", "uninstall")
 	if !strings.Contains(uninstalled, "Claude connection removed for project "+selected.Binding.ProjectID) {
@@ -308,7 +308,7 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 // TestClaudeBYOCConnectorUsesNativeSessionSocketForWakeUps was withdrawn for
 // own-session delivery because it required a content-free numbered `Teamup: N unread … (wake N)`
 // socket wake, no body in the prompt, and the unread summary as the prompt
-// hook's additionalContext; §4.3 removes the wake loop and that context and
+// hook's additionalContext. The current path skips both and
 // lands the formatted mail batch, accepted by the UserPromptSubmit hook. Its kept
 // properties are in cmd/teamup-core/claude_own_delivery_blackbox_test.go (tag p4bown):
 // the socket auth and user frames (TestClaudeOwnDeliverySocketAcceptedByHook), one

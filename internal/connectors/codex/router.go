@@ -438,7 +438,7 @@ func (router *byocRouter) prepareAndBorrow(ctx context.Context, slot *threadSlot
 	defer cancelHandoff()
 	for _, record := range records {
 		// Completed cleanup errors are retained for diagnostics/Close but do
-		// not confer native ownership or block future push (owner's A1).
+		// not confer native ownership or block future push.
 		if err := waitCodexDone(handoffCtx, record.done); err != nil {
 			return fallback()
 		}

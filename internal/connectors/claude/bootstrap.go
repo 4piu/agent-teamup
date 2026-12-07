@@ -119,7 +119,7 @@ func planBootstrap(projectRoot, executable, expectedRoomID string, install bool)
 
 const joinCommandFile = "teamup-join.md"
 
-// joinCommandContent is the project /teamup-join command (owner decision D3).
+// joinCommandContent is the project /teamup-join command.
 // It only asks the agent to call the trusted join tool; identity is checked
 // by the connector.
 const joinCommandContent = `---
