@@ -24,7 +24,7 @@ func TestChannelKindReadsHaveOneOwner(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		bad, err := p5ChannelReadViolations(path, data)
+		bad, err := channelReadViolations(path, data)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -34,7 +34,7 @@ func TestChannelKindReadsHaveOneOwner(t *testing.T) {
 	}
 }
 
-func p5ChannelReadViolations(path string, data []byte) ([]string, error) {
+func channelReadViolations(path string, data []byte) ([]string, error) {
 	if strings.HasSuffix(path, "_test.go") || filepath.Base(path) == "visibility.go" {
 		return nil, nil
 	}

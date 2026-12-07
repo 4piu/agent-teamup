@@ -31,6 +31,6 @@ func TestWorkerViewBusyBoundary(t *testing.T) {
 		{"alias bypass", "../chat/workerview.go", `func third(w *Worker) { busy := workerRunningBusy; if busy(w) {} }`, true},
 		{"package alias", "../chat/workerview.go", `var busy = workerRunningBusy`, true},
 	} {
-		t.Run(tc.name, func(t *testing.T) { assertP6Guard(t, tc.path, "package chat; "+tc.source, tc.bad) })
+		t.Run(tc.name, func(t *testing.T) { assertWorkerStructureGuard(t, tc.path, "package chat; "+tc.source, tc.bad) })
 	}
 }

@@ -12,8 +12,8 @@ func TestWorkerArchitectureGuardRegressions(t *testing.T) {
 					query = verb + " OR " + conflict + " worker_commands SET state='done'"
 				}
 				source := "package chat; const query = `" + query + "`"
-				assertP6Guard(t, "../chat/other.go", source, true)
-				assertP6Guard(t, "../chat/worker_commands.go", source, false)
+				assertWorkerStructureGuard(t, "../chat/other.go", source, true)
+				assertWorkerStructureGuard(t, "../chat/worker_commands.go", source, false)
 			})
 		}
 	}
@@ -33,15 +33,15 @@ func control(m Member) bool { if allowed(m) { return true }; return false }`, tr
 		{"command helper", `package chat; func allowed(c WorkerCommand) bool { return c.State == "pending" }`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assertP6Guard(t, "../chat/other.go", tc.source, tc.bad)
-			assertP6Guard(t, "../chat/reply_deadlines.go", tc.source, false)
+			assertWorkerStructureGuard(t, "../chat/other.go", tc.source, tc.bad)
+			assertWorkerStructureGuard(t, "../chat/reply_deadlines.go", tc.source, false)
 		})
 	}
 }
 
-func assertP6Guard(t *testing.T, path, source string, wantBad bool) {
+func assertWorkerStructureGuard(t *testing.T, path, source string, wantBad bool) {
 	t.Helper()
-	bad, err := p6StructuralViolations(path, source)
+	bad, err := workerStructureViolations(path, source)
 	if err != nil {
 		t.Fatal(err)
 	}

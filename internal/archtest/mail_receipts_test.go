@@ -51,13 +51,13 @@ func TestReceiptMutationOwners(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, bad := range p5MutationViolations(path, data) {
+		for _, bad := range receiptMutationViolations(path, data) {
 			t.Error(bad)
 		}
 	}
 }
 
-func p5MutationViolations(path string, data []byte) []string {
+func receiptMutationViolations(path string, data []byte) []string {
 	var bad []string
 	f, err := parser.ParseFile(token.NewFileSet(), path, data, 0)
 	if err != nil {
@@ -99,7 +99,7 @@ func TestReceiptMutationRulesRejectWrongOwners(t *testing.T) {
 		{"reply_deadlines.go", "func wrong(){_ = `UPDATE message_receipts SET reply_state='replied'`}"},
 		{"messages.go", `func wrong(){_ = Actor{Role:"system"}}`},
 	} {
-		if len(p5MutationViolations(tc.path, []byte("package chat\n"+tc.body))) == 0 {
+		if len(receiptMutationViolations(tc.path, []byte("package chat\n"+tc.body))) == 0 {
 			t.Fatal(tc)
 		}
 	}
@@ -112,12 +112,12 @@ func TestReceiptMutationRulesRejectConflictForms(t *testing.T) {
 			"INSERT OR " + conflict + " INTO message_receipts (reply_state) VALUES ('notified')",
 		} {
 			data := []byte("package chat\nfunc wrong(){_ = `" + sql + "`}")
-			if len(p5MutationViolations("messages.go", data)) == 0 {
+			if len(receiptMutationViolations("messages.go", data)) == 0 {
 				t.Errorf("wrong owner accepted: %s", sql)
 			}
 		}
 		sql := "UPDATE OR " + conflict + " message_receipts SET reply_state='replied' WHERE 0"
-		if len(p5MutationViolations("reply_deadlines.go", []byte("package chat\nfunc wrong(){_ = `"+sql+"`}"))) == 0 {
+		if len(receiptMutationViolations("reply_deadlines.go", []byte("package chat\nfunc wrong(){_ = `"+sql+"`}"))) == 0 {
 			t.Errorf("wrong reply owner accepted: %s", sql)
 		}
 	}

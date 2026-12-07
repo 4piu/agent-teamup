@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func p4fRows(t *testing.T, db *sql.DB, query string) string {
+func snapshotMailboxQueryRows(t *testing.T, db *sql.DB, query string) string {
 	t.Helper()
 	rows, err := db.Query(query)
 	if err != nil {
@@ -57,7 +57,7 @@ func TestMigrationPreservesMailbox(t *testing.T) {
 	mustExec(t, db, `INSERT INTO mailbox_notices(notice_id,owner_member_id,sequence,kind,identity_key,body_json,state,created_at_us,wake_covered_at_us) VALUES('ntc_00000000000000000000000000',?,1,'reply_requested','retained','{}','unread',2,8)`, testMemberA)
 	assertSingleInt(t, db, `SELECT count(*) FROM mailbox_notices WHERE kind='wake_health'`, 0)
 	// Every index from PRAGMA index_list is checked, including implicit indexes.
-	indexList := p4fRows(t, db, `PRAGMA index_list(mailbox_entries)`)
+	indexList := snapshotMailboxQueryRows(t, db, `PRAGMA index_list(mailbox_entries)`)
 	var indexes []string
 	rows, err := db.Query(`SELECT name FROM pragma_index_list('mailbox_entries')`)
 	if err != nil {
@@ -74,11 +74,11 @@ func TestMigrationPreservesMailbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range indexes {
-		if got := p4fRows(t, db, fmt.Sprintf(`PRAGMA index_info(%q)`, name)); strings.Contains(got, "wake_covered_at_us") {
+		if got := snapshotMailboxQueryRows(t, db, fmt.Sprintf(`PRAGMA index_info(%q)`, name)); strings.Contains(got, "wake_covered_at_us") {
 			t.Fatalf("indexed removed column: %s", got)
 		}
 	}
-	objects := p4fRows(t, db, `SELECT type,name,sql FROM sqlite_schema WHERE tbl_name IN ('mailbox_entries','mailbox_notices') AND type IN ('index','trigger') ORDER BY type,name`)
+	objects := snapshotMailboxQueryRows(t, db, `SELECT type,name,sql FROM sqlite_schema WHERE tbl_name IN ('mailbox_entries','mailbox_notices') AND type IN ('index','trigger') ORDER BY type,name`)
 	var noticeSQL string
 	if err := db.QueryRow(`SELECT sql FROM sqlite_schema WHERE name='mailbox_notices'`).Scan(&noticeSQL); err != nil {
 		t.Fatal(err)
@@ -90,7 +90,7 @@ func TestMigrationPreservesMailbox(t *testing.T) {
 	columns := map[string][]string{}
 	columnSchema := map[string]string{}
 	for _, table := range tables {
-		columnSchema[table] = p4fRows(t, db, `SELECT cid-(cid>(SELECT cid FROM pragma_table_info('`+table+`') WHERE name='wake_covered_at_us')),name,type,"notnull",dflt_value,pk FROM pragma_table_info('`+table+`') WHERE name<>'wake_covered_at_us'`)
+		columnSchema[table] = snapshotMailboxQueryRows(t, db, `SELECT cid-(cid>(SELECT cid FROM pragma_table_info('`+table+`') WHERE name='wake_covered_at_us')),name,type,"notnull",dflt_value,pk FROM pragma_table_info('`+table+`') WHERE name<>'wake_covered_at_us'`)
 		rs, err := db.Query(`SELECT name FROM pragma_table_info('` + table + `') WHERE name<>'wake_covered_at_us' ORDER BY cid`)
 		if err != nil {
 			t.Fatal(err)
@@ -103,7 +103,7 @@ func TestMigrationPreservesMailbox(t *testing.T) {
 			columns[table] = append(columns[table], name)
 		}
 		rs.Close()
-		before[table] = p4fRows(t, db, "SELECT "+strings.Join(columns[table], ",")+" FROM "+table)
+		before[table] = snapshotMailboxQueryRows(t, db, "SELECT "+strings.Join(columns[table], ",")+" FROM "+table)
 	}
 	if err := old.Close(); err != nil {
 		t.Fatal(err)
@@ -113,17 +113,17 @@ func TestMigrationPreservesMailbox(t *testing.T) {
 	assertSingleInt(t, db, `SELECT count(*) FROM schema_migrations`, 39)
 	for _, table := range tables {
 		assertSingleInt(t, db, `SELECT count(*) FROM pragma_table_info('`+table+`') WHERE name='wake_covered_at_us'`, 0)
-		if got := p4fRows(t, db, "SELECT "+strings.Join(columns[table], ",")+" FROM "+table); got != before[table] {
+		if got := snapshotMailboxQueryRows(t, db, "SELECT "+strings.Join(columns[table], ",")+" FROM "+table); got != before[table] {
 			t.Errorf("%s data: %s != %s", table, got, before[table])
 		}
-		if got := p4fRows(t, db, `SELECT cid,name,type,"notnull",dflt_value,pk FROM pragma_table_info('`+table+`')`); got != columnSchema[table] {
+		if got := snapshotMailboxQueryRows(t, db, `SELECT cid,name,type,"notnull",dflt_value,pk FROM pragma_table_info('`+table+`')`); got != columnSchema[table] {
 			t.Errorf("%s column schema: %s != %s", table, got, columnSchema[table])
 		}
 	}
-	if got := p4fRows(t, db, `PRAGMA index_list(mailbox_entries)`); got != indexList {
+	if got := snapshotMailboxQueryRows(t, db, `PRAGMA index_list(mailbox_entries)`); got != indexList {
 		t.Errorf("entry indexes: %s != %s", got, indexList)
 	}
-	if got := p4fRows(t, db, `SELECT type,name,sql FROM sqlite_schema WHERE tbl_name IN ('mailbox_entries','mailbox_notices') AND type IN ('index','trigger') ORDER BY type,name`); got != objects {
+	if got := snapshotMailboxQueryRows(t, db, `SELECT type,name,sql FROM sqlite_schema WHERE tbl_name IN ('mailbox_entries','mailbox_notices') AND type IN ('index','trigger') ORDER BY type,name`); got != objects {
 		t.Errorf("schema objects changed: %s != %s", got, objects)
 	}
 	noticeSQL = strings.Replace(noticeSQL, "CREATE TABLE mailbox_notices (", `CREATE TABLE "mailbox_notices" (`, 1)

@@ -73,8 +73,8 @@ func TestRequestsDuringAReadCauseOneMoreRead(t *testing.T) {
 	frozenClock(t)
 	b, base, _ := serviceFixture(t)
 	release := make(chan struct{})
-	app := &p63RefreshApp{id: config.ClaudeAdapterID, entered: make(chan string, 16), release: release}
-	room := &p63RefreshRoom{serviceRoom: base, pulses: make(chan struct{}, 256)}
+	app := &candidateRefreshTestApp{id: config.ClaudeAdapterID, entered: make(chan string, 16), release: release}
+	room := &candidateRefreshTestRoom{serviceRoom: base, pulses: make(chan struct{}, 256)}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, b, room, func() adapter.Adapter { return app }) }()

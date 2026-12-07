@@ -19,7 +19,7 @@ func TestChannelReadGuardRegression(t *testing.T) {
 		{"test fixture", "helper_test.go", "package chat; const query = `SELECT kind FROM channels`", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			bad, err := p5ChannelReadViolations(tc.path, []byte(tc.source))
+			bad, err := channelReadViolations(tc.path, []byte(tc.source))
 			if err != nil {
 				t.Fatal(err)
 			}

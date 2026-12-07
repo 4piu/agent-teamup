@@ -48,9 +48,9 @@ func TestScaleroomMigrationDropsEventKeysAndKeepsEveryRow(t *testing.T) {
 	counts := map[string]string{}
 	tables := []string{"messages", "message_recipients", "message_receipts", "message_attachments", "message_reactions", "message_reaction_state", "question_batches", "plugin_service_commands", "bridge_event_attribution", "durable_events"}
 	for _, table := range tables {
-		counts[table] = p4fRows(t, db, `SELECT count(*) FROM `+table)
+		counts[table] = snapshotMailboxQueryRows(t, db, `SELECT count(*) FROM `+table)
 	}
-	messages := p4fRows(t, db, `SELECT message_id,accepted_sequence,sender_member_id,content_text,reply_by_us FROM messages ORDER BY message_id`)
+	messages := snapshotMailboxQueryRows(t, db, `SELECT message_id,accepted_sequence,sender_member_id,content_text,reply_by_us FROM messages ORDER BY message_id`)
 	if err := old.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -59,11 +59,11 @@ func TestScaleroomMigrationDropsEventKeysAndKeepsEveryRow(t *testing.T) {
 	db = current.DB()
 	assertSingleInt(t, db, "SELECT count(*) FROM schema_migrations", 44)
 	for _, table := range tables {
-		if got := p4fRows(t, db, `SELECT count(*) FROM `+table); got != counts[table] {
+		if got := snapshotMailboxQueryRows(t, db, `SELECT count(*) FROM `+table); got != counts[table] {
 			t.Fatalf("%s rows %s -> %s", table, counts[table], got)
 		}
 	}
-	if got := p4fRows(t, db, `SELECT message_id,accepted_sequence,sender_member_id,content_text,reply_by_us FROM messages ORDER BY message_id`); got != messages {
+	if got := snapshotMailboxQueryRows(t, db, `SELECT message_id,accepted_sequence,sender_member_id,content_text,reply_by_us FROM messages ORDER BY message_id`); got != messages {
 		t.Fatalf("messages changed:\n%s\n%s", messages, got)
 	}
 	assertSingleInt(t, db, `SELECT count(*) FROM sqlite_schema WHERE sql LIKE '%durable_events(sequence)%' AND name<>'durable_events'`, 0)

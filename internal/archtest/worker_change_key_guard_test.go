@@ -21,7 +21,7 @@ func TestWorkerChangeKeyComparisonOutsideProjection(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			bad, err := p6StructuralViolations("other.go", tc.source)
+			bad, err := workerStructureViolations("other.go", tc.source)
 			if err != nil {
 				t.Fatal(err)
 			}

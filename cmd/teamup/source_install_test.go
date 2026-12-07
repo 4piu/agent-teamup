@@ -173,7 +173,7 @@ func TestInstallTransactionFaultBoundariesRestoreWholeProject(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := file.WriteString("\nvar p1TransactionMutation = \"changed\"\n"); err != nil {
+		if _, err := file.WriteString("\nvar sourceInstallTransactionMutation = \"changed\"\n"); err != nil {
 			file.Close()
 			t.Fatal(err)
 		}

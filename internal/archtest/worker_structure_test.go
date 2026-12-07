@@ -34,7 +34,7 @@ func identifierWords(name string) []string {
 	return words
 }
 
-func p6ForbiddenName(name string) bool {
+func isForbiddenWorkerName(name string) bool {
 	if name == "ErrSessionFence" || name == "ErrBridgeServiceFence" || name == "ErrServiceChangeFence" || name == "ErrServicePublicationFence" || name == "ErrServiceSessionFence" {
 		return false
 	}
@@ -47,7 +47,7 @@ func p6ForbiddenName(name string) bool {
 	return false
 }
 
-func p6StructuralViolations(path, source string) ([]string, error) {
+func workerStructureViolations(path, source string) ([]string, error) {
 	file, err := parser.ParseFile(token.NewFileSet(), path, func() any {
 		if source == "" {
 			return nil
@@ -59,7 +59,7 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 	}
 	var bad []string
 	ast.Inspect(file, func(n ast.Node) bool {
-		if id, ok := n.(*ast.Ident); ok && p6ForbiddenName(id.Name) {
+		if id, ok := n.(*ast.Ident); ok && isForbiddenWorkerName(id.Name) {
 			bad = append(bad, "forbidden identifier "+id.Name)
 		}
 		return true
@@ -67,7 +67,7 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 	if strings.HasSuffix(path, "_test.go") {
 		return bad, nil
 	}
-	bad = append(bad, p6ChangeKeyMisuse(file)...)
+	bad = append(bad, workerChangeKeyMisuse(file)...)
 	for _, decl := range file.Decls {
 		fn, _ := decl.(*ast.FuncDecl)
 		// This check permits exactly this busy predicate and its two activity callers.
@@ -231,11 +231,11 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 				sql := strings.Join(strings.FieldsFunc(strings.ToLower(value), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' }), " ")
 				words := " " + sql + " "
 				if filepath.ToSlash(filepath.Clean(path)) != "../chat/worker_commands.go" {
-					if p6SQLWritesWorkerCommands(sql) {
+					if sqlWritesWorkerCommands(sql) {
 						bad = append(bad, "worker_commands write outside worker_commands.go")
 					}
 				}
-				if !p6DeadlineEngineFile(path) && strings.Contains(words, " worker_reports ") && strings.Contains(words, " select ") {
+				if !isWorkerDeadlineEngineFile(path) && strings.Contains(words, " worker_reports ") && strings.Contains(words, " select ") {
 					readsState := strings.Contains(words, " state ") || strings.Contains(value, "*")
 					displayProjection := fn != nil && fn.Name.Name == "projectWorkers" && sql == "select member_id adapter host_id state sub_state reason detail_json reported_at_us from worker_reports where member_id in select value from json_each"
 					// This count seam can read worker state
@@ -246,7 +246,7 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 					}
 				}
 			}
-			if !p6DeadlineEngineFile(path) && fn != nil {
+			if !isWorkerDeadlineEngineFile(path) && fn != nil {
 				if comparison, ok := n.(*ast.BinaryExpr); ok && workerviewBusyCaller(path, fn) && isPredicate(comparison) && hasState(comparison) {
 					bad = append(bad, "activity caller compares worker state directly")
 				}
@@ -283,10 +283,10 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 	return bad, nil
 }
 
-// p6ChangeKeyMisuse finds a worker change key used for anything
+// workerChangeKeyMisuse finds a worker change key used for anything
 // but an equality test against another key, or handed on by a return: the room
 // compares the keys for change only and never reads what they hold.
-func p6ChangeKeyMisuse(file *ast.File) []string {
+func workerChangeKeyMisuse(file *ast.File) []string {
 	isKey := func(e ast.Expr) bool {
 		call, ok := e.(*ast.CallExpr)
 		if !ok {
@@ -319,7 +319,7 @@ func p6ChangeKeyMisuse(file *ast.File) []string {
 	return bad
 }
 
-func p6SQLWritesWorkerCommands(sql string) bool {
+func sqlWritesWorkerCommands(sql string) bool {
 	words := strings.Fields(sql)
 	for i, word := range words {
 		j := i + 1
@@ -358,7 +358,7 @@ func TestRoomStructuralRules(t *testing.T) {
 			if entry.IsDir() || !strings.HasSuffix(path, ".go") {
 				return nil
 			}
-			bad, err := p6StructuralViolations(path, "")
+			bad, err := workerStructureViolations(path, "")
 			if err != nil {
 				return err
 			}
@@ -378,12 +378,12 @@ func TestRoomStructuralRules(t *testing.T) {
 
 func TestWorkerStructuralGuardMutations(t *testing.T) {
 	for _, name := range []string{"fence", "HTTPFence", "control_owner", "recoveryAuthority", "effect_authority", "sessionBinding", "ErrSessionFenceExtra"} {
-		if !p6ForbiddenName(name) {
+		if !isForbiddenWorkerName(name) {
 			t.Errorf("missed identifier %s", name)
 		}
 	}
 	for _, name := range []string{"ErrSessionFence", "ErrBridgeServiceFence", "defence", "bindings", "controlOwnership", "recoveryAuthorities", "effectAuthoritative"} {
-		if p6ForbiddenName(name) {
+		if isForbiddenWorkerName(name) {
 			t.Errorf("false positive %s", name)
 		}
 	}
@@ -404,7 +404,7 @@ func TestWorkerStructuralGuardMutations(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			bad, err := p6StructuralViolations("other.go", tc.source)
+			bad, err := workerStructureViolations("other.go", tc.source)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -431,7 +431,7 @@ func TestWorkerHoldCountBoundary(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			source := "package chat; func " + tc.function + "() { query := `" + tc.query + "`; _ = query }"
-			bad, err := p6StructuralViolations(tc.path, source)
+			bad, err := workerStructureViolations(tc.path, source)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -466,10 +466,10 @@ func workerviewBusyCaller(path string, fn *ast.FuncDecl) bool {
 	return false
 }
 
-// p6DeadlineEngineFile names the files that decide from worker state by
+// isWorkerDeadlineEngineFile names the files that decide from worker state by
 // design: the reply-deadline engine (room.md section 11) and the idle pass
 // built on it. Every other room-side file keeps worker state display-only.
-func p6DeadlineEngineFile(path string) bool {
+func isWorkerDeadlineEngineFile(path string) bool {
 	base := filepath.Base(path)
 	return base == "reply_deadlines.go" || base == "idle_reminders.go"
 }

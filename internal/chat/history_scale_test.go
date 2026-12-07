@@ -16,7 +16,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/storage"
 )
 
-const r8HistoryMessages = 1025
+const historySeedMessageCount = 1025
 
 func TestLongHistoryPaginationRestartAndIntegrity(t *testing.T) {
 	config := Config{}
@@ -41,10 +41,10 @@ func TestLongHistoryPaginationRestartAndIntegrity(t *testing.T) {
 	}
 	channels := []string{room.boot.Global.ID, firstChannel.ID, secondChannel.ID}
 	priorities := []string{"normal", "urgent"}
-	expected := make([]Message, 0, r8HistoryMessages)
-	requests := make([]SendMessageRequest, 0, r8HistoryMessages)
+	expected := make([]Message, 0, historySeedMessageCount)
+	requests := make([]SendMessageRequest, 0, historySeedMessageCount)
 
-	for index := 0; index < r8HistoryMessages; index++ {
+	for index := 0; index < historySeedMessageCount; index++ {
 		recipients := []string{room.boot.Human.ID}
 		switch index % 3 {
 		case 1:
@@ -78,22 +78,22 @@ func TestLongHistoryPaginationRestartAndIntegrity(t *testing.T) {
 		t.Fatalf("restart idempotency replay = %#v, %v", replayed, err)
 	}
 
-	forward := collectR8History(t, room.repo, MessageFilter{Limit: 100})
-	assertR8MessageSet(t, forward, expected, true)
+	forward := collectHistoryPages(t, room.repo, MessageFilter{Limit: 100})
+	assertHistoryMessageSet(t, forward, expected, true)
 	anchor := expected[len(expected)-1].AcceptedSequence
-	backward := collectR8History(t, room.repo, MessageFilter{AtOrBeforeSequence: &anchor, Limit: 100})
-	assertR8MessageSet(t, backward, expected, false)
+	backward := collectHistoryPages(t, room.repo, MessageFilter{AtOrBeforeSequence: &anchor, Limit: 100})
+	assertHistoryMessageSet(t, backward, expected, false)
 
-	channelMessages := collectR8History(t, room.repo, MessageFilter{ChannelID: firstChannel.ID, Limit: 100})
-	assertR8FilterCount(t, channelMessages, func(message Message) bool { return message.ChannelID == firstChannel.ID }, expected)
-	humanMessages := collectR8History(t, room.repo, MessageFilter{RecipientMemberID: room.boot.Human.ID, Limit: 100})
-	assertR8FilterCount(t, humanMessages, func(message Message) bool {
+	channelMessages := collectHistoryPages(t, room.repo, MessageFilter{ChannelID: firstChannel.ID, Limit: 100})
+	assertHistoryFilterCount(t, channelMessages, func(message Message) bool { return message.ChannelID == firstChannel.ID }, expected)
+	humanMessages := collectHistoryPages(t, room.repo, MessageFilter{RecipientMemberID: room.boot.Human.ID, Limit: 100})
+	assertHistoryFilterCount(t, humanMessages, func(message Message) bool {
 		return containsString(message.RecipientIDs, room.boot.Human.ID)
 	}, expected)
-	priorityMessages := collectR8History(t, room.repo, MessageFilter{Priority: "urgent", Limit: 100})
-	assertR8FilterCount(t, priorityMessages, func(message Message) bool { return message.Priority == "urgent" }, expected)
-	firstInbox := collectR8Inbox(t, room.repo, firstAgent.ID)
-	assertR8FilterCount(t, firstInbox, func(message Message) bool {
+	priorityMessages := collectHistoryPages(t, room.repo, MessageFilter{Priority: "urgent", Limit: 100})
+	assertHistoryFilterCount(t, priorityMessages, func(message Message) bool { return message.Priority == "urgent" }, expected)
+	firstInbox := collectInboxPages(t, room.repo, firstAgent.ID)
+	assertHistoryFilterCount(t, firstInbox, func(message Message) bool {
 		return containsString(message.RecipientIDs, firstAgent.ID)
 	}, expected)
 
@@ -116,8 +116,8 @@ func TestLongHistoryPaginationRestartAndIntegrity(t *testing.T) {
 			break
 		}
 	}
-	if acceptedEvents != r8HistoryMessages {
-		t.Fatalf("message.accepted events = %d, want %d", acceptedEvents, r8HistoryMessages)
+	if acceptedEvents != historySeedMessageCount {
+		t.Fatalf("message.accepted events = %d, want %d", acceptedEvents, historySeedMessageCount)
 	}
 	var watermark int64
 	if err := room.store.DB().QueryRow("SELECT coalesce(max(sequence), 0) FROM durable_events").Scan(&watermark); err != nil || eventCursor != watermark {
@@ -146,15 +146,15 @@ func TestLongHistoryPaginationRestartAndIntegrity(t *testing.T) {
 		t.Fatalf("SQLite pool stats = %#v", stats)
 	}
 
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM messages", r8HistoryMessages)
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM idempotency_records", r8HistoryMessages+2)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM messages", historySeedMessageCount)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM idempotency_records", historySeedMessageCount+2)
 	// Retained messages each have one idempotency row, alongside the two
 	// channel-create rows; message creation adds no activity-ledger copy.
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM activity_records", 2)
 	if got := len(room.sessions.Snapshots()); got != 1 {
 		t.Fatalf("session count %d", got)
 	}
-	assertR8SQLiteIntegrity(t, room.store)
+	assertHistorySQLiteIntegrity(t, room.store)
 	if _, err := room.store.DB().Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +256,7 @@ func TestRoomEntitiesOutgrowFormerLifetimeCaps(t *testing.T) {
 			t.Fatalf("set maximum instruction for %s: %v", channel.ID, err)
 		}
 	}
-	assertR8RejectedWithoutDurableMutation(t, room, ErrInvalidRequest, func() error {
+	assertHistoryRejectionLeavesStateIntact(t, room, ErrInvalidRequest, func() error {
 		_, err := room.repo.UpdateInstruction(room.ctx, room.actor, room.boot.Global.ID, 1, maximumInstruction+"x")
 		return err
 	})
@@ -279,7 +279,7 @@ func TestRoomEntitiesOutgrowFormerLifetimeCaps(t *testing.T) {
 	// retain compact activity rows; this records current no-pruning growth.
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM activity_records",
 		agentWaveSize+129+1+1+129)
-	assertR8SQLiteIntegrity(t, room.store)
+	assertHistorySQLiteIntegrity(t, room.store)
 }
 
 func restartFixtureRoom(t *testing.T, room *roomFixture, config Config, instanceID string) {
@@ -312,7 +312,7 @@ func restartFixtureRoom(t *testing.T, room *roomFixture, config Config, instance
 	room.operator, room.actor = operator, ActorFromSession(operator.Session)
 }
 
-func collectR8History(t *testing.T, repository *Repository, filter MessageFilter) []Message {
+func collectHistoryPages(t *testing.T, repository *Repository, filter MessageFilter) []Message {
 	t.Helper()
 	result := make([]Message, 0)
 	for {
@@ -335,7 +335,7 @@ func collectR8History(t *testing.T, repository *Repository, filter MessageFilter
 	}
 }
 
-func collectR8Inbox(t *testing.T, repository *Repository, memberID string) []Message {
+func collectInboxPages(t *testing.T, repository *Repository, memberID string) []Message {
 	t.Helper()
 	filter := MessageFilter{Limit: 100, RecipientMemberID: memberID}
 	result := make([]Message, 0)
@@ -352,7 +352,7 @@ func collectR8Inbox(t *testing.T, repository *Repository, memberID string) []Mes
 	}
 }
 
-func assertR8MessageSet(t *testing.T, got, want []Message, requireOrder bool) {
+func assertHistoryMessageSet(t *testing.T, got, want []Message, requireOrder bool) {
 	t.Helper()
 	if len(got) != len(want) {
 		t.Fatalf("message count = %d, want %d", len(got), len(want))
@@ -377,7 +377,7 @@ func assertR8MessageSet(t *testing.T, got, want []Message, requireOrder bool) {
 	}
 }
 
-func assertR8FilterCount(t *testing.T, got []Message, predicate func(Message) bool, all []Message) {
+func assertHistoryFilterCount(t *testing.T, got []Message, predicate func(Message) bool, all []Message) {
 	t.Helper()
 	want := 0
 	for _, message := range all {
@@ -395,7 +395,7 @@ func assertR8FilterCount(t *testing.T, got []Message, predicate func(Message) bo
 	}
 }
 
-func assertR8RejectedWithoutDurableMutation(t *testing.T, room *roomFixture, want error, operation func() error) {
+func assertHistoryRejectionLeavesStateIntact(t *testing.T, room *roomFixture, want error, operation func() error) {
 	t.Helper()
 	beforeMembers := queryCount(t, room.store.DB(), "SELECT count(*) FROM members")
 	beforeChannels := queryCount(t, room.store.DB(), "SELECT count(*) FROM channels")
@@ -418,7 +418,7 @@ func assertR8RejectedWithoutDurableMutation(t *testing.T, room *roomFixture, wan
 	}
 }
 
-func assertR8SQLiteIntegrity(t *testing.T, store *storage.Store) {
+func assertHistorySQLiteIntegrity(t *testing.T, store *storage.Store) {
 	t.Helper()
 	var integrity string
 	if err := store.DB().QueryRow("PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {

@@ -19,7 +19,7 @@ import (
 
 const (
 	stressProjectCount = 4
-	crashRounds    = 6
+	crashRounds        = 6
 )
 
 type crashTestProject struct {
@@ -67,9 +67,9 @@ func TestMultiProjectCrashLoopAndResourceRecovery(t *testing.T) {
 		status := externalStatus(t, harness, projects[index].path)
 		projects[index].projectID, projects[index].socket, projects[index].pid = status.ProjectID, status.SocketPath, status.PID
 		seenPIDs[status.PID] = true
-		seedR8Project(t, &projects[index])
+		seedCrashProject(t, &projects[index])
 	}
-	assertR8RuntimeIdentities(t, projects)
+	assertDistinctRuntimeIdentities(t, projects)
 
 	for round := 0; round < crashRounds; round++ {
 		for index := range projects {
@@ -102,7 +102,7 @@ func TestMultiProjectCrashLoopAndResourceRecovery(t *testing.T) {
 				t.Fatalf("round %d project %d old handle status=%d", round, index, code)
 			}
 			projects[index].handle, _ = externalOperator(t, client, true)
-			assertR8ProjectHistory(t, client, projects[index].handle, projects, index)
+			assertCrashProjectHistory(t, client, projects[index].handle, projects, index)
 
 			for other, wantPID := range otherPIDs {
 				otherStatus := externalStatus(t, harness, projects[other].path)
@@ -111,12 +111,12 @@ func TestMultiProjectCrashLoopAndResourceRecovery(t *testing.T) {
 						round, index, other, wantPID, otherStatus.PID)
 				}
 			}
-			assertR8RuntimeIdentities(t, projects)
+			assertDistinctRuntimeIdentities(t, projects)
 		}
 	}
 
 	target := &projects[0]
-	baselineFDs := r8ProcEntryCount(t, target.pid, "fd")
+	baselineFDs := countProcessEntries(t, target.pid, "fd")
 	client := newExternalAPIClient(target.socket)
 	for index := 0; index < 200; index++ {
 		code, body := client.request(t, http.MethodGet, "/v1/project", "", target.handle, nil)
@@ -126,10 +126,10 @@ func TestMultiProjectCrashLoopAndResourceRecovery(t *testing.T) {
 	}
 	target.handle, _ = externalOperator(t, client, true)
 	for index := 0; index < 32; index++ {
-		openAndCloseR8SSE(t, client, target.handle)
+		openAndCloseProjectEventStream(t, client, target.handle)
 	}
-	fdCount := waitR8FDRecovery(t, target.pid, baselineFDs+4)
-	threadCount := r8ProcEntryCount(t, target.pid, "task")
+	fdCount := waitForFDRecovery(t, target.pid, baselineFDs+4)
+	threadCount := countProcessEntries(t, target.pid, "task")
 	if fdCount > 32 || threadCount > 32 {
 		t.Fatalf("server resources after churn: fds=%d threads=%d", fdCount, threadCount)
 	}
@@ -146,7 +146,7 @@ func TestMultiProjectCrashLoopAndResourceRecovery(t *testing.T) {
 	}
 }
 
-func seedR8Project(t *testing.T, runtime *crashTestProject) {
+func seedCrashProject(t *testing.T, runtime *crashTestProject) {
 	t.Helper()
 	client := newExternalAPIClient(runtime.socket)
 	handle, memberID := externalOperator(t, client, true)
@@ -169,7 +169,7 @@ func seedR8Project(t *testing.T, runtime *crashTestProject) {
 	runtime.handle = handle
 }
 
-func assertR8ProjectHistory(t *testing.T, client *externalAPIClient, handle string, projects []crashTestProject, owner int) {
+func assertCrashProjectHistory(t *testing.T, client *externalAPIClient, handle string, projects []crashTestProject, owner int) {
 	t.Helper()
 	code, body := client.request(t, http.MethodGet, "/v1/messages?limit=100", "", handle, nil)
 	if code != http.StatusOK || !bytes.Contains(body, []byte(projects[owner].marker)) {
@@ -182,7 +182,7 @@ func assertR8ProjectHistory(t *testing.T, client *externalAPIClient, handle stri
 	}
 }
 
-func assertR8RuntimeIdentities(t *testing.T, projects []crashTestProject) {
+func assertDistinctRuntimeIdentities(t *testing.T, projects []crashTestProject) {
 	t.Helper()
 	pids, sockets, projectIDs := map[int]bool{}, map[string]bool{}, map[string]bool{}
 	for index, runtime := range projects {
@@ -196,7 +196,7 @@ func assertR8RuntimeIdentities(t *testing.T, projects []crashTestProject) {
 	}
 }
 
-func openAndCloseR8SSE(t *testing.T, client *externalAPIClient, handle string) {
+func openAndCloseProjectEventStream(t *testing.T, client *externalAPIClient, handle string) {
 	t.Helper()
 	code, snapshotBody := client.request(t, http.MethodGet, "/v1/snapshot", "", handle, nil)
 	var snapshot struct {
@@ -259,7 +259,7 @@ func openAndCloseR8SSE(t *testing.T, client *externalAPIClient, handle string) {
 	}
 }
 
-func r8ProcEntryCount(t *testing.T, pid int, child string) int {
+func countProcessEntries(t *testing.T, pid int, child string) int {
 	t.Helper()
 	entries, err := os.ReadDir(fmt.Sprintf("/proc/%d/%s", pid, child))
 	if err != nil {
@@ -268,12 +268,12 @@ func r8ProcEntryCount(t *testing.T, pid int, child string) int {
 	return len(entries)
 }
 
-func waitR8FDRecovery(t *testing.T, pid, maximum int) int {
+func waitForFDRecovery(t *testing.T, pid, maximum int) int {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	last := 0
 	for time.Now().Before(deadline) {
-		last = r8ProcEntryCount(t, pid, "fd")
+		last = countProcessEntries(t, pid, "fd")
 		if last <= maximum {
 			return last
 		}
