@@ -21,7 +21,7 @@ describe("UI primitives",()=>{
  it("renders Base UI overlay triggers",()=>{const html=renderToStaticMarkup(<><Popover label="Help" trigger={<Button>Help</Button>}>Details</Popover><Menu trigger={<Button>Actions</Button>} items={[{id:"edit",label:"Edit"}]} onSelect={()=>undefined}/></>);expect(html).toContain("Help");expect(html).toContain("Actions");});
 });
 
-describe("the hidden file chooser (AT-373)", () => {
+describe("the hidden file chooser", () => {
   it("is not a Tab stop but keeps its accessible name", () => {
     const html = renderToStaticMarkup(<FileInput label="Choose attachments" />);
     expect(html).toContain('tabindex="-1"');

@@ -5,7 +5,7 @@ import {expect, it, vi} from "vitest";
 import {UsageMeter} from "./usage-ui";
 import type {UsageLine} from "./usage-summary";
 
-it("F-1 touch toggles the pinned gauge after a live update, while outside touch still dismisses", async () => {
+it("touch toggles the pinned gauge after a live update, while outside touch still dismisses", async () => {
   vi.stubGlobal("matchMedia", (query: string) => ({matches: query === "(hover: none)", addEventListener() {}, removeEventListener() {}}));
   const host = document.createElement("div"), root = createRoot(host);
   document.body.append(host);
@@ -39,7 +39,7 @@ it("F-1 touch toggles the pinned gauge after a live update, while outside touch 
   }
 });
 
-it("capitalizes the visible usage window names (UW-6)", async () => {
+it("capitalizes the visible usage window names", async () => {
   vi.stubGlobal("matchMedia", () => ({matches: false, addEventListener() {}, removeEventListener() {}}));
   const host = document.createElement("div");
   document.body.append(host);

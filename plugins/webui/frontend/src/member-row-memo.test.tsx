@@ -7,7 +7,7 @@ import type {Reorder} from "./sidebar-order-ui";
 import {RoomController, type RoomTransport} from "./state";
 import type {Member, RoomSnapshot} from "./types";
 
-// AT-399 rule 1: a render of the Members list that changes nothing a row shows renders no row, so a keystroke in the composer does not
+// a render of the Members list that changes nothing a row shows renders no row, so a keystroke in the composer does not
 // pay for every member's menu.
 let root: Root, host: HTMLElement;
 beforeEach(() => {

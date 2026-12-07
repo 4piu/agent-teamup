@@ -23,16 +23,16 @@ func TestWorkerConversationBrowserRoute(t *testing.T) {
 // The browser proxy must keep waiting beyond the relay's ten-second answer
 // deadline. Exercise the proxy's actual upstream client, with a quiet room.
 func TestWorkerConversationProxyWait(t *testing.T) {
-	core := newW6Core(t)
+	core := newEventProxyCore(t)
 	running := startTestLauncherFor(t, testBootstrap(t, core.socketPath), Options{})
 	cookie, _ := signInBrowser(t, running)
 	core.allowBootstrap.Store(true)
 	core.refuseWith.Store(func(writer http.ResponseWriter) {
 		time.Sleep(12 * time.Second)
-		w6RoomError(http.StatusGatewayTimeout, "host_no_answer", "Ada's machine didn't answer in time. Try again.")(writer)
+		eventProxyRoomError(http.StatusGatewayTimeout, "host_no_answer", "Ada's machine didn't answer in time. Try again.")(writer)
 	})
 	started := time.Now()
-	response, err := w6Get(t, running, cookie, "/api/v1/workers/mem_a/conversation?before=c%3A100", 15*time.Second)
+	response, err := getEventProxy(t, running, cookie, "/api/v1/workers/mem_a/conversation?before=c%3A100", 15*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}

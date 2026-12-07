@@ -19,7 +19,7 @@ export {createBrowserTransport, HTTPError, TransportResponseLostError};
 export type {BrowserSession, EventSourceLike, RoomTransport};
 
 export const messageWindowLimit = 300;
-/** READSCROLL R-7: every page read: the latest page, older and newer pages, and the messages after an open's target. */
+/** every page read: the latest page, older and newer pages, and the messages after an open's target. */
 const historyPageSize = 100;
 /** An open reads this many messages up to and including its target. */
 const openOlderSize = 60;
@@ -87,7 +87,7 @@ function validLimitHold(value: NonNullable<LiveMember["activity"]>["limit_hold"]
 
 /**
  * The newest sequence a list may read up to: the snapshot's watermark, or the newest message the stream announced since, if
- * that is later. A list that read only up to an older watermark would miss the message that made it read again (AT-134).
+ * that is later. A list that read only up to an older watermark would miss the message that made it read again.
  */
 export function readBound(snapshot: Pick<RoomSnapshot, "through_sequence">, head?: number): number {
   return Math.max(snapshot.through_sequence, head ?? 0);
@@ -110,7 +110,7 @@ function parseEvent<T>(event: MessageEvent<string>): T {
   return JSON.parse(event.data) as T;
 }
 
-/** Durable events that describe a service's lifecycle or its published resources, not the room (E1 C-14): explicit no-ops. */
+/** Durable events that describe a service's lifecycle or its published resources, not the room: explicit no-ops. */
 interface DurableDocument {sequence: number; event_type?: string; resource_type?: string; resource_id?: string; resource_revision?: number; correlation_id?: string}
 const serviceStateEvents: ReadonlySet<string> = new Set(["service.resource.updated", "service.resources.reset", "service.runtime.updated"]);
 
@@ -129,7 +129,7 @@ export function attachmentLimitsOf(config: import("./types").ConfigDocument | un
   return {max_attachment_bytes, max_message_attachments, max_message_bytes};
 }
 
-/** The running wake delays for normal and low mail (W5-8) in a configuration document; throws when the room doesn't give valid ones. */
+/** The running wake delays for normal and low mail in a configuration document; throws when the room doesn't give valid ones. */
 export function priorityDelaysOf(config: import("./types").ConfigDocument | undefined): import("./composition").PriorityDelays {
   const running = (key: string): unknown => Array.isArray(config?.entries) ? config.entries.find(entry => entry?.key === key)?.running : undefined;
   const normal_delay_ms = running("normal_delay_ms"), low_delay_ms = running("low_delay_ms");
@@ -143,14 +143,14 @@ export class RoomController {
   private readonly listeners = new Set<(state: RoomView) => void>();
   private source?: EventSourceLike;
   private generation = 0;
-  /** AT-469 OL-1: the only record of the message reads the page owes (announced arrivals, changes to shown messages, failed reads). */
+  /** the only record of the message reads the page owes (announced arrivals, changes to shown messages, failed reads). */
   private readonly owed = new OwedLedger();
-  /** OL-14: the current refresh while its read is out; a refresh that started later abandons an earlier one, which no longer holds the gate. */
+  /** the current refresh while its read is out; a refresh that started later abandons an earlier one, which no longer holds the gate. */
   private refreshOut = 0;
   private refreshTokens = 0;
-  /** The ledger's generation when the last refresh started: the limit of 40 counts only entries raised after it (OL-3). */
+  /** The ledger's generation when the last refresh started: the limit of 40 counts only entries raised after it. */
   private refreshGeneration = 0;
-  /** OL-9: the one wake-up for the start decision, and the time it is due; the clock never reads earlier than a timer that has fired. */
+  /** the one wake-up for the start decision, and the time it is due; the clock never reads earlier than a timer that has fired. */
   private owedTimer?: number;
   private owedTimerAt = 0;
   private clockFloor = 0;
@@ -163,12 +163,12 @@ export class RoomController {
   private refreshRequest = 0;
   private retryTimer?: number;
   private refetchTimer?: number;
-  // Messages the room announced (message.accepted) and this tab has yet to read, one by one, in a 50 ms collection window (AT-134).
+  // Messages the room announced (message.accepted) and this tab has yet to read, one by one, in a 50 ms collection window.
   // Entries this view already presented since the last
   // resynchronization. A failed Seen write is not retried until the next
   // resynchronization reads the authoritative state again.
   private readonly presentedSeen = new Set<string>();
-  // The unread summary (P-2): one read at a time, at most one a second, and one more afterwards when something changed meanwhile.
+  // The unread summary: one read at a time, at most one a second, and one more afterwards when something changed meanwhile.
   private inboxRead?: Promise<void>;
   private unreadStartedAt = 0;
   private unreadDirty = false;
@@ -176,18 +176,18 @@ export class RoomController {
   private questionCountTimer?: number;
   private readonly questionEventPending = new Set<string>();
   // After a dropped stream the replayed message events are held: a small replay is applied one by one once it goes quiet, a
-  // large one (over shownEventLimit announcements, however it is chunked) is replaced by one window read (P-1).
+  // large one (over shownEventLimit announcements, however it is chunked) is replaced by one window read.
   private holding = false;
-  /** OL-14: the stream whose reconnect refresh is out; a newer stream abandons an older one's. */
+  /** the stream whose reconnect refresh is out; a newer stream abandons an older one's. */
   private recoveryRefresh: unknown;
-  /** OL-14: the stream whose reconnect refresh has answered, and the sequence it reached: a first-frame reset not beyond it needs no second refresh. */
+  /** the stream whose reconnect refresh has answered, and the sequence it reached: a first-frame reset not beyond it needs no second refresh. */
   private recoveryGeneration = 0;
-  /** OL-14, R-34a: the stream's reconnect work (re-queue the failed reads, ask for the originals, record the reset coverage) is owed to the first refresh that answers, whichever one that is; it belongs to that stream and ends with it. */
+  /** the stream's reconnect work (re-queue the failed reads, ask for the originals, record the reset coverage) is owed to the first refresh that answers, whichever one that is; it belongs to that stream and ends with it. */
   private reconnectOwed: unknown;
   private reconnectCover?: {stream: unknown; through: number};
-  /** A reconnect refresh could not inspect what arrived in the gap: the open lists read once after it (P-1). */
+  /** A reconnect refresh could not inspect what arrived in the gap: the open lists read once after it. */
   private listsStale = false;
-  /** A burst of announced arrivals was turned into one window read (P-5). */
+  /** A burst of announced arrivals was turned into one window read. */
   private arrivalBurst = false;
   private heldEvents: Array<{sequence: number; document: DurableDocument}> = [];
   private heldTimer?: number;
@@ -200,15 +200,15 @@ export class RoomController {
   private newerPagingError?: Text;
   private newerErrorDismissed = false;
   private announcementFloor = 0;
-  // The messages of the selected channel the controller knows of that the window lacks (MB-10, MB-11): sequence -> whether it counts as newer
+  // The messages of the selected channel the controller knows of that the window lacks: sequence -> whether it counts as newer
   // (another member's, announced after the newest shown). hasNewer and newerCount are derived from it in `patch`, never carried.
   private readonly missing = new Map<number, boolean>();
   private countMissing(): number { let count = 0; for (const counted of this.missing.values()) if (counted) count++; return count; }
-  // Set when a Jump's read failed: the window may have a gap below its end, so Retry is the latest-page read, not a forward page (MB-10).
+  // Set when a Jump's read failed: the window may have a gap below its end, so Retry is the latest-page read, not a forward page.
   private latestRetry?: {channel: string; request: number};
   private get latestRetryChannel(): string | undefined { return this.latestRetry?.request === this.channelRequest ? this.latestRetry.channel : undefined; }
   // Which request's read owns each loading flag. The flags are derived from them in `patch`: a read owns its flag only while its request is the
-  // current one, so any takeover (a refresh, opening a message, a channel change, another Jump) releases what a superseded read held (MB-11a).
+  // current one, so any takeover (a refresh, opening a message, a channel change, another Jump) releases what a superseded read held.
   private olderOwner?: number;
   private newerOwner?: number;
   private ownRead(read: {request: number; promise: Promise<void>} | undefined): Promise<void> | undefined { return read?.request === this.channelRequest ? read.promise : undefined; }
@@ -222,7 +222,7 @@ export class RoomController {
   private unreadChannelActive = true;
   private olderRead?: {request: number; promise: Promise<void>};
   private refreshRead?: Promise<void>;
-  // Background reads that failed while older data stayed on screen, by what was read (AT-144 D1).
+  // Background reads that failed while older data stayed on screen, by what was read.
   private readonly staleReads = new Map<string, () => Promise<unknown>>();
   // Messages whose read mark did not save, so Try again sends the same ones.
   private readonly unsavedReadMarks = new Set<string>();
@@ -293,7 +293,7 @@ export class RoomController {
 
   current(): RoomView { return this.state; }
 
-  /** The person was active in this browser; the room keeps its own time (AT-415). */
+  /** The person was active in this browser; the room keeps its own time. */
   async reportHumanActivity(signal?: AbortSignal): Promise<void> {
     await this.transport.fetchJSON("/api/v1/session/human-activity", {method: "POST", signal});
   }
@@ -313,18 +313,18 @@ export class RoomController {
 
   async refreshAfterActivation(): Promise<void> {if (!this.stopped) await this.resynchronize("refresh");}
 
-  /** The channel to open first, when the person left one open before (F-2); read once the member is known. */
+  /** The channel to open first, when the person left one open before; read once the member is known. */
   startChannel?: (memberID: string) => string | undefined;
 
   async start(): Promise<void> {
-    // CF-2: the page reads its configuration once when it starts; every part that shows a value takes it from that read.
+    // the page reads its configuration once when it starts; every part that shows a value takes it from that read.
     void this.configSettings.load();
     await this.resynchronize("connecting");
   }
 
   /**
-   * W-6: the room's own refusals end this tab. `teamup_updated` (409) means the room expects another protocol; `replaced` (401)
-   * means a newer connection took over; the launcher's `room_too_old` (409, P7 A18) means the room is older than this app.
+   * the room's own refusals end this tab. `teamup_updated` means the room expects another protocol; `replaced`
+   * means a newer connection took over; the launcher's `room_too_old` means the room is older than this app.
    * Each is terminal until the person reloads: every room request made through the guarded transport after it is refused
    * here, without leaving the page.
    */
@@ -483,7 +483,7 @@ export class RoomController {
     const current = options.stillCurrent ?? (() => true);
     const sameChannel = options.channelID === undefined || options.channelID === this.state.selectedChannelID;
     if (sameChannel && this.state.messages.some(message => message.id === messageID)) {
-      // Back from a personal view, the target is already in the window: the channel's unread entry is still captured (R-6).
+      // Back from a personal view, the target is already in the window: the channel's unread entry is still captured.
       if (this.state.selectedChannelID) this.enterUnreadChannel(this.state.selectedChannelID);
       return true;
     }
@@ -525,13 +525,13 @@ export class RoomController {
     else this.acceptPageHead(channel, pageHead, headBeforeRead);
   }
 
-  /** Where the reader is, for a refresh that keeps the place (P-1). */
+  /** Where the reader is, for a refresh that keeps the place. */
   setViewAnchor(source: () => string | undefined): void { this.viewAnchor = source; }
   private viewAnchor: () => string | undefined = () => undefined;
-  /** How the page commits a state change: synchronously when the page supplies `flushSync`, so a label or a page is on the screen before the next task (MB-11b(2)). */
+  /** How the page commits a state change: synchronously when the page supplies `flushSync`, so a label or a page is on the screen before the next task. */
   setViewCommit(commit: (apply: () => void) => void): void { this.viewCommit = commit; }
   private viewCommit: (apply: () => void) => void = apply => apply();
-  /** Resolves when the page may add a history page: not while the person's own gesture keeps the list from setting the scroll (MB-11b(2)). */
+  /** Resolves when the page may add a history page: not while the person's own gesture keeps the list from setting the scroll. */
   setViewSettled(settled: () => Promise<void>): void { this.viewSettled = settled; }
   private viewSettled: () => Promise<void> = () => Promise.resolve();
 
@@ -651,7 +651,7 @@ export class RoomController {
   private acceptPageHead(channel: string, pageHead: number, headBeforeRead: number): void {
     const current = this.channelHeads.get(channel) ?? 0;
     this.channelHeads.set(channel, Math.max(pageHead, current > headBeforeRead ? current : 0));
-    // A head the room's own page settles below a message we only announced: that message is not there (MB-10).
+    // A head the room's own page settles below a message we only announced: that message is not there.
     const head = this.channelHeads.get(channel) ?? 0;
     if (channel === this.state.selectedChannelID) for (const sequence of [...this.missing.keys()]) if (sequence > head) this.missing.delete(sequence);
   }
@@ -664,11 +664,11 @@ export class RoomController {
       messageChange:this.messageChange(reason)});
   }
 
-  // The Jump whose window follows the latest (MB-10): its own request, the channel, and what the window held at its first publication.
+  // The Jump whose window follows the latest: its own request, the channel, and what the window held at its first publication.
   private jumpFollowing?: {request: number; channel: string};
   private windowEnd(): number { return this.state.messages.at(-1)?.accepted_sequence ?? 0; }
 
-  /** `retry`: the person's Retry after a failed Jump read, shown on the newer pager (MB-11a); otherwise the Jump itself. */
+  /** `retry`: the person's Retry after a failed Jump read, shown on the newer pager; otherwise the Jump itself. */
   async jumpToLatest(retry = false): Promise<void> {
     const channel = this.state.selectedChannelID;
     if (!channel) return;
@@ -680,7 +680,7 @@ export class RoomController {
     let following: {request: number; channel: string} | undefined;
     // A publication that replaces the window supersedes every read started against the window it replaced (an older or forward page the
     // person asked for meanwhile would no longer abut it): each publication of this Jump takes a new request, and the Jump keeps what it
-    // owns itself (MB-10).
+    // owns itself.
     const takeRequest = () => {
       const previous = request;
       request = ++this.channelRequest;
@@ -695,10 +695,10 @@ export class RoomController {
       if (this.olderOwner === request) this.olderOwner = undefined;
       this.acceptLatestPage(channel, page, headBeforeRead, "latest");
       // Messages the room accepted while this read was in flight lie beyond the page: read the latest page again, as the room now knows it,
-      // until the window reaches the channel's head, so the view ends at the newest message (MB-10). A failed read stays visible as the
+      // until the window reaches the channel's head, so the view ends at the newest message. A failed read stays visible as the
       // newer-page error with the count intact.
       // From the first publication on the window follows the latest: a message of this channel read meanwhile appends as a live arrival
-      // (MB-11) and the next page's merge keeps it, so a steady stream needs at most one further read.
+      //  and the next page's merge keeps it, so a steady stream needs at most one further read.
       following = this.jumpFollowing = {request, channel};
       try {
         for (let end = this.windowEnd(); !this.stopped && request === this.channelRequest && this.state.hasNewer;) {
@@ -827,7 +827,7 @@ export class RoomController {
     this.pendingChannelCreation = undefined;
     this.patch({channelCreation: undefined});
     this.applyChannel(channel);
-    // The new channel opens as if chosen in the sidebar, before its instruction is saved (F-1).
+    // The new channel opens as if chosen in the sidebar, before its instruction is saved.
     pending.opened?.(channel.id);
     if (pending.instruction.trim()) {
       try { await this.updateInstruction(channel.id, {expected_revision: 0, text: pending.instruction}); }
@@ -860,7 +860,7 @@ export class RoomController {
     try {value = await this.transport.fetchJSON<import("./types").Instruction>(`/api/v1/channels/${encodeURIComponent(channelID)}/instructions`);}
     catch (error) {
       if (!(error instanceof HTTPError) || error.status !== 404 || !this.state.snapshot?.channels.some(channel => channel.id === channelID)) throw error;
-      // R-5: only a known channel's missing instruction means never set.
+      // only a known channel's missing instruction means never set.
       value = {channel_id:channelID,text:"",revision:0,author_role:"",updated_at:""};
     }
     const prior = this.state.snapshot?.instructions.find(item => item.channel_id === channelID);
@@ -891,7 +891,7 @@ export class RoomController {
   async updateMemberProfile(memberID: string, body: {expected_revision: number; profile: "worker" | "coordinator"}): Promise<Member> { const member = await this.roomMutation<Member>(`/api/v1/members/${encodeURIComponent(memberID)}/profile`, "PUT", body); this.applyMember(member); return member; }
 
   /**
-   * A write returns the changed resource, which the caller applies (P-4); nothing else is read. A refused write reads the
+   * A write returns the changed resource, which the caller applies; nothing else is read. A refused write reads the
    * snapshot once, so the person sees the revision that won.
    */
   private async roomMutation<T = unknown>(path: string, method: string, body?: unknown, idempotencyKey?: string): Promise<T> {
@@ -941,11 +941,11 @@ export class RoomController {
     this.refreshRead = reading;
     void reading.finally(() => {
       if (this.refreshRead === reading) this.refreshRead = undefined;
-      if (this.refreshOut !== token) return; // abandoned by a refresh that started later (OL-14)
+      if (this.refreshOut !== token) return; // abandoned by a refresh that started later
       this.refreshOut = 0;
-      // OL-3: the refresh's answer asks the same start decision as every other trigger, after the collection time (not while the room can't be reached: the next refresh does).
+      // the refresh's answer asks the same start decision as every other trigger, after the collection time (not while the room can't be reached: the next refresh does).
       if (this.state.connection !== "lost" && this.owed.size() > 0) this.decideOwed();
-      // OL-14: the current refresh owns the held events of a recovery, whichever refresh began it: its answer releases them.
+      // the current refresh owns the held events of a recovery, whichever refresh began it: its answer releases them.
       this.finishRecovery();
     });
     return reading;
@@ -962,7 +962,7 @@ export class RoomController {
     }
     // The fresh history carries current read state; the reopened stream
     // replays any later change.
-    // OL-5: the generation of every owed entry when this refresh starts; it settles only entries whose generation hasn't moved.
+    // the generation of every owed entry when this refresh starts; it settles only entries whose generation hasn't moved.
     const owedAtStart = this.owed.refreshStart();
     this.refreshGeneration = this.owed.generationNow();
     // A refresh while connected keeps the open stream: it re-reads the room
@@ -989,10 +989,10 @@ export class RoomController {
       if (stale()) return;
       this.roomInstructions.accept(snapshot.room_instructions);
       snapshot.room_instructions = this.roomInstructions.current().value!;
-      // The first open starts where the person left off when that channel is still active (F-2).
+      // The first open starts where the person left off when that channel is still active.
       const remembered = this.state.selectedChannelID === undefined && snapshot.caller.member_id ? this.startChannel?.(snapshot.caller.member_id) : undefined;
       const selectedChannelID = initialChannel(snapshot, this.state.selectedChannelID ?? (remembered !== undefined && activeChannels(snapshot).some(channel => channel.id === remembered) ? remembered : undefined));
-      // A refresh keeps the reader's window, not the history (P-1): the latest page when the window reaches the latest message,
+      // A refresh keeps the reader's window, not the history: the latest page when the window reaches the latest message,
       // else the messages around the one at the top of the viewport.
       const windowed = selectedChannelID === this.state.selectedChannelID && this.state.messages.length > 0;
       const preserveWindow = windowed && this.state.hasNewer;
@@ -1042,7 +1042,7 @@ export class RoomController {
       if (this.unreadChannelActive) this.enterUnreadChannel(selectedChannelID ?? "");
       if (selectedChannelID !== this.state.selectedChannelID) { this.pagingError = undefined; this.pagingErrorDismissed = false; }
       const reset = keepStream ? this.pendingReset : undefined;
-      // A replace never drops a message this tab holds for the open channel above the read's bound, the person's own sends included (F-6).
+      // A replace never drops a message this tab holds for the open channel above the read's bound, the person's own sends included.
       const keepNewer = <T extends {messages: Message[]}>(history: T): T => {
         if (selectedChannelID !== this.state.selectedChannelID) return history;
         const newer = this.state.messages.filter(message => message.channel_id === selectedChannelID && message.accepted_sequence > snapshot.through_sequence);
@@ -1055,9 +1055,9 @@ export class RoomController {
         if (missing.length > 0) snapshot.members = [...snapshot.members, ...missing];
       }
       if (reset) {
-        // cursor_reset (A9): the whole view is replaced in one patch, so nothing is blanked on the way.
+        // cursor_reset: the whole view is replaced in one patch, so nothing is blanked on the way.
         this.pendingReset = undefined;
-        this.retry = 0; // RB-1: the refresh a cursor_reset starts has answered
+        this.retry = 0; // the refresh a cursor_reset starts has answered
         this.durableCursor = Math.max(this.durableCursor, reset.cursor);
         this.patch({snapshot, live: reset.live, personalRefreshRevision:(this.state.personalRefreshRevision??0)+1, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...keepNewer(historyState(page)), messageChange: this.messageChange(reason)});
       } else if (keepStream) {
@@ -1068,7 +1068,7 @@ export class RoomController {
         // stream will not repeat it.
         const shown = new Map(this.state.messages.map((message) => [message.id, message]));
         const history = historyState(page);
-        // Messages this tab applied from the stream that are newer than this snapshot are not in its history; they stay (AT-134 D6).
+        // Messages this tab applied from the stream that are newer than this snapshot are not in its history; they stay.
         const newer = selectedChannelID === this.state.selectedChannelID
           ? this.state.messages.filter((message) => message.channel_id === selectedChannelID && message.accepted_sequence > snapshot.through_sequence) : [];
         const fromHistory = history.messages.map((message) => {
@@ -1087,15 +1087,15 @@ export class RoomController {
       }
       // The history just read carries the current ticks, reactions and question card of every message it holds.
       for (const kind of [...this.staleReads.keys()]) if (/^question:/.test(kind) && fresh.has(kind.slice(kind.indexOf(":") + 1))) this.readSucceeded(kind);
-      // OL-5: an entry whose message the refresh read is settled. Every other entry stays and is read next.
+      // an entry whose message the refresh read is settled. Every other entry stays and is read next.
       this.owed.refreshEnd(owedAtStart, fresh);
-      // R-34a: the answer of the refresh a reconnect starts asks again for every read whose last attempt failed.
-      // The work belongs to the stream that is still the current one (OL-14).
+      // the answer of the refresh a reconnect starts asks again for every read whose last attempt failed.
+      // The work belongs to the stream that is still the current one.
       if (this.reconnectOwed !== undefined && this.reconnectOwed === this.source) { this.reconnectOwed = undefined; this.retry = 0; /* RB-1 */ this.owed.requeueFailed(this.clock()); this.retryOriginals(); this.reconnectCover = {stream: this.source, through: snapshot.through_sequence}; }
       this.syncNotice();
       this.scheduleUnreadRead();
-      // Every P-1 refresh (a reconnect, cursor_reset, an explicit resync) moves both open lists once. A burst of live arrivals read as one
-      // latest-page read has not seen every arrival, so it moves the Attachments list once (P-5); arrivals never move the Questions lists (P-6).
+      // Every authoritative refresh (a reconnect, cursor_reset, an explicit resync) moves both open lists once. A burst of live arrivals read as one
+      // latest-page read has not seen every arrival, so it moves the Attachments list once; arrivals never move the Questions lists.
       const everything = this.listsStale || reason === "resync", burst = this.arrivalBurst; this.listsStale = false; this.arrivalBurst = false;
       if (everything || burst) this.patch({attachmentRevision: (this.state.attachmentRevision ?? 0) + 1, ...(everything ? {questionListRevision: (this.state.questionListRevision ?? 0) + 1} : {})});
       // The badge still follows a question put to the person that this read can see.
@@ -1254,7 +1254,7 @@ export class RoomController {
     if (openReadStarted) void this.workers.refreshOpen();
     let opened = false;
     const current = () => generation === this.generation && !this.stopped && this.source === source;
-    // A stream that is open is connected (A8): a valid cursor in a quiet room gets headers and then nothing until a live
+    // A stream that is open is connected: a valid cursor in a quiet room gets headers and then nothing until a live
     // event, and no frame is owed first. Any event may be the first frame of a resumed stream.
     const requireSnapshotFirst = (_kind: string): boolean => true;
 
@@ -1264,24 +1264,24 @@ export class RoomController {
       const reconnected = resumed && !opened && this.state.connection === "lost";
       // A refused resumed stream must still use only the existing guarded probe.
       if (!opened) {
-        // R-34: retry precisely the reads that failed, once for this stream opening.
+        // retry precisely the reads that failed, once for this stream opening.
         // Keep failed keys until their own success; a failed retry remains visible.
         const recoveringLoss = this.state.connection === "lost";
         // The reconnect refresh below reads the unread summary once.
         if (resumed && recoveringLoss) { this.holding = true; this.heldEvents = []; }
         // One retry per failed batch: the IDs of a batch share one closure. The reads of announced and changed messages aren't retried here:
-        // the refresh this reopening starts reads the window, and decides which retained rows still owe a read (BF-4, BF-6).
+        // the refresh this reopening starts reads the window, and decides which retained rows still owe a read.
         const failed = recoveringLoss ? [...new Set([...this.staleReads].map(([, retry]) => retry))] : [];
         const retryOpen = recoveringLoss && this.staleReads.has("worker:open");
         for (const retry of failed) void retry().catch(() => undefined);
         if (!openReadStarted) { openReadStarted = true; if (!retryOpen) void this.workers.refreshOpen(); }
       }
       opened = true;
-      // RB-1: a reconnect's opening starts a refresh; the delays reset when that refresh succeeds, not when the stream opens.
+      // a reconnect's opening starts a refresh; the delays reset when that refresh succeeds, not when the stream opens.
       if (!reconnected) this.retry = 0;
       this.patch({connection: "connected", error: undefined,...(refreshPersonal&&!reconnected?{personalRefreshRevision:(this.state.personalRefreshRevision??0)+1}:{})});
       void this.resendReadMarks();
-      // Every reconnect is one window refresh, whatever the replay holds; what the stream replays meanwhile is absorbed by it (P-1).
+      // Every reconnect is one window refresh, whatever the replay holds; what the stream replays meanwhile is absorbed by it.
       if (reconnected) { this.startRecoveryRefresh(generation, true, source); void this.configSettings.load(); }
     };
     source.addEventListener("connection.closed", (event) => {
@@ -1305,7 +1305,7 @@ export class RoomController {
           this.pendingReset = {live, cursor: live.cursor!};
           this.patch({connection: "connected", error: undefined});
           void this.resendReadMarks();
-          // OL-14: the reconnect and its reset are one refresh: a reconnect's refresh out on this stream takes the reset when it answers, and
+          // the reconnect and its reset are one refresh: a reconnect's refresh out on this stream takes the reset when it answers, and
           // one that has answered already covered a reset not beyond what it read.
           if (this.reconnectCover?.stream === source && live.cursor! <= this.reconnectCover.through) {
             this.pendingReset = undefined;
@@ -1314,7 +1314,7 @@ export class RoomController {
           } else if (this.recoveryRefresh !== source) void this.resynchronize("refresh");
           return;
         }
-        // RB-1: a snapshot that starts no refresh makes the connection whole; a reconnect's refresh resets the delays when it answers.
+        // a snapshot that starts no refresh makes the connection whole; a reconnect's refresh resets the delays when it answers.
         if (this.reconnectOwed !== source) this.retry = 0;
         this.patch({live, connection: "connected", error: undefined});
         void this.resendReadMarks();
@@ -1366,7 +1366,7 @@ export class RoomController {
         const type = document.event_type ?? "", id = document.resource_id;
         if (type === "message.attachment_removed" || type === "channel.deleted") this.patch({attachmentRevision: (this.state.attachmentRevision ?? 0) + 1});
         if (type === "channel.deleted" && id) this.channelHeads.delete(id);
-        // Service lifecycle and resource-register events (contract E1) are for plugin consumers: the room view has nothing to re-read.
+        // Service lifecycle and resource-register events are for plugin consumers: the room view has nothing to re-read.
         if (document.event_type !== undefined && serviceStateEvents.has(document.event_type)) return;
         if (document.event_type === "config.changed") { void this.configSettings.load(); return; }
         if (document.event_type === "room.instructions.updated") { void this.roomInstructions.load(); return; }
@@ -1391,23 +1391,23 @@ export class RoomController {
     };
     source.onerror = () => {
       if (current()) {
-        // A resumed stream that never opened may be the room refusing this page, which an EventSource can't read (A16).
+        // A resumed stream that never opened may be the room refusing this page, which an EventSource can't read.
         this.recoverStream(generation, undefined, resumed && !opened);
       }
     };
   }
 
-  /** A message event, by what it names: an arrival is read and applied, a change is read when the message is shown (P-3). */
+  /** A message event, by what it names: an arrival is read and applied, a change is read when the message is shown. */
   private dispatchMessageEvent(generation: number, document: DurableDocument): void {
     const type = document.event_type ?? "", id = document.resource_id;
-    // A new message names only itself: that message alone is read, and the rest of the room is not read again (AT-134).
+    // A new message names only itself: that message alone is read, and the rest of the room is not read again.
     if (type === "message.accepted") {
       if (document.resource_type === "message" && typeof id === "string" && id.length > 0) this.raiseOwed(id, "arrival");
       // An announcement that names no message cannot be applied alone: the window is read again rather than missing it.
       else this.scheduleAuthoritativeRefetch(generation);
       return;
     }
-    // The per-message changes touch only what is shown (P-3).
+    // The per-message changes touch only what is shown.
     if (document.resource_type === "message" && typeof id === "string" && id.length > 0 &&
       ["message.reactions.updated", "message.read_state.updated", "message.mentions.updated", "message.question_batch.updated", "message.attachment_removed"].includes(type)) {
       if (this.retainedMessageIDs().has(id)) this.raiseOwed(id, "change");
@@ -1436,7 +1436,7 @@ export class RoomController {
     }, heldQuietMilliseconds);
   }
 
-  /** The replay is large: read the window once, then apply only the replayed events newer than that read (P-1, A-2). */
+  /** The replay is large: read the window once, then apply only the replayed events newer than that read. */
   private startRecoveryRefresh(generation: number, reconnect = false, stream: unknown = this.source): void {
     if (this.recoveryRefresh === stream) return;
     this.recoveryRefresh = stream;
@@ -1447,7 +1447,7 @@ export class RoomController {
     void this.resynchronize("refresh", "live", reconnect);
   }
 
-  /** The current refresh answered: the events held while a recovery was out apply when newer than what it read (OL-14). */
+  /** The current refresh answered: the events held while a recovery was out apply when newer than what it read. */
   private finishRecovery(): void {
     if (this.recoveryRefresh === undefined) return;
     const generation = this.recoveryGeneration;
@@ -1487,7 +1487,7 @@ export class RoomController {
   }
 
   /**
-   * P7 A16/A17: one guarded read before the stream reopens from the same cursor. Only a refusal (409 teamup_updated,
+   * one guarded read before the stream reopens from the same cursor. Only a refusal (409 teamup_updated,
    * 401 replaced) ends the tab, through the guarded transport; any other answer, or none, still reopens, so a problem with
    * this read can never stall reconnection.
    */
@@ -1505,7 +1505,7 @@ export class RoomController {
     }, 50);
   }
 
-  /** A question event: the badge is read again, and the Questions lists once if it can concern the person (P-6). */
+  /** A question event: the badge is read again, and the Questions lists once if it can concern the person. */
   private scheduleQuestionCount(messageID: string): void {
     this.questionEventPending.add(messageID);
     if (this.questionCountTimer !== undefined || this.stopped) return;
@@ -1520,7 +1520,7 @@ export class RoomController {
     }, 100);
   }
 
-  /** Channel changes re-read the snapshot (channels and members) only; the messages are not read again (P-4). */
+  /** Channel changes re-read the snapshot (channels and members) only; the messages are not read again. */
   private scheduleSnapshotRefetch(generation: number): void {
     if (this.snapshotTimer !== undefined || this.stopped) return;
     this.snapshotTimer = this.transport.later(() => {
@@ -1547,7 +1547,7 @@ export class RoomController {
   /** The time the page reasons with: the clock, never earlier than a collection timer that has fired. */
   private clock(): number { return Math.max(Date.now(), this.clockFloor); }
 
-  /** OL-2: an announcement or a change raises the ID's entry, then asks the start decision. */
+  /** an announcement or a change raises the ID's entry, then asks the start decision. */
   private raiseOwed(id: string, kind: "arrival" | "change"): void {
     const now = this.clock();
     this.syncVisibility();
@@ -1559,7 +1559,7 @@ export class RoomController {
   private syncVisibility(): void { this.owed.setHidden(this.hiddenTab()); }
 
   /**
-   * OL-9: the one start decision, a function of the ledger's current entries, the clock and whether a read or refresh is out. Every
+   * the one start decision, a function of the ledger's current entries, the clock and whether a read or refresh is out. Every
    * trigger (an event, a collection timer, a read's answer, a refresh's answer, becoming visible) only calls it.
    *   1. a read or refresh is out: nothing (its answer asks again);
    *   2. more than 40 queued arrivals, or more than 40 queued changes, raised since the last refresh started: a refresh;
@@ -1569,9 +1569,9 @@ export class RoomController {
   private decideOwed(now = this.clock(), event = false): void {
     if (this.stopped || this.refreshOut > 0 || this.owed.readOut()) return;
     this.syncVisibility();
-    // An event only arms the wake-up: the limit of 40 and the collection time are applied when it fires (BF-4).
+    // An event only arms the wake-up: the limit of 40 and the collection time are applied when it fires.
     if (event) { const wake = this.owed.wakeAt(owedCollectionMs, owedCollectionMs); if (wake !== undefined) this.armOwedTimer(wake, now); return; }
-    // OL-10: an entry the Retry made due at once is read before any refresh the collected events would start.
+    // an entry the Retry made due at once is read before any refresh the collected events would start.
     const immediate = this.owed.hasImmediate();
     if (!immediate && this.owed.queued("arrival", this.refreshGeneration) > shownEventLimit) { this.arrivalBurst = true; void this.resynchronize("refresh", "live"); return; }
     if (!immediate && this.owed.queued("change", this.refreshGeneration) > shownEventLimit) { void this.resynchronize("refresh", "live"); return; }
@@ -1581,14 +1581,14 @@ export class RoomController {
     if (readyAt > now && !immediate) { this.armOwedTimer(readyAt, now); return; }
     const ids = this.owed.startRead();
     if (!ids) return;
-    // OL-1: the notice follows the failed entries, so it clears when their read starts.
+    // the notice follows the failed entries, so it clears when their read starts.
     this.syncNotice();
     this.retryOriginals();
     void this.readOwed(this.generation, ids);
   }
 
   private readonly originalsRetryListeners = new Set<() => void>();
-  /** OL-19: told when a ledger read starts or a reconnect's refresh answers, so quotes whose original failed to load ask for it again. */
+  /** told when a ledger read starts or a reconnect's refresh answers, so quotes whose original failed to load ask for it again. */
   onOriginalsRetry(listener: () => void): () => void { this.originalsRetryListeners.add(listener); return () => { this.originalsRetryListeners.delete(listener); }; }
   private retryOriginals(): void { for (const listener of [...this.originalsRetryListeners]) listener(); }
 
@@ -1605,7 +1605,7 @@ export class RoomController {
     }, Math.max(0, at - now));
   }
 
-  /** OL-4: the read that is out answered: every message in it is applied, then each entry settles by its generation. */
+  /** the read that is out answered: every message in it is applied, then each entry settles by its generation. */
   private async readOwed(generation: number, ids: string[]): Promise<void> {
     const outcomes = await this.batchRead(ids);
     if (this.stopped) return;
@@ -1625,7 +1625,7 @@ export class RoomController {
     });
   }
 
-  /** OL-11: the notice shows while a read failed or a failed one is queued again, and never while the stream is lost (R-34a). */
+  /** the notice shows while a read failed or a failed one is queued again, and never while the stream is lost. */
   private noticeWanted(): boolean { return this.state.connection !== "lost" && (this.staleReads.size > 0 || this.owed.noticeOn()); }
 
   private syncNotice(): void {
@@ -1634,7 +1634,7 @@ export class RoomController {
   }
 
   /**
-   * BF-1: messages named by ID are read together. At most 100 go in one request; more go in requests sent at the same time. Each
+   * messages named by ID are read together. At most 100 go in one request; more go in requests sent at the same time. Each
    * outcome is a message, `gone` (the room has none readable) or `failed` (its request failed or answered something else).
    */
   private async batchRead(ids: string[]): Promise<Array<{id: string; message?: Message; gone?: true; failed?: unknown}>> {
@@ -1662,7 +1662,7 @@ export class RoomController {
   }
 
   /**
-   * The originals a window's reply quotes need (BF-3), read together. `found` holds the messages, `gone` the IDs the room has none
+   * The originals a window's reply quotes need, read together. `found` holds the messages, `gone` the IDs the room has none
    * readable for, `failed` the IDs whose request failed (asked again with the next window change).
    */
   async readOriginals(ids: string[]): Promise<{found: Map<string, Message>; gone: string[]; failed: string[]}> {
@@ -1682,12 +1682,12 @@ export class RoomController {
   /** Read announced messages individually, including bursts, and apply mailbox deltas without a full inbox scan. */
   private hiddenTab(): boolean { return typeof document !== "undefined" && document.visibilityState === "hidden"; }
 
-  /** BF-6: when the tab is shown again, the collected changes are read together within one collection time and the unread summary once. */
+  /** when the tab is shown again, the collected changes are read together within one collection time and the unread summary once. */
   private readonly visibilityChanged = (): void => {
     if (this.stopped) return;
     this.syncVisibility();
     if (this.hiddenTab()) return;
-    // OL-15: on show the reads that failed are asked for again with the held changes (BF-6).
+    // on show the reads that failed are asked for again with the held changes.
     this.owed.requeueFailed(this.clock());
     this.decideOwed();
     this.scheduleUnreadRead();
@@ -1732,14 +1732,14 @@ export class RoomController {
       if (read) this.patch({...(added || removed ? {messages, messageChange: this.messageChange(added ? "live" : "resync")} : {}),
         messageFeedRevision: (this.state.messageFeedRevision ?? 0) + 1, messageFeedHead: head});
       if (unreadChanged) this.scheduleUnreadRead();
-      // Only an announcement with files moves the attachment lists (P-5).
+      // Only an announcement with files moves the attachment lists.
       if (filesAnnounced) this.patch({attachmentRevision: (this.state.attachmentRevision ?? 0) + 1});
-      // A question put to the caller moves the badge on the Questions tab; the Questions lists follow question events, not arrivals (P-6).
+      // A question put to the caller moves the badge on the Questions tab; the Questions lists follow question events, not arrivals.
       if (outcomes.some((outcome) => outcome.message?.question_batch?.answerer_member_id === memberID)) void this.refreshQuestionCount();
     }
   }
 
-  /** The answer to the changes the page owed: shown messages' ticks, reactions and question cards move forward only (B-1, B-2). */
+  /** The answer to the changes the page owed: shown messages' ticks, reactions and question cards move forward only. */
   private applyChanges(outcomes: Array<{id: string; message?: Message; gone?: true; failed?: unknown}>): void {
     if (!outcomes.length) return;
     // A missing message was purged with its channel: it is gone and is never read again. A failure leaves the old ticks on screen with the out-of-date notice (the ledger keeps it owed).
@@ -1901,7 +1901,7 @@ export class RoomController {
         inbox.firstUnread![item.channel_id] = {id: item.first_unread_message_id, sequence: item.first_unread_sequence};
       }
       this.patch({inbox});
-      // W5-10: a channel entered before the summary loaded gets its unread entry now; Seen-on-load no longer does it for us.
+      // a channel entered before the summary loaded gets its unread entry now; Seen-on-load no longer does it for us.
       if (this.state.selectedChannelID) this.captureUnreadEntry(this.state.selectedChannelID);
       this.readSucceeded("inbox");
     } catch (error) {
@@ -1939,14 +1939,14 @@ export class RoomController {
       catch (error) {
         // The entries stay unread. The screen says so, and Try again sends these same ones.
         for (const id of batch) this.unsavedReadMarks.add(id);
-        // W5-11: an unreachable room says nothing here; the marks go out again once it is connected. A refusal is said at once.
+        // an unreachable room says nothing here; the marks go out again once it is connected. A refusal is said at once.
         if (readMarkRefused(error)) this.showReadMarks(failureShown(error));
       }
     }
   }
 
   /**
-   * R-9, R-10: a mark-as-read action captures its request once, from the current unread summary when the person starts it.
+   * a mark-as-read action captures its request once, from the current unread summary when the person starts it.
    * The controller keeps nothing: the action holds the request and resends it on Try again; a new action captures afresh.
    */
   captureMarkRequest(channelID?: string): MarkRequest {
@@ -1976,7 +1976,7 @@ export class RoomController {
       : {...message, read_state: message.read_state.map(entry => entry.member_id === memberID ? {...entry, seen_at: entry.seen_at ?? now} : entry)})});
   }
 
-  /** W5-11: after a reconnect, sends the unsaved read marks again without showing "Trying again…". */
+  /** after a reconnect, sends the unsaved read marks again without showing "Trying again…". */
   private async resendReadMarks(): Promise<void> {
     const memberID = this.state.snapshot?.caller.member_id;
     if (!memberID || this.unsavedReadMarks.size === 0 || this.resendingReadMarks || this.state.readMarks?.retrying) return;
@@ -2034,14 +2034,14 @@ export class RoomController {
   async refreshOutOfDate(): Promise<void> {
     const retryHosts = this.staleReads.has("worker:hosts");
     const retryOpen = this.staleReads.has("worker:open");
-    // A failed snapshot, member or card read is served by one refresh as before; the owed message reads never are (OL-10).
+    // A failed snapshot, member or card read is served by one refresh as before; the owed message reads never are.
     const refreshKinds = [...this.staleReads.keys()].some((kind) => !/^(worker:|inbox$|question-count$)/.test(kind));
     this.staleReads.clear();
     const now = this.clock();
     this.owed.requeueFailed(now, true);
     this.patch({outOfDate: false});
     const refresh = refreshKinds && this.refreshOut === 0 ? this.resynchronize("refresh") : Promise.resolve();
-    // OL-10: Retry is a read, not a refresh: the failed entries are due at once.
+    // Retry is a read, not a refresh: the failed entries are due at once.
     this.decideOwed(now);
     await Promise.all([this.refreshInbox(), refresh, this.refreshQuestionCount(), this.sidebarOrder.load(),
       ...(retryHosts ? [this.workers.refreshHosts()] : []), ...(retryOpen ? [this.workers.refreshOpen()] : [])]);
@@ -2132,7 +2132,7 @@ export class RoomController {
     this.state = {...this.state, ...patch};
     if(patch.messages)for(const message of patch.messages)this.messageCopies.set(message.id,message);
     this.pruneMessageCaches();
-    // OL-11, OL-18: a window or view that no longer retains a message drops its owed change; the notice follows in the same publication.
+    // a window or view that no longer retains a message drops its owed change; the notice follows in the same publication.
     {const stale = this.noticeWanted(); if (this.state.outOfDate !== stale && !(stale === false && this.state.outOfDate === undefined)) this.state = {...this.state, outOfDate: stale};}
     if (patch.snapshot) this.workers.reconcileMembers(new Set(patch.snapshot.members.filter(member => member.membership !== "dismissed").map(member => member.id)));
     this.state.submission = this.messageSubmission(this.state.selectedChannelID);
@@ -2141,7 +2141,7 @@ export class RoomController {
     for (const listener of this.listeners) listener(this.state);
   }
 
-  /** Applies several updates and tells the subscribers once, with the final state (BF-4: a mixed answer shows no intermediate state). */
+  /** Applies several updates and tells the subscribers once, with the final state (a mixed answer shows no intermediate state). */
   private publishOnce(apply: () => void): void {
     this.quiet++;
     try { apply(); } finally {
@@ -2174,7 +2174,7 @@ function describeError(error: unknown): Text {
 }
 
 /**
- * W5-11: whether the room refused a read-mark write. An HTTP answer counts, also when the transport wrapped it as a lost response (a 5xx
+ * whether the room refused a read-mark write. An HTTP answer counts, also when the transport wrapped it as a lost response (a 5xx
  * after a write); the proxy's "the room is not running" answer does not, because that is an outage and the marks go out again on reconnect.
  */
 function readMarkRefused(error: unknown): boolean {

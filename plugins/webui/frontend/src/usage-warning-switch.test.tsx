@@ -7,7 +7,7 @@ import type {RoomTransport} from "./transport";
 import type {Member, RuntimeLimitWindow} from "./types";
 import {useUsageSummary, type UsageSummary} from "./usage-ui";
 
-// B-11 / A-10: with the usage warning off no notice and no warning tone show, with the meter's lines still there; turning it on warns at once.
+// with the usage warning off no notice and no warning tone show, with the meter's lines still there; turning it on warns at once.
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
 const NOW = Date.parse("2026-11-10T12:00:00Z");
 const window95: RuntimeLimitWindow = {bucket_id: "claude", bucket_label: null, slot: "five_hour", kind: "five_hour", window_minutes: 300, used_percent: 95,

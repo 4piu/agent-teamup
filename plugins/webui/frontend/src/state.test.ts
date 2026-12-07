@@ -72,7 +72,7 @@ class FakeTransport implements RoomTransport {
     this.requests.push(path);
     this.calls.push({path, init});
     if (path === "/api/v1/hosts") return {hosts:[]} as T;
-    // AT-469/470: the page reads its configuration when it starts; the answer is its own so the ordered queues below stay as written.
+    // the page reads its configuration when it starts; the answer is its own so the ordered queues below stay as written.
     if (path === "/api/v1/config" && (init?.method ?? "GET") === "GET") return {revision: "r1", templates: {}, plugins: {}, problems: [], entries: []} as T;
     if (path.startsWith("/api/v1/workers/open-commands")) return {items:[],has_more:false} as T;
     if (path === "/api/v1/channels" && init?.method === "POST" && this.channelResponses.length > 0) {
@@ -94,7 +94,7 @@ class FakeTransport implements RoomTransport {
     if (path === "/api/v1/session:use") return next(this.activityResponses, () => undefined);
     const batch = batchIDs(path);
     if (batch) {
-      // AT-469: a batch read answers each ID from that message's queue, as the room answers the single reads it replaces.
+      // a batch read answers each ID from that message's queue, as the room answers the single reads it replaces.
       const messages: unknown[] = [], missing: string[] = [];
       for (const id of batch) {
         const queue = this.messageReads.get(id);
@@ -181,7 +181,7 @@ const inbox = (patch: {messages?: Message[]; [ignored: string]: unknown} = {}): 
 };
 const settle = async () => { for (let index = 0; index < 12; index++) await Promise.resolve(); };
 
-describe("PAGESCALE bounded conversations and incremental inbox", () => {
+describe("bounded conversations and incremental inbox", () => {
   const range = (first: number, last: number, more = false): MessagePage => ({
     messages: Array.from({length: last - first + 1}, (_, i) => page(first + i).messages[0]),
     has_more: more, next_at_or_before_sequence: more ? first - 1 : undefined
@@ -313,7 +313,7 @@ describe("PAGESCALE bounded conversations and incremental inbox", () => {
 });
 
 const raceRange=(first:number,last:number,more=false):MessagePage=>({messages:Array.from({length:last-first+1},(_,i)=>page(first+i).messages[0]),has_more:more,next_at_or_before_sequence:more?first-1:undefined});
-describe("PAGESCALE concurrent paging and unread progress",()=>{
+describe("concurrent paging and unread progress",()=>{
  it("keeps an announcement arriving during a forward read reachable",async()=>{
   const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
   const c=new RoomController(t);await c.start();await c.loadOlder();
@@ -325,7 +325,7 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   t.responses.push({messages:[{...page(401).messages[0],sender_member_id:"peer"}],has_more:false});await c.loadNewer();
   expect(c.current().messages.at(-1)?.id).toBe("msg_401");expect(c.current()).toMatchObject({hasNewer:false,newerCount:0});c.stop();
  });
- // MB-10: a message the room accepts while Jump's read is in flight is read from the room right after the page, so the view ends at the newest message.
+ // a message the room accepts while Jump's read is in flight is read from the room right after the page, so the view ends at the newest message.
  const jumpWithArrival=async(configure:(t:FakeTransport,source:FakeSource,announce:(n:number)=>void)=>void,after:(t:FakeTransport)=>void,answer=raceRange(361,400))=>{
   const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
   const c=new RoomController(t);await c.start();await c.loadOlder();
@@ -341,7 +341,7 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   const c=await jumpWithArrival((t,_s,announce)=>{t.messageReads.set("msg_401",[peer(401)]);announce(401);},t=>t.responses.push(raceRange(362,401,true)));
   expect(c.current().messages.at(-1)?.accepted_sequence).toBe(401);expect(c.current()).toMatchObject({hasNewer:false,newerCount:0});c.stop();
  });
- it("Jump does not show a gap when an earlier announcement's own read fails: it is read again with the next read (OL-4)",async()=>{
+ it("Jump does not show a gap when an earlier announcement's own read fails: it is read again with the next read",async()=>{
   const slow=deferred<Message>();let tt!:FakeTransport;
   const c=await jumpWithArrival((t,_s,announce)=>{
     tt=t;t.messageReads.set("msg_401",[slow.promise,peer(401)]);t.messageReads.set("msg_402",[peer(402)]);announce(401);announce(402);
@@ -364,7 +364,7 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   const c=await jumpWithArrival((t,_s,announce)=>{t.messageReads.set("msg_401",[peer(401)]);announce(401);},t=>t.responses.push(new Error("offline")));
   expect(c.current().messages.at(-1)?.accepted_sequence).toBe(400);expect(c.current()).toMatchObject({hasNewer:true,newerCount:1});expect(c.newerError).toBeTruthy();c.stop();
  });
- it("under a steady stream Jump reads the latest page at most twice and ends at the newest message with nothing counted (MB-10)",async()=>{
+ it("under a steady stream Jump reads the latest page at most twice and ends at the newest message with nothing counted",async()=>{
   const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
   const c=new RoomController(t);await c.start();await c.loadOlder();
   const history=()=>t.requests.filter(path=>path.includes("at_or_before_sequence")).length;
@@ -376,7 +376,7 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   await arrive(401);first.resolve(raceRange(361,400));await settle();
   // The follow-up read is out; more arrive while it is, and every one of them lands in the window as a live arrival.
   await arrive(402);await arrive(403);
-  // MB-10: until the read lands, 401 (counted before the first publication) is missing below the newer ones; nothing is hidden or counted wrongly.
+  // until the read lands, 401 (counted before the first publication) is missing below the newer ones; nothing is hidden or counted wrongly.
   expect(c.current().messages.slice(-3).map(m=>m.accepted_sequence)).toEqual([400,402,403]);
   second.resolve(raceRange(362,401));await reading;
   expect(history()-before).toBe(2);
@@ -409,7 +409,7 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   pending.resolve(raceRange(361,400));await reading;
   expect(c.current().messages.at(-1)?.accepted_sequence).toBe(60);expect(c.current()).toMatchObject({hasNewer:true,newerCount:1});c.stop();
  });
- it("an older page whose answer arrives while the person's gesture keeps the list from setting the scroll is added when it can, and shows Loading until then (MB-11b(2))",async()=>{
+ it("an older page whose answer arrives while the person's gesture keeps the list from setting the scroll is added when it can, and shows Loading until then",async()=>{
   const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true)];
   const c=new RoomController(t);await c.start();
   const settled=deferred<void>();c.setViewSettled(()=>settled.promise);
@@ -418,7 +418,7 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   settled.resolve();await reading;
   expect(c.current().messages[0].accepted_sequence).toBe(61);expect(c.current().loadingOlder).toBe(false);c.stop();
  });
- it("Loading is committed before the older read is sent, and the page is added by one commit in the task that wakes it (MB-11b(2))",async()=>{
+ it("Loading is committed before the older read is sent, and the page is added by one commit in the task that wakes it",async()=>{
   const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true)];
   const c=new RoomController(t);await c.start();
   const history=()=>t.requests.filter(path=>path.includes("at_or_before_sequence")).length;
@@ -462,7 +462,7 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   second.resolve(raceRange(362,401));await reading;
   expect(c.current().messages.at(-1)?.accepted_sequence).toBe(60);c.stop();
  });
- it("a failed follow-up read keeps what the window shows, with the gap named and Retry filling it (MB-10)",async()=>{
+ it("a failed follow-up read keeps what the window shows, with the gap named and Retry filling it",async()=>{
   const {t,c,reading,second,arrive}=await followUp();
   await arrive(402);
   expect(c.current().messages.slice(-2).map(m=>m.accepted_sequence)).toEqual([400,402]);
@@ -522,9 +522,9 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   retryPage.resolve(raceRange(363,402));await retry;c.stop();
   expect(whileReading).toEqual({loadingNewer:true,loadingOlder:false});
  });
- // MB-10/MB-11 as a state machine: after every step, the count is the other members' messages known and missing from the window above the floor,
+ // as a state machine: after every step, the count is the other members' messages known and missing from the window above the floor,
  // hasNewer says whether anything known is missing or the head lies beyond, the window stays in order, and no arrival the reader saw is taken back.
- it("model: any order of arrivals, read successes and failures, Retry and navigation keeps the newer count and pager true to what the window lacks (MB-10)",async()=>{
+ it("model: any order of arrivals, read successes and failures, Retry and navigation keeps the newer count and pager true to what the window lacks",async()=>{
   for (let seed=1;seed<=300;seed++) {
    let random=seed*2654435761%4294967296;const next=(n:number)=>{random=(random*1664525+1013904223)%4294967296;return Math.floor(random/4294967296*n);};
    const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
@@ -573,7 +573,7 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
     else if(kind==="retry"){topUp();collect();const earlier=sent.length;
      // The pager's action: an idle newer pager issues a read, a busy one issues none.
      const idle=view().hasNewer&&!view().loadingNewer&&!view().loadingOlder,readsBefore=reads().length;
-     // Both pagers are disabled while either end reads (MB-11): the page's enabled state is "neither loading", and a press while disabled sends nothing.
+     // Both pagers are disabled while either end reads: the page's enabled state is "neither loading", and a press while disabled sends nothing.
      const busy=!idle;
      // The route comes from the model: Retry (the latest-page read) after a failed Jump read that nothing has superseded, else the forward read.
      const expectLatest=modelRetry;if(idle&&expectLatest)modelRetry=false;
@@ -622,7 +622,7 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
    c.stop();
   }
  });
- it("arrivals older than the latest page's first message are older history, not newer: Jump ends with nothing newer and nothing counted (MB-10)",async()=>{
+ it("arrivals older than the latest page's first message are older history, not newer: Jump ends with nothing newer and nothing counted",async()=>{
   const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
   const c=new RoomController(t);await c.start();await c.loadOlder();
   t.messageReads.set("msg_10",[page(10).messages[0]]);t.responses.push(raceRange(1,10),raceRange(11,60,true));
@@ -634,7 +634,7 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   await c.jumpToLatest();
   expect(c.current().messages.at(-1)?.accepted_sequence).toBe(442);expect(c.current()).toMatchObject({hasNewer:false,newerCount:0});c.stop();
  });
- it("a refresh superseding a Retry takes over its loading state: the newer pager is released at once and stays released when the stale read returns (MB-11a)",async()=>{
+ it("a refresh superseding a Retry takes over its loading state: the newer pager is released at once and stays released when the stale read returns",async()=>{
   const {t,c,reading,second,arrive}=await followUp();
   await arrive(402);
   second.reject(new HTTPError(503,"unavailable"));await reading;
@@ -658,7 +658,7 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   const state=c.current();c.stop();
   expect(state.loadingNewer??false).toBe(false);
  });
- it("a second Jump superseding a Retry takes over its read: Load newer is not answered by the stale Retry (MB-11a)",async()=>{
+ it("a second Jump superseding a Retry takes over its read: Load newer is not answered by the stale Retry",async()=>{
   const {t,c,reading,second,arrive}=await followUp();
   await arrive(402);
   second.reject(new HTTPError(503,"unavailable"));await reading;
@@ -672,7 +672,7 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   stalePage.resolve(raceRange(303,402,true));await retry;
   expect(c.current()).toMatchObject({loadingNewer:false,loadingOlder:false});c.stop();
  });
- it("a Jump that fails after a superseded Retry leaves Load newer working: it issues a read at once (MB-11a)",async()=>{
+ it("a Jump that fails after a superseded Retry leaves Load newer working: it issues a read at once",async()=>{
   const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
   const c=new RoomController(t);await c.start();await c.loadOlder();
   t.messageReads.set("msg_10",[page(10).messages[0]]);t.responses.push(raceRange(1,10),raceRange(11,60,true));
@@ -687,7 +687,7 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   expect(t.requests.length).toBeGreaterThan(before);
   held.resolve(raceRange(1,2));await retry;c.stop();
  });
- it("a channel change superseding a Retry releases the newer pager and its read (MB-11a)",async()=>{
+ it("a channel change superseding a Retry releases the newer pager and its read",async()=>{
   const {t,c,reading,second,arrive}=await followUp();
   await arrive(402);
   second.reject(new HTTPError(503,"unavailable"));await reading;
@@ -699,7 +699,7 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   stale.resolve(raceRange(303,402,true));await retry;
   expect(c.current()).toMatchObject({selectedChannelID:"chn_build",loadingNewer:false,loadingOlder:false});c.stop();
  });
- it("an older page asked for while Jump reads its follow-up belongs to the window the follow-up replaces: it is dropped, and older paging continues from the new window (MB-10)",async()=>{
+ it("an older page asked for while Jump reads its follow-up belongs to the window the follow-up replaces: it is dropped, and older paging continues from the new window",async()=>{
   const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
   const c=new RoomController(t);await c.start();await c.loadOlder();
   const first=deferred<MessagePage>(),second=deferred<MessagePage>(),oldPage=deferred<MessagePage>();
@@ -723,7 +723,7 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   t.responses.push(raceRange(202,301,true));await c.loadOlder();
   expect(c.current().messages[0].accepted_sequence).toBe(202);c.stop();
  });
- it("pages are read one end at a time: while a forward read is out Load older is disabled, and once it lands it is enabled and reads from the updated cursor (MB-11)",async()=>{
+ it("pages are read one end at a time: while a forward read is out Load older is disabled, and once it lands it is enabled and reads from the updated cursor",async()=>{
   const {t,c,reading,second}=await followUp(true);
   second.reject(new HTTPError(503,"unavailable"));await reading;
   const latest=deferred<MessagePage>();t.responses.push(latest.promise);
@@ -739,7 +739,7 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   older.resolve(raceRange(262,361,true));await earlier;
   expect(c.current().messages[0].accepted_sequence).toBe(262);c.stop();
  });
- it("and the other way: while an older page is out Load newer is disabled, and once it lands it is enabled and issues its read (MB-11)",async()=>{
+ it("and the other way: while an older page is out Load newer is disabled, and once it lands it is enabled and issues its read",async()=>{
   const {t,c,reading,second}=await followUp(true);
   second.reject(new HTTPError(503,"unavailable"));await reading;
   const older=deferred<MessagePage>();t.responses.push(older.promise);
@@ -826,7 +826,7 @@ function deferred<T>() {
 }
 
 describe("RoomController synchronization", () => {
-  it.each([[null,true],[{used_tokens:0,window_tokens:null},true],[{used_tokens:80000,window_tokens:200000},true],[undefined,false],[{used_tokens:-1,window_tokens:2},false],[{used_tokens:1.5,window_tokens:2},false],[{used_tokens:1,window_tokens:0},false]] as const)("R-36 validates required worker context %j",async(context,accepted)=>{
+  it.each([[null,true],[{used_tokens:0,window_tokens:null},true],[{used_tokens:80000,window_tokens:200000},true],[undefined,false],[{used_tokens:-1,window_tokens:2},false],[{used_tokens:1.5,window_tokens:2},false],[{used_tokens:1,window_tokens:0},false]] as const)("validates required worker context %j",async(context,accepted)=>{
     const transport=new FakeTransport(),value=snapshot(3);
     value.members=[{...value.members[0],kind:"agent",mail_paused:false,control_mode:"managed",worker:{activity:null,adapter:"claude-stream-json",state:"running",sub_state:"idle",reason:null,host_id:"svc_h",model:null,effort:null,context,resumes_at:null,limits:[],reported_at:"2026-10-30T00:24:00Z"}} as unknown as Member];
     value.live.members=value.members;transport.responses=[value,page(2)];
@@ -935,7 +935,7 @@ describe("RoomController synchronization", () => {
     expect(controller.current().messageChange?.reason).toBe("live");
   });
 
-  it.each(["service.resource.updated", "service.resources.reset", "service.runtime.updated"])("%s is a no-op: it advances the cursor and schedules no refetch (E1 C-14)", async (type) => {
+  it.each(["service.resource.updated", "service.resources.reset", "service.runtime.updated"])("%s is a no-op: it advances the cursor and schedules no refetch", async (type) => {
     const transport = new FakeTransport();
     transport.responses = [snapshot(3), page(2)];
     const controller = new RoomController(transport);
@@ -983,7 +983,7 @@ describe("RoomController synchronization", () => {
     source.emit("durable.event",{sequence:7,event_type:"host.updated",resource_type:"host",resource_id:"svc_host"});await settle();expect(transport.requests.slice(before)).toEqual(["/api/v1/hosts"]);controller.stop();
   });
 
-  it("R-47 reloads open commands on page load and reconnect without a room mutation",async()=>{
+  it("reloads open commands on page load and reconnect without a room mutation",async()=>{
     const transport=new FakeTransport();transport.responses=[snapshot(3),page(2),snapshot(3),page(2)];
     const controller=new RoomController(transport);
     const refresh=vi.spyOn(controller.workers,"refreshOpen").mockResolvedValue();
@@ -993,7 +993,7 @@ describe("RoomController synchronization", () => {
     controller.stop();
   });
 
-  it("R-47 waits for a resumed stream to open before reading commands",async()=>{
+  it("waits for a resumed stream to open before reading commands",async()=>{
     const transport=new FakeTransport();transport.responses=[snapshot(3),page(2)];
     const controller=new RoomController(transport), refresh=vi.spyOn(controller.workers,"refreshOpen").mockResolvedValue();
     await controller.start();const source=transport.sources[0];source.onopen?.();source.emit("live.snapshot",live());
@@ -1038,7 +1038,7 @@ describe("RoomController synchronization", () => {
     expect(controller.current().messageChange!.serial).toBeGreaterThan(first);
   });
 
-  it("P-1 a refresh whose latest page overlaps the window joins it, with one history read", async () => {
+  it("a refresh whose latest page overlaps the window joins it, with one history read", async () => {
     const transport = new FakeTransport();
     // Start (newest page, more below), Load older, then a refresh: the latest page starts inside the window and replaces its tail.
     transport.responses = [snapshot(10), page(9, true, 5), page(4, false), snapshot(12), page(10, true, 5)];
@@ -1055,7 +1055,7 @@ describe("RoomController synchronization", () => {
     expect(controller.current().hasMore).toBe(false);
   });
 
-  it("P-1 a refresh whose latest page does not reach the window replaces it, with one history read", async () => {
+  it("a refresh whose latest page does not reach the window replaces it, with one history read", async () => {
     const transport = new FakeTransport();
     transport.responses = [snapshot(10), page(9, true, 5), page(4, false), snapshot(12), page(11, true, 5)];
     const controller = new RoomController(transport);
@@ -1194,7 +1194,7 @@ describe("RoomController synchronization", () => {
     const controller = new RoomController(transport);
     await controller.start();
     transport.sources[0].emit("live.snapshot", live());
-    // The room is unreachable: the read before each reopen (P7 A16/A17) fails the way fetch does with no server, twice, and
+    // The room is unreachable: the read before each reopen fails the way fetch does with no server, twice, and
     // is answered the third time.
     transport.responses = [new TypeError("Failed to fetch"), new TypeError("Failed to fetch"), {}];
     transport.sources[0].onerror?.();
@@ -1228,7 +1228,7 @@ describe("RoomController synchronization", () => {
     controller.stop();
   });
 
-  it("accepts any event as the first frame of a resumed stream (A8)", async () => {
+  it("accepts any event as the first frame of a resumed stream", async () => {
     const transport = new FakeTransport();
     transport.responses = [snapshot(1), page(1)];
     const controller = new RoomController(transport);
@@ -1318,7 +1318,7 @@ describe("message admission", () => {
     idempotency_replayed: false
   });
 
-  it.each(["chn_global", "chn_build"])("a message admitted to %s raises the first-page bound for search (S2-3)", async (channelID) => {
+  it.each(["chn_global", "chn_build"])("a message admitted to %s raises the first-page bound for search", async (channelID) => {
     const transport = new FakeTransport();
     transport.responses = [snapshot(10), page(9), {messages: [], has_more: false, next_at_or_before_sequence: 0}];
     const sent = admitted();
@@ -1651,7 +1651,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
     transport.messageReads.set("msg_2",[tracked("msg_2",2,[["mem_agent","seen"]])]);
     source.emit("durable.event",readUpdate(5,"msg_2"));
     await settle();
-    // OL-5: no read starts while the refresh is out.
+    // no read starts while the refresh is out.
     expect(transport.requests.filter((path)=>/batch-get/.test(path))).toHaveLength(0);
     // The stale history arrives last; the stream will not repeat event 5, so the change is read once its collection time passes after the refresh answers.
     held.resolve(history(tracked("msg_2",2,[["mem_agent","unseen"]])));await settle();
@@ -1669,7 +1669,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
   const readers=(controller:RoomController,id:string)=>readReceipts(controller.current().messages.find(m=>m.id===id)!).seen.map(item=>item.member_id);
   const posts=(transport:FakeTransport,suffix:string)=>transport.calls.filter(c=>c.init?.method==="POST"&&c.path.endsWith(suffix));
 
-  describe("a new message is applied where it belongs, without reading the room (AT-134)",()=>{
+  describe("a new message is applied where it belongs, without reading the room",()=>{
     const accepted=(sequence:number,id:string)=>({sequence,event_type:"message.accepted",committed_at:at,actor_role:"agent",resource_type:"message",resource_id:id});
     const fire=async(transport:FakeTransport)=>{transport.runTimer(transport.timers.length-1);await settle();};
     const started=async(...shown:Message[])=>{
@@ -1682,7 +1682,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
     const idsOf=(controller:RoomController)=>controller.current().messages.map((message)=>message.id);
     const since=(transport:FakeTransport,from:number)=>transport.requests.slice(from);
 
-    it("C-1 reads that one message and nothing else for the open channel, and shows it at its sequence",async()=>{
+    it("reads that one message and nothing else for the open channel, and shows it at its sequence",async()=>{
       const {transport,controller,source}=await started(tracked("msg_1",1,[["mem_agent","unseen"]]),tracked("msg_9",9,[["mem_agent","unseen"]]));
       transport.messageReads.set("msg_5",[tracked("msg_5",5,[["mem_agent","unseen"]])]);
       const before=transport.requests.length;
@@ -1693,7 +1693,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       expect(controller.current().messageFeedRevision).toBe(1);
     });
 
-    it("C-2 a message in another channel renders nothing, reads only itself, and still moves the feed",async()=>{
+    it("a message in another channel renders nothing, reads only itself, and still moves the feed",async()=>{
       const {transport,controller,source}=await started(tracked("msg_1",1,[["mem_agent","unseen"]]));
       transport.messageReads.set("msg_b",[tracked("msg_b",5,[["mem_agent","unseen"]],"chn_build")]);
       const before=transport.requests.length;
@@ -1703,7 +1703,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       expect(controller.current().messageFeedRevision).toBe(1);
     });
 
-    it("C-3 the caller as a recipient reads the unread summary, not the inbox",async()=>{
+    it("the caller as a recipient reads the unread summary, not the inbox",async()=>{
       const {transport,controller,source}=await started();
       const mine=tracked("msg_m",5,[["mem_human","unseen"]]);
       transport.messageReads.set("msg_m",[mine]);
@@ -1715,7 +1715,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       expect(controller.current().inbox?.unreadTotal).toBe(1);
     });
 
-    it("C-4 the sender's own copy is shown once, with the newer read state",async()=>{
+    it("the sender's own copy is shown once, with the newer read state",async()=>{
       const own=tracked("msg_own",5,[["mem_agent","unseen"]]);
       const {transport,controller,source}=await started(own);
       expect(readers(controller,"msg_own")).toEqual([]);
@@ -1725,7 +1725,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       expect(readers(controller,"msg_own")).toEqual(["mem_agent"]);
     });
 
-    it("C-5 failed reads resync; successful bursts and gone messages update only their messages",async()=>{
+    it("failed reads resync; successful bursts and gone messages update only their messages",async()=>{
       const spy=vi.spyOn(console,"warn").mockImplementation(()=>undefined);
       const {transport,controller,source}=await started(tracked("msg_1",1,[["mem_agent","unseen"]]));
       const snapshots=()=>transport.requests.filter((path)=>path==="/api/v1/snapshot").length;
@@ -1745,14 +1745,14 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       await fire(transport);
       expect(snapshots()).toBe(3);
       expect(controller.current().outOfDate).toBe(false);
-      // PS-6: a burst of up to 40 announcements is applied message by message, with no room scan.
+      // a burst of up to 40 announcements is applied message by message, with no room scan.
       const messageReads=()=>transport.requests.filter((path)=>/^\/api\/v1\/messages:batch-get\?message_ids=msg_bulk/.test(path)).length;
       for(let index=0;index<40;index++){
         transport.messageReads.set(`msg_bulk_${index}`,[tracked(`msg_bulk_${index}`,10+index,[["mem_agent","unseen"]])]);
         source.emit("durable.event",accepted(10+index,`msg_bulk_${index}`));
       }
       await fire(transport);await fire(transport);
-      // AT-469 BF-4: the 40 announced together are read in one request.
+      // the 40 announced together are read in one request.
       expect(messageReads()).toBe(1);
       expect(snapshots()).toBe(3);
       // A deleted message: dropped with its copy, no read of the room, and the views move.
@@ -1766,7 +1766,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       spy.mockRestore();
     });
 
-    it("C-6 a re-read whose snapshot is older than a message applied from the stream keeps that message",async()=>{
+    it("a re-read whose snapshot is older than a message applied from the stream keeps that message",async()=>{
       const {transport,controller,source}=await started(tracked("msg_1",1,[["mem_agent","unseen"]]));
       transport.messageReads.set("msg_5",[tracked("msg_5",5,[["mem_agent","unseen"]])]);
       source.emit("durable.event",accepted(3,"msg_5"));await fire(transport);
@@ -1777,7 +1777,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       expect(idsOf(controller)).toEqual(["msg_1","msg_5"]);
     });
 
-    it("PS-6 a burst of 40 announcements updates only their messages; a larger one reads the window once",async()=>{
+    it("a burst of 40 announcements updates only their messages; a larger one reads the window once",async()=>{
       const {transport,controller,source}=await started();
       const reads=()=>transport.requests.filter((path)=>/^\/api\/v1\/messages:batch-get\?message_ids=msg_page_/.test(path)).length;
       const snapshots=()=>transport.requests.filter((path)=>path==="/api/v1/snapshot").length;
@@ -1789,12 +1789,12 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       expect(reads()).toBe(1);
       expect(snapshots()).toBe(1);
       expect(idsOf(controller)).toHaveLength(40);
-      // P-1: more than 40 announced together (the replay after a dropped stream) is one window read, not one read each.
+      // more than 40 announced together (the replay after a dropped stream) is one window read, not one read each.
       transport.responses=[snapshot(101),history(...Array.from({length:40},(_,index)=>tracked(`msg_latest_${index}`,62+index,[["mem_agent","unseen"]])))];
       for(let index=0;index<41;index++) source.emit("durable.event",accepted(60+index,`msg_page_extra_${index}`));
       for(let index=0;index<41;index++) transport.messageReads.set(`msg_page_extra_${index}`,[new HTTPError(404)]);
       await fire(transport);await fire(transport);
-      // OL-5: the refresh read the window once; the announced messages it didn't read are read once after it (they are gone here).
+      // the refresh read the window once; the announced messages it didn't read are read once after it (they are gone here).
       expect(reads()).toBe(2);
       expect(snapshots()).toBe(2);
       expect(idsOf(controller)).toHaveLength(40);
@@ -1813,7 +1813,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       expect(now.reactions).toEqual(reactions);
     });
 
-    it("the feed head follows the newest message read, so a list that reads again reads up to it (C-7)",async()=>{
+    it("the feed head follows the newest message read, so a list that reads again reads up to it",async()=>{
       const {transport,controller,source}=await started();
       expect(readBound(snapshot(2),controller.current().messageFeedHead)).toBe(2);
       transport.messageReads.set("msg_a",[tracked("msg_a",6,[["mem_agent","unseen"]],"chn_build")]);
@@ -1827,7 +1827,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       expect(readBound(snapshot(9),controller.current().messageFeedHead)).toBe(9);
     });
 
-    it("the first page of search, For you and Mentions defaults to the feed head (S2-3)",async()=>{
+    it("the first page of search, For you and Mentions defaults to the feed head",async()=>{
       const {transport,controller,source}=await started();
       transport.messageReads.set("msg_a",[tracked("msg_a",12,[["mem_agent","unseen"]],"chn_build")]);
       source.emit("durable.event",accepted(3,"msg_a"));await fire(transport);
@@ -1853,7 +1853,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
     });
   });
 
-  describe("background failures are said, not swallowed (AT-144 D1, D2)",()=>{
+  describe("background failures are said, not swallowed",()=>{
     const reactionsUpdate=(sequence:number,id:string)=>({...readUpdate(sequence,id),event_type:"message.reactions.updated"});
     const questionPage=(total:number)=>({items:[],next_after_sequence:0,has_more:false,total});
     const started=async(...rest:unknown[])=>{
@@ -1894,7 +1894,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       spy.mockRestore();
     });
 
-    describe("W5-11 read marks after a lost connection",()=>{
+    describe("read marks after a lost connection",()=>{
       const unreachable=()=>new TypeError("fetch failed");
       const sent=(transport:FakeTransport)=>posts(transport,"/inbox:seen").map(c=>(JSON.parse(String(c.init?.body)) as {ids:string[]}).ids);
       it("keeps the IDs and says nothing when the room is unreachable, then sends them once it is connected again, never showing Trying again",async()=>{
@@ -1912,7 +1912,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
         expect(sent(transport)).toHaveLength(2);
         spy.mockRestore();
       });
-      it("W5-11 counts a refusal wrapped in a lost-response error as refused, and the proxy's stopped-room answer as unreachable",async()=>{
+      it("counts a refusal wrapped in a lost-response error as refused, and the proxy's stopped-room answer as unreachable",async()=>{
         const spy=warn();
         const outage={error:{code:"upstream_unavailable",message:"The room is not running."}};
         const wrapped500=new TransportResponseLostError(new HTTPError(500,{error:{code:"internal",message:"x"}}));
@@ -2042,7 +2042,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       spy.mockRestore();
     });
 
-    it("a successful Refresh clears every kind, including a message and a question card the re-read does not hold (AT-144 A6 #1)",async()=>{
+    it("a successful Refresh clears every kind, including a message and a question card the re-read does not hold",async()=>{
       const spy=warn();
       const {transport,controller,source}=await started();
       transport.inboxResponses=[new HTTPError(503)];
@@ -2058,7 +2058,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       spy.mockRestore();
     });
 
-    it("a re-read that answers with a different message marks the screen out of date and removes nothing (AT-144 A6 #3, N11)",async()=>{
+    it("a re-read that answers with a different message marks the screen out of date and removes nothing",async()=>{
       const spy=warn();
       const {transport,controller,source}=await started();
       // The ticks of msg_1: the room answers with msg_2.
@@ -2091,14 +2091,14 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       transport.fetchJSON=(async(path:string,init?:RequestInit)=>path==="/api/v1/hosts"?hosts():fetch(path,init)) as typeof transport.fetchJSON;
       await controller.workers.refreshHosts();
       expect(controller.current().outOfDate).toBe(true);
-      transport.responses=[questionPage(0),{revision:1,channels:[],members:[]}]; // OL-10: no refresh, so no snapshot or history read
+      transport.responses=[questionPage(0),{revision:1,channels:[],members:[]}]; // no refresh, so no snapshot or history read
       await controller.refreshOutOfDate();
       expect(hosts).toHaveBeenCalledTimes(2);
       expect(controller.current().outOfDate).toBe(stillFails);
       controller.stop();spy.mockRestore();
     });
 
-    it("Refresh forgets what failed and reads again without a refresh (OL-10); what fails again is reported again",async()=>{
+    it("Refresh forgets what failed and reads again without a refresh; what fails again is reported again",async()=>{
       const spy=warn();
       const {transport,controller}=await started();
       transport.inboxResponses=[new HTTPError(503)];
@@ -2115,7 +2115,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       spy.mockRestore();
     });
 
-    it("IBF M-044 first stream open does not retry an ordinary read without a prior loss",async()=>{
+    it("first stream open does not retry an ordinary read without a prior loss",async()=>{
       const spy=warn();const transport=new FakeTransport();
       transport.responses=[snapshot(2),history(tracked("msg_1",1,[["mem_human","unseen"]]))];
       const controller=new RoomController(transport);await controller.start();await settle();const source=transport.sources[0];
@@ -2127,7 +2127,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       controller.stop();spy.mockRestore();
     });
 
-    it.each([false,true])("IBF X-6 retries failed ordinary reads once on stream open, preserving a repeated failure: %s",async(stillFails)=>{
+    it.each([false,true])("retries failed ordinary reads once on stream open, preserving a repeated failure: %s",async(stillFails)=>{
       const spy=warn();const {transport,controller,source}=await started();
       transport.inboxResponses=[new HTTPError(503)];await controller.refreshInbox();
       source.onerror?.();const before=transport.requests.length;
@@ -2143,7 +2143,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       controller.stop();spy.mockRestore();
     });
 
-    it("a failure that happens while the connection is down is kept, not erased; the connection notice speaks alone until it reopens (OL-11)",async()=>{
+    it("a failure that happens while the connection is down is kept, not erased; the connection notice speaks alone until it reopens",async()=>{
       const spy=warn();
       const {transport,controller,source}=await started();
       transport.inboxResponses=[new HTTPError(503)];
@@ -2204,7 +2204,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
     expect(transport.requests.filter(r=>r==="/api/v1/snapshot")).toHaveLength(1);
   });
 
-  it("READSCROLL R-9, R-10 mark-as-read sends the summary's through_sequence with or without a channel", async () => {
+  it("mark-as-read sends the summary's through_sequence with or without a channel", async () => {
     const transport=new FakeTransport();
     transport.responses=[snapshot(5),history()];
     transport.inboxResponses=[{through_sequence:7,total:1,urgent:0,channels:[{channel_id:"chn_global",unread:1,first_unread_message_id:"msg_2",first_unread_sequence:2}]}];
@@ -2215,7 +2215,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
     expect(sent.map(c=>[c.init?.method,JSON.parse(String(c.init?.body))])).toEqual([["POST",{through_sequence:7,channel_id:"chn_global"}],["POST",{through_sequence:7}]]);
   });
 
-  it("READSCROLL R-9 a captured request keeps its cutoff for Try again; a new action captures the current summary", async () => {
+  it("a captured request keeps its cutoff for Try again; a new action captures the current summary", async () => {
     const transport=new FakeTransport();
     transport.responses=[snapshot(5),history()];
     const summary=(through:number)=>({through_sequence:through,total:1,urgent:0,channels:[{channel_id:"chn_global",unread:1,first_unread_message_id:"msg_2",first_unread_sequence:2}]});
@@ -2242,7 +2242,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       firstUnread:{chn_global:{id:"msg_2",sequence:2},chn_build:{id:"msg_3",sequence:3}}});
   });
 
-  it("W5-10 captures the unread entry when the inbox arrives after the channel was entered, with no Seen write", async () => {
+  it("captures the unread entry when the inbox arrives after the channel was entered, with no Seen write", async () => {
     const transport = new FakeTransport(), pending = deferred<UnreadSummary>();
     const oldest = tracked("msg_2", 2, [["mem_human", "unseen"]]);
     const projection = inbox({messages: [oldest], unseen_total: 1});
@@ -2258,7 +2258,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
     expect(posts(transport, "/inbox:seen")).toHaveLength(0);
   });
 
-  it("W5-10 does not capture again after the person left the channel or the entry was cleared", async () => {
+  it("does not capture again after the person left the channel or the entry was cleared", async () => {
     const transport = new FakeTransport();
     const oldest = tracked("msg_2", 2, [["mem_human", "unseen"]]);
     transport.responses = [snapshot(2), history(oldest)];
@@ -2426,8 +2426,8 @@ describe("room instruction snapshot and envelope synchronization", () => {
   });
 });
 
-// Q&A batches (AT-25): every copy of a batch, from any source, moves forward
-// only by its sequence (contract D5), and the wire shapes are exact.
+// Q&A batches: every copy of a batch, from any source, moves forward
+// only by its sequence, and the wire shapes are exact.
 describe("RoomController question batches", () => {
   const question = (id: string, sequence: number, patch: Partial<QuestionBatch> = {}): Message => ({id, accepted_sequence: sequence, sender_member_id: "mem_codex", channel_id: "chn_global",
     recipient_member_ids: ["mem_human"], content: {format: "text/plain", text: "Please decide"}, priority: "normal", created_at: "2026-01-01T00:00:00Z", question_batch: batch(patch)});
@@ -2438,7 +2438,7 @@ describe("RoomController question batches", () => {
     transport.responses = [snapshot(9), page(8), ...extra];
     const controller = new RoomController(transport);
     await controller.start();
-    // Model the personal view retaining its visible question row (PS-8).
+    // Model the personal view retaining its visible question row.
     controller.retainMessageWindow(Symbol("questions"),[question("msg_q",5)]);
     transport.sources[0].emit("live.snapshot", live());
     return {transport, controller};
@@ -2491,7 +2491,7 @@ describe("RoomController question batches", () => {
     await expect(controller.questionBatches({state: "open"})).rejects.toThrow("invalid question list");
   });
 
-  // ROOMSCALE B-7: only the open set is counted; answered pages carry total null.
+  // Only the open set is counted; answered pages carry total null.
   it("an answered page with a null total is accepted, an open page without a count is not", async () => {
     const {controller} = await started([queue([question("msg_q", 5, answered)], null), queue([question("msg_q", 5)], null), queue([question("msg_q", 5)], 3)]);
     const answeredPage = await controller.questionBatches({state: "answered"});
@@ -2526,7 +2526,7 @@ describe("RoomController question batches", () => {
     await expect(controller.submitQuestionBatch("msg_q", "key-3", payload)).rejects.toBeInstanceOf(TransportResponseLostError);
   });
 
-  // TIDYUP U-6 negative fixture: this unsupported result used to be accepted.
+  // negative fixture: this unsupported result used to be accepted.
   it.each([undefined, null, "unsupported", "asker_unavailable"])("an answered result with status %s is uncertain", async (replyStatus) => {
     const {controller} = await started([{message_id: "msg_q", state: "answered", sequence: 30, reply_status: replyStatus, reply_message_id: "msg_reply"}]);
     const result = controller.submitQuestionBatch("msg_q", "invalid-result", {answers: []});
@@ -2544,10 +2544,10 @@ describe("RoomController question batches", () => {
   });
 });
 
-// W-6 (P7 A8-A10): the connection states, loss, reset and terminal refusals.
+// the connection states, loss, reset and terminal refusals.
 // `blocked` is the RoomView field the page reads to show the Reload banner;
 // the tests name it so the page and the controller agree on one signal.
-describe("W-6 connection behavior", () => {
+describe("connection behavior", () => {
   const started = async (responses: unknown[]) => {
     const transport = new FakeTransport();
     transport.responses = responses;
@@ -2603,7 +2603,7 @@ describe("W-6 connection behavior", () => {
     expect(seen.filter((view) => view.messages > 0 && view.live === "fresh" && view.messages === controller.current().messages.length).length).toBeGreaterThan(0);
   });
 
-  it("a cursor_reset keeps a message the tab holds above the snapshot's bound, in order, in one render (F-6)", async () => {
+  it("a cursor_reset keeps a message the tab holds above the snapshot's bound, in order, in one render", async () => {
     const {transport, controller} = await started([snapshot(4), page(20), snapshot(12), page(11)]);
     const source = transport.sources[0];
     source.onopen?.();
@@ -2666,7 +2666,7 @@ describe("W-6 connection behavior", () => {
     expect(source.closed).toBe(true);
   });
 
-  // Review B1, P7 A15/A16: an open page meets a room that restarted as a build refusing this protocol (A7, D8). A refused
+  // An open page meets a room that restarted as a build refusing this protocol. A refused
   // EventSource shows only an error before it opens, so the attempt after a resumed stream fails that way is one guarded
   // read, and its refusal reaches the page within 1 s of the first refused reopen.
   it("an open page whose room comes back refusing the protocol reaches the Reload banner within 1 s of the first refused reopen", async () => {
@@ -2722,7 +2722,7 @@ describe("W-6 connection behavior", () => {
     expect(controller.current().connection).toBe("connected");
     expect(blocked(controller)).toBeUndefined();
   });
-  // P7 A17: only a refusal stops the tab. Any other probe result (another status, or no answer at all) still reopens from
+  // only a refusal stops the tab. Any other probe result (another status, or no answer at all) still reopens from
   // the same cursor, so a route problem can never stall reconnection.
   it("a probe answered with anything but a refusal still reopens from the same cursor", async () => {
     for (const answer of [new HTTPError(404, {error: {code: "not_found"}}), new HTTPError(502, {error: {code: "upstream_unavailable"}}), new TypeError("Failed to fetch")]) {
@@ -2744,7 +2744,7 @@ describe("W-6 connection behavior", () => {
       expect(blocked(controller)).toBeUndefined();
     }
   });
-  // P7 A18: the launcher's 409 room_too_old is a refusal too. Answered to the reconnect probe, it stops the tab: no reopen,
+  // the launcher's 409 room_too_old is a refusal too. Answered to the reconnect probe, it stops the tab: no reopen,
   // no timer and no further request.
   it("a probe answered 409 room_too_old stops the tab with no reopen and no further request", async () => {
     const tooOld = new HTTPError(409, {error: {code: "room_too_old", message: "This app needs a newer Teamup room. Update Teamup in this project to continue.", details: {room_protocol: 1, min_room_protocol: 2}}});
@@ -2816,7 +2816,7 @@ describe("UIFIX automatic loss recovery", () => {
 });
 
 
-it("PS-7 distinguishes ordinary snapshots from stream reconnect and room resync",async()=>{
+it("distinguishes ordinary snapshots from stream reconnect and room resync",async()=>{
   const t=new FakeTransport();t.responses=[snapshot(1),page(1)];
   const c=new RoomController(t);await c.start();await settle();
   t.sources[0].onopen?.();
@@ -2843,7 +2843,7 @@ it("WORKERVIEW applies activity-only live.member updates without changing the wo
   source.emit("live.member",member);expect(controller.current().live?.members.find(item=>item.id==="mem_worker")?.worker?.activity).toBeNull();controller.stop();
 });
 
-it("AT-345 keeps a live member whose worker app is antigravity-acp", async () => {
+it("keeps a live member whose worker app is antigravity-acp", async () => {
   const transport=new FakeTransport();transport.responses=[snapshot(2),page(1)];
   const controller=new RoomController(transport);await controller.start();const source=transport.sources[0];source.emit("live.snapshot",live());
   const worker={activity:null,adapter:"antigravity-acp" as const,state:"running" as const,sub_state:"idle" as const,reason:null,host_id:"svc_host",model:"gemini-3.8-flash-low",effort:null,autocompact:null,context:null,resumes_at:null,limits:[],reported_at:"2026-11-29T00:00:00Z"};

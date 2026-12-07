@@ -2,13 +2,13 @@ import {useEffect, useState} from "react";
 import type {ProjectSettings, ProjectStore} from "./project";
 import {useT} from "./i18n";
 
-/** R-8: header and tab title follow the room's running display name. */
+/** header and tab title follow the room's running display name. */
 export function ProjectName({store, projectID}: {store: ProjectStore | undefined; projectID?: string}) {
   const t = useT();
   const [settings, setSettings] = useState<ProjectSettings>(() => store?.current() ?? {displayName: null});
   useEffect(() => {
     if (!store) return;
-    // The name comes from the page's one configuration read (AT-470); a read that changed it has already happened by now or will notify.
+    // The name comes from the page's one configuration read; a read that changed it has already happened by now or will notify.
     setSettings(store.current());
     return store.subscribe(() => setSettings(store.current()));
   }, [store]);

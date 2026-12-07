@@ -3,7 +3,7 @@ import {useT} from "./i18n";
 import {authMessage} from "./browser-entry";
 import {useSay, words} from "./words";
 
-/** The screens drawn before the room page mounts show the bundled English at once and the language once its catalog has arrived (L-2); a failed catalog is told on the room page (L-3), not here. */
+/** The screens drawn before the room page mounts show the bundled English at once and the language once its catalog has arrived; a failed catalog is told on the room page, not here. */
 /** The waiting screen of a tab that is not admitted yet. */
 export function TabLimitScreen() {
   const t = useT();

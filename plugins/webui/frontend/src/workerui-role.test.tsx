@@ -7,7 +7,7 @@ import {RoomController} from './state';
 import type {RoomTransport} from './transport';
 import type {Member,RoomSnapshot} from './types';
 const member={id:'mem_a',display_name:'Ada',description:'Draft',avatar_seed:null,kind:'agent',membership:'active',profile:'worker',revision:1} as Member;
-it.each([false,true])('CP-6 role confirmation uses current revision, independently of details (external=%s)',async external=>{
+it.each([false,true])('role confirmation uses current revision, independently of details (external=%s)',async external=>{
  HTMLDialogElement.prototype.showModal=function(){this.open=true;};HTMLDialogElement.prototype.close=function(){this.open=false;};
  const controller=new RoomController({fetchJSON:vi.fn(),cancelLater:()=>{}} as unknown as RoomTransport);
  const profile=vi.spyOn(controller,'updateMemberProfile').mockResolvedValue({...member,profile:'coordinator',revision:external?3:2});
@@ -40,7 +40,7 @@ it.each([false,true])('details drafts keep revision-conflict protection (externa
  else{await act(async()=>host.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));expect(update).toHaveBeenCalledWith(member.id,{expected_revision:1,display_name:'Changed',description:'Draft'});}
  }finally{act(()=>root.unmount());host.remove();controller.stop();vi.restoreAllMocks();}
 });
-it.each([['operator','agent','active'],['member','agent','active'],['operator','agent','dismissed'],['operator','human','active']] as const)('CP-6 details never contain a Role row: role=%s kind=%s membership=%s',async(role,kind,membership)=>{
+it.each([['operator','agent','active'],['member','agent','active'],['operator','agent','dismissed'],['operator','human','active']] as const)('details never contain a Role row: role=%s kind=%s membership=%s',async(role,kind,membership)=>{
  const controller=new RoomController({cancelLater:()=>{}} as unknown as RoomTransport);
  const state={...controller.current(),snapshot:{caller:{role,member_id:'human'},members:[member]} as RoomSnapshot};vi.spyOn(controller,'current').mockReturnValue(state);
  const host=document.createElement('div'),root=createRoot(host);document.body.append(host);

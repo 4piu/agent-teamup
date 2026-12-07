@@ -39,14 +39,14 @@ afterEach(() => {
   host = undefined;
 });
 const rows = (h: HTMLElement) => Object.fromEntries([...h.querySelectorAll("li.plugin-row")].map(li => [li.querySelector("strong")!.textContent!, li.querySelector("div")!.textContent!]));
-describe("PLUGINNAME U-1", () => {
-  it("PN-1 names", () => {
+describe("Plugin names in settings", () => {
+  it("names", () => {
     expect(pluginName(plugins[0])).toBe("Agent manager");
     expect(pluginName(plugins[1])).toBe("Fixture service");
     expect(pluginName(plugins[2])).toBe("p3.blank");
     expect(pluginName(plugins[3])).toBe("p4.missing");
   });
-  it("PN-2 rows", () => {
+  it("rows", () => {
     const h = render();
     const r = [...h.querySelectorAll("li.plugin-row")].map(li => li.querySelector("div")!);
     const text = r.map(d => d.textContent);
@@ -61,7 +61,7 @@ describe("PLUGINNAME U-1", () => {
     expect(r[6].querySelector("strong")!.textContent).toBe(long);
     expect(rows(h)["Fixture service"]).toBeDefined();
   });
-  it("L-3 explains what disabling managed agents keeps", () => {
+  it("explains what disabling managed agents keeps", () => {
     const h = render();
     const row = h.querySelector("li.plugin-row")!;
     act(() => { [...row.querySelectorAll("button")].find(b => b.textContent === "Disable")!.click(); });
@@ -77,7 +77,7 @@ describe("PLUGINNAME U-1", () => {
     const dialog = document.querySelector("dialog[open]")!;
     expect(dialog.querySelector(".ui-dialog-context")?.textContent).toBe(context);
   });
-  it("PN-3 dialog titles", () => {
+  it("dialog titles", () => {
     const h = render();
     const row = h.querySelectorAll("li.plugin-row")[1];
     const click = (label: string) => act(() => { [...row.querySelectorAll("button")].find(b => b.textContent === label)!.click(); });

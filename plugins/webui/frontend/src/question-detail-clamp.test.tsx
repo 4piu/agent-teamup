@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// AT-476 QD-2 and QD-3: the detail card's message shows five lines, then Show more; the message has no scroll box and no tabindex.
+// the detail card's message shows five lines, then Show more; the message has no scroll box and no tabindex.
 import {act} from "react";
 import {createRoot, type Root} from "react-dom/client";
 import {afterEach, beforeEach, expect, it, vi} from "vitest";

@@ -1,6 +1,6 @@
 import ts from "typescript";
 
-// DS-8: the token rule covers class names. The page's colours, sizes, shadows, motion and layers come from tokens.css, so in a .tsx file
+// the token rule covers class names. The page's colours, sizes, shadows, motion and layers come from tokens.css, so in a .tsx file
 // Tailwind's arbitrary values (`h-[3px]`, `bg-[#fff]`) and Tailwind's own z-index, shadow, duration, font-size and colour classes are
 // refused. Our scales are named like Tailwind's, so `text-sm`, `shadow-md`, `z-modal` and `duration-fast` are ours. Arbitrary *variants*
 // (`data-[open]:`, `[&_svg]:`) select an element and are fine. A class that has to stay is in `classAllowList`, each with its reason.

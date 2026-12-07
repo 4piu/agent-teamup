@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// AT-469 (page rows): messages named by ID are read together (BF-1 to BF-4), and a hidden tab reads only what it needs to notify (BF-5, BF-6).
+// (page rows): messages named by ID are read together, and a hidden tab reads only what it needs to notify.
 import {afterEach, describe, expect, it, vi} from "vitest";
 import {HTTPError, RoomController} from "./state";
 import {channelA, channelB, message, PathsRoom, range, settle} from "./paths-fixture";
@@ -21,11 +21,11 @@ async function started(channels: Record<string, ReturnType<typeof range>>) {
   return {room, controller};
 }
 afterEach(() => { visibility = "visible"; });
-/** The notice's Retry: failed entries become queued, the window is read again, and what stayed owed is read (OL-9). */
+/** The notice's Retry: failed entries become queued, the window is read again, and what stayed owed is read. */
 const retryNotice = async (room: PathsRoom, controller: RoomController) => { await controller.refreshOutOfDate(); room.runTimers(); await settle(60); };
 const noBatchSince = (room: PathsRoom, mark: number) => expect(room.since(mark).filter(path => batchPath.test(path))).toHaveLength(0);
 
-describe("BF-1, BF-4 the messages the page owes are read together", () => {
+describe("the messages the page owes are read together", () => {
   it("30 arrivals in one collection are one batch request and no single reads", async () => {
     const {room, controller} = await started({[channelA]: range(1, 40)});
     const mark = room.requests.length;
@@ -59,7 +59,7 @@ describe("BF-1, BF-4 the messages the page owes are read together", () => {
   });
 });
 
-describe("BF-5, BF-6 a hidden tab reads what notifies and catches up when shown", () => {
+describe("a hidden tab reads what notifies and catches up when shown", () => {
   const change = (room: PathsRoom, from: number, to: number) => {
     for (let index = from; index <= to; index++) room.durable(1000 + index, "message.reactions.updated", "message", `msg_${channelA}_${index}`);
   };
@@ -102,7 +102,7 @@ describe("BF-5, BF-6 a hidden tab reads what notifies and catches up when shown"
     const mark = room.requests.length;
     show("visible"); room.runTimers(); await settle(60);
     expect(room.since(mark).filter(path => path === "/api/v1/snapshot")).toHaveLength(1);
-    // OL-5: the refresh settles the rows it read; a retained older row it didn't read is read afterwards, one read out at a time, at most 100 IDs each.
+    // the refresh settles the rows it read; a retained older row it didn't read is read afterwards, one read out at a time, at most 100 IDs each.
     const reads = room.since(mark).filter(path => batchPath.test(path)).map(idsOf);
     expect(reads.length).toBeLessThanOrEqual(2);
     for (const ids of reads) expect(ids.length).toBeLessThanOrEqual(100);
@@ -111,10 +111,10 @@ describe("BF-5, BF-6 a hidden tab reads what notifies and catches up when shown"
 });
 
 /** Runs only the newest waiting timer of one delay: the collection time of the owed reads (100 ms), not the refetches a failure schedules. */
-/** Lets the collection time of the owed reads pass: runs the newest waiting wake-up of the start decision (a read or refresh that is out leaves none: its answer asks again, OL-9). */
+/** Lets the collection time of the owed reads pass: runs the newest waiting wake-up of the start decision (a read or refresh that is out leaves none: its answer asks again). */
 const runOnly = (room: PathsRoom, delay: number) => { const timer = room.timers.filter(item => item.delay <= delay && item.delay >= 50 && !item.cancelled).at(-1); if (!timer) return; timer.cancelled = true; timer.callback(); };
 
-describe("BF-4 a failed batch has one retry, not one per message", () => {
+describe("a failed batch has one retry, not one per message", () => {
   it("the IDs of a failed arrival batch and of a failed change batch are each one request, and stay owed until read", async () => {
     const {room, controller} = await started({[channelA]: range(1, 40)});
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -130,14 +130,14 @@ describe("BF-4 a failed batch has one retry, not one per message", () => {
     for (let index = 1; index <= 3; index++) room.durable(2000 + index, "message.reactions.updated", "message", `msg_${channelA}_${index}`);
     const next = room.requests.length;
     runOnly(room, 100); await settle(60);
-    // The change read also carries the failed arrivals (OL-3: every queued or failed entry, up to 100); one request.
+    // The change read also carries the failed arrivals (every queued or failed entry, up to 100); one request.
     expect(room.since(next).filter(path => batchPath.test(path))).toHaveLength(1);
     expect(owed().filter(entry => entry.state === "failed").length).toBe(6);
     controller.stop();
   });
 });
 
-describe("BF-4, BF-5 a reconnect's retry of a failed change batch", () => {
+describe("a reconnect's retry of a failed change batch", () => {
   const reconnect = async (room: PathsRoom) => {
     room.sources.at(-1)!.onerror?.(); await settle();
     room.runTimers(); await settle();
@@ -196,7 +196,7 @@ describe("BF-4, BF-5 a reconnect's retry of a failed change batch", () => {
     const mark = room.requests.length;
     await reconnect(room); room.runTimers(); await settle(60);
     const asked = room.since(mark).filter(path => batchPath.test(path)).flatMap(idsOf).sort();
-    // Row 1 recovered with the read a later event for row 2 started (it was carried with the failed entries); the reconnect asks again for rows 2 and 3 once (R-34a).
+    // Row 1 recovered with the read a later event for row 2 started (it was carried with the failed entries); the reconnect asks again for rows 2 and 3 once.
     expect(asked).toEqual([2, 3].map(index => `msg_${channelA}_${index}`));
     expect(controller.current().outOfDate).toBe(false);
     controller.stop();
@@ -232,7 +232,7 @@ describe("BF-4, BF-5 a reconnect's retry of a failed change batch", () => {
     controller.stop();
   });
 
-  it("a change whose read is out when the tab is hidden and reconnects stays owed (failed) until the tab is shown, then one read asks for the retained older row (OL-15)", async () => {
+  it("a change whose read is out when the tab is hidden and reconnects stays owed (failed) until the tab is shown, then one read asks for the retained older row", async () => {
     const {room, controller} = await started({[channelA]: range(1, 300)});
     while (controller.current().hasMore) await controller.loadOlder();
     const older = `msg_${channelA}_5`;
@@ -248,15 +248,15 @@ describe("BF-4, BF-5 a reconnect's retry of a failed change batch", () => {
     expect(controller.current().outOfDate).toBe(true);
     const mark = room.requests.length;
     show("visible"); room.runTimers(); await settle(60);
-    // OL-15, BF-6: on show the failed read is asked for again, once.
+    // on show the failed read is asked for again, once.
     expect(room.since(mark).filter(path => batchPath.test(path)).map(idsOf)).toEqual([[older]]);
     controller.stop();
   });
 });
 
-// A-12: the replays of the reviewer's four findings (OL-4, OL-5, OL-6), as the ledger answers them.
+// the replays of the reviewer's four findings, as the ledger answers them.
 
-describe("BF-4/BF-6 reconnect retains only the work actually owed", () => {
+describe("reconnect retains only the work actually owed", () => {
   const change = (room: PathsRoom, sequence: number, index: number) =>
     room.durable(sequence, "message.reactions.updated", "message", message(index).id);
   const reconnect = async (room: PathsRoom) => {
@@ -315,7 +315,7 @@ describe("BF-4/BF-6 reconnect retains only the work actually owed", () => {
   });
 });
 
-describe("BF-4/BF-6 reconnect accounts for outstanding changes to retained rows", () => {
+describe("reconnect accounts for outstanding changes to retained rows", () => {
   const batch = "/api/v1/messages:batch-get";
   const reconnect = async (room: PathsRoom) => {
     const timerCount = room.timers.length;
@@ -383,7 +383,7 @@ describe("BF-4/BF-6 reconnect accounts for outstanding changes to retained rows"
   });
 });
 
-describe("BF-4/BF-6 reconnect keeps changes the refresh cannot cover", () => {
+describe("reconnect keeps changes the refresh cannot cover", () => {
   const batch = "/api/v1/messages:batch-get";
   const openRetry = async (room: PathsRoom, timer: {callback: () => void; cancelled: boolean}) => {
     timer.cancelled = true;
@@ -419,7 +419,7 @@ describe("BF-4/BF-6 reconnect keeps changes the refresh cannot cover", () => {
       room.channels.get(channelA)![0] = second;
       room.durable(2002, "message.reactions.updated", "message", id);
       runOnly(room, 100); await settle(60);
-      // OL-3: one read is out at a time; the second change raised the entry's generation and waits.
+      // one read is out at a time; the second change raised the entry's generation and waits.
       expect(pending).toHaveLength(1);
       show("hidden");
       pending[0]({messages:[first], missing_message_ids:[]});
@@ -428,7 +428,7 @@ describe("BF-4/BF-6 reconnect keeps changes the refresh cannot cover", () => {
       room.extra.delete(batch);
       await reconnect(room);
       expect(pending).toHaveLength(1);
-      // OL-4: the answered read didn't settle the entry (its generation moved); it is read again once the tab is shown.
+      // the answered read didn't settle the entry (its generation moved); it is read again once the tab is shown.
       show("visible"); room.runTimers(); await settle(60);
       expect(row()?.reactions?.items).toEqual([two]);
       expect((controller as unknown as {owed: {size(): number}}).owed.size()).toBe(0);
@@ -472,7 +472,7 @@ describe("BF-4/BF-6 reconnect keeps changes the refresh cannot cover", () => {
       await reconnect(room);
       expect(controller.current().connection).toBe("lost");
       expect(room.since(mark).filter(path => batchPath.test(path))).toHaveLength(0);
-      const retry = room.timers.filter(item => item.delay === 500 && !item.cancelled).at(-1)!; // the failed refresh moved the delays on (RB-2)
+      const retry = room.timers.filter(item => item.delay === 500 && !item.cancelled).at(-1)!; // the failed refresh moved the delays on
       await openRetry(room, retry);
       room.runTimers(); await settle(60);
       expect(controller.current().connection).toBe("connected");
@@ -482,12 +482,12 @@ describe("BF-4/BF-6 reconnect keeps changes the refresh cannot cover", () => {
   });
 });
 
-describe("AT-469 review: the ledger at the controller boundary", () => {
+describe("review: the ledger at the controller boundary", () => {
   const batch = "/api/v1/messages:batch-get";
   const reaction = {emoji:"👍", count:1, reacted_by_caller:false, member_ids:["mem_other"], more_members:0};
   const reacted = (sequence: number) => message(sequence, channelA, {reactions:{sequence:1, items:[reaction], more_emoji:0, next_cursor:null}});
 
-  it("OL-5: a change raised during a held refresh is read once after the refresh answers", async () => {
+  it("a change raised during a held refresh is read once after the refresh answers", async () => {
     const {room, controller} = await started({[channelA]: range(1, 40)});
     try {
       const snapshot = room.snapshot();
@@ -513,7 +513,7 @@ describe("AT-469 review: the ledger at the controller boundary", () => {
     } finally { controller.stop(); }
   });
 
-  it("OL-3/BF-4: a burst of 41 arrivals waiting behind a held batch uses a refresh", async () => {
+  it("a burst of 41 arrivals waiting behind a held batch uses a refresh", async () => {
     const {room, controller} = await started({[channelA]: range(1, 40)});
     try {
       const first = message(41);
@@ -538,7 +538,7 @@ describe("AT-469 review: the ledger at the controller boundary", () => {
     } finally { controller.stop(); }
   });
 
-  it("BF-4: a mixed response publishes the arrival and reaction in one view update", async () => {
+  it("a mixed response publishes the arrival and reaction in one view update", async () => {
     const {room, controller} = await started({[channelA]: range(1, 40)});
     const previous = message(1);
     const first = message(41);
@@ -573,7 +573,7 @@ describe("AT-469 review: the ledger at the controller boundary", () => {
     } finally { unsubscribe(); controller.stop(); }
   });
 
-  it("OL-1: switching channels leaves a still-retained row owed", async () => {
+  it("switching channels leaves a still-retained row owed", async () => {
     const {room, controller} = await started({[channelA]: range(1, 40), [channelB]: [message(50, channelB)]});
     const id = message(1).id;
     const owner = Symbol();
@@ -592,7 +592,7 @@ describe("AT-469 review: the ledger at the controller boundary", () => {
 });
 
 
-describe("OL-3 controller dispatch review", () => {
+describe("controller dispatch review", () => {
   it("a departed row's elapsed timer does not start a new channel's change early", async () => {
     const first = message(41);
     const changed = message(50, channelB);
@@ -655,7 +655,7 @@ describe("OL-3 controller dispatch review", () => {
     try {
       const mark = room.requests.length;
       const arrivals = range(41, 190, channelB);
-      // OL-17: event order is the time of the event, then the ID, so each arrival is raised a millisecond after the one before.
+      // event order is the time of the event, then the ID, so each arrival is raised a millisecond after the one before.
       let millisecond = Date.now(); clock = vi.spyOn(Date, "now").mockImplementation(() => millisecond++);
       for (const item of arrivals) {
         room.channels.get(channelB)!.push(item);
@@ -673,7 +673,7 @@ describe("OL-3 controller dispatch review", () => {
   });
 });
 
-describe("OL-9 step 2 counts each kind on its own", () => {
+describe("step 2 counts each kind on its own", () => {
   it("21 arrivals and 20 changes make one read, not a refresh", async () => {
     const {room, controller} = await started({[channelA]: range(1, 200)});
     try {
@@ -689,7 +689,7 @@ describe("OL-9 step 2 counts each kind on its own", () => {
   });
 });
 
-it("OL-9 drains queued arrivals after a full batch fails", async () => {
+it("drains queued arrivals after a full batch fails", async () => {
   const {room, controller} = await started({[channelA]: range(1, 40), [channelB]: [message(1, channelB)]});
   let clock: {mockRestore(): void} | undefined;
   const arrivals = range(41, 190, channelB);
@@ -701,7 +701,7 @@ it("OL-9 drains queued arrivals after a full batch fails", async () => {
   });
   try {
     const mark = room.requests.length;
-    // OL-17: each arrival is raised a millisecond after the one before.
+    // each arrival is raised a millisecond after the one before.
     let millisecond = Date.now(); clock = vi.spyOn(Date, "now").mockImplementation(() => millisecond++);
     for (const item of arrivals) {
       room.channels.get(channelB)!.push(item);
@@ -716,7 +716,7 @@ it("OL-9 drains queued arrivals after a full batch fails", async () => {
   } finally { clock?.mockRestore(); controller.stop(); }
 });
 
-it("R-34a retries a read that fails while the reconnect refresh is out", async () => {
+it("retries a read that fails while the reconnect refresh is out", async () => {
   const {room, controller} = await started({[channelA]: range(1, 190)});
   const batch = "/api/v1/messages:batch-get";
   const snapshot = "/api/v1/snapshot";
@@ -762,10 +762,10 @@ it("R-34a retries a read that fails while the reconnect refresh is out", async (
   } finally { controller.stop(); }
 });
 
-describe("OL-10 to OL-19: the closing rules", () => {
+describe("the closing rules", () => {
   const ownedEntries = (controller: RoomController) => (controller as unknown as {owed: {entriesOf(): Array<{id: string; kind: string; state: string}>}}).owed.entriesOf();
 
-  it("OL-10, OL-11: Retry is one read of the failed entries at once, no refresh, and the notice stays until it answers", async () => {
+  it("Retry is one read of the failed entries at once, no refresh, and the notice stays until it answers", async () => {
     const {room, controller} = await started({[channelA]: range(1, 40)});
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
@@ -781,12 +781,12 @@ describe("OL-10 to OL-19: the closing rules", () => {
       expect(room.since(mark).filter(path => path === "/api/v1/snapshot")).toHaveLength(0);
       expect(room.since(mark).filter(path => batchPath.test(path)).map(idsOf)).toEqual([[arrival.id]]);
       expect(controller.current().outOfDate).toBe(false);
-      expect(views.filter((value, index) => value === true && views[index - 1] === false)).toEqual([]); // OL-11: never off and on again
+      expect(views.filter((value, index) => value === true && views[index - 1] === false)).toEqual([]); // never off and on again
       expect(ownedEntries(controller)).toEqual([]);
     } finally { controller.stop(); }
   });
 
-  it("OL-11: the notice is off while the stream is lost and shows again when it reopens", async () => {
+  it("the notice is off while the stream is lost and shows again when it reopens", async () => {
     const {room, controller} = await started({[channelA]: range(1, 40)});
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
@@ -804,7 +804,7 @@ describe("OL-10 to OL-19: the closing rules", () => {
     } finally { controller.stop(); }
   });
 
-  it("OL-19: a ledger read and a reconnect's refresh answer tell the quotes to ask for their originals again", async () => {
+  it("a ledger read and a reconnect's refresh answer tell the quotes to ask for their originals again", async () => {
     const {room, controller} = await started({[channelA]: range(1, 40)});
     try {
       let told = 0;
@@ -820,7 +820,7 @@ describe("OL-10 to OL-19: the closing rules", () => {
     } finally { controller.stop(); }
   });
 
-  it("A-10(b'): an arrival the latest page leaves out stays failed with the notice; one Retry reads it once and the row shows", async () => {
+  it("an arrival the latest page leaves out stays failed with the notice; one Retry reads it once and the row shows", async () => {
     const {room, controller} = await started({[channelA]: range(1, 4)});
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
@@ -847,7 +847,7 @@ describe("OL-10 to OL-19: the closing rules", () => {
       room.extra.set("/api/v1/messages:batch-get", () => new Promise(resolve => { answer = () => resolve({messages: [original], missing_message_ids: []}); }));
       const retry = controller.refreshOutOfDate(); room.runTimers(); await settle(60);
       expect(reads()).toEqual([[original.id], [original.id]]); // one Retry, one read
-      expect(controller.current().outOfDate).toBe(true); // OL-11: still on while the read is unanswered
+      expect(controller.current().outOfDate).toBe(true); // still on while the read is unanswered
       expect(views.slice(views.indexOf(true))).not.toContain(false);
       room.extra.delete("/api/v1/messages:batch-get");
       answer(); await retry; room.runTimers(); await settle(60);

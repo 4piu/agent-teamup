@@ -46,7 +46,7 @@ class FakeTransport implements RoomTransport {
     this.requests.push(path);
     this.calls.push({path, init});
     if (path === "/api/v1/hosts") return {hosts:[]} as T;
-    // AT-470: the page reads its configuration when it starts; the answer is its own so the ordered queues stay as written.
+    // the page reads its configuration when it starts; the answer is its own so the ordered queues stay as written.
     if (path === "/api/v1/config" && (init?.method ?? "GET") === "GET") return {revision: "r1", templates: {}, plugins: {}, problems: [], entries: []} as T;
     if (path.startsWith("/api/v1/workers/open-commands")) return {items:[],has_more:false} as T;
     if (path === "/api/v1/channels" && init?.method === "POST" && this.channelResponses.length > 0) {

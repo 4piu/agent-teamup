@@ -4,7 +4,7 @@ import {createRoot} from "react-dom/client";
 import {expect, it, vi} from "vitest";
 import {documentAttending, readDue, useReadOnScroll} from "./read-on-scroll";
 
-it.each([false, true])("READSCROLL R-3 closing a modal resumes reading (extra window focus=%s)", async extraFocus => {
+it.each([false, true])("closing a modal resumes reading (extra window focus=%s)", async extraFocus => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const frames = new Map<number, FrameRequestCallback>(); let next = 0;
   vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => { frames.set(++next, callback); return next; });
@@ -36,12 +36,12 @@ it.each([false, true])("READSCROLL R-3 closing a modal resumes reading (extra wi
   }
 });
 
-it("READSCROLL R-3 R-1 includes a row a fraction of a pixel above the scroller", () => {
+it("includes a row a fraction of a pixel above the scroller", () => {
   expect(readDue({rows: [{id: "past", top: 99.5, unread: true}, {id: "aligned", top: 100, unread: true}],
     scrollerTop: 100, reachesLatest: false, atBottom: false})).toEqual(["past"]);
 });
 
-it("READSCROLL R-3 a kit dialog that starts to close resumes reading at once, before its close motion ends", async () => {
+it("a kit dialog that starts to close resumes reading at once, before its close motion ends", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const frames = new Map<number, FrameRequestCallback>(); let next = 0;
   vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => { frames.set(++next, callback); return next; });

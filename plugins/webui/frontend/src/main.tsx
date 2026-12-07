@@ -71,7 +71,7 @@ async function main() {
   const root = document.getElementById("root");
   if (!root) throw new Error(t("main.incomplete"));
   const react = page = createPageRoot(root);
-  // KEEPPLACE P-9 to P-11: focus never falls to the page.
+  // Focus never falls to the page.
   new FocusKeeper(document).start();
   if (new URLSearchParams(location.search).has("ui-primitives")) {
     react.render(<PageRoot><PrimitiveGallery/></PageRoot>);return;
@@ -79,7 +79,7 @@ async function main() {
   // Old fragments are neither read as proof nor sent to the launcher.
   if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
   const route = await resolveEntry(new URL("./", document.baseURI).pathname, fetch);
-  // This browser's chosen language shows from the first screen, pairing included (L-1, L-2).
+  // This browser's chosen language shows from the first screen, pairing included.
   void applyLanguage(storedLanguage(route.entry));
   // Admit the tab before either the returning-browser or pairing path can activate.
   const lifetime = new AbortController();
@@ -153,7 +153,7 @@ function bootAuthenticated(react: Root, access: BrowserAccess, notice: Text) {
     }
   };
   access.subscribe(changed);
-  // A terminal refusal (W-6) leaves the page making no further request until it is reloaded.
+  // A terminal refusal leaves the page making no further request until it is reloaded.
   controller.subscribe(view => {if (view.blocked) {access.dispose();}});
   react.render(<PageRoot><BrowserStorageProvider store={preferences}><BrowserResources base={access.path} tabID={access.tabID} loadID={access.loadID}><AuthenticatedApp access={access} controller={controller} notice={notice} /></BrowserResources></BrowserStorageProvider></PageRoot>);
   if (access.state === "ready") changed();

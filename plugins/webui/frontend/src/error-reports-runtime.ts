@@ -1,4 +1,4 @@
-// AT-400: connects error-reports.ts to the page: the launcher's DSN, this browser's switch and the real SDK. App uses one hook and one prop.
+// connects error-reports.ts to the page: the launcher's DSN, this browser's switch and the real SDK. App uses one hook and one prop.
 import {useEffect, useRef, useState} from "react";
 import {usePreference} from "./browser-storage";
 import {ErrorReports, validAddress} from "./error-reports";
@@ -10,7 +10,7 @@ type Sender = (body: string) => Promise<number>;
 let sender: Sender = async () => 0;
 let tunnel = "error-reports";
 
-/** ER-5: the page's one way out. Any failure is a status of 0, and nothing is shown for it. */
+/** the page's one way out. Any failure is a status of 0, and nothing is shown for it. */
 export function setErrorReportSender(session: BrowserSession, base: string): void {
   tunnel = browserURL("error-reports", base);
   sender = async (body) => {
@@ -24,8 +24,8 @@ export function setErrorReportSender(session: BrowserSession, base: string): voi
 }
 
 /**
- * The DSN reports go to: the launcher's own, read from its bootstrap answer (AT-402), never from the room. Empty when the answer lacks a valid one or
- * the read fails, so nothing starts and nothing is shown for it (ER-5).
+ * The DSN reports go to: the launcher's own, read from its bootstrap answer, never from the room. Empty when the answer lacks a valid one or
+ * the read fails, so nothing starts and nothing is shown for it.
  */
 export async function readReportDsn(session: Pick<BrowserSession, "wait">, base: string, fetcher: typeof fetch = fetch): Promise<string> {
   try {
@@ -41,7 +41,7 @@ export function useErrorReports(access: BrowserAccess | undefined) {
   const [dsn, setDsn] = useState("");
   const [enabled, setEnabled] = usePreference("error-reports");
   const reports = useRef<ErrorReports | undefined>(undefined);
-  // Read once the browser may use the room, and only when the switch is on: with it off nothing about reporting is asked or started (ER-1).
+  // Read once the browser may use the room, and only when the switch is on: with it off nothing about reporting is asked or started.
   useEffect(() => {
     if (!access || !enabled || dsn) return;
     let live = true;

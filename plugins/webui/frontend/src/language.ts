@@ -1,10 +1,10 @@
 import {languages, type Language} from "./i18n";
 
-/** The language setting: a language, or `auto` to follow the browser (L-1). */
+/** The language setting: a language, or `auto` to follow the browser. */
 export type LanguageSetting = "auto" | Language;
 export const languageSettings: readonly LanguageSetting[] = ["auto", ...languages];
 
-/** L-1: `auto` takes the first of the browser's languages whose primary subtag is one of ours; any `zh` is Simplified Chinese; otherwise English. */
+/** `auto` takes the first of the browser's languages whose primary subtag is one of ours; any `zh` is Simplified Chinese; otherwise English. */
 export function chooseLanguage(setting: LanguageSetting, browserLanguages: readonly string[]): Language {
   if (setting !== "auto") return setting;
   for (const tag of browserLanguages) {

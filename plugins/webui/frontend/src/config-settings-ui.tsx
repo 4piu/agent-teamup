@@ -17,7 +17,7 @@ export function ConfigReload({store}: {store: ConfigSettingsStore}) {
   const say = useSay();
   const view = useSyncExternalStore(store.subscribe,store.current,store.current);
   useEffect(()=>{
-    // CF-2: Settings reads the configuration when it opens, and again when the person comes back to the tab or window while it is open
+    // Settings reads the configuration when it opens, and again when the person comes back to the tab or window while it is open
     // (files are edited outside the page). Focus and visibility often arrive together: one read serves both.
     void store.load();
     let pending: ReturnType<typeof setTimeout> | undefined;
@@ -46,7 +46,7 @@ export function ConfigSettings({store, roomInstructions, restartControl}: {
   const root = useRef<HTMLDivElement>(null);
   const advancedID = useId();
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  // B-7: a switch's current state on the page (its unsaved draft, else its saved value) decides whether the rows shown with it appear.
+  // a switch's current state on the page (its unsaved draft, else its saved value) decides whether the rows shown with it appear.
   const [switches, setSwitches] = useState<Record<string, boolean>>({});
   const reportSwitch = useCallback((key: string, on: boolean) => setSwitches(current => current[key] === on ? current : {...current, [key]: on}), []);
   const shown = (entry: ConfigEntry): boolean => {
@@ -54,7 +54,7 @@ export function ConfigSettings({store, roomInstructions, restartControl}: {
     if (!key) return true;
     return switches[key] ?? document?.entries.find(value => value.key === key)?.saved === true;
   };
-  // B-8: the person's choice of "After a wait" while the saved value is Never; the wait row then opens with the default as an unsaved draft.
+  // the person's choice of "After a wait" while the saved value is Never; the wait row then opens with the default as an unsaved draft.
   const [lowWait, setLowWait] = useState(false);
   const lowSaved = document?.entries.find(entry => entry.key === "low_delay_ms")?.saved;
   useEffect(() => { if (lowSaved !== -1) setLowWait(false); }, [lowSaved]);
@@ -86,7 +86,7 @@ export function ConfigEntryField({entry, document, store, onSwitch}: {entry: Con
   const say = useSay();
   const view = useSyncExternalStore(store.subscribe,store.current,store.current);
   const [base,setBase] = useState({entry,revision:document.revision});
-  // B-8: a saved Never (-1) has no number of its own; the wait row opens with the entry's default.
+  // a saved Never (-1) has no number of its own; the wait row opens with the entry's default.
   const initial = (entry: ConfigEntry) => typeof entry.saved === "number" ? openingNumber(entry.saved === entry.never_value && typeof entry.default === "number" ? entry.default : entry.saved,entry.unit) : {number:draftValue(entry),factor:1};
   const [draft,setDraft] = useState(()=>initial(entry).number);
   const [factor,setFactor] = useState(()=>initial(entry).factor);
@@ -145,9 +145,9 @@ export function ConfigEntryField({entry, document, store, onSwitch}: {entry: Con
   const choices = unitChoices(entry.unit);
   const label = hasKey(`room.setting.${entry.key}.label`) ? t(`room.setting.${entry.key}.label`) : entry.label;
   const meaning = hasKey(`room.setting.${entry.key}.help`) ? t(`room.setting.${entry.key}.help`) : entry.meaning;
-  // B-10: every entry's ⓘ is the room's text for it, then its default.
+  // every entry's ⓘ is the room's text for it, then its default.
   const help = <><p>{meaning}</p><p>{t("config.default", {value: entry.unit === "choice" ? t(`config.limitResume.${entry.default}`) : formatSettingValue(entry.default,entry.unit,entry.never_value)})}</p></>;
-  // W-2: a unit suffix sits inside the field's own line, never wrapped under it.
+  // a unit suffix sits inside the field's own line, never wrapped under it.
   const unitSuffix = entry.unit === "percent" ? "%" : entry.unit === "per_second" ? t("config.perSecond") : undefined;
   const field = <Input className="ui-input" id={id} aria-label={label} type={numeric ? "number" : "text"} step={numeric ? 1 : undefined} readOnly={saving} value={currentDraft} onChange={event=>edit(event.target.value)}/>;
   return <FormRow className="config-entry" data-config-key={entry.key} label={label} htmlFor={entry.unit === "format" ? undefined : id} help={help}>
@@ -174,7 +174,7 @@ export function ConfigEntryField({entry, document, store, onSwitch}: {entry: Con
 }
 
 /**
- * B-8: low priority as a choice. "Only with other messages" is the stored value -1 and saves at once; "After a wait" shows the wait row,
+ * low priority as a choice. "Only with other messages" is the stored value -1 and saves at once; "After a wait" shows the wait row,
  * and nothing is saved until that row's own Save. The wait row sits under this one (ConfigSettings) only while the wait is chosen.
  */
 function LowPriorityChoice({entry, document, store, wait, onWait, onOnly}: {entry: ConfigEntry; document: ConfigDocument; store: ConfigSettingsStore; wait: boolean; onWait: () => void; onOnly: () => void}) {

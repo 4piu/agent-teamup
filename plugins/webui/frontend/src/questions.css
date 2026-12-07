@@ -50,7 +50,7 @@
 .question-row-excerpt { font-style: italic; color: var(--muted-foreground); overflow-wrap: anywhere; min-width: 0; }
 .question-row > .icon-button { margin-top: var(--space-1_5); flex: none; }
 
-/* AT-476: the detail view is one card at the view's full width: who asked, where and when, the start of the message, then the questions. */
+/* the detail view is one card at the view's full width: who asked, where and when, the start of the message, then the questions. */
 .question-detail { gap: var(--space-3); }
 .question-detail-bar { display: flex; }
 .question-detail-card { container-type: inline-size; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); }

@@ -20,7 +20,7 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
   const viewport = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   // Pointers down on the image area, in viewport-centre coordinates, and the
-  // gesture they started: one pointer pans, two pinch (IV-1 to IV-3).
+  // gesture they started: one pointer pans, two pinch.
   const pointers = useRef(new Map<number, Point>());
   const gesture = useRef<{view: View; a: Point; b: Point}>(undefined);
   const tap = useRef<{id: number; t: number; at: Point; moved: boolean; down: Point}>(undefined);
@@ -47,7 +47,7 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
       ? local({clientX: event.clientX, clientY: event.clientY})
       : {x: 0, y: 0};
   // Restart the gesture from where the view is now, so changing the number of
-  // fingers never jumps (IV-3).
+  // fingers never jumps.
   const rebase = () => {
     const points = [...pointers.current.values()];
     gesture.current = points.length >= 2 ? {view: current.current, a: points[0], b: points[1]} : undefined;
@@ -64,7 +64,7 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
       if (unavailableRef.current || safariScale.current !== undefined) return;
       apply(wheelZoom(current.current, event.deltaY, eventPoint(event)));
     };
-    // IV-5 and IV-6: Safari zooms the page with its own gesture events; take
+    // Safari zooms the page with its own gesture events; take
     // them while the viewer is open, zoom around clientX/clientY from the
     // gesturestart scale, and suppress wheel zoom until gestureend.
     const gestureStart = (event: Event) => {
@@ -136,7 +136,7 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
           if (isDoubleTap(lastTap.current, event.timeStamp, t.at)) { second = true; lastTap.current = undefined; apply(doubleTap(current.current, t.at)); }
           else lastTap.current = {t: event.timeStamp, at: t.at};
         }
-        // CO-19: a still tap or click on the backdrop closes the viewer, as Close does.
+        // a still tap or click on the backdrop closes the viewer, as Close does.
         const box = viewport.current?.querySelector("img")?.getBoundingClientRect();
         const closing = isBackdropTap(t && {moved: t.moved, down: t.down, held: event.timeStamp - t.t}, {x: event.clientX, y: event.clientY}, box, second);
         tap.current = undefined; pointers.current.delete(event.pointerId); rebase();

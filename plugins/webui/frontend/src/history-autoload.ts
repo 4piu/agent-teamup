@@ -2,13 +2,13 @@ import {onVerticalScrollbar} from "./inline-direction";
 import {useEffect, useLayoutEffect, useRef} from "react";
 import type {RoomController} from "./state";
 
-// Decision: a person's scroll within one scroller height of an end loads one page there (READSCROLL R-8).
+// Decision: a person's scroll within one scroller height of an end loads one page there.
 // Serves: uninterrupted browsing in both directions. Evidence: Zulip loads when the pointer nears an end.
 // Alternative: a visible sentinel alone eagerly crawls short or hidden views; a 64 px edge loads too late for a fast reader.
 // Cost: local preference, input/scroll guard and retained paging-error state.
 /**
  * After the history error is dismissed with focus on its Dismiss button, focus goes to the Load older / Retry button, but only when the page lost it, and
- * without scrolling: that button sits at the top of the messages, and a reader who scrolled away keeps the message being read (AT-409 rule 2, A-13).
+ * without scrolling: that button sits at the top of the messages, and a reader who scrolled away keeps the message being read.
  */
 export function refocusLoadOlder(scroller: HTMLElement | null): void {
   if (scroller?.ownerDocument.activeElement !== scroller?.ownerDocument.body) return;

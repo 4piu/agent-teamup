@@ -1,7 +1,7 @@
 import {useLayoutEffect, useRef, type ReactNode} from "react";
 
 /**
- * AT-437 / CO-23: the storage lines laid over the foot of the message list. They take no space, so the list gets that much room as
+ * the storage lines laid over the foot of the message list. They take no space, so the list gets that much room as
  * a bottom padding and the Jump to latest button sits above them: `--pane-notes-height` on the pane carries their height. Only the
  * variable is written here. The padding change resizes the scroller, and the conversation scroll hook already pins a reader who
  * follows the latest and keeps the place of one who scrolled up.

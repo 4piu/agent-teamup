@@ -2,7 +2,7 @@ import {describe, expect, it} from "vitest";
 import {runningVersionText, runtimeRowText} from "./runtime-ui";
 import type {PluginStatus} from "./types";
 const plugin = (patch: Partial<PluginStatus>) => ({plugin_id: "teamup.webui", component_kind: "client", enabled: true, ...patch}) as PluginStatus;
-describe("Diagnostics card rows of a client plugin (CLIENTCARD B-1)", () => {
+describe("Diagnostics card rows of a client plugin", () => {
   it.each([
     [{runtime_state: "not_started"}],
     [{runtime_state: "running", running_version: "1.2.3"}],
@@ -14,7 +14,7 @@ describe("Diagnostics card rows of a client plugin (CLIENTCARD B-1)", () => {
     expect(runtimeRowText(client)).toBe("Started from the terminal");
   });
 });
-describe("Diagnostics card rows of a service plugin are unchanged (A-2)", () => {
+describe("Diagnostics card rows of a service plugin are unchanged", () => {
   const service = (patch: Partial<PluginStatus>) => plugin({plugin_id: "teamup.session-manager", component_kind: "service", ...patch});
   it("follows the running version and reported state while running", () => {
     expect(runningVersionText(service({runtime_state: "running", running_version: "1.2.3"}))).toBe("1.2.3");

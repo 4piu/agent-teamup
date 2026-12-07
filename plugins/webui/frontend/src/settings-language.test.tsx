@@ -10,7 +10,7 @@ const props = {
 };
 const render = (setting: "auto" | "en" | "ru") => renderToStaticMarkup(<WebUISettings {...props} language={{setting, set: vi.fn()}} />);
 
-describe("the Language row (AT-460)", () => {
+describe("the Language row", () => {
   it("offers Automatic and each language in its own language", () => {
     const html = render("en");
     expect(html).toContain('id="settings-language"');

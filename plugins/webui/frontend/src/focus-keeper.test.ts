@@ -2,7 +2,7 @@
 import {afterEach, beforeEach, describe, expect, it} from "vitest";
 import {FocusKeeper, registerFocusPopup} from "./focus-keeper";
 
-// KEEPPLACE A-8: P-9 (a removed control hands focus on), P-10 (an unavailable control lends focus to its region), P-11 (named targets win).
+// A removed control hands focus on, an unavailable one lends focus to its region, and named targets win.
 let keeper: FocusKeeper;
 const frames: Array<() => void> = [];
 const tick = async () => { await new Promise((resolve) => setTimeout(resolve, 0)); while (frames.length) frames.shift()!(); await new Promise((resolve) => setTimeout(resolve, 0)); };
@@ -18,7 +18,7 @@ beforeEach(() => {
 });
 afterEach(() => { keeper.stop(); document.body.innerHTML = ""; });
 
-describe("removal hands focus on (P-9)", () => {
+describe("removal hands focus on", () => {
   const pills = `<main><div id="pane" style="overflow-y:auto"><button id="a">a</button><button id="b">b</button><button id="c">c</button><button id="after">after</button></div></main>`;
   it("goes to the next control, then the previous, then the region when none is left", async () => {
     html(pills); keeper.start();
@@ -70,7 +70,7 @@ describe("removal hands focus on (P-9)", () => {
   });
 });
 
-describe("AT-397 focus inside a portalled popup (P-9 and P-10)", () => {
+describe("focus inside a portalled popup", () => {
   beforeEach(() => {
     html(`<main><button id="unrelated">Unrelated</button></main>
       <aside id="drawer" data-focus-region>
@@ -87,26 +87,26 @@ describe("AT-397 focus inside a portalled popup (P-9 and P-10)", () => {
     expect(focused()).toBe("two");
   });
 
-  it("A-1: hands focus to the next item when the focused item disappears", async () => {
+  it("hands focus to the next item when the focused item disappears", async () => {
     $("#two").remove();
     await tick();
     expect(focused()).toBe("three");
   });
 
-  it("A-2: goes to the trigger when the popup unmounts under focus", async () => {
+  it("goes to the trigger when the popup unmounts under focus", async () => {
     $("#popup").remove();
     await tick();
     expect(focused()).toBe("trigger");
   });
 
-  it("A-3: hands on from the removed trigger's place in its drawer", async () => {
+  it("hands on from the removed trigger's place in its drawer", async () => {
     $("#popup").remove();
     $("#trigger").remove();
     await tick();
     expect(focused()).toBe("next");
   });
 
-  it("A-4: lends to the disabled trigger's drawer and gives focus back", async () => {
+  it("lends to the disabled trigger's drawer and gives focus back", async () => {
     const trigger = $("#trigger") as HTMLButtonElement;
     $("#popup").remove();
     trigger.disabled = true;
@@ -118,7 +118,7 @@ describe("AT-397 focus inside a portalled popup (P-9 and P-10)", () => {
   });
 });
 
-describe("an unavailable control lends focus to its region (P-10)", () => {
+describe("an unavailable control lends focus to its region", () => {
   const form = `<main><div id="pane" style="overflow-y:auto"><button id="go">go</button><button id="other">other</button></div></main>`;
   it("lends on disabled and gives back when enabled again while the region has focus", async () => {
     html(form); keeper.start();
@@ -127,7 +127,7 @@ describe("an unavailable control lends focus to its region (P-10)", () => {
     ($("#go") as HTMLButtonElement).disabled = false; await tick();
     expect(focused()).toBe("go");
   });
-  it("AT-418 gives focus back without scrolling the pane", async () => {
+  it("gives focus back without scrolling the pane", async () => {
     html(form); keeper.start();
     const go = $("#go") as HTMLButtonElement, calls: unknown[] = [];
     const original = go.focus.bind(go); go.focus = (options?: FocusOptions) => { calls.push(options); original(options); };
@@ -158,7 +158,7 @@ describe("an unavailable control lends focus to its region (P-10)", () => {
   });
 });
 
-describe("named targets win (P-11) and the cost bound", () => {
+describe("named targets win and the cost bound", () => {
   it("does nothing when a rule already moved focus", async () => {
     html(`<main><button id="a">a</button><button id="b">b</button><button id="named">named</button></main>`); keeper.start();
     $("#a").focus(); $("#a").remove(); $("#named").focus(); await tick();

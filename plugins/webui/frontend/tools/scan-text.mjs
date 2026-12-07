@@ -1,4 +1,4 @@
-// Finds user-visible English literals in the page source (AT-460 A-3). Used by the unit check and by `node frontend/tools/scan-text.mjs`.
+// Finds user-visible English literals in the page source. Used by the unit check and by `node frontend/tools/scan-text.mjs`.
 import {readdirSync, readFileSync} from "node:fs";
 import {join, relative} from "node:path";
 import ts from "typescript";

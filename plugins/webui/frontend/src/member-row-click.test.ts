@@ -2,7 +2,7 @@
 import {describe, expect, it} from "vitest";
 import {isRowBodyClick} from "./member-row-state";
 
-// AT-364: a click inside the card or sheet a row opened bubbles to the row through React (the card is drawn in a portal); it is not a click on the row.
+// a click inside the card or sheet a row opened bubbles to the row through React (the card is drawn in a portal); it is not a click on the row.
 describe("isRowBodyClick", () => {
   const build = () => {
     document.body.innerHTML = '<ul><li id="row"><span id="text">name</span><button id="btn">b</button></li></ul><div id="portal"><div id="overlay"></div></div>';

@@ -5,7 +5,7 @@ import {Button} from "./button";
 import {Popover} from "./popover";
 
 /**
- * An explanation (`info`) or the reason a control can't be used (`warning`) behind a small icon (AT-426). The bubble opens on
+ * An explanation (`info`) or the reason a control can't be used (`warning`) behind a small icon. The bubble opens on
  * hover, on keyboard focus (a pointer press that focuses the button does not open it by itself) and on tap or click; its text is also the icon's description, so a screen reader hears it on focus.
  * Focus opens it unless a pointer press caused it, so a click doesn't open it and then toggle it shut; blur closes it unless focus moves
  * into the bubble.

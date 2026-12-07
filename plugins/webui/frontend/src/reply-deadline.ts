@@ -17,7 +17,7 @@ export function formatReplyDeadline(value: string, options: DeadlineFormatOption
   return `${date}, ${time}`;
 }
 
-/** One recipient's read-state row: a main label and at most one second badge (P7 R-27, W5-1). */
+/** One recipient's read-state row: a main label and at most one second badge. */
 /** The words a person reads for a receipt state; the state itself stays a stable code. */
 export const recipientLabelText = (main: RecipientLabel["main"]): string => t(`replyDeadline.main.${main}`);
 export const recipientBadgeText = (badge: NonNullable<RecipientLabel["badge"]>): string => t(`replyDeadline.badge.${badge}`);
@@ -37,7 +37,7 @@ export function recipientLabel(entry: ReadState | undefined, who: {dismissed: bo
   return late ? {main, badge: "Overdue"} : {main};
 }
 
-/** The footer button's text: who has seen it, then how many are overdue (W5-2). */
+/** The footer button's text: who has seen it, then how many are overdue. */
 export function receiptSummary(labels: RecipientLabel[], names: string[]): string {
   const seen = labels.flatMap((label, index) => label.main === "Seen" || label.main === "Replied" ? [names[index]] : []);
   const overdue = labels.filter((label) => label.badge === "Overdue").length;

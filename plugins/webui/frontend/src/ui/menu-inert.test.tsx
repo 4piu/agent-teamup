@@ -6,7 +6,7 @@ import {Menu} from "./menu";
 
 afterEach(() => { document.body.replaceChildren(); });
 
-describe("CP-7 a closing menu is inert", () => {
+describe("a closing menu is inert", () => {
   async function mount() {
     (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
     let set: (value: boolean) => void = () => undefined;
@@ -24,7 +24,7 @@ describe("CP-7 a closing menu is inert", () => {
     expect(frame.hasAttribute("inert")).toBe(false);
     await set(false);
     expect(positioner()).toBe(frame);
-    // The whole positioner is inert, so the popup and Base UI's tabbable focus guards beside it are out of the Tab order (AT-396).
+    // The whole positioner is inert, so the popup and Base UI's tabbable focus guards beside it are out of the Tab order.
     expect(frame.hasAttribute("inert")).toBe(true);
     for (const guard of frame.querySelectorAll("[data-base-ui-focus-guard]")) expect(guard.closest("[inert]")).toBe(frame);
     await set(true);

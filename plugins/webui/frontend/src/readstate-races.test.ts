@@ -30,7 +30,7 @@ function fixture() {
 
 it('an older read-state GET cannot erase a newer reader',async()=>{
  const f=fixture(); await f.start(); const old=deferred(),fresh=deferred();f.reads.push(old.promise,fresh.promise);
- // OL-3: one read is out at a time; the second change waits for the first answer, and the newer answer is the one that stays.
+ // one read is out at a time; the second change waits for the first answer, and the newer answer is the one that stays.
  f.event(2);f.fireRead(); await tick(); f.event(3);f.fireRead(); await tick();
  old.resolve(msg(['mem_peer']));await tick();
  f.fireRead(); await tick();

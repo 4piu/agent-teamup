@@ -7,11 +7,11 @@ import {RoomController} from "./state";
 import type {RoomTransport} from "./transport";
 import type {Member} from "./types";
 
-// MC-3: opened on a worker that isn't running, the dialog says the change applies at its next start.
+// opened on a worker that isn't running, the dialog says the change applies at its next start.
 it.each([
   ["MC-3", "stopped", "Applies when it next starts."],
   ["MC-3", "needs_you", "Applies when it next starts."],
-  ["AT-508 A-5", "limited", "Applies now, and it tries again with the new model."],
+  ["usage-limited worker", "limited", "Applies now, and it tries again with the new model."],
 ])("%s the dialog body for a %s worker", async (_case, state, body) => {
   const controller = new RoomController({fetchJSON: vi.fn(), later: () => 1, cancelLater: () => {}} as unknown as RoomTransport);
   const snapshot = {...controller.workers.current(), hosts: [{host_id: "host", report: {adapters: [{adapter: "claude-stream-json", models: [{model: "old", efforts: []}]}]}}]};
@@ -28,10 +28,10 @@ it.each([
   }
 });
 
-// MC-4: a worker's reason or warning is its own line under the badges, and the badge holds the state word alone.
+// a worker's reason or warning is its own line under the badges, and the badge holds the state word alone.
 import {renderToStaticMarkup} from "react-dom/server";
 import {MemberCardHeader} from "./member-runtime";
-it.each([["needs_you", "Needs you"], ["recovering", "Recovering"]])("MC-4 the reason of a %s worker is a line under the badges, not inside the badge", (state, word) => {
+it.each([["needs_you", "Needs you"], ["recovering", "Recovering"]])("the reason of a %s worker is a line under the badges, not inside the badge", (state, word) => {
   const reason = "OpenCode was updated from opencode v2.4.1 to opencode v2.4.2, and Teamup can't start it since. Update Teamup, or go back to OpenCode opencode v2.4.1. The details are in the host's log.";
   const member = {id: "mem_a", display_name: "Gus", kind: "agent", control_mode: "managed", profile: "worker", presence: "online", worker: {host_id: "host", adapter: "opencode-service", state, sub_state: null, reason, model: "m", effort: null}} as unknown as Member;
   const el = document.createElement("div");

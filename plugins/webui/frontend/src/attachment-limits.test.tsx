@@ -6,7 +6,7 @@ import {attachmentErrors, useAttachmentLimits} from "./attachments";
 import type {RoomController} from "./state";
 import type {AttachmentLimits} from "./types";
 
-// CO-15 rule 1 (AT-425): a limit the room changes applies without a reload, and chosen files are checked again against it.
+// a limit the room changes applies without a reload, and chosen files are checked again against it.
 let root: Root, host: HTMLElement;
 beforeEach(() => {
   (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
@@ -43,7 +43,7 @@ describe("the message box follows the room's file limits", () => {
     await t.publish(configDocument(1_000));
     expect(attachmentErrors([big], t.shown().limits)).toHaveLength(1);
   });
-  it("makes no read of its own: it takes the page's one configuration document (AT-470 CF-1)", async () => {
+  it("makes no read of its own: it takes the page's one configuration document", async () => {
     const t = setup();
     await t.mount();
     await t.publish(configDocument(10_000));

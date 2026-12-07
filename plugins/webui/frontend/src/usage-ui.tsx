@@ -12,13 +12,13 @@ import {i18n, t, useT} from "./i18n";
 
 export interface UsageSummary {
   lines: UsageLine[];
-  /** The warning notices for the main notice stack (U-9). */
+  /** The warning notices for the main notice stack. */
   notices: Notice[];
 }
 
 /**
  * The room's usage summary: one line per usage window, and a warning notice for each window that is nearly used. Freshness is
- * judged again every 60 s and whenever the members change (U-8); the setting comes from the configuration store (U-10).
+ * judged again every 60 s and whenever the members change; the setting comes from the configuration store.
  */
 export function useUsageSummary(members: ReadonlyArray<Member>, config: ConfigSettingsStore, now: () => number = Date.now): UsageSummary {
   const view = useSyncExternalStore(config.subscribe, config.current, config.current);
@@ -28,7 +28,7 @@ export function useUsageSummary(members: ReadonlyArray<Member>, config: ConfigSe
     const timer = setInterval(() => setTick((value) => value + 1), usageRefreshMilliseconds);
     return () => clearInterval(timer);
   }, [config]);
-  // B-11: with the warning switched off no line warns: no notice and no warning tone, while the meter still shows usage.
+  // with the warning switched off no line warns: no notice and no warning tone, while the meter still shows usage.
   const warn = usageWarningOn(view.document?.entries) ? usageWarnPercent(view.document?.entries) : Number.POSITIVE_INFINITY;
   useT(); // re-render on a language switch
   const language = i18n.language;

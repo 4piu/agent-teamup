@@ -7,7 +7,7 @@ export interface Member {
   id: string;
   kind: "human" | "agent" | string;
   display_name: string;
-  /** R-10: null selects the member-ID artwork. */
+  /** null selects the member-ID artwork. */
   avatar_seed: string | null;
   avatar_family?: string | null;
   description?: string;
@@ -198,7 +198,7 @@ export interface ConversationItem {
 export interface ConversationPage {conversation: string; items: ConversationItem[]; older: string | null; newer: string; replaced: boolean}
 export interface Worker {
   activity: WorkerActivity | null;
-  /** A state this page does not know is shown as its own word and never hides the member (AUTORESUME L-15). */
+  /** A state this page does not know is shown as its own word and never hides the member. */
   state: "starting" | "running" | "recovering" | "limited" | "stopped" | "needs_you" | (string & {});
   sub_state: "idle" | "busy" | null; context: {used_tokens: number; window_tokens: number | null} | null; reason: string | null; host_id: string; adapter: HostAdapter["adapter"];
   model: string | null; effort: string | null; autocompact: "auto" | number | null;
@@ -240,7 +240,7 @@ export interface Message {
   search_files?: Array<{attachment_id: string; ranges: Array<[number, number]>}>;
   /** The message's structured questions for one answerer, or null. */
   question_batch?: QuestionBatch | null;
-  /** Set only on the reply a question-batch submit generated: a copy of the answered batch (AT-487). */
+  /** Set only on the reply a question-batch submit generated: a copy of the answered batch. */
   question_batch_answer?: QuestionBatchAnswer | null;
   mentions?: Mention[];
 }
@@ -460,7 +460,7 @@ export interface RoomView {
   messageChange?: MessageChange;
   inbox?: InboxView;
   unreadEntry?: UnreadEntry;
-  /** False from entering a channel until its unread entry is captured from the unread summary; nothing in it is Seen before (R-1, R-2). */
+  /** False from entering a channel until its unread entry is captured from the unread summary; nothing in it is Seen before. */
   entryCaptured?: boolean;
   channelCreation?: {state: "sending" | "uncertain"; name: string; description?: string; message: Text};
   olderCursor?: number;
@@ -479,15 +479,15 @@ export interface RoomView {
   questionListRevision?: number;
   /**
    * Advances once for every batch of new messages the room told this tab about and it read, in any channel, and when one it knew
-   * turned out to be deleted (AT-134). Mentions, For you and Questions read again when it moves.
+   * turned out to be deleted. Mentions, For you and Questions read again when it moves.
    */
   messageFeedRevision?: number;
   /** The newest sequence among the messages read that way; a list that reads again reads up to it, not up to the snapshot's older watermark. */
   messageFeedHead?: number;
   /** Personal-list catch-up boundary: a new stream generation or an explicit room resync. */
   personalRefreshRevision?: number;
-  /** A background read failed and older data is still shown (AT-144 D1). Cleared by the next read of the same thing, or by Refresh. */
+  /** A background read failed and older data is still shown. Cleared by the next read of the same thing, or by Refresh. */
   outOfDate?: boolean;
-  /** Marking messages as read failed (AT-144 D1): the sentence for why, shown with Try again; "retrying" while that request runs. */
+  /** Marking messages as read failed: the sentence for why, shown with Try again; "retrying" while that request runs. */
   readMarks?: {reason: Text; retrying: boolean};
 }

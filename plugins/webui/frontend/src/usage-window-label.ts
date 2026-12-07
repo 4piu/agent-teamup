@@ -3,7 +3,7 @@ import {t} from "./i18n";
 
 const modelGroupPrefix = "antigravity.";
 
-/** UW-6: Antigravity names its buckets after model groups. */
+/** Antigravity names its buckets after model groups. */
 export function usageModelGroup(window: RuntimeLimitWindow): string | undefined {
   if (!window.bucket_id.startsWith(modelGroupPrefix)) return undefined;
   const id = window.bucket_id.slice(modelGroupPrefix.length);

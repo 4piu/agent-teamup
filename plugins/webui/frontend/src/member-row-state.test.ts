@@ -5,7 +5,7 @@ const worker: Worker = { activity: null, adapter: "claude-stream-json", state: "
 const agent = { id: "mem_a", kind: "agent", control_mode: "managed", presence: "offline", mail_paused: false, worker, runtime: null } as Member;
 const allOffer = {compact: true, stop_task: true, change_model: true, autocompact: true};
 const noOffer = {compact: false, stop_task: false, change_model: false, autocompact: false};
-describe.each([allOffer, noOffer])("W3b D-R21 worker action table %j", offer => {
+describe.each([allOffer, noOffer])("worker action table %j", offer => {
     it.each([
         [null, false, []],
         [worker, true, []],
@@ -30,14 +30,14 @@ describe.each([allOffer, noOffer])("W3b D-R21 worker action table %j", offer => 
         expect(workerActions({...agent, control_mode: "byoc"}, false, offer)).toEqual([]);
     });
 });
-it("W3b adapter offer uses matching static capabilities even when unavailable", () => {
+it("adapter offer uses matching static capabilities even when unavailable", () => {
     expect(adapterOffer(agent, [])).toEqual(noOffer);
     expect(adapterOffer(agent, [{host_id: worker.host_id, report: null} as WorkerHost])).toEqual(noOffer);
     const host = {host_id: worker.host_id, report: {adapters: [{adapter: worker.adapter, available: false, capabilities: {compact: true, stop_task: true, change_model: true}, autocompact: {min: 1, max: 9}}]}} as WorkerHost;
     expect(adapterOffer(agent, [host])).toEqual(allOffer);
     expect(adapterOffer({...agent, worker: {...worker, adapter: "codex-app-server"}}, [host])).toEqual(noOffer);
 });
-describe("P6 report-based roster state", () => {
+describe("report-based roster state", () => {
     it.each([["starting", null, "Starting"], ["running", "busy", "Busy"], ["running", "idle", "Idle"], ["recovering", null, "Recovering"], ["stopped", null, "Stopped"], ["needs_you", null, "Needs you"]] as const)("%s/%s reads %s regardless of room presence", (state, sub_state, label) => { expect(memberBadge({ ...agent, worker: { ...worker, state, sub_state } }).label).toBe(label); });
     it("null report waits for an admission, and message pause does not change the app state", () => { expect(memberBadge({ ...agent, worker: null }).label).toBe("Not reported yet"); expect(memberBadge({ ...agent, mail_paused: true }).label).toBe("Busy · messages paused"); });
     it("ownership comes solely from control_mode and host presence is separate", () => { expect(isManaged(agent)).toBe(true); expect(isManaged({ ...agent, control_mode: "byoc" })).toBe(false); expect(hostOffline(agent, [])).toBe(true); expect(hostOffline(agent, [{ host_id: "svc_host" } as WorkerHost])).toBe(false); expect(cardChipText(agent, "Claude Code")).toBe("Claude Code"); });
@@ -56,7 +56,7 @@ it.each(["online","offline"] as const)("seam BYOC %s badge retains message pause
  expect(memberBadge(member).label).toBe(presence==="online"?"Idle · messages paused":"Messages paused");
 });
 
-describe("AUTORESUME L-15 limited workers", () => {
+describe("limited workers", () => {
     const limited = {...agent, worker: {...worker, state: "limited", sub_state: null, reason: "Claude Code reached its usage limit.", resumes_at: "2026-10-29T16:00:00Z"} as Worker} as Member;
     it("shows the Limit reached badge in a warning tone", () => expect(memberBadge(limited)).toEqual({label: "Limit reached", tone: "warning"}));
     it("offers Start (shown as Try now) and Stop, then the actions offered in every state", () => {

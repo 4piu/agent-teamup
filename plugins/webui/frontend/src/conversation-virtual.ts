@@ -9,7 +9,7 @@ const overscan = 5;
 /** A fold commit changes the row before its control can be scrolled into view. */
 export const measureUnfoldEvent = "teamup-measure-unfold";
 
-/** The library's range differs from the one on screen, so a scroll has moved rows that are not yet committed (AT-440). */
+/** The library's range differs from the one on screen, so a scroll has moved rows that are not yet committed. */
 export function rangeNeedsCommit(range: {startIndex: number; endIndex: number} | null | undefined,
   shown: {startIndex: number; endIndex: number} | null): boolean {
   return Boolean(range) && (!shown || shown.startIndex !== range!.startIndex || shown.endIndex !== range!.endIndex);
@@ -65,7 +65,7 @@ export function useConversationVirtual(messages: readonly Message[], scroller: R
   }, [enabled, scroller, virtualizer]);
 
   // A scroll the page did not make (a Tab reveal, a scrollbar drag, a find-in-page jump) moves the library's range in the scroll event, but its
-  // own re-render is a scheduled task that runs after the frame has painted: the pane shows the rows of the old range until then (AT-440).
+  // own re-render is a scheduled task that runs after the frame has painted: the pane shows the rows of the old range until then.
   // Commit the new range in the frame's rendering steps, before the paint. Only a range that differs from the one on screen is committed.
   const [, commitRange] = useReducer((count: number) => count + 1, 0);
   const shownRange = useRef<{startIndex: number; endIndex: number} | null>(null);
@@ -152,12 +152,12 @@ export function useConversationVirtual(messages: readonly Message[], scroller: R
     virtualizer.cancelScroll();
   };
   // The page wrote the scroll position itself, by `delta`. The library learns an offset only from the scroll event, which is not delivered
-  // yet, so its next measurement correction would start from the offset before that write and undo it (MB-11b(2)). Move its layout position
+  // yet, so its next measurement correction would start from the offset before that write and undo it. Move its layout position
   // by the same amount.
   const followPageScroll = (delta: number) => { if (virtualizer.scrollOffset !== null) virtualizer.scrollOffset += delta; };
   // Resolves when the list can set the scroll position again. While the person's own gesture moves the view (a wheel or touch momentum,
   // WebKit only) the library holds its corrections back and paints them a frame later; a page added then would be placed by the page and the
-  // library on two different views (MB-11b(2)). Resolves at once when no gesture holds the list; otherwise in the same task in which the
+  // library on two different views. Resolves at once when no gesture holds the list; otherwise in the same task in which the
   // library releases it.
   //
   // The library can write when `_canWriteScroll() && _holdOffset === 0`, with `_canWriteScroll = !(iOS && gesture in motion) &&

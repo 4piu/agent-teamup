@@ -168,9 +168,9 @@ type launcher struct {
 	stopCancel context.CancelFunc
 	tabLeases  map[string]*tabLease
 	// endedLoads are the loads of a tab whose lease a newer load ended; they
-	// never take the tab again while the tab has a live lease (OL-1, OL-2).
+	// never take the tab again while the tab has a live lease.
 	endedLoads map[string]map[string]struct{}
-	// errorReportsDSN is read once, when the launcher starts (AT-402).
+	// errorReportsDSN is read once, when the launcher starts.
 	errorReportsDSN string
 
 	// authMu guards browser trust: the cached trust document, this run's
@@ -544,7 +544,7 @@ func tabLeaseKey(clientID, tab, load string) string { return clientID + "\x00" +
 func tabOnlyKey(clientID, tab string) string        { return clientID + "\x00" + tab }
 
 // leaseLocked takes or renews a lease. A new lease ends every other live lease
-// of the same browser and tab at once (OL-1); the caller finishes those with
+// of the same browser and tab at once; the caller finishes those with
 // endDisplaced after releasing the lock.
 func (launcher *launcher) leaseLocked(clientID, tab, load string) (*tabLease, []*tabLease) {
 	key := tabLeaseKey(clientID, tab, load)
@@ -591,7 +591,7 @@ func (launcher *launcher) leaseLocked(clientID, tab, load string) (*tabLease, []
 }
 
 // writeTabRefusal answers a request the tab slot refused: 401 `replaced` for an
-// older load a newer load ended (the page shows R-38 and stops; it must not
+// older load a newer load ended (the page reports that another load took over, then stops; it must not
 // start an activation episode, which would take the tab back), otherwise the
 // browser is not trusted.
 func (launcher *launcher) writeTabRefusal(writer http.ResponseWriter, clientID, tab, load string) {
@@ -606,7 +606,7 @@ func writeTabReplaced(writer http.ResponseWriter) {
 	writeConfigError(writer, http.StatusUnauthorized, "replaced", "This tab was replaced by a newer one.", nil)
 }
 
-// loadEnded reports whether a newer load ended this load's lease (OL-2).
+// loadEnded reports whether a newer load ended this load's lease.
 func (launcher *launcher) loadEnded(clientID string, tab, load string) bool {
 	launcher.mu.Lock()
 	defer launcher.mu.Unlock()
@@ -697,7 +697,7 @@ func (launcher *launcher) admitBrowserTabD(grant *browserGrant, tab, load string
 	}
 	if launcher.loadEnded(grant.clientID, tab, load) {
 		// A newer load of this tab holds the connection; this load's lease
-		// has ended and never takes it back (OL-2).
+		// has ended and never takes it back.
 		return func() {}, false, nil
 	}
 	if stream {
@@ -976,7 +976,7 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 	copySafeResponseHeaders(writer.Header(), response.Header)
 	writer.WriteHeader(response.StatusCode)
 	if isSSE && response.StatusCode == http.StatusOK && strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
-		// The headers go out now: a quiet room sends no body until a live event, and EventSource opens on headers (W-6 A8).
+		// The headers go out now: a quiet room sends no body until a live event, and EventSource opens on headers.
 		if flusher, ok := writer.(http.Flusher); ok {
 			flusher.Flush()
 		}
@@ -1143,7 +1143,7 @@ func passiveBrowserWrite(method, route string) bool {
 		return true
 	}
 	// The page's once-a-minute activity report feeds the room's automatic Away
-	// check (AT-415); it is not a use that wakes the core or extends trust.
+	// check; it is not a use that wakes the core or extends trust.
 	if method == http.MethodPost && route == "/v1/session/human-activity" {
 		return true
 	}

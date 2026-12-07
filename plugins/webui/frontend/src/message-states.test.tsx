@@ -9,7 +9,7 @@ const row = (message: Message, extra: Partial<Parameters<typeof MessageRow>[0]> 
   continued={false} receipts={null} composeLocked={false} onReply={() => undefined} {...extra} />);
 const mail: Message = {...base, id: "msg_mail", sender_label: "Teamup", regarding_message_id: "msg_original"};
 
-describe("READSCROLL the row carries no end marker", () => {
+describe("the row carries no end marker", () => {
   it("renders none: a message is read by scrolling past it", () => {
     expect(row(base)).not.toContain("seen-marker");
   });
@@ -25,7 +25,7 @@ describe("Reply quote direction", () => {
   });
 });
 
-describe("W5-4 missing originals", () => {
+describe("missing originals", () => {
   it("says the original isn't available", () => {
     const markup = renderToStaticMarkup(<ReplyQuote reply={{state: "missing"}} />);
     expect(markup).toContain("The original message isn&#x27;t available.");
@@ -33,7 +33,7 @@ describe("W5-4 missing originals", () => {
   });
 });
 
-describe("W5-5 Teamup mail's link", () => {
+describe("Teamup mail's link", () => {
   it("shows Open the message only for mail about a message, between the body and the attachments", () => {
     const markup = row(mail, {onOpenRegarding: async () => true, attachments: <i className="attachments" />});
     expect(markup).toContain(">Open the message</button>");
@@ -43,7 +43,7 @@ describe("W5-5 Teamup mail's link", () => {
   });
 });
 
-describe("W5-6 no answering Teamup", () => {
+describe("no answering Teamup", () => {
   it("disables Reply and Reply all with the refusal as tooltip and description, and only for Teamup mail", () => {
     const text = "Messages from Teamup can&#x27;t be answered.";
     const markup = row(mail);
@@ -59,7 +59,7 @@ describe("W5-6 no answering Teamup", () => {
   });
 });
 
-describe("W5-7 pre-landing copy", () => {
+describe("Unread badges and priority copy", () => {
   it("keeps the Low badge and has no wake line", () => {
     const markup = row({...base, priority: "low"});
     expect(markup).toContain(">Low</span>");

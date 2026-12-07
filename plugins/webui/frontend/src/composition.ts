@@ -14,7 +14,7 @@ export function createMessageRequest(input: {channelID: string; recipients: stri
   return {channel_id: input.channelID, recipient_member_ids: [...input.recipients], priority: input.priority,
     content: {format: "text/markdown", text: input.content}, reply_to_message_id: input.replyTo ?? null, selector_provenance: null, mentions:[...(input.mentions??[])].sort((a,b)=>a.start-b.start)};
 }
-/** The priorities a person can send with, and what each does for human senders (AT-39). */
+/** The priorities a person can send with, and what each does for human senders. */
 export type ComposerPriority = "low" | "normal" | "urgent";
 export const composerPriorities: ComposerPriority[] = ["low", "normal", "urgent"];
 /** What the room's running delays are (milliseconds); -1 for low means it never goes on its own. Absent until the configuration has loaded. */
@@ -22,24 +22,24 @@ export interface PriorityDelays { normal_delay_ms: number; low_delay_ms: number 
 const delayText = (ms: number): string => ms % 60_000 === 0 ? t("composition.minutes", {count: ms / 60_000}) : t("composition.seconds", {count: Math.ceil(ms / 1000)});
 const delayedText = (ms: number): string => ms === 0 ? t("composition.arrivesNow")
   : t("composition.arrivesIn", {delay: delayText(ms)});
-/** W5-8: what each priority does when it lands, from the room's running settings. */
+/** what each priority does when it lands, from the room's running settings. */
 export function priorityExplanation(priority: ComposerPriority, delays?: PriorityDelays): string {
   if (priority === "urgent") return t("composition.arrivesUrgent");
   if (!delays) return t("composition.arrivesShortWait");
   if (priority === "low" && delays.low_delay_ms === -1) return t("composition.arrivesWithOthers");
   return delayedText(priority === "low" ? delays.low_delay_ms : delays.normal_delay_ms);
 }
-/** B-12: the composer's priority tooltip and description: all three priorities, in this order, whichever is selected. */
+/** the composer's priority tooltip and description: all three priorities, in this order, whichever is selected. */
 export function priorityTooltip(delays?: PriorityDelays): string {
   return (["urgent", "normal", "low"] as const)
     .map((priority) => t("composition.priorityLine", {priority: t(`priority.${priority}`), text: priorityExplanation(priority, delays)})).join("\n");
 }
-/** The refusal shown wherever a person could try to answer Teamup (W5-6). */
+/** The refusal shown wherever a person could try to answer Teamup. */
 export const teamupRefusalText = (): string => t("composition.teamupRefusal");
 /**
  * The priority after a send settles: Urgent applies to one message, so it
  * returns to the last non-urgent choice only when the send succeeded and the
- * draft is still the one that was sent; other priorities stay (M-2). A failure or a
+ * draft is still the one that was sent; other priorities stay. A failure or a
  * lost response keeps it for an exact retry, and a draft edited meanwhile
  * keeps its newer state.
  */
@@ -47,7 +47,7 @@ export function priorityAfterSend(priority: ComposerPriority, sent: boolean, dra
   return sent && draftUnchanged && priority === "urgent" ? lastChoice : priority;
 }
 const lastPriority = new LocalValue("teamup.webui.priority");
-/** The last priority chosen other than Urgent, kept in this browser; a fresh browser starts at Normal (M-2). */
+/** The last priority chosen other than Urgent, kept in this browser; a fresh browser starts at Normal. */
 export function readLastPriority(value: LocalValue = lastPriority): ComposerPriority {
   const stored = value.get();
   return stored === "low" || stored === "normal" ? stored : "normal";
@@ -119,7 +119,7 @@ type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" |
 type DraftEntry = {draft: ChannelDraft; raw: string | null; refused: boolean};
 
 /**
- * How long the person must stop changing a draft before it is written (AT-421 rule 4; owner, 2026-12-01). The draft is also
+ * How long the person must stop changing a draft before it is written. The draft is also
  * written at once on a channel or view switch, a send, a blur of the message box or the window, a hidden tab and a page leave.
  */
 export const draftSaveDelayMs = 1000;
@@ -131,7 +131,7 @@ export class ChannelDraftStore {
   private readonly scope: [string, string, "draft", string];
   private readonly textListeners = new Set<() => void>();
   /*
-   * AT-421 rules 2 and 3; AT-412 rule 6: tabs do not coordinate, the last write is stored. This tab never reads, compares or defers to
+   * Tabs do not coordinate, the last write is stored. This tab never reads, compares or defers to
    * another tab's record after it opened the channel. A change is held in memory and written after the pause or when the person leaves;
    * a send's settlement removes the record when the draft is unchanged since Send and otherwise writes the current draft with
    * `sending: false`. A write the store refuses stays pending with no timer; the next flush retries it. channel-drafts.test.ts checks
@@ -150,7 +150,7 @@ export class ChannelDraftStore {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
   };
-  /** Everything but the typed text: the page re-renders on this, not on each keystroke (AT-421 rule 1). */
+  /** Everything but the typed text: the page re-renders on this, not on each keystroke. */
   snapshot = () => this.revision;
   /** Only the text box reads the text as it changes. */
   subscribeText = (listener: () => void) => {
@@ -361,7 +361,7 @@ export function replyRecipients(message: Message, snapshot: RoomSnapshot, replyA
   const candidates = own ? message.recipient_member_ids : replyAll ? [message.sender_member_id, ...message.recipient_member_ids] : [message.sender_member_id];
   const kept = [...new Set(candidates)].filter((id) => id !== snapshot.caller.member_id && active.has(id));
   if (own && kept.length === 0) return ["*"];
-  // Your own message to the whole channel audience is addressed to Everyone, not member by member (F-3).
+  // Your own message to the whole channel audience is addressed to Everyone, not member by member.
   if (own && audience) {
     const others = new Set(audience.filter((id) => id !== snapshot.caller.member_id));
     if (others.size > 0 && others.size === kept.length && kept.every((id) => others.has(id))) return ["*"];

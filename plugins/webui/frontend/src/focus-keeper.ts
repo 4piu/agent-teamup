@@ -1,10 +1,10 @@
-// KEEPPLACE P-9 to P-11: keyboard focus never falls to the page.
+// Keyboard focus never falls to the page.
 //
 // One page-wide observer, not code beside each control. It remembers the control that last had focus and its place in the
 // document, as a live Range that the browser keeps true through any later removal (of its neighbours, or of the pane around
 // it). When a DOM change
-// leaves focus on the page itself (the control was removed, P-9, or became unavailable, P-10), it hands focus on in the
-// same frame, after rules that name their own target (P-11) have had their turn. While focus is where it should be, a
+// leaves focus on the page itself (the control was removed or became unavailable), it hands focus on in the
+// same frame, after rules that name their own target have had their turn. While focus is where it should be, a
 // change costs one comparison: nothing scans the page or a list on a message arrival.
 
 const tabbableSelector = 'a[href],button,input,select,textarea,summary,[tabindex]';
@@ -54,7 +54,7 @@ export class FocusKeeper {
   /** The place just after the last focused control, kept true by the browser through any insertion or removal around it. */
   private mark: Range | null = null;
   private popupPlaces: PopupPlace[] = [];
-  /** P-10: the control that lent its focus to `region` while it is unavailable. */
+  /** the control that lent its focus to `region` while it is unavailable. */
   private lent: {control: HTMLElement; region: HTMLElement} | null = null;
   private handed: HTMLElement | null = null;
   private pending = false;
@@ -77,7 +77,7 @@ export class FocusKeeper {
     this.last = null; this.mark = null; this.lent = null; this.popupPlaces = [];
   }
 
-  /** P-11: return synchronously, so no queued generic settlement can take this close first. */
+  /** return synchronously, so no queued generic settlement can take this close first. */
   captureReturn(target: HTMLElement | null): (current?: HTMLElement | null) => void {
     const mark = this.placeAfter(target);
     return (current = target) => {
@@ -151,7 +151,7 @@ export class FocusKeeper {
   }
 
   private changed(records: MutationRecord[]): void {
-    // P-10, giving back: the lending control is available again while its region still has focus.
+    // giving back: the lending control is available again while its region still has focus.
     if (this.lent) {
       const {control, region} = this.lent;
       if (!control.isConnected) this.lent = null;
@@ -161,11 +161,11 @@ export class FocusKeeper {
     }
     if (!this.onPage() || !this.last) return;
     if (this.last.isConnected) {
-      // P-10, lending: still on the page but no longer able to hold focus.
+      // lending: still on the page but no longer able to hold focus.
       if (!this.available(this.last)) this.arm();
       return;
     }
-    // P-9: it left the page; the mark still holds where it was.
+    // it left the page; the mark still holds where it was.
     if (this.mark) this.arm();
   }
 
@@ -176,7 +176,7 @@ export class FocusKeeper {
   private arm(): void {
     if (this.pending) return;
     this.pending = true;
-    // A rule that names its own target runs first (P-11); this acts only if focus is still on the page.
+    // A rule that names its own target runs first; this acts only if focus is still on the page.
     this.env.frame(() => { this.pending = false; this.settle(); });
   }
 

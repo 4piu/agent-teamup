@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// AT-470: the page reads its configuration once and shares it (CF-1 to CF-6, page unit layer).
+// the page reads its configuration once and shares it.
 import {act, useEffect} from "react";
 import {createRoot, type Root} from "react-dom/client";
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
@@ -32,7 +32,7 @@ async function started(document: () => unknown = () => config()) {
   return {room, controller};
 }
 
-describe("CF-1, CF-2, CF-6 the page reads its configuration when it starts and when it may have changed", () => {
+describe("the page reads its configuration when it starts and when it may have changed", () => {
   it("loading the page reads it once, and every part shows its values", async () => {
     const {room, controller} = await started();
     expect(configReads(room)).toBe(1);
@@ -80,7 +80,7 @@ describe("CF-1, CF-2, CF-6 the page reads its configuration when it starts and w
   });
 });
 
-describe("CF-4, CF-5 one bad value breaks only its part; a failed read keeps the last good document", () => {
+describe("one bad value breaks only its part; a failed read keeps the last good document", () => {
   it("an invalid attachment limit keeps the last limits while the name and the delays take the document's values", async () => {
     let current = config();
     const {room, controller} = await started(() => current);
@@ -115,7 +115,7 @@ describe("CF-4, CF-5 one bad value breaks only its part; a failed read keeps the
     answer = () => { throw new HTTPError(503, {}); };
     await act(async () => { await store.load(); });
     expect(shown!.limits?.max_message_attachments).toBe(3); expect(shown!.error).toBeUndefined();
-    // CF-5: while the last read failed the priority copy is the generic one; the next good read restores the exact values.
+    // while the last read failed the priority copy is the generic one; the next good read restores the exact values.
     expect(delays).toBeUndefined();
     answer = () => config();
     await act(async () => { await store.load(); });

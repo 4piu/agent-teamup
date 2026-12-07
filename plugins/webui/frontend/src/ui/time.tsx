@@ -3,7 +3,7 @@ import {fullTime, formatTime, type TimeOptions} from "../time-format";
 
 /**
  * One clock for every visible time. A time is not redrawn by whatever renders it: that parent may never render again (a message row
- * and a Members row skip a render when nothing they show has changed, AT-399), yet "now" must become "1 min" and "3 min" must become
+ * and a Members row skip a render when nothing they show has changed), yet "now" must become "1 min" and "3 min" must become
  * "14:02". The clock ticks every 15 s while any time is on the page; each time then asks for its text, and only a time whose text
  * changed renders again, so a tick renders a few `<time>` elements, never a row.
  */

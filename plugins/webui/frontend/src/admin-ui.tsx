@@ -33,7 +33,7 @@ function useAdministration(): {busy: boolean; error?: Text; perform: Perform; cl
   return {busy, error, perform, clearError: () => setError(undefined), fail: setError};
 }
 
-/** What a refused channel create or rename says to a person (contract A5): never the server's wording, which goes to the console. */
+/** What a refused channel create or rename says to a person: never the server's wording, which goes to the console. */
 export function channelSaveFailure(cause: unknown): Text {
   if (cause instanceof HTTPError) { console.error(cause.message); return words("admin.channelSaveFailed"); }
   return failureShown(cause);
@@ -68,7 +68,7 @@ export function NewChannelPanel({room, controller, close, opened, panelRef}: {ro
   </Dialog>;
 }
 
-/** One headed section of the channel dialog (SR-13): the heading uses the Settings section style, and the sections are set apart by the section gap alone. */
+/** One headed section of the channel dialog: the heading uses the Settings section style, and the sections are set apart by the section gap alone. */
 function DialogSection({title, className, children}: {title: string; className?: string; children: ReactNode}) {
   const id = useId();
   return <section aria-labelledby={id} className={`dialog-section${className ? ` ${className}` : ""}`}><h3 id={id} className="dialog-section-title">{title}</h3>{children}</section>;
@@ -111,7 +111,7 @@ function CreateChannel({disabled, pending, submit, onCancel}: {disabled: boolean
   return <form className="compact-form" aria-labelledby="new-channel-heading" onSubmit={async (event) => {
     event.preventDefault();
     if (await submit(name, description, instruction)) { setName(""); setDescription(""); setInstruction(""); }
-    // A refusal leaves the typed values and puts the cursor back in Name, under the Alert (UI round 2, C-8).
+    // A refusal leaves the typed values and puts the cursor back in Name, under the Alert.
     else requestAnimationFrame(() => requestAnimationFrame(() => nameField.current?.focus()));
   }}>
     <label>{t("admin.name")}<Input className="ui-input" ref={nameField} maxLength={128} disabled={disabled} value={name} onChange={(event) => setName(event.target.value)} /></label>
@@ -218,7 +218,7 @@ export function ChannelSettings({channel, room, owner, controller, files}: Chann
     }
     if (cohortChanged && !await perform(() => controller.updateCohort(channel.id, adminBodies.cohort({...channel, revision: cohortRevision}, cohortIDs)))) return;
     setSaved(true);
-    // Save and Cancel leave once nothing differs; focus stays in the form rather than falling to the page (contract A5).
+    // Save and Cancel leave once nothing differs; focus stays in the form rather than falling to the page.
     requestAnimationFrame(() => requestAnimationFrame(() => { if (focusLost()) formRef.current?.querySelector<HTMLElement>("input:not(:disabled)")?.focus(); }));
   };
   // Cancel drops the whole draft, back to what is saved now: name, description,
@@ -231,7 +231,7 @@ export function ChannelSettings({channel, room, owner, controller, files}: Chann
     setSaved(false); setInstructionConflict(false);setInstructionRetry(undefined);setMetadataRetry(undefined); clearError(); redrawReview((value) => value + 1);
   };
   const formRef = useRef<HTMLFormElement>(null);
-  // The control that opened a confirmation is gone once its channel is archived or deleted; focus does not fall to the page (A5).
+  // The control that opened a confirmation is gone once its channel is archived or deleted; focus does not fall to the page.
   const settleFocus = (done: boolean) => { if (done) requestAnimationFrame(() => requestAnimationFrame(() => { if (focusLost()) focusFallback(); })); };
   const authorName = (id: string) => snapshot.members.find((member) => member.id === id)?.display_name ?? id;
   return <><DialogSection title={t("admin.details")}><form ref={formRef} className="compact-form channel-settings" onSubmit={(event) => { event.preventDefault(); void save(); }}>
@@ -305,7 +305,7 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
   // can arrive before the save's response, and is not someone else's change.
   const ownSave = useRef<number | undefined>(undefined);
   const stale = member.revision !== base.current.revision && member.revision !== ownSave.current;
-  // R-10: an untouched picture follows the canonical member; a changed
+  // an untouched picture follows the canonical member; a changed
   // choice stays in the draft and uses the single member revision review.
   const currentChoice = {family: member.avatar_family ?? null, seed: member.avatar_seed};
   const pictureBase = useRef(currentChoice);

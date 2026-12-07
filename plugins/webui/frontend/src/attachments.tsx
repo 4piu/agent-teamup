@@ -32,8 +32,8 @@ export function attachmentGridSize(rowWidth: number, gap: number, minimum: numbe
 /**
  * Sizes a chip grid to its row. A chip's natural width, the gap and the minimum depend on the chips, the fonts and the viewport, not on
  * the grid's width, so they are measured once (and again when the fonts load or the window is resized); a change of the grid's width,
- * as while a divider is dragged (SE-4), only recomputes the columns from the width the observer reports. It reads no layout and
- * writes two properties, so a drag costs one layout per frame however many grids are on the page (AT-399 rule 2).
+ * as while a divider is dragged, only recomputes the columns from the width the observer reports. It reads no layout and
+ * writes two properties, so a drag costs one layout per frame however many grids are on the page.
  */
 function useAttachmentGrid(chipIdentity: string) {
   const ref = useRef<HTMLUListElement>(null);
@@ -122,8 +122,8 @@ export function attachmentFailure(cause: unknown): Text {
 const noSubscription = () => () => {};
 
 /**
- * The running attachment limits (CO-15), taken from the page's one configuration document (AT-470 CF-1): no read of their own. A document
- * without valid limits keeps the last valid ones; the failure line shows only while no limits were ever read (CF-5). Retry is the shared read.
+ * The running attachment limits, taken from the page's one configuration document: no read of their own. A document
+ * without valid limits keeps the last valid ones; the failure line shows only while no limits were ever read. Retry is the shared read.
  */
 export function useAttachmentLimits(controller: RoomController) {
   const settings = controller.configSettings;
@@ -234,7 +234,7 @@ export function AttachmentItems({items, controller, owner}: {items: Attachment[]
   return <ul ref={grid} className="message-attachments" aria-label={t("attach.list")}>{items.map((item) => <li key={item.id}><AttachmentItem item={item} controller={controller} owner={owner} /></li>)}</ul>;
 }
 
-/** AR-1: the three row actions on a phone, in one menu. */
+/** the three row actions on a phone, in one menu. */
 export function attachmentRowMenuItems(busy = false): MenuItem[] {
   return [{id: "download", label: t("attach.menuDownload"), icon: "download"}, {id: "message", label: t("attach.menuMessage"), icon: "message"}, {id: "remove", label: t("attach.menuDelete"), icon: "trash", destructive: true, disabled: busy, separatorBefore: true}];
 }
@@ -284,7 +284,7 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
   const t = useT();
   const region = useRef<HTMLElement>(null);
   const sentinel = useRef<HTMLDivElement>(null);
-  // ST-7: the header gets its bottom border once the list has scrolled under it.
+  // the header gets its bottom border once the list has scrolled under it.
   const [stuck, setStuck] = useState(false);
   useEffect(() => {
     const mark = sentinel.current;

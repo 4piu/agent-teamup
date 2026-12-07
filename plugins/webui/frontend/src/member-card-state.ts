@@ -11,7 +11,7 @@ export interface CardTimers {
 }
 
 /**
- * When a member's profile card is open (contract AT-46 §2.3): hover for
+ * When a member's profile card is open: hover for
  * about 300 ms, keyboard focus, or a tap on touch opens it; Escape, the
  * pointer or focus leaving (after a short grace so the pointer can reach the
  * card), or a tap outside closes it. Touch never hovers, so a tap toggles.

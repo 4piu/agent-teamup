@@ -70,7 +70,7 @@ describe("message priority and canonical recipients",()=>{
     expect(replyRecipients(theirs,room,false)).toEqual(["agent_a"]);
     expect(replyRecipients(theirs,room,true)).toEqual(["agent_a","agent_b"]);
   });
-  it("replying to your own message to the whole channel audience addresses Everyone (F-3)",()=>{
+  it("replying to your own message to the whole channel audience addresses Everyone",()=>{
     const room = snapshot([member("human_self","human","Self"),member("agent_a","agent","A"),member("agent_b","agent","B"),member("agent_gone","agent","Gone","dismissed")]);
     const mine:Message={id:"msg_own",accepted_sequence:2,sender_member_id:"human_self",channel_id:"chn_global",recipient_member_ids:["agent_a","agent_gone","agent_b"],
       content:{format:"text/plain",text:"mine"},priority:"normal",created_at:now};
@@ -80,7 +80,7 @@ describe("message priority and canonical recipients",()=>{
     // The audience has someone the message did not reach, or the message reached fewer: member by member.
     expect(replyRecipients(mine,room,true,["agent_a","agent_b","agent_c"])).toEqual(["agent_a","agent_b"]);
     expect(replyRecipients({...mine,recipient_member_ids:["agent_a"]},room,true,audience)).toEqual(["agent_a"]);
-    // The live roster already lost a member the snapshot still lists as active: Everyone still holds (F-3, A-3 step ii).
+    // The live roster already lost a member the snapshot still lists as active: Everyone still holds.
     const live=new Set(["agent_a","agent_b"]);
     const stale=snapshot([member("human_self","human","Self"),member("agent_a","agent","A"),member("agent_b","agent","B"),member("agent_c","agent","C")]);
     expect(replyRecipients({...mine,recipient_member_ids:["agent_a","agent_b","agent_c"]},stale,true,audience,live)).toEqual(["*"]);
@@ -176,7 +176,7 @@ describe("subagents, compaction and title", () => {
     expect(line({...empty, subagents: {...item, running: 0}, compaction: {...item, in_progress: false, last_finished_at: at}})).toEqual([]);
     expect(line({...empty, subagents: {...item, historical: true, running: 3}})).toEqual(["last 3 subagents running"]);
   });
-  it("lists every S3 item in the details, with title origin and removal", () => {
+  it("lists every attachment in the details, with title origin and removal", () => {
     const rows = runtimeDetails({...empty, subagents: {...item, running: 0}, compaction: {...item, in_progress: false, last_finished_at: at},
       title: {...item, text: "Review", kind: null}});
     expect(rows.map((row) => [row.label, row.value])).toEqual([

@@ -2,7 +2,7 @@
 import {afterEach, describe, expect, it} from "vitest";
 import {refocusLoadOlder} from "./history-autoload";
 
-// AT-409 rule 2, A-13: giving focus back to Load older / Retry after the history error is dismissed never scrolls the messages.
+// giving focus back to Load older / Retry after the history error is dismissed never scrolls the messages.
 afterEach(() => { document.body.innerHTML = ""; });
 
 describe("focus after the history error is dismissed", () => {

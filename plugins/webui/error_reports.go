@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// AT-400, AT-402: the page's opt-in error reports. POST /error-reports takes
+// the page's opt-in error reports. POST /error-reports takes
 // one Sentry envelope from a trusted browser and forwards it, unchanged, to the
 // launcher's DSN: the Teamup developers' teamup-webui project. The launcher
 // keeps nothing and never retries; the page drops anything but a 202.

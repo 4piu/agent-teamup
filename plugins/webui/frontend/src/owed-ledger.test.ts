@@ -1,8 +1,8 @@
-// AT-469 A-11: the owed ledger against a reference model, over random sequences of events, answers, failures, Retry, refreshes and hide/show.
+// the owed ledger against a reference model, over random sequences of events, answers, failures, Retry, refreshes and hide/show.
 import {describe, expect, it} from "vitest";
 import {OwedLedger, owedReadLimit, type OwedKind, type OwedOutcome, type OwedState} from "./owed-ledger";
 
-// ---- The reference model: the rules OL-1 to OL-7 written as plainly as possible, sharing nothing with the ledger. ----
+// ---- The reference model: an independent model of message collection and reads. ----
 interface ModelEntry {kind: OwedKind; generation: number; state: OwedState; raisedAt: number; retried: boolean}
 class Model {
   entries: Record<string, ModelEntry> = {};
@@ -13,12 +13,12 @@ class Model {
     const generation = ++this.clock, entry = this.entries[id];
     if (!entry) { this.entries[id] = {kind, generation, raisedAt: now, retried: false, state: kind === "change" && this.hidden ? "held" : "queued"}; return; }
     entry.generation = generation;
-    // A new event for a message whose read failed asks for it again (R-34a, OL-15, OL-16, OL-17).
+    // A new event for a message whose read failed asks for it again.
     if (entry.state === "failed") { entry.state = entry.kind === "change" && this.hidden ? "held" : "queued"; entry.raisedAt = now; entry.retried = true; }
   }
   hide() { this.hidden = true; for (const entry of Object.values(this.entries)) if (entry.kind === "change" && entry.state === "queued") entry.state = "held"; }
   show() { this.hidden = false; for (const entry of Object.values(this.entries)) if (entry.state === "held") entry.state = "queued"; }
-  /** OL-17: the time of the event, then the ID. */
+  /** the time of the event, then the ID. */
   order(x: string, y: string): number { return this.entries[x].raisedAt - this.entries[y].raisedAt || (x < y ? -1 : 1); }
   send(): string[] | undefined {
     if (this.out) return undefined;
@@ -56,7 +56,7 @@ class Model {
 const ids = ["a", "b", "c", "d", "e"];
 function random(seed: number) { let state = seed >>> 0; return () => { state = (state * 1664525 + 1013904223) >>> 0; return state / 2 ** 32; }; }
 
-describe("the owed ledger agrees with the reference model (A-11)", () => {
+describe("the owed ledger agrees with the reference model", () => {
   it("over 1,000 random sequences, and ends with nothing owed, the page equal to the server, the notice off and no held entry read", () => {
     for (let seed = 1; seed <= 1000; seed++) {
       const next = random(seed), pick = <T,>(list: readonly T[]): T => list[Math.floor(next() * list.length)];
@@ -120,7 +120,7 @@ describe("the owed ledger agrees with the reference model (A-11)", () => {
 });
 
 describe("the closing rules on the ledger", () => {
-  it("OL-16: one ID keeps its first kind (a change for an owed arrival that failed leaves it an arrival, queued even while hidden; an announcement leaves a change a change); OL-17 orders by time, then ID", () => {
+  it("one ID keeps its first kind (a change for an owed arrival that failed leaves it an arrival, queued even while hidden; an announcement leaves a change a change); entries are ordered by time, then ID", () => {
     const ledger = new OwedLedger();
     ledger.raise("b", "arrival", 5); ledger.raise("a", "arrival", 5); ledger.raise("c", "arrival", 1);
     ledger.setHidden(true);
@@ -130,7 +130,7 @@ describe("the closing rules on the ledger", () => {
     expect(ledger.get("b")).toMatchObject({kind: "arrival", state: "queued", raisedAt: 9, retried: true});
     expect(ledger.noticeOn()).toBe(true);
   });
-  it("OL-16: an announcement for an ID first held as a change leaves it a held change", () => {
+  it("an announcement for an ID first held as a change leaves it a held change", () => {
     const ledger = new OwedLedger();
     ledger.setHidden(true);
     ledger.raise("id", "change", 1); ledger.raise("id", "arrival", 2);
@@ -138,7 +138,7 @@ describe("the closing rules on the ledger", () => {
     expect(ledger.startRead()).toBeUndefined();
   });
 
-  it("OL-10: a Retry's deadline holds until a read carries the entry", () => {
+  it("a Retry's deadline holds until a read carries the entry", () => {
     const ledger = new OwedLedger();
     ledger.raise("a", "arrival", 1);
     ledger.startRead(); ledger.finishRead(() => "failed");

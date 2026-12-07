@@ -4,7 +4,7 @@ import {hasKey, t as plainT, useT} from "./i18n";
 export type Translate = (key: string, values?: Record<string, unknown>) => string;
 
 /**
- * A text kept as its catalog key and values, not as words (AT-460 L-10): what a store, a notice or an
+ * A text kept as its catalog key and values, not as words: what a store, a notice or an
  * error holds, so it is put into words when it is shown and follows a language switch. A value may be
  * another `Words` or a function, which are resolved when shown too.
  */
@@ -39,7 +39,7 @@ export function useSay(): (text: Text | undefined) => string {
 
 /**
  * A value the room sends that is shown as a word (a state, a kind, a status): its words are the catalog's
- * `<prefix>.<value>`, in English too (L-13); a value the catalog does not know is shown as the room sent it.
+ * `<prefix>.<value>`, in English too; a value the catalog does not know is shown as the room sent it.
  */
 export function valueText(prefix: string, value: string, tr: Translate = plainT as unknown as Translate): string {
   const key = `${prefix}.${value}`;

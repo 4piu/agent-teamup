@@ -113,7 +113,7 @@ export class WorkerConversation {
       if (mode === "older" && answer?.status === 400 && code === "input_invalid") {this.replacement = true; this.pendingLatest = true;}
       else {
         this.retryMode = mode;
-        // Only periodic reads have a next tick to retry silently (WV-22).
+        // Only periodic reads have a next tick to retry silently.
         if (mode !== "live" || ++this.failures >= 3) this.patch({error: conversationFailure(error)});
       }
     } finally {

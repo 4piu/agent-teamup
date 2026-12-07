@@ -26,7 +26,7 @@ describe("message reactions", () => {
     const markup = renderToStaticMarkup(<MessageReactions message={message} controller={{} as RoomController} archived />);
     expect(markup).not.toContain("See who reacted");
     expect(markup).toContain('data-tooltip="2 others reacted with 👍"');
-    // The chip stays focusable (a disabled button takes no keyboard focus, and R-1 shows who reacted on focus) and refuses the toggle.
+    // The chip stays focusable (a disabled button takes no keyboard focus, and the tooltip shows who reacted on focus) and refuses the toggle.
     expect(markup).toContain('aria-disabled="true"');
     expect(markup).not.toMatch(/<button[^>]*reaction-chip[^>]* disabled=""/);
     expect(markup).not.toContain('aria-label="Add reaction"');

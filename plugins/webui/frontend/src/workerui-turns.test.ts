@@ -2,12 +2,12 @@ import {expect,it} from "vitest";
 import {conversationTurns} from "./worker-conversation-turns";
 import type {ConversationItem} from "./types";
 const item=(id:string,kind:ConversationItem['kind'],status='done'):ConversationItem=>({id,kind,at:null,text:kind==='tool'?null:id,tool:kind==='tool'?{name:'read',summary:id,status,input:'',output:''}:null} as ConversationItem);
-it.each([0,1,2,5])("WU-13 to WU-16 opening turn, run of %s",count=>{
+it.each([0,1,2,5])("opening turn, run of %s",count=>{
  const turns=conversationTurns(Array.from({length:count},(_,i)=>item(String(i),'tool',i===0?'failed':'done')),false,false);
  expect(turns).toHaveLength(count?1:0);
  if(count){expect(turns[0].prompt).toBeUndefined();expect(turns[0].parts[0].items).toHaveLength(count);expect(turns[0].parts[0].failed).toBe(1);}
 });
-it("WU-13 replies and gaps split runs, prompt starts a turn",()=>{
+it("replies and gaps split runs, prompt starts a turn",()=>{
  const turns=conversationTurns([item('p','prompt'),item('1','tool'),item('r','reply'),item('2','tool'),item('g','gap'),item('3','tool'),item('p2','prompt'),item('4','tool','running'),item('5','tool')],true,false);
  expect(turns.map(t=>t.parts.map(p=>p.items.map(i=>i.id)))).toEqual([[['1'],['r'],['2'],['g'],['3']],[['4','5']]]);
  expect(turns[0].parts[0].running).toBe(false);expect(turns[1].parts[0].running).toBe(true);
@@ -16,7 +16,7 @@ it("WU-13 replies and gaps split runs, prompt starts a turn",()=>{
 
 import {WorkerConversation} from './worker-conversation';
 import type {ConversationPage} from './types';
-it('WU-13 to WU-17a build turns from merged overlap, result-only updates and window replacements',async()=>{
+it('build turns from merged overlap, result-only updates and window replacements',async()=>{
  const prompt=item('p','prompt'),first=item('a','tool'),second=item('b','tool','running');
  let answer:ConversationPage={conversation:'c',older:'before',newer:'after',replaced:false,items:[prompt,first,second]};
  const store=new WorkerConversation(async()=>answer);

@@ -3,7 +3,7 @@ import {formattingLocale, i18n} from "./i18n";
 import {formatDay, formatTime} from "./time-format";
 import {formatReplyDeadline} from "./reply-deadline";
 
-// AT-460 L-7 / A-7: dates, times, counts and plural forms follow the active language.
+// dates, times, counts and plural forms follow the active language.
 const options = {timeZone: "UTC", now: Date.parse("2026-10-21T12:00:00Z")};
 afterEach(async () => { await i18n.changeLanguage("en"); });
 

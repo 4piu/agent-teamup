@@ -26,7 +26,7 @@ const mount = async (node: React.ReactNode) => {
   await act(async () => createRoot(host).render(node));
 };
 
-describe("W5-9 popover collision handling", () => {
+describe("popover collision handling", () => {
   it("leaves every ordinary popover on Base UI's default side fallback", async () => {
     await mount(<Popover label="Plain" open anchor={null}>x</Popover>);
     expect(seen.positioner.at(-1)).toBeDefined();
@@ -48,13 +48,13 @@ describe("W5-9 popover collision handling", () => {
     await mount(<Harness />);
     expect(seen.popover.at(-1)).toMatchObject({label: "Reactions", side: "bottom", align: "end", fallbackAxisSide: "none"});
   });
-  it("AT-363 MO-3 a held-side popover shifts along its anchor from its first frame instead of flipping its alignment", async () => {
+  it("a held-side popover shifts along its anchor from its first frame instead of flipping its alignment", async () => {
     await mount(<Popover label="Card" open anchor={null} side="bottom" align="start" holdSide>x</Popover>);
     // First render, before the held side is read: the side may still flip, the alignment only shifts.
     expect(seen.positioner[0]).toMatchObject({side: "bottom", align: "start", collisionAvoidance: {align: "shift"}});
     expect(seen.positioner[0]!.collisionAvoidance).not.toHaveProperty("side", "none");
   });
-  it("AT-363 once the side is held it is kept, and the alignment still shifts", async () => {
+  it("once the side is held it is kept, and the alignment still shifts", async () => {
     expect(collisionFor(true, "inline-start", undefined)).toEqual({side: "none", align: "shift", fallbackAxisSide: "none"});
     expect(collisionFor(false, undefined, undefined)).toBeUndefined();
   });

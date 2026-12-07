@@ -7,7 +7,7 @@ import type {Text} from "./words";
 
 export interface PersonalWindow {messages:Message[];next?:number;hasMore:boolean}
 
-/** PS-7: stop at an overlap or two pages; an unbridged gap replaces the view. */
+/** stop at an overlap or two pages; an unbridged gap replaces the view. */
 export async function readPersonalChanges(read:(before:number)=>Promise<MessagePage>, before:number, loaded:Message[]):Promise<MessagePage & {reachedLoaded:boolean}> {
   const known = new Set(loaded.map(m=>m.id));
   const messages:Message[]=[];
@@ -53,7 +53,7 @@ export function usePersonalWindow(snapshot:RoomSnapshot,feed:number|undefined,he
   const current=useRef<PersonalWindow>(undefined),serial=useRef(0),reading=useRef<PersonalRead|undefined>(undefined),dirty=useRef(false);
   const latest=useRef({snapshot,head});latest.current={snapshot,head};
   const scope=useRef(Symbol(kind));
-  // Messages the room reported gone stay out of the window across reads that started before (G-4).
+  // Messages the room reported gone stay out of the window across reads that started before.
   const gone=useRef(new Set<string>());
   const runRef=useRef<(mode:"new"|"older"|"refresh")=>Promise<void>>(undefined);
   const run=async(mode:"new"|"older"|"refresh")=>{

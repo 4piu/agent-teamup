@@ -4,7 +4,7 @@ import {Select} from "@base-ui/react/select";
 import {expect, it} from "vitest";
 import {createPageRoot} from "./content-policy";
 
-// DS-2: the page's content policy allows styles from its own files only. Base UI's Select and ScrollArea would inject one <style> element for a
+// the page's content policy allows styles from its own files only. Base UI's Select and ScrollArea would inject one <style> element for a
 // scrollbar rule. The page root suppresses this injection.
 it("the page root renders Base UI parts without injecting a style element", async () => {
   (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;

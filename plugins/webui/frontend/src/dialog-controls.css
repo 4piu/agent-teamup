@@ -1,4 +1,4 @@
-/* Decision: theme only legacy dialog action and retry buttons. P-9 keeps
+/* Decision: theme only legacy dialog action and retry buttons. Keeping
    ui-button colours, spacing and label weight owned by the primitive. Serves:
    consistent compact controls in either theme. Evidence: unclassed dialog
    buttons used native colors while .secondary was themed. Alternative: broad

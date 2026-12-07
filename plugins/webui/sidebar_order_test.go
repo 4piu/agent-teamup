@@ -228,7 +228,7 @@ func TestConcurrentOrderSavesFromOneRevisionAdmitOne(t *testing.T) {
 	}
 }
 
-// The page names the limit in its own words from this number, not from the message (AT-144 A6).
+// The page names the limit in its own words from this number, not from the message.
 func requireOrderLimit(t *testing.T, document map[string]any) {
 	t.Helper()
 	details, _ := document["error"].(map[string]any)["details"].(map[string]any)

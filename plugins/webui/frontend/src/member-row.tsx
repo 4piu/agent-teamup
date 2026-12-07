@@ -11,7 +11,7 @@ import {Badge, Time, useHoverNone} from "./ui";
 
 /**
  * One member in the Members list: a plain row of one height, two lines. Line 1 is the name, the badge and the ⋯ menu; line 2 is
- * only what the presence dot cannot say: the pending command or the fact, "Last seen", then its time (AT-335, AT-369). The row itself is dragged to reorder.
+ * only what the presence dot cannot say: the pending command or the fact, "Last seen", then its time. The row itself is dragged to reorder.
  */
 type MemberRowProps = {member: Member; controller: RoomController; room: RoomView;
   channelName?: string; preload: boolean; reorder: Reorder; busy: boolean; onMessage: (member: Member) => void; onRemove: (member: Member, opener: HTMLElement | null) => void};
@@ -19,8 +19,7 @@ type MemberRowProps = {member: Member; controller: RoomController; room: RoomVie
 /**
  * A row renders again only when its member, the room's snapshot (all its menu reads of the room), its channel, the list's order or the
  * drag state change; a live update to another member renders none of the other rows. The two actions
- * are stable functions by contract, and `reorder` is compared by its `key`, so a keystroke in the composer renders none of the rows
- * (AT-399 rule 1).
+ * are stable functions by contract, and `reorder` is compared by its `key`, so a keystroke in the composer renders none of the rows.
  */
 export const MemberRow = memo(function MemberRow({member, controller, room, channelName, preload, reorder, busy, onMessage, onRemove}: MemberRowProps) {
   const t = useT();

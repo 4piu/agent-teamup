@@ -41,7 +41,7 @@ describe("read receipt display", () => {
 const agent = (name: string, extra: Partial<Member> = {}) => ({display_name: name, membership: "active", kind: "agent", ...extra}) as Member;
 const entry = (member_id: string, extra: Partial<NonNullable<Message["read_state"]>[number]> = {}) => ({member_id, owes_reply:true, seen_at: null, reply_state: null, replied_at: null, ...extra});
 
-describe("W5-1 per-recipient labels (P7 R-27)", () => {
+describe("per-recipient labels", () => {
   const who = {dismissed: false, kind: "agent" as const, isSender: false, withdrawn: false};
   it("follows the decision table for every row", () => {
     expect(recipientLabel(entry("a", {seen_at: at}), {...who, dismissed: true})).toEqual({main: "Removed"});
@@ -71,7 +71,7 @@ describe("W5-1 per-recipient labels (P7 R-27)", () => {
   });
 });
 
-describe("W5-1 the list keeps removed recipients", () => {
+describe("the list keeps removed recipients", () => {
   it("has a Removed row for a dismissed recipient and the warning line beside the button, but counts it as nobody who saw it", () => {
     const names = new Map<string, Member>([["a", agent("Ann")], ["gone", {display_name: "a removed member", membership: "dismissed"} as Member]]);
     const value: Message = {...message, recipient_member_ids: ["gone", "a"], read_state: [entry("gone", {seen_at: at}), entry("a", {seen_at: at})]};
@@ -83,7 +83,7 @@ describe("W5-1 the list keeps removed recipients", () => {
   });
 });
 
-describe("W5-2 the footer button", () => {
+describe("the footer button", () => {
   const people = (n: number) => Array.from({length: n}, (_, i) => `p${i}`);
   const build = (seen: number, overdue = 0, total = 4): Message => {
     const ids = people(total + overdue);

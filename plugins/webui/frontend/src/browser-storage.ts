@@ -58,7 +58,7 @@ export function preferenceKey(entry: ProjectEntry, name: PreferenceName, memberI
   return `teamup.webui.v1:${JSON.stringify(memberID ? [entry.projectID, entry.publicPrefix, name, memberID] : [entry.projectID, entry.publicPrefix, name])}`;
 }
 /**
- * The channel last open, per project and member (F-2): a convenience, so a storage that fails or holds something else is ignored
+ * The channel last open, per project and member: a convenience, so a storage that fails or holds something else is ignored
  * without a notice, unlike the settings above.
  */
 export function readLastChannel(entry: ProjectEntry, memberID: string, storage: () => Storage = () => window.localStorage): string | undefined {

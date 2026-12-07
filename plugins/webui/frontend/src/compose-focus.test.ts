@@ -2,7 +2,7 @@
 import {afterEach, describe, expect, it} from "vitest";
 import {refocusAfterSend} from "./compose-focus";
 
-// SENDFOCUS A-4: the send handler's focus decision (F-1).
+// the send handler's focus decision.
 const page = () => {
   document.body.innerHTML = `<main><button id="list">row</button></main><form id="form" tabindex="-1"><textarea id="text"></textarea><button id="send">Send</button></form>`;
   return document.getElementById("form") as HTMLElement;

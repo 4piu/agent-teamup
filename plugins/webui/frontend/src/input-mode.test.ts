@@ -2,7 +2,7 @@
 import {afterEach, describe, expect, it} from "vitest";
 import {installInputMode} from "./input-mode";
 
-describe("input mode (RINGFIT FR-2)", () => {
+describe("input mode", () => {
   afterEach(() => document.documentElement.removeAttribute("data-input"));
   it("follows the last key press or pointer down, ignoring bare modifiers", () => {
     const stop = installInputMode(document);

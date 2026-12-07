@@ -17,7 +17,7 @@ async function mount(panel: "channels" | "roster", width: number) {
   return {onResize, handle, shell, fire};
 }
 
-describe("SE-4 a divider drag", () => {
+describe("a divider drag", () => {
   it("follows the pointer on the shell and the handle, and saves the width once, at release", async () => {
     const {onResize, handle, shell, fire} = await mount("channels", 256);
     await fire("pointerdown", 100);

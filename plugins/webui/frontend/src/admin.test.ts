@@ -66,7 +66,7 @@ describe("Channel details draft", () => {
   });
 });
 
-it("names what is wrong with a channel name before it is sent (AT-144 A4)", () => {
+it("names what is wrong with a channel name before it is sent", () => {
   expect(say(channelNameProblem(""))).toBe("Give the channel a name.");
   expect(say(channelNameProblem("   "))).toBe("Give the channel a name.");
   expect(say(channelNameProblem(" global "))).toBe("The name “global” is reserved. Choose another name.");

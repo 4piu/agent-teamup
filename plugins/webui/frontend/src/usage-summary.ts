@@ -4,14 +4,14 @@ import {isManaged} from "./member-row-state";
 import {formatTime} from "./time-format";
 import {usageModelGroup, usageWindowName} from "./usage-window-label";
 
-/** The warning percentage used while the room's setting can't be read (USAGEWARN U-10). */
+/** The warning percentage used while the room's setting can't be read. */
 export const defaultUsageWarnPercent = 80;
 export const usageFreshMilliseconds = 15 * 60_000;
-/** The page re-judges freshness this often (U-8). */
+/** The page re-judges freshness this often. */
 export const usageRefreshMilliseconds = 60_000;
 
 export interface UsageLine {
-  /** `bucket_id` and `slot`: one window across every source (U-7). */
+  /** `bucket_id` and `slot`: one window across every source. */
   key: string;
   text: string;
   app: string;
@@ -24,7 +24,7 @@ export interface UsageLine {
   percent: number;
   fresh: boolean;
   warn: boolean;
-  /** The warning notice's title and body (U-9). */
+  /** The warning notice's title and body. */
   noticeTitle: string;
   noticeDetail?: string;
 }
@@ -34,7 +34,7 @@ const kindOrder: Record<RuntimeLimitWindow["kind"], number> = {five_hour: 0, wee
 
 const appName = (window: RuntimeLimitWindow): string => window.bucket_label || appNames[window.bucket_id] || window.bucket_id;
 
-/** U-8: a reading is fresh when it is current, recent and its window hasn't reset. */
+/** a reading is fresh when it is current, recent and its window hasn't reset. */
 export function isFreshReading(window: RuntimeLimitWindow, now: number): boolean {
   if (window.historical) return false;
   const observed = Date.parse(window.observed_at);
@@ -44,18 +44,18 @@ export function isFreshReading(window: RuntimeLimitWindow, now: number): boolean
   return Number.isFinite(resets) && resets > now;
 }
 
-/** The setting from the configuration document's entries; 80 when it can't be read (U-10). */
+/** The setting from the configuration document's entries; 80 when it can't be read. */
 export function usageWarnPercent(entries: ReadonlyArray<{key: string; running: unknown}> | undefined): number {
   const value = entries?.find((entry) => entry.key === "usage_warn_percent")?.running;
   return typeof value === "number" && Number.isFinite(value) && value >= 1 && value <= 100 ? value : defaultUsageWarnPercent;
 }
 
-/** B-11: the room's usage warning switch from the configuration document's entries; on while it can't be read. */
+/** the room's usage warning switch from the configuration document's entries; on while it can't be read. */
 export function usageWarningOn(entries: ReadonlyArray<{key: string; running: unknown}> | undefined): boolean {
   return entries?.find((entry) => entry.key === "usage_warning")?.running !== false;
 }
 
-/** U-7: one line per (`bucket_id`, `slot`) across every member, in the layout sheet's order. */
+/** one line per (`bucket_id`, `slot`) across every member, in the layout sheet's order. */
 export function usageLines(members: ReadonlyArray<Member>, now: number, warnPercent: number): UsageLine[] {
   const groups = new Map<string, RuntimeLimitWindow[]>();
   for (const member of members) {
@@ -87,11 +87,11 @@ export function usageLines(members: ReadonlyArray<Member>, now: number, warnPerc
   return lines.map(({line}) => line);
 }
 
-/** A dismissal's reset time counts as the same window when a later reading is within this much of it (U-9). */
+/** A dismissal's reset time counts as the same window when a later reading is within this much of it. */
 export const sameWindowMilliseconds = 60_000;
 
 /**
- * U-9: a dismissal records the shown reading's reset time. A later reading is the same window while its reset is less than 60 s from
+ * a dismissal records the shown reading's reset time. A later reading is the same window while its reset is less than 60 s from
  * the recorded one and the recorded reset hasn't passed; a dismissal that recorded no reset holds until the group stops warning.
  * Memory of this tab only: no browser storage.
  */

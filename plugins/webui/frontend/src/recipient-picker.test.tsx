@@ -17,7 +17,7 @@ describe("recipient choices",()=>{
  });
  it("Everyone matches its full label and only appears with unselected current audience",()=>{
   expect(recipientChoices([member("a","Agent"),member("b","Peer")],[],["a","b"],"ops"," everyone IN # OPS ").everyone).toBe("Everyone in # ops (2)");
-  // One member in the audience: that member is offered, never an Everyone choice (AT-358 RO-1, RO-2).
+  // One member in the audience: that member is offered, never an Everyone choice.
   const one=recipientChoices([member("a","Agent")],[],["a"],"ops","");
   expect(one.everyone).toBeUndefined();expect(one.inChannel.map(m=>m.id)).toEqual(["a"]);
   expect(recipientChoices([member("a","Agent")],["a"],["a"],"ops","").everyone).toBeUndefined();

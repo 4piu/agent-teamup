@@ -4,7 +4,7 @@ import {bellView} from "./notifications";
 
 const state = (over: Partial<Parameters<typeof bellView>[0]> = {}) => ({enabled: false, support: "available" as const, requestFailed: false, ...over});
 
-describe("the phone's More menu rows (AT-361 U-1)", () => {
+describe("the phone's More menu rows", () => {
   it("lists Notifications, Sound and Settings, with Settings after a separator", () => {
     const items = moreMenuItems(state(), true);
     expect(items.map(item => item.label)).toEqual(["Notifications", "Sound", "Settings"]);

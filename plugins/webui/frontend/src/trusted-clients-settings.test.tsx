@@ -27,7 +27,7 @@ function fixture(row=client){
  render();return{render,find,has,type,submit,button,icon,startRename,store,rename,revoke,setExpiry,focus};
 }
 beforeEach(()=>{hooks.slots=[];hooks.cursor=0;hooks.effects=[]});
-it("U-3 Rename opens the name in place with Save and Cancel; Escape closes it",()=>{
+it("Rename opens the name in place with Save and Cancel; Escape closes it",()=>{
  const f=fixture();
  expect(f.has(n=>n.type===Input)).toBe(false);
  f.startRename();
@@ -43,7 +43,7 @@ it("U-3 Rename opens the name in place with Save and Cancel; Escape closes it",(
  expect(f.icon("Rename Current browser")).toBeTruthy();
  expect(f.rename).not.toHaveBeenCalled();
 });
-it("U-3 Escape keeps a pending rename open until the save completes", async () => {
+it("Escape keeps a pending rename open until the save completes", async () => {
  const f = fixture();
  let completeSave!: () => void;
  f.rename.mockImplementationOnce(() => new Promise<void>(resolve => { completeSave = resolve; }));
@@ -79,7 +79,7 @@ it("a changed Save retains FEFF and sends the exact name",async()=>{
  await vi.waitFor(()=>expect(f.rename).toHaveBeenCalledWith(client.id,"﻿Name﻿"));
  f.render();expect(f.has(n=>n.type===Input)).toBe(false);
 });
-it("U-3 Revoke uses the destructive Dialog and returns focus to its trigger",()=>{
+it("Revoke uses the destructive Dialog and returns focus to its trigger",()=>{
  const f=fixture();f.icon("Revoke Current browser").props.onClick();f.render();const dialog=f.find(n=>n.props?.confirmLabel==="Revoke");
  expect(dialog.props.confirmVariant).toBe("destructive");expect(dialog.props.returnTo.current).toBeTruthy();dialog.props.onClose();f.render();expect(f.revoke).not.toHaveBeenCalled();
 });
@@ -91,7 +91,7 @@ it("Close dismisses row validation without a write, retry or draft reset",()=>{
 });
 
 const expiryControl=(f:ReturnType<typeof fixture>)=>f.find(n=>n.type===ExpiryControl);
-it("W-3 Change opens a popover with the switch and After for that browser, and the row says how it is revoked",()=>{
+it("Change opens a popover with the switch and After for that browser, and the row says how it is revoked",()=>{
  const f=fixture();const popover=f.find(n=>n.type===Popover);
  expect(popover.props.label).toBe("Automatic revocation for Current browser");
  expect(popover.props.trigger.props.label).toBe("Automatic revocation for Current browser");
@@ -106,7 +106,7 @@ it("a browser that is not revoked automatically says so; the control gets its st
  expect(never.find(n=>n.props?.className==="trusted-browser-times").props.children.props.children.at(-1)).toBe(" · Not revoked automatically");
  expect(expiryControl(never).props.days).toBeNull();
 });
-it("W-3 changing the switch or After saves at once for that browser, null when off",async()=>{
+it("changing the switch or After saves at once for that browser, null when off",async()=>{
  const f=fixture();
  expiryControl(f).props.onSave("30");await vi.waitFor(()=>expect(f.setExpiry).toHaveBeenLastCalledWith(client.id,"30"));await new Promise(done=>setTimeout(done));
  expiryControl(f).props.onSave(null);await vi.waitFor(()=>expect(f.setExpiry).toHaveBeenLastCalledWith(client.id,null));await new Promise(done=>setTimeout(done));
@@ -120,14 +120,14 @@ it("a failed expiry save shows its notice and preserves the stored expiry",async
  expect(expiryControl(f).props.days).toBe("7");
 });
 
-it("AT-480 the row ends with three icon buttons: Rename, Automatic revocation, Revoke, each named for its browser with the short tooltip",()=>{
+it("the row ends with three icon buttons: Rename, Automatic revocation, Revoke, each named for its browser with the short tooltip",()=>{
  const f=fixture();
  const tip=(b:any)=>[b.props.icon,b.props.label,b.props["data-tooltip"]];
  expect(tip(f.icon("Rename Current browser"))).toEqual(["pencil","Rename Current browser","Rename"]);
  expect(tip(f.find(n=>n.type===Popover).props.trigger)).toEqual(["timer","Automatic revocation for Current browser","Automatic revocation"]);
  expect(tip(f.icon("Revoke Current browser"))).toEqual(["logOut","Revoke Current browser","Revoke"]);
 });
-it("AT-480 renaming swaps Rename for Save and Cancel; Revoke stays",async()=>{
+it("renaming swaps Rename for Save and Cancel; Revoke stays",async()=>{
  const f=fixture();
  f.startRename();
  expect(f.has(n=>n.type===IconButton&&n.props.icon==="pencil")).toBe(false);

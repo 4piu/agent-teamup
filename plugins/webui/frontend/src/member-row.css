@@ -1,4 +1,4 @@
-/* The Members list row (AT-335): a plain row of one height, two lines. Line 1 is the name, the status chip and the ⋯; line 2 is the
+/* The Members list row: a plain row of one height, two lines. Line 1 is the name, the status chip and the ⋯; line 2 is the
    presence, then the pending command or the fact, then its time, which is pinned. The ⋯ shows on hover or keyboard focus on a
    pointer device and is always there on touch; there is no drag handle, the row itself is dragged. */
 .person { position: relative; display: grid; grid-template-columns: 2.25rem minmax(0, 1fr); align-items: center; gap: var(--space-3); height: 3.5rem; box-sizing: border-box; padding: 0 var(--space-2); border-radius: var(--radius-md); background: transparent; }
@@ -7,7 +7,7 @@
 .person-name { flex: 1 1 0; min-width: 5ch; white-space: nowrap; font-weight: 600; font-size: var(--text-sm); }
 .person-name > bdi { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .person-badge { flex: none; white-space: nowrap; }
-/* The presence dot (AT-369) is the avatar's own dot, drawn 10 px at its bottom-right corner with an even 2 px halo. Online: filled --success; offline: a 2 px --muted-foreground ring, hollow centre.
+/* The presence dot is the avatar's own dot, drawn 10 px at its bottom-right corner with an even 2 px halo. Online: filled --success; offline: a 2 px --muted-foreground ring, hollow centre.
    The span after the name carries the presence for assistive technology only. */
 .person .presence-dot { inset-inline-end: -2px; bottom: -2px; width: 10px; height: 10px; border: 0; }
 .person .presence-dot[data-online="true"] { background: var(--success); }
@@ -45,7 +45,7 @@
 .person-line[data-stale] .person-fact-time { font-style: italic; }
 /* The list's padding and the row's padding are both --space-2; the list reaches back over the panel's padding so the avatar's left edge sits under the title's. */
 .roster ul:has(> .person) { gap: var(--space-0_5); padding: var(--space-2); margin-inline: calc(-1 * var(--space-4)); }
-/* Touch (KA-8): the ⋯ is drawn at 1.75rem and answers a 44 x 44 px area around it. It reaches into the row's padding, never into the badge beside it. */
+/* Touch: the ⋯ is drawn at 1.75rem and answers a 44 x 44 px area around it. It reaches into the row's padding, never into the badge beside it. */
 @media (pointer: coarse) {
   .person-head { --head-gap: var(--space-2); }
   .person-head .member-actions .ui-button { position: relative; }

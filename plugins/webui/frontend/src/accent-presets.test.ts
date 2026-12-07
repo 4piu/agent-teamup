@@ -52,7 +52,7 @@ const pairs: Array<{name: string; foreground: string; background: string; minimu
   {name: "accent fill as text or an indicator on a card", foreground: "--primary", background: "--card", minimum: 4.5},
   {name: "focus ring on the page", foreground: "--ring", background: "--background", minimum: 3},
   {name: "focus ring on a card", foreground: "--ring", background: "--card", minimum: 3},
-  // The top bar is the deep accent in the dark theme and the accent's light tint in the light one (AT-455).
+  // The top bar is the deep accent in the dark theme and the accent's light tint in the light one.
   {name: "text on the top bar", foreground: "--primary-deep-foreground", background: "--primary-deep", minimum: 4.5, theme: "dark"},
   {name: "quiet text on the top bar", foreground: "--primary-deep-muted", background: "--primary-deep", minimum: 4.5, theme: "dark"},
   {name: "text on the unread badge in the top bar", foreground: "--primary-bright-foreground", background: "--primary-bright", minimum: 4.5, theme: "dark"},

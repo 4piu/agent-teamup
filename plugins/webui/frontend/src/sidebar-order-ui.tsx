@@ -28,7 +28,7 @@ export interface Reorder {
   /** Rows in the order shown. */
   sorted: <T extends {id: string}>(items: T[]) => T[];
   rowProps: (id: string) => React.HTMLAttributes<HTMLLIElement> & {"data-order-id": string; "data-dragging"?: boolean};
-  /** A row that is dragged by itself, without a handle (AT-335 MR-4); `enabled` is false on a device that can't hover or while a move is saved. */
+  /** A row that is dragged by itself, without a handle; `enabled` is false on a device that can't hover or while a move is saved. */
   rowDragProps?: (id: string, enabled: boolean) => React.HTMLAttributes<HTMLLIElement> & {draggable: boolean};
   handleProps: (id: string) => React.HTMLAttributes<HTMLButtonElement> & {draggable: boolean};
   /** `opener` finds the row's menu button, which gets focus back after a menu move. */
@@ -67,8 +67,8 @@ export class DragSession {
  * that list reordered, so IDs that no longer exist drop out on the next save.
  */
 export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined, saved: string[], shown: string[], busy: boolean, label: (id: string) => string): Reorder {
-  // The label is read when a move is announced, not when the row last rendered: a row skips renders while nothing it shows changes
-  // (AT-399), so a renamed neighbour must not be announced under its old name. Hence `Reorder.key` does not include it.
+  // The label is read when a move is announced, not when the row last rendered: a row skips renders while nothing it shows changes,
+  // so a renamed neighbour must not be announced under its old name. Hence `Reorder.key` does not include it.
   const labelRef = useRef(label);
   labelRef.current = label;
   const labelOf = useCallback((id: string) => labelRef.current(id), []);
@@ -173,7 +173,7 @@ export function DragHandle({label, busy, ...rest}: {label: string; busy: boolean
 }
 
 /**
- * The reorder controls of one list row (contract UI-4 §4). With a pointer, the row shows its drag handle on hover or focus.
+ * The reorder controls of one list row. With a pointer, the row shows its drag handle on hover or focus.
  * On touch there is no handle: one ⋯ button offers Move up and Move down, which do what a drag does. A move that cannot be
  * made at the end of the list stays in the menu and says why when chosen.
  */

@@ -15,11 +15,11 @@ import {say} from "./words";
 
 /** Read previews, not mailbox presentation. Opening an item uses its channel's normal read behavior. */
 export function ForYou({snapshot, feed, head, refresh, controller, memberByID, open, onChannel, unread, onMarkAll, headingControls}: {
-  /** Unread messages anywhere (R-10): the header offers `Mark all as read` while there are some. */
+  /** Unread messages anywhere: the header offers `Mark all as read` while there are some. */
   unread?: number; onMarkAll?: () => void;
   /** The conversation heading owns page controls; omitted only by isolated unit renders. */
   headingControls?: Element | null;
-  /** Moves when the room announced new messages the open channel may not hold (AT-134): this list reads again. */
+  /** Moves when the room announced new messages the open channel may not hold: this list reads again. */
   feed?: number;
   /** The newest message sequence the feed has seen; a re-read goes up to it, as the snapshot may be older. */
   head?: number;
@@ -30,7 +30,7 @@ export function ForYou({snapshot, feed, head, refresh, controller, memberByID, o
 }) {
   const t = useT();
   const {results,busy,error,run,remove} = usePersonalWindow(snapshot,feed,head,controller,"involving",refresh);
-  // The outcome of the last open sits in its own row: gone (404), or failed with Retry (F-7).
+  // The outcome of the last open sits in its own row: gone (404), or failed with Retry.
   const [rowNote,setRowNote] = useState<{id: string; gone: boolean}>();
   // A message that is gone leaves the list in the render that shows this notice.
   const [goneNotice,setGoneNotice] = useState(false);

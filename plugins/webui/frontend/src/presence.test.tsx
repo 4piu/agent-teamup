@@ -5,7 +5,7 @@ import {createRoot, type Root} from "react-dom/client";
 import {Presence, useClosing, useReleaseClosed} from "./presence";
 import {Popover} from "./ui/popover";
 
-// AT-364: a part its owner stops rendering stays on the page, the same element, until its close motion has run.
+// a part its owner stops rendering stays on the page, the same element, until its close motion has run.
 let root: Root | undefined, host: HTMLElement | undefined;
 afterEach(() => {
   act(() => root?.unmount()); host?.remove(); root = undefined; host = undefined;

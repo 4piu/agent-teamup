@@ -1,7 +1,7 @@
 import {readdirSync, readFileSync} from "node:fs";
 import {describe, expect, it} from "vitest";
 
-// AT-460 A-2: every catalog is valid JSON, has every English key (no extras), the same {{variables}}, and exactly the plural
+// every catalog is valid JSON, has every English key (no extras), the same {{variables}}, and exactly the plural
 // categories Intl.PluralRules gives its language. A missing catalog is itself a failure.
 const directory = new URL("./locales/", import.meta.url);
 const files = readdirSync(directory).filter(name => /^[a-z]{2}\.json$/.test(name)).sort();
@@ -69,7 +69,7 @@ describe("the locale catalogs", () => {
   }
 });
 
-// AT-500 B-13: no text the page shows says "wake", "wakes", "woken" or "waking", in any catalog.
+// no text the page shows says "wake", "wakes", "woken" or "waking", in any catalog.
 describe("the page never says wake", () => {
   for (const name of files) it(name, () => {
     const found = Object.entries(read(name)).filter(([, text]) => /\bwak(e|es|ing)\b|\bwoken\b/i.test(String(text))).map(([key]) => key);

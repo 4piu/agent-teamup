@@ -1,4 +1,4 @@
-// Gesture arithmetic for the image viewer (AT-367, AT-478, IV-1 to IV-7). The image is
+// Gesture arithmetic for the image viewer. The image is
 // centred in the viewport and drawn as translate(x, y) scale(scale) about its
 // own centre, so every point below is measured from the viewport centre.
 export type View = {scale: number; x: number; y: number};
@@ -20,7 +20,7 @@ export function anchorAt(view: View, scale: number, from: Point, to: Point): Vie
   return {scale, x: to.x - ratio * (from.x - view.x), y: to.y - ratio * (from.y - view.y)};
 }
 
-/** IV-1 and IV-2: the view while two pointers move, from the view and the
+/** the view while two pointers move, from the view and the
  * pointers when the gesture began. */
 export function pinch(start: {view: View; a: Point; b: Point}, a: Point, b: Point): View {
   const base = distance(start.a, start.b);
@@ -28,24 +28,24 @@ export function pinch(start: {view: View; a: Point; b: Point}, a: Point, b: Poin
   return anchorAt(start.view, clampScale(start.view.scale * ratio), midpoint(start.a, start.b), midpoint(a, b));
 }
 
-/** IV-6: Safari's gesturechange scales from `startScale` (captured at
+/** Safari's gesturechange scales from `startScale` (captured at
  * gesturestart), clamped to the zoom limits, keeping the image point under `at`. */
 export function safariPinch(view: View, startScale: number, eventScale: number, at: Point): View {
   if (!Number.isFinite(eventScale) || eventScale < 0) return view;
   return anchorAt(view, clampScale(startScale * eventScale), at, at);
 }
 
-/** IV-7: a wheel step (mouse wheel, or Chrome/Firefox ctrlKey trackpad pinch)
+/** a wheel step (mouse wheel, or Chrome/Firefox ctrlKey trackpad pinch)
  * zooms by exp(-deltaY * 0.002), keeping the image point under `at`. */
 export function wheelZoom(view: View, deltaY: number, at: Point): View {
   if (!Number.isFinite(deltaY) || deltaY === 0) return view;
   return anchorAt(view, clampScale(view.scale * Math.exp(-deltaY * WHEEL_ZOOM_RATE)), at, at);
 }
 
-/** IV-3: one pointer moved; the image follows it. */
+/** one pointer moved; the image follows it. */
 export const drag = (view: View, from: Point, to: Point): View => ({...view, x: view.x + to.x - from.x, y: view.y + to.y - from.y});
 
-/** IV-4: a double tap at `at` goes to 2x fit centred there, or back to fit. */
+/** a double tap at `at` goes to 2x fit centred there, or back to fit. */
 export function doubleTap(view: View, at: Point): View {
   if (Math.abs(view.scale - 1) > .001) return FIT;
   return anchorAt(view, 2, at, {x: 0, y: 0});
@@ -61,7 +61,7 @@ export type Box = {left: number; top: number; right: number; bottom: number};
 export const BACKDROP_TAP_MAX_MS = 500;
 const within = (box: Box, p: Point) => p.x >= box.left && p.x <= box.right && p.y >= box.top && p.y <= box.bottom;
 /**
- * CO-19: a click or tap on the backdrop closes the viewer. That is a single touch that did not move, was not held, began and ended
+ * a click or tap on the backdrop closes the viewer. That is a single touch that did not move, was not held, began and ended
  * outside the image's drawn box, and is not the second tap of a double tap. A pan, a pinch or a double tap never closes it.
  */
 export function isBackdropTap(tap: {moved: boolean; down: Point; held: number} | undefined, up: Point, image: Box | undefined, secondTap: boolean) {

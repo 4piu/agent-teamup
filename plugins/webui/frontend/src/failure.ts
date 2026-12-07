@@ -5,7 +5,7 @@ import {say, words, type Text, type Words} from "./words";
 
 /**
  * What a failure is, as far as a person reading the screen needs to tell. One
- * mapping turns any failure into one plain sentence (AT-144 D4); the raw text
+ * mapping turns any failure into one plain sentence; the raw text
  * a server or browser produced goes to the console, never to the page.
  */
 export type FailureKind = "uncertain" | "page" | "unreachable" | "session" | "gone" | "conflict" | "rate-limited" | "stopping" | "storage" | "rejected" | "room-too-old" | "server";
@@ -20,7 +20,7 @@ export class OwnWording extends Error {
   constructor(text: Text) { super(say(text)); this.text = text; }
 }
 
-// Each sentence is a function read when shown, so a language change applies (AT-460 L-10).
+// Each sentence is a function read when shown, so a language change applies.
 export const unreachableTextFn = (): string => t("failure.unreachable");
 export const sessionTextFn = (): string => t("failure.session");
 export const goneTextFn = (): string => t("failure.gone");
@@ -157,7 +157,7 @@ export function describeFailure(failed: unknown): string {
 
 /**
  * The text for a failure about to be kept in state or shown, as key and values so it is put into words when
- * shown (L-10). The raw text goes to the console for diagnosis; it never reaches the page.
+ * shown. The raw text goes to the console for diagnosis; it never reaches the page.
  */
 export function failureShown(error: unknown): Text {
   console.warn("Teamup request failed", error);

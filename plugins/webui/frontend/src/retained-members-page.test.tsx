@@ -43,7 +43,7 @@ async function mount(read: () => Promise<Member>) {
 }
 const warning=()=>host.querySelector(".read-closed")?.textContent?.trim();
 async function reread() { await act(async()=>{state={...state,snapshot:snapshot()};notify(state);}); }
-describe("P5 R-14 real reader shape",()=>{
+describe("real reader shape",()=>{
   it("looks up the dismissed recipient omitted by a fresh snapshot and renders its retained name",async()=>{
     const read=vi.fn(async()=>removed);await mount(read);
     expect(state.snapshot!.members.some(member=>member.id===removed.id)).toBe(false);
@@ -76,7 +76,7 @@ describe("P5 R-14 real reader shape",()=>{
     await reread();expect(read).toHaveBeenCalledTimes(2);expect(warning()).toBeUndefined();
     await reread();expect(read).toHaveBeenCalledTimes(2);
   });
-  it("AT-399: a lookup that finishes with a failure still shows the row's receipt, though no member entry was added",async()=>{
+  it("a lookup that finishes with a failure still shows the row's receipt, though no member entry was added",async()=>{
     vi.spyOn(console,"error").mockImplementation(()=>undefined);
     const unknown="mem_unknown";
     state={...state,messages:[{...message,id:"msg_unknown",sender_member_id:owner.id,recipient_member_ids:[unknown],read_state:[{member_id:unknown,seen_at:null,replied_at:null} as never]}]};

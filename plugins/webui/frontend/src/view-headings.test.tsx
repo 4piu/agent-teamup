@@ -20,15 +20,15 @@ const common = {
   onChannel: () => undefined,
 };
 
-describe("AT-336 personal view markup", () => {
-  it("U-1 removes the For you description and result-order text without removing its heading control", () => {
+describe("personal view markup", () => {
+  it("removes the For you description and result-order text without removing its heading control", () => {
     const markup = renderToStaticMarkup(<ForYou {...common} unread={1} onMarkAll={() => undefined} />);
     expect(markup).toContain("Mark all as read");
     expect(markup).not.toContain("Messages you sent, received, or that directly reply to yours, across all channels.");
     expect(markup).not.toContain("Newest first");
   });
 
-  it("U-1 removes the Mentions description and result-order text", () => {
+  it("removes the Mentions description and result-order text", () => {
     const markup = renderToStaticMarkup(<MentionsView {...common} />);
     expect(markup).not.toContain("Messages where someone mentioned you directly.");
     expect(markup).not.toContain("Newest first");

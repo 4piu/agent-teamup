@@ -5,7 +5,7 @@ import {i18n} from "./i18n";
 
 afterEach(() => { i18n.removeResourceBundle("fr", "translation"); void i18n.changeLanguage("en"); });
 
-describe("translated labels in rendered Markdown (AT-460 L-10)", () => {
+describe("translated labels in rendered Markdown", () => {
   it("keep their quotes, ampersands and brackets as text, not as markup", () => {
     i18n.addResourceBundle("fr", "translation", {"markdown.copyCode": 'Copier le "code" <b> & co', "markdown.codeBlock": 'Bloc de "code"', "markdown.newTab": 'dans un "nouvel" onglet'});
     void i18n.changeLanguage("fr");

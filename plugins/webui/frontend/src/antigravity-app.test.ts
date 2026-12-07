@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { adapterName } from "./worker-ui";
 
-// AT-345: antigravity-acp is a known app, shown as Antigravity.
+// antigravity-acp is a known app, shown as Antigravity.
 it("shows antigravity-acp as Antigravity and the other apps as before", () => {
   expect(adapterName("antigravity-acp")).toBe("Antigravity");
   expect(adapterName("copilot-acp")).toBe("Copilot");

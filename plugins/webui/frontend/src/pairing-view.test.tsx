@@ -21,7 +21,7 @@ it("a proof-only retry exposes no code redemption action", () => {
   } finally {vi.unstubAllGlobals();}
 });
 
-it("IBF X-8 keeps code entry available beside the memory-only storage notice",()=>{
+it("keeps code entry available beside the memory-only storage notice",()=>{
  vi.stubGlobal("navigator",{userAgent:"Chrome"});
  try {
   const notice="This browser can't save the address. Reloading may need pairing again.";

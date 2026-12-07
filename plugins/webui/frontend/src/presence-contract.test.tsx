@@ -17,26 +17,26 @@ function setup() {
   const auto = new AutoAway(clock,send);auto.observe(status("available"));auto.configure(5);
   return {auto,send,write};
 }
-it("R-15 Never suppresses restoration as well as away", async () => {
+it("Never suppresses restoration as well as away", async () => {
   const {auto,send} = setup();auto.observe(status("away",true));auto.configure(0);auto.activity();
   await vi.advanceTimersByTimeAsync(600_000);expect(send).not.toHaveBeenCalled();auto.stop();
 });
-it("R-15 activity in another tab restores automatic away", async () => {
+it("activity in another tab restores automatic away", async () => {
   const {auto,send} = setup();auto.observe(status("away",true));auto.sharedActivity();
   await Promise.resolve();expect(send).toHaveBeenCalledWith("available",expect.any(AbortSignal));auto.stop();
 });
-it("R-15 coalesces consecutive pointer events and publishes the final activity", () => {
+it("coalesces consecutive pointer events and publishes the final activity", () => {
   const {auto,write} = setup();auto.activity();vi.advanceTimersByTime(20);auto.activity();
   expect(write.mock.calls.map(([time])=>time)).toEqual([100_000]);
   vi.advanceTimersByTime(979);expect(write).toHaveBeenCalledTimes(1);
   vi.advanceTimersByTime(1);expect(write.mock.calls.map(([time])=>time)).toEqual([100_000,100_020]);auto.stop();
 });
-it("R-15 logs a refusal once without a retry loop", async () => {
+it("logs a refusal once without a retry loop", async () => {
   const log = vi.spyOn(console,"warn").mockImplementation(()=>{});
   const {auto,send} = setup();send.mockRejectedValueOnce(new Error("refused"));
   await vi.advanceTimersByTimeAsync(600_000);expect(send).toHaveBeenCalledTimes(1);expect(log).toHaveBeenCalledTimes(1);auto.stop();
 });
-it("R-15 uses the frozen per-browser keys and accepts their cross-tab updates", () => {
+it("uses the frozen per-browser keys and accepts their cross-tab updates", () => {
   const entry = {projectID:"p",publicPrefix:"/p/"};
   expect(preferenceKey(entry,"auto-away-minutes")).toBe("teamup.autoAwayMinutes");
   expect(preferenceKey(entry,"last-human-activity","m")).toBe("teamup.lastActivityAt");
@@ -47,16 +47,16 @@ it("R-15 uses the frozen per-browser keys and accepts their cross-tab updates", 
   expect(store.storageEvent({key:"teamup.lastActivityAt",newValue:"1234"})).toBe(true);
   expect(store.read("last-human-activity","m")).toBe(1234);
 });
-it("R-15 offers Never and explains idle time", () => {
+it("offers Never and explains idle time", () => {
   const html = renderToStaticMarkup(<AwaySetting minutes={10} set={()=>{}}/>);
   expect(html).toContain("Never");expect(html).toContain("idle");
 });
-it("R-17 offers Pair browser before redemption", () => {
+it("offers Pair browser before redemption", () => {
   vi.stubGlobal("navigator",{userAgent:"Chrome"});
   expect(renderToStaticMarkup(<PairingView entry={{projectID:"p",publicPrefix:"/p/"}} onComplete={()=>{}}/>)).toContain(">Pair browser</button>");
 });
 
-it("R-15 renders the room's presence and last seen without the declared status", async () => {
+it("renders the room's presence and last seen without the declared status", async () => {
   const {MemberPresence} = await import("./member-presence");
   const member = {kind:"human",presence:"offline",last_online_at:null,human_status:status("busy")} as import("./types").Member;
   expect(renderToStaticMarkup(<MemberPresence member={member}/>)).toContain(">Offline</span>");

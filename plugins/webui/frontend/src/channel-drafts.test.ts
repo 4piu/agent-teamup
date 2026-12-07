@@ -28,7 +28,7 @@ function setup() {
 
 const defaults = () => emptyChannelDraft({ids: ["peer"], aggregate: true}, "normal");
 
-describe("AT-412 channel drafts", () => {
+describe("channel drafts", () => {
   it("keeps addressing, reply, mentions and actual files with their channel, storing only names", () => {
     const {values, tab} = setup();
     const first = tab();
@@ -117,7 +117,7 @@ describe("AT-412 channel drafts", () => {
     else expect(stored).toBeUndefined();
   });
 
-  it("tabs do not coordinate: the last write is stored, and a send's settlement is this tab's own (AT-421 rule 3)", () => {
+  it("tabs do not coordinate: the last write is stored, and a send's settlement is this tab's own", () => {
     const {values, tab} = setup();
     const first = tab(), second = tab(), fresh = defaults();
     first.open("a", fresh);

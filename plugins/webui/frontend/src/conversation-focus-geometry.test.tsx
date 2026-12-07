@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// AT-428. The focus rule with real article geometry: a following reader stays following through a pin whose scroll event is still pending
-// and a focus that scrolled nothing, a focus that scrolled records its anchor so a later remeasure holds the focused article (AT-409 rule 2).
+// The focus rule with real article geometry: a following reader stays following through a pin whose scroll event is still pending
+// and a focus that scrolled nothing, a focus that scrolled records its anchor so a later remeasure holds the focused article.
 import {act, useRef} from "react";
 import {createRoot} from "react-dom/client";
 import {expect, test, vi} from "vitest";
@@ -104,7 +104,7 @@ test.each(["native Tab", "focus without scrolling", "focus without scrolling bet
       await act(async () => resize());
       expected = 0;
     } else if (mode === "folded-row reveal with a pending control near the latest") {
-      // A pending control comes into view 40 px above the latest; the folded-row reveal (MD-4) then stops following, and a later resize must not pin.
+      // A pending control comes into view 40 px above the latest; the folded-row reveal then stops following, and a later resize must not pin.
       await act(async () => element.querySelector("button")!.focus());
       scrollTop = 960; pagerTop = 960;
       await act(async () => { element.dispatchEvent(new CustomEvent("teamup-focus-reveal")); });

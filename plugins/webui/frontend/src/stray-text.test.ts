@@ -3,7 +3,7 @@ import {fileURLToPath} from "node:url";
 import {describe, expect, it} from "vitest";
 import {scanSource, sourceFiles, textModules} from "../tools/scan-text.mjs";
 
-// AT-460 A-3: no user-visible literal in the page source outside the catalog, except the reviewed allowlist (L-5 items: names, code,
+// no user-visible literal in the page source outside the catalog, except the reviewed allowlist (names, code,
 // key names, the product name). An entry is {file, text, reason}, or {file, all: true, reason} for a file that is not a product screen.
 type Allowed = {file: string; text?: string; all?: boolean; reason: string};
 const root = fileURLToPath(new URL("./", import.meta.url)).replace(/\/$/, "");

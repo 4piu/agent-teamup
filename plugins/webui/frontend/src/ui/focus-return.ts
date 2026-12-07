@@ -11,7 +11,7 @@ export function tabbables(container: HTMLElement): HTMLElement[] {
 export const focusLost = () => document.activeElement === document.body || document.activeElement === null;
 
 /**
- * Where focus goes when the control it should return to no longer exists (contract A5): the first control of the dialog still
+ * Where focus goes when the control it should return to no longer exists: the first control of the dialog still
  * open, else the composer of the channel shown, else that channel's heading. Never the page body. (Keeping focus inside a dialog
  * is the dialog's own: the shadcn dialog, on Base UI.)
  */

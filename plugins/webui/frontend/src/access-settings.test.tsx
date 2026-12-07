@@ -53,7 +53,7 @@ describe("the expiry shown for a browser", () => {
     expect(expiryText({expire_after_days: "9223372036854775807"})).toBe("Revoked after 9223372036854775807 days inactive");
     expect(expiryText({expire_after_days: null})).toBe("Not revoked automatically");
   });
-  it("no longer carries the help texts about what the days count from or whom the default applies to (UI round 2, B.4)", () => {
+  it("no longer carries the help texts about what the days count from or whom the default applies to", () => {
     expect(Object.keys(trustedModule)).not.toContain("expiryHelp");
     expect(Object.keys(trustedModule)).not.toContain("defaultExpiryHelp");
   });
@@ -61,7 +61,7 @@ describe("the expiry shown for a browser", () => {
 
 describe("the pairing code", () => {
   const code = {code: "ABCD-1234", expires_at: "2026-10-17T12:00:00Z", reset_at: "2026-10-17T12:05:00Z", window_ms: 600_000, remaining_ms: 252_000, locked: false};
-  it("ST-7 shows the code, Copy and time left in the pairing row", () => {
+  it("shows the code, Copy and time left in the pairing row", () => {
     const markup = renderToStaticMarkup(<PairingCodeBlock code={code} receivedAt={0} now={() => 0} />);
     expect(markup).toContain(">Pair a browser<");
     expect(markup).not.toContain("Enter the code in the browser you want to trust.");
@@ -83,7 +83,7 @@ describe("the pairing code", () => {
       expect(markup).not.toMatch(/>Copy<\/button>/);
     }
   });
-  it("U-2 copies the exact selected text without navigator.clipboard and reports refusal", async () => {
+  it("copies the exact selected text without navigator.clipboard and reports refusal", async () => {
     const text = "  α example\nsecond line  ";
     const execCommand = vi.fn((command: string) => {
       expect(command).toBe("copy");
@@ -159,7 +159,7 @@ function settingsGroups(markup: string) {
   ]);
 }
 
-it("U-1 groups General rows in layout order", () => {
+it("groups General rows in layout order", () => {
   const noop = () => undefined;
   const setting = {enabled: true, set: noop};
   const markup = renderToStaticMarkup(<WebUISettings
@@ -181,14 +181,14 @@ it("U-1 groups General rows in layout order", () => {
   expect(host.querySelectorAll('input[type="checkbox"]:not([role="switch"])')).toHaveLength(4);
 });
 
-it("U-1 groups Access pairing and default expiry and omits the list while loading", () => {
+it("groups Access pairing and default expiry and omits the list while loading", () => {
   const markup = renderToStaticMarkup(<trustedModule.TrustedClientSettings access={{path: "/example/"} as BrowserAccess} />);
   expect(settingsGroups(markup)).toEqual([
     [null, ["Pair a browser", "Automatically revoke if inactive"]],
   ]);
 });
 
-it("W-4 lists this browser first and keeps the others in their order", async () => {
+it("lists this browser first and keeps the others in their order", async () => {
   const access = {path: "/example/", wait: async () => () => undefined} as unknown as BrowserAccess;
   const id = (letter: string) => `wcl_${letter.repeat(32)}`;
   const client = (id: string) => ({id, name: id, created_at: "2026-10-15T00:00:00Z", last_used_at: "2026-10-15T00:00:00Z", last_activated_at: "2026-10-15T00:00:00Z", state: "active", expire_after_days: null, expires_at: null});
@@ -203,7 +203,7 @@ it("W-4 lists this browser first and keeps the others in their order", async () 
   }
 });
 
-describe("W-3 the automatic-revocation control", () => {
+describe("the automatic-revocation control", () => {
   const render = (days: string | null | undefined) => renderToStaticMarkup(<trustedModule.ExpiryControl id="x" days={days} onSave={() => {}} switchLabel="Automatically revoke if inactive" />);
   it("off: the switch is unchecked and After is disabled, showing 30 days", () => {
     const markup = render(null);
@@ -223,7 +223,7 @@ describe("W-3 the automatic-revocation control", () => {
   });
 });
 
-it("U-1 shows the Trusted browsers group once its list has loaded", async () => {
+it("shows the Trusted browsers group once its list has loaded", async () => {
   const access = {path: "/example/", wait: async () => () => undefined} as unknown as BrowserAccess;
   vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("/trusted-clients")
     ? Response.json({revision: 1, default_expire_after_days: null, current_client_id: "", clients: []})
@@ -252,7 +252,7 @@ describe("room instructions in Settings", () => {
     if(role!=="operator") expect(markup.indexOf("Work together clearly.")).toBeGreaterThan(markup.indexOf("Personal settings"));
   });
 
-  it("shows the author, time and R-5 revision number", () => {
+  it("shows the author, time and revision number", () => {
     const markup = renderToStaticMarkup(<RoomInstructionsSettings store={instructionStore(instructions())} snapshot={snapshot()} />);
     expect(markup).toContain(">Ada<");
     expect(markup).toContain("<time");

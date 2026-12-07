@@ -1,12 +1,12 @@
-// AT-400/AT-404: opt-in error reports. The page decides only when reporting runs (ER-1), what it captures beyond the SDK's own handlers (ER-2.3)
-// and how much it sends (ER-4). What a report contains is the Sentry SDK's own, unchanged by the page (ER-3); the SDK itself is in sentry-port.ts.
+// opt-in error reports. The page decides only when reporting runs, what it captures beyond the SDK's own handlers
+// and how much it sends. What a report contains is the Sentry SDK's own, unchanged by the page; the SDK itself is in sentry-port.ts.
 
 /** A Sentry DSN the launcher may forward to: https, a public key, a host with no port, and one decimal project ID. */
 export function validAddress(address: string): boolean {
   return /^https:\/\/[A-Za-z0-9]+@[A-Za-z0-9.-]+\/[0-9]+$/.test(address) && !address.includes("?") && !address.includes("#");
 }
 
-/** ER-4: at most `events` events and `spans` spans in any one minute; beyond that the page drops until the minute ends. */
+/** at most `events` events and `spans` spans in any one minute; beyond that the page drops until the minute ends. */
 export class VolumeLimit {
   private minute = -1;
   private events = 0;
@@ -20,7 +20,7 @@ export class VolumeLimit {
   allowSpans(count: number): boolean { this.roll(); if (this.spans + count > this.maxSpans) return false; this.spans += count; return true; }
 }
 
-/** What an envelope costs against ER-4: events and spans, read from its item headers without changing it. */
+/** What an envelope costs against the rate limits: events and spans, read from its item headers without changing it. */
 export function envelopeCost(body: string): {events: number; spans: number} {
   const cost = {events: 0, spans: 0};
   const lines = body.split("\n");
@@ -55,7 +55,7 @@ export interface ReportsEnv {
   now?: () => number;
 }
 
-/** ER-1: starts and stops reporting as the DSN and the switch change. */
+/** starts and stops reporting as the DSN and the switch change. */
 export class ErrorReports {
   private running?: {address: string};
   constructor(private readonly env: ReportsEnv) {}
@@ -72,7 +72,7 @@ export class ErrorReports {
     const {env} = this;
     const limit = new VolumeLimit(env.now);
     env.sdk.start({dsn: address, tunnel: env.tunnel(), post: async (body) => {
-      // ER-4: an envelope over the minute's allowance is dropped whole; nothing in it is rewritten.
+      // an envelope over the minute's allowance is dropped whole; nothing in it is rewritten.
       const cost = envelopeCost(body);
       if ((cost.events && !limit.allowEvents(cost.events)) || (cost.spans && !limit.allowSpans(cost.spans))) return 202;
       return env.post(body);

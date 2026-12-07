@@ -50,7 +50,7 @@ const paths = {
   hash: <path d="M9 4L7 20M17 4l-2 16M4 9h16M3 15h16" />,
   people: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0113 0" /><path d="M16 4.5a3.5 3.5 0 010 7M21.5 20a6.5 6.5 0 00-4-6" /></>,
   remove: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0113 0M16 11h6" /></>,
-  /** Lucide `pencil`, `timer` and `log-out` (a door with an arrow): the trusted browser row's Rename, Automatic revocation and Revoke (AT-480). */
+  /** Lucide `pencil`, `timer` and `log-out` (a door with an arrow): the trusted browser row's Rename, Automatic revocation and Revoke. */
   pencil: <><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /><path d="m15 5 4 4" /></>,
   timer: <><path d="M10 2h4" /><path d="m12 14 3-3" /><circle cx="12" cy="14" r="8" /></>,
   logOut: <><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><path d="m16 17 5-5-5-5" /><path d="M21 12H9" /></>,
@@ -96,7 +96,7 @@ type IconButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children">
   mark?: ReactNode;
   /** The accessible name, also shown as a tooltip on hover and focus. */
   label: string;
-  /** A shorter tooltip than the accessible name (AT-465: the chip's "Remove" while a screen reader hears "Remove <name>"). */
+  /** A shorter tooltip than the accessible name (the chip's "Remove" while a screen reader hears "Remove <name>"). */
   tooltip?: string;
   /** Optional visible text beside the icon (for example an unread count). */
   text?: ReactNode;

@@ -75,7 +75,7 @@ describe("fullTime", () => {
   it("returns an unparseable value as given", () => expect(fullTime("nope")).toBe("nope"));
 });
 
-describe("formatResumeTime (AUTORESUME L-15)", () => {
+describe("Limited worker resume time", () => {
   it("is the clock time on the same local day, and weekday plus clock time on another", () => {
     expect(formatResumeTime("2026-10-20T16:00:00Z", {...utc, now})).toBe("16:00");
     expect(formatResumeTime("2026-10-21T08:05:00Z", {...utc, now})).toBe("Wed 08:05");
@@ -86,7 +86,7 @@ describe("formatResumeTime (AUTORESUME L-15)", () => {
   });
 });
 
-describe("AT-399 formatter reuse", () => {
+describe("formatter reuse", () => {
   it("builds each Intl.DateTimeFormat once however many times are shown", () => {
     const real = Intl.DateTimeFormat;
     let built = 0;

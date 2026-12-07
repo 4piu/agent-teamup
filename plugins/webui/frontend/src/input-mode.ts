@@ -1,4 +1,4 @@
-/** Records the person's last way of interacting on the root element (RINGFIT FR-2): a key press that can move
+/** Records the person's last way of interacting on the root element: a key press that can move
  * focus sets `keyboard`; a pointer down (mouse, pen, touch) sets `pointer`. Focus rings show only in keyboard mode. */
 const modifierKeys = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "NumLock", "ScrollLock", "OS", "Fn"]);
 

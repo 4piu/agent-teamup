@@ -19,7 +19,7 @@ div.dialog-result > p { flex: 1 1 12rem; min-width: 0; margin: 0; }
 .agent-app { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .agent-choice-status { margin: 0; line-height: var(--leading-base); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* A frozen entry looks frozen (contract D4): a tinted, dashed field and a
+/* A frozen entry looks frozen: a tinted, dashed field and a
    not-allowed cursor, while its values keep the normal ink, so they stay
    readable at 4.5:1 in both themes instead of the browser's grey. */
 .add-agent-entry:disabled input, .add-agent-entry:disabled select {
@@ -29,5 +29,5 @@ div.dialog-result > p { flex: 1 1 12rem; min-width: 0; margin: 0; }
 .segmented[data-locked="true"] button { cursor: not-allowed; }
 .segmented[data-locked="true"] button:not([aria-pressed="true"]) { color: var(--foreground); opacity: 1; }
 
-/* Try again and its dismiss move together when the row wraps (F2). */
+/* Try again and its dismiss move together when the row wraps. */
 .dialog-result-actions { display: inline-flex; align-items: center; gap: var(--space-1); flex: none; }

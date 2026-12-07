@@ -2,7 +2,7 @@ import {localAnswer, type RoomTransport} from "./transport";
 import {failureShown} from "./failure";
 import {words, type Text} from "./words";
 
-/** The owner's saved order for the channel and member lists (AT-29). */
+/** The owner's saved order for the channel and member lists. */
 export interface SidebarOrder { revision: number; channels: string[]; members: string[] }
 export type OrderKind = "channels" | "members";
 

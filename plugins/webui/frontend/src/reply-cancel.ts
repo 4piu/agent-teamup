@@ -1,4 +1,4 @@
-// RC-1: what Cancel reply leaves in the recipient field.
+// what Cancel reply leaves in the recipient field.
 export type ReplyRestore = {recipients: string[]; aggregate: boolean; channelID: string | undefined};
 export type Addressing = {ids: string[]; aggregate: boolean};
 export type CancelReplyOutcome =

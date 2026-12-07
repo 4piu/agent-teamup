@@ -1,2 +1,0 @@
-# A patch file keeps its context lines exactly, blank ones included.
-composer-lab.patch -whitespace

@@ -3,7 +3,7 @@
 .ui-dialog.settings-panel:not([open]) { display: none; }
 .settings-panel > .ui-dialog-header, .settings-panel > .settings-tabs-wrap { flex: none; }
 .settings-panel > .settings-body { flex: 1; min-height: 0; overflow: auto; }
-/* ST-3: the strip's bottom border is the boundary; the space under it is the body's own top padding and scrolls away. */
+/* the strip's bottom border is the boundary; the space under it is the body's own top padding and scrolls away. */
 .settings-panel > .settings-tabs-wrap + .settings-body { padding-top: var(--space-4); }
 .config-toolbar { min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); margin-inline-start: auto; flex: 1; }
 .config-toolbar > button { flex: none; }
@@ -28,7 +28,7 @@
 }
 .config-entry .config-entry-form > input { flex: 0 1 12rem; max-width: 12rem; width: 100%; }
 .config-entry-form .ui-select { width: auto; }
-/* W-2: the unit suffix (%, per second) stays on the field's line at every width. */
+/* the unit suffix (%, per second) stays on the field's line at every width. */
 .config-field-unit { display: flex; flex: 0 1 auto; align-items: center; gap: var(--space-2); min-width: 0; max-width: 100%; }
 .config-field-unit > input { flex: 0 1 12rem; max-width: 12rem; min-width: 0; width: 100%; }
 .config-field-unit > span { flex: none; white-space: nowrap; }
@@ -48,7 +48,7 @@
 }
 .settings-advanced-toggle:hover { background: var(--accent); }
 .settings-advanced-toggle svg { display: block; }
-/* The chevron button covers the whole row (AT-426: the ⓘ beside the label is its own button above it). */
+/* The chevron button covers the whole row (the ⓘ beside the label is its own button above it). */
 .settings-advanced-toggle { position: relative; cursor: pointer; }
 .settings-advanced-chevron { border: 0; background: transparent; color: inherit; padding: 0; cursor: pointer; }
 .settings-advanced-chevron::before { content: ""; position: absolute; inset: 0; border-radius: inherit; }
@@ -81,7 +81,7 @@
 .settings-body .diagnostics .runtime-card:first-of-type { border-top: 1px solid var(--border); border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
 .settings-body .diagnostics .runtime-card:last-of-type { border-bottom: 1px solid var(--border); border-end-start-radius: var(--radius-lg); border-end-end-radius: var(--radius-lg); }
 .settings-body :is(.plugin-row > div > strong, .runtime-card > summary, .runtime-card dt) { font-weight: 400; }
-/* ST-7: in Settings the fixed header sits flush at the tab line (the body's top padding is pulled back over it), so rows never show above it. */
+/* in Settings the fixed header sits flush at the tab line (the body's top padding is pulled back over it), so rows never show above it. */
 .settings-body .attachment-list-sentinel { margin-top: calc(var(--space-4) * -1); }
 /* A sticky box keeps clear of its scroller's padding, so it sticks 16 px higher to reach the tab line. */
 .settings-body .attachment-list-head { top: calc(var(--space-4) * -1); padding-top: calc(var(--space-4) + var(--space-1)); }

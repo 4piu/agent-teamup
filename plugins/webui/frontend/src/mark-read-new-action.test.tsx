@@ -46,7 +46,7 @@ class FakeTransport implements RoomTransport {
     this.requests.push(path);
     this.calls.push({path, init});
     if (path === "/api/v1/hosts") return {hosts:[]} as T;
-    // AT-470: the page reads its configuration when it starts; the answer is its own so the ordered queues stay as written.
+    // the page reads its configuration when it starts; the answer is its own so the ordered queues stay as written.
     if (path === "/api/v1/config" && (init?.method ?? "GET") === "GET") return {revision: "r1", templates: {}, plugins: {}, problems: [], entries: []} as T;
     if (path.startsWith("/api/v1/workers/open-commands")) return {items:[],has_more:false} as T;
     if (path === "/api/v1/channels" && init?.method === "POST" && this.channelResponses.length > 0) {
@@ -147,7 +147,7 @@ vi.mock("./ui", async original => ({...await original<typeof import("./ui")>(),
   Dialog: ({children}: {children: import("react").ReactNode}) => <div role="dialog">{children}</div>,
 }));
 
-it.each(["Try again", "Mark global"])("R-9 distinguishes explicit Retry from a fresh same-channel menu action: %s", async (secondAction) => {
+it.each(["Try again", "Mark global"])("distinguishes explicit Retry from a fresh same-channel menu action: %s", async (secondAction) => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const transport = new FakeTransport();
   transport.responses = [snapshot(9), {messages: [], has_more: false}];

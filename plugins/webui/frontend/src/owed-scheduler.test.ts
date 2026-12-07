@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-// AT-469 A-11 through the page's real controller: its scheduler (timers on an advancing fake clock), its reads and refreshes, and its state
+// through the page's real controller: its scheduler (timers on an advancing fake clock), its reads and refreshes, and its state
 // publication. Random sequences of announce, change (in either channel), time passing, read answer and failure, refresh start and answer,
 // Retry, reconnect, channel switch (as separate steps, so the new channel receives events), hide and show are applied to the controller and
-// to a reference model written here from OL-1 to OL-8. The bounds (100 ms collection times, the 50 ms authoritative refetch, a limit of 40, 100 IDs a read, a
+// to a reference model for scheduling and settling reads. The bounds (100 ms collection times, the 50 ms authoritative refetch, a limit of 40, 100 IDs a read, a
 // window of 100) are written in this file, not taken from production code. After every step the reference predicts:
 //   - the requests the page sent, in order (snapshots, history reads and batch reads with their IDs);
 //   - the owed entries (ID, kind, state), and whether a read or refresh may be out;
@@ -35,10 +35,10 @@ interface Entry {kind: "arrival" | "change"; gen: number; state: EntryState; rai
 type Timer = {kind: "wake" | "refetch"; at: number; seq: number};
 type Refresh = {token: number; started: Map<string, number>; onB: boolean};
 
-/** OL-17: the time of the event that raised the entry, then the ID. */
+/** the time of the event that raised the entry, then the ID. */
 const order = (x: [string, Entry], y: [string, Entry]): number => x[1].raisedAt - y[1].raisedAt || (x[0] < y[0] ? -1 : 1);
 
-/** The reference: what the page must do, written from OL-1 to OL-8, not from the controller's code. */
+/** The reference: what the page must do, independent of the controller's code. */
 class Reference {
   entries = new Map<string, Entry>();
   clock = 0; refreshGen = 0; now = 0; seq = 0; hidden = false; onB = false;
@@ -59,18 +59,18 @@ class Reference {
   }
   /** One published state, when it differs from the one before. */
   emit(): void { const value = this.projection(); if (value !== this.lastPub) { this.pubs.push(value); this.lastPub = value; } }
-  /** OL-11: shown while an entry is failed or queued again without an answer; never while the stream is lost. */
+  /** shown while an entry is failed or queued again without an answer; never while the stream is lost. */
   lost = false;
   notice(): boolean { return !this.lost && [...this.entries.values()].some(entry => entry.state === "failed" || entry.retried); }
-  /** OL-15: on show the failed entries are queued again, due after the collection time. */
+  /** on show the failed entries are queued again, due after the collection time. */
   requeueFailed(): void { for (const entry of this.entries.values()) if (entry.state === "failed") { entry.state = "queued"; entry.raisedAt = this.now; entry.retried = true; entry.immediate = false; } }
-  /** OL-10: Retry queues every failed entry, due at once, and starts one read of them. */
+  /** Retry queues every failed entry, due at once, and starts one read of them. */
   retry(): void {
     for (const entry of this.entries.values()) if (entry.state === "failed") { entry.state = entry.kind === "change" && this.hidden ? "held" : "queued"; entry.raisedAt = this.now; entry.retried = true; entry.immediate = true; }
     this.emit();
     this.decide();
   }
-  /** OL-18: a published window that shows no row for an owed change drops it. */
+  /** a published window that shows no row for an owed change drops it. */
   dropUnretained(): void { for (const [id, entry] of [...this.entries]) if (entry.kind === "change" && !this.shown.has(id)) this.entries.delete(id); }
 
   hasTimer(kind: Timer["kind"]): boolean { return this.timers.some(timer => timer.kind === kind); }
@@ -88,8 +88,8 @@ class Reference {
     const entry = this.entries.get(id), gen = ++this.clock;
     if (!entry) { this.entries.set(id, {kind, gen, raisedAt: this.now, retried: false, immediate: false, state: kind === "change" && this.hidden ? "held" : "queued"}); return; }
     entry.gen = gen;
-    // OL-16: one ID, one entry, its first kind.
-    // R-34a, OL-11, OL-15: a new event for a message whose read failed asks for it again, and the notice stays on until that read answers.
+    // one ID, one entry, its first kind.
+    // a new event for a message whose read failed asks for it again, and the notice stays on until that read answers.
     if (entry.state === "failed") { entry.state = entry.kind === "change" && this.hidden ? "held" : "queued"; entry.raisedAt = this.now; entry.retried = true; }
     this.emit();
   }
@@ -104,18 +104,18 @@ class Reference {
     return [...this.entries.values()].filter(entry => entry.kind === kind && entry.gen > since && entry.state === "queued").length;
   }
   hasQueued(): boolean { return [...this.entries.values()].some(entry => entry.state === "queued"); }
-  /** The earliest time a queued entry's collection time ends (OL-9 steps 3 and 4). */
+  /** The earliest time a queued entry's collection time ends. */
   wakeAt(): number | undefined {
     const queued = [...this.entries.values()].filter(entry => entry.state === "queued");
     if (!queued.length) return undefined;
     return Math.min(...queued.map(entry => entry.raisedAt + (entry.kind === "arrival" ? ARRIVAL_DELAY : CHANGE_DELAY)));
   }
 
-  /** OL-9 `decide(now)`: the one start decision. An event only arms the wake-up; every other trigger applies the steps in order. */
+  /** `decide(now)`: the one start decision. An event only arms the wake-up; every other trigger applies the steps in order. */
   decide(event = false): void {
     if (this.refreshesOut > 0 || this.readOut) return;
     if (event) { const wake = this.wakeAt(); if (wake !== undefined) this.armWake(wake); return; }
-    // OL-10: an entry a Retry made due at once is read before a refresh the collected events would start.
+    // an entry a Retry made due at once is read before a refresh the collected events would start.
     const immediate = [...this.entries.values()].some(entry => entry.state === "queued" && entry.immediate);
     if (!immediate && (this.queuedCount("arrival", this.refreshGen) > BURST_LIMIT || this.queuedCount("change", this.refreshGen) > BURST_LIMIT)) { this.pendingFinish.push(this.refreshBegin()); return; }
     const wake = this.wakeAt();
@@ -162,7 +162,7 @@ class Reference {
   fetchedByRefresh(onB: boolean): string[] { return onB ? [bID] : this.serverIDs().slice(-WINDOW); }
   refreshBegin(): Refresh {
     this.disarm("refetch");
-    this.refreshGen = this.clock; this.refreshesOut = 1; // OL-14: the newest refresh holds the gate; an earlier one is abandoned
+    this.refreshGen = this.clock; this.refreshesOut = 1; // the newest refresh holds the gate; an earlier one is abandoned
     this.trace.push("S");
     return {token: ++this.latestRefresh, started: new Map([...this.entries].map(([id, entry]) => [id, entry.gen])), onB: this.onB};
   }
@@ -173,7 +173,7 @@ class Reference {
       if (refresh.onB) this.shown = new Map([[bID, this.serverCount(bID)]]);
       else for (const id of fetched) this.shown.set(id, this.serverCount(id));
       for (const id of fetched) { const entry = this.entries.get(id); if (entry && refresh.started.get(id) === entry.gen) this.entries.delete(id); }
-      // R-34a: the answer of the refresh a reconnect starts asks again for every failed read.
+      // the answer of the refresh a reconnect starts asks again for every failed read.
       if (reconnect) for (const entry of this.entries.values()) if (entry.state === "failed") { entry.state = entry.kind === "change" && this.hidden ? "held" : "queued"; entry.raisedAt = this.now; entry.retried = true; }
       this.dropUnretained();
       this.emit();
@@ -186,7 +186,7 @@ class Reference {
   select(toB: boolean): void {
     this.onB = toB;
     this.shown = new Map();
-    this.dropUnretained(); // OL-18: the emptied window drops the owed changes in the same publication
+    this.dropUnretained(); // the emptied window drops the owed changes in the same publication
     this.emit();
     this.trace.push(toB ? "HB" : "H");
     this.shown = toB ? new Map([[bID, this.serverCount(bID)]]) : new Map(this.fetchedByRefresh(false).map(id => [id, this.serverCount(id)]));
@@ -280,7 +280,7 @@ async function run(seed: number): Promise<void> {
     now = target;
   };
 
-  /** The stream is lost and opens again: the notice follows the loss (OL-11); the reconnect's refresh is the caller's. */
+  /** The stream is lost and opens again: the notice follows the loss; the reconnect's refresh is the caller's. */
   const reopen = async (): Promise<void> => {
     const count = room.timers.length;
     room.sources.at(-1)!.onerror?.(); model.lost = true; model.emit(); await settle();
@@ -332,16 +332,16 @@ async function run(seed: number): Promise<void> {
         return;
       }
       case "hide": if (visibility === "visible") { setVisibility("hidden"); model.setHidden(true); } return;
-      case "show": if (visibility === "hidden") { setVisibility("visible"); model.setHidden(false); model.requeueFailed(); model.decide(); } return; // OL-15: BF-6 asks again for the failed reads
+      case "show": if (visibility === "hidden") { setVisibility("visible"); model.setHidden(false); model.requeueFailed(); model.decide(); } return; // Showing the tab asks again for failed reads
       case "refreshStart": if (model.refreshesOut === 0) { snapshotHold = true; void controller.refreshAfterActivation(); heldRefreshes.push(model.refreshBegin()); } return;
       case "refreshAnswer": if (heldSnapshots.length) { heldSnapshots.shift()!(); model.refreshFinish(heldRefreshes.shift()!); } return;
-      case "retry": if (model.notice()) { await controller.refreshOutOfDate(); model.retry(); } return; // OL-10: Retry is a read, never a refresh
-      case "reconnect": { // OL-14: a reconnect while a refresh is held abandons it
+      case "retry": if (model.notice()) { await controller.refreshOutOfDate(); model.retry(); } return; // Retry is a read, never a refresh
+      case "reconnect": { // A reconnect while a refresh is held abandons it
         await reopen();
         const refresh = model.refreshBegin(); await settle(40); model.refreshFinish(refresh, true);
         return;
       }
-      case "reconnectTwice": { // OL-14: the first reconnect's snapshot is still held when the stream is lost and reopened again; it is abandoned
+      case "reconnectTwice": { // The first reconnect's snapshot is still held when the stream is lost and reopened again; it is abandoned
         snapshotHold = true;
         await reopen();
         heldRefreshes.push(model.refreshBegin()); await settle(40);
@@ -369,7 +369,7 @@ async function run(seed: number): Promise<void> {
       expect(reads.length).toBe(model.readOut ? 1 : 0);
       // The owed entries.
       expect(owed().map(entry => [entry.id, entry.kind, entry.state])).toEqual([...model.entries].map(([id, entry]) => [id, entry.kind, entry.state]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
-      // BF-4: a ledger answer publishes once per changed state; a second update repeating the values shown fails.
+      // a ledger answer publishes once per changed state; a second update repeating the values shown fails.
       if ((action === "answer" || action === "fail") && !model.trace.includes("S")) expect(rawViews).toBeLessThanOrEqual(Math.max(1, views.length));
       // The states published, in order, and the one shown now.
       if (JSON.stringify(views) !== JSON.stringify(model.pubs)) throw new Error(`published ${JSON.stringify(views)} but the reference expects ${JSON.stringify(model.pubs)}`);

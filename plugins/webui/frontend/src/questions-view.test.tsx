@@ -10,7 +10,7 @@ const item = (sequence: number): Message => ({id: `msg_${sequence}`, accepted_se
   content: {format: "text/plain", text: "q"}, priority: "normal", created_at: "2026-01-01T00:00:00Z", question_batch: null});
 const page = (sequences: number[], hasMore: boolean, total = 99): QuestionBatchPage => ({items: sequences.map(item), next_after_sequence: sequences.at(-1) ?? 0, has_more: hasMore, total});
 
-describe("reading the first page again (P-6)", () => {
+describe("reading the first page again", () => {
   const results = (sequences: number[], hasMore: boolean, next: number) => ({items: sequences.map(item), next, hasMore, total: 7});
   const many = (from: number, to: number) => Array.from({length: to - from + 1}, (_, index) => from + index);
   const seqs = (merged: {items: Message[]}) => merged.items.map(message => message.accepted_sequence);
@@ -56,13 +56,13 @@ describe("the Questions view, first paint", () => {
     expect(markup).toContain('aria-label="Questions"');
   });
 
-  it("AT-336 U-1 keeps the controls and removes the description", () => {
+  it("keeps the controls and removes the description", () => {
     expect(markup).toContain('aria-label="Show"');
     expect(markup).not.toContain("Question batches waiting for you and the ones you answered.");
   });
 });
 
-describe("opening Questions on a phone (AT-370)", () => {
+describe("opening Questions on a phone", () => {
   it("focus goes to the switch's selected half, and waits while the switch has not rendered", () => {
     const calls: string[] = [];
     const selector: string[] = [];

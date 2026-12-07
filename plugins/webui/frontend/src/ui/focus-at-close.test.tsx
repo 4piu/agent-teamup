@@ -23,7 +23,7 @@ const flush = () => act(async () => { await Promise.resolve(); });
 /** Runs after every animation-frame callback already requested: the hook's own "next frame" has happened by then, however loaded the machine is (a fixed timeout can end before jsdom's frame timer fires). */
 const nextFrame = () => act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())); });
 
-describe("AT-364 MO-2: focus returns as a popup starts to close", () => {
+describe("focus returns as a popup starts to close", () => {
   it("moves focus from inside the popup to the target at once, not after the exit motion", async () => {
     const render = mount(true); render(true);
     document.getElementById("inside")!.focus();
@@ -36,7 +36,7 @@ describe("AT-364 MO-2: focus returns as a popup starts to close", () => {
     render(false); await flush();
     expect(document.activeElement?.id).toBe("elsewhere");
   });
-  it("puts focus back once more a frame later when an outside press leaves it on the body (F-3)", async () => {
+  it("puts focus back once more a frame later when an outside press leaves it on the body", async () => {
     const render = mount(true); render(true);
     document.getElementById("inside")!.focus();
     // Only microtasks pass between the close and the press's mousedown, as in a browser (an act() flush can yield to a frame that the loaded machine has already due, which would spend the hook's frame before the blur).
@@ -48,7 +48,7 @@ describe("AT-364 MO-2: focus returns as a popup starts to close", () => {
     await nextFrame();
     expect(document.activeElement?.id).toBe("target");
   });
-  it("AT-376: Escape returns a focus that is on the body (a popup opened by touch never took it)", async () => {
+  it("Escape returns a focus that is on the body (a popup opened by touch never took it)", async () => {
     const render = mount(true); render(true);
     (document.activeElement as HTMLElement | null)?.blur();
     expect(document.activeElement).toBe(document.body);
@@ -56,14 +56,14 @@ describe("AT-364 MO-2: focus returns as a popup starts to close", () => {
     render(false); await flush();
     expect(document.activeElement?.id).toBe("target");
   });
-  it("AT-376: a close that is not Escape leaves a body focus alone", async () => {
+  it("a close that is not Escape leaves a body focus alone", async () => {
     const render = mount(true); render(true);
     (document.activeElement as HTMLElement | null)?.blur();
     render(false); await flush();
     await nextFrame();
     expect(document.activeElement).toBe(document.body);
   });
-  it("AT-376: an Escape in an earlier opening does not count for the next one", async () => {
+  it("an Escape in an earlier opening does not count for the next one", async () => {
     const render = mount(true); render(true);
     document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}));
     render(false); await flush();

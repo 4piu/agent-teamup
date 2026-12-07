@@ -4,7 +4,7 @@ import type {Member, RoomSnapshot} from "./types";
 const member = (id:string) => ({id,display_name:id,membership:"dismissed"}) as Member;
 const snapshot = (members:Member[] = []) => ({members,live:{members:[],runtime:{state:"ready"}}}) as unknown as RoomSnapshot;
 const tick = async () => {for(let i=0;i<8;i++)await Promise.resolve();};
-describe("R-14 retained member request ownership",()=>{
+describe("retained member request ownership",()=>{
   it("requests missing receipt IDs once, with at most four in flight and subscriptions removable",async()=>{
     let current=snapshot([member("active")]);
     const completions: Array<()=>void>=[];let active=0,maximum=0;
@@ -28,7 +28,7 @@ describe("R-14 retained member request ownership",()=>{
       current=snapshot();cache.ensure(["a"]);await tick();expect(load).toHaveBeenCalledTimes(2);
     } finally {log.mockRestore();}
   });
-  it("W5-1 reports a lookup as finished only once it has answered or failed, and keeps that while a retry runs",async()=>{
+  it("reports a lookup as finished only once it has answered or failed, and keeps that while a retry runs",async()=>{
     let current=snapshot();const log=vi.spyOn(console,"error").mockImplementation(()=>undefined);
     try {
       const answers:Array<(value:Member|Error)=>void>=[];

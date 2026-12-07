@@ -10,7 +10,7 @@ const pick = {choose: () => undefined, own: (emoji: string) => emoji === "👍",
 const memoryStorage = () => { const data = new Map<string, string>(); return {getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => void data.set(key, value)}; };
 const recent = (storage: ReturnType<typeof memoryStorage> | undefined = memoryStorage()) => new RecentEmoji(new LocalValue("k", () => storage));
 
-describe("the picker's sections (E-1)", () => {
+describe("the picker's sections", () => {
   const sections = buildSections();
   it("joins faces and people, drops nothing else, in Unicode's order and sentence case", () => {
     expect(sections.map((section) => section.name)).toEqual(["Smileys & people", "Animals & nature", "Food & drink", "Travel & places", "Activities", "Objects", "Symbols", "Flags"]);
@@ -37,7 +37,7 @@ describe("the picker's sections (E-1)", () => {
   });
 });
 
-describe("Recent (E-2)", () => {
+describe("Recent", () => {
   it("starts with the seed in a browser with no record", () => {
     expect(recent().list().map(([emoji]) => emoji)).toEqual([...recentSeed]);
   });
@@ -76,7 +76,7 @@ describe("Recent (E-2)", () => {
   });
 });
 
-describe("search (E-4)", () => {
+describe("search", () => {
   it("matches a substring of the name, case-insensitively, in data order", () => {
     expect(searchEmoji("THUMBS UP").map(([emoji]) => emoji)).toContain("👍");
     const flags = searchEmoji("flag"), first = (emoji: string) => emojiSections.findIndex(([, items]) => items.some(([value]) => value === emoji));
@@ -92,7 +92,7 @@ describe("search (E-4)", () => {
   });
 });
 
-describe("the drawable check (E-5)", () => {
+describe("the drawable check", () => {
   // A stand-in surface: every code point is one em wide and drawn in its own colours, except the ones named blank, or a replacement
   // box (drawn in the fill colour, each with its own digits).
   const boxPixels = new Uint8ClampedArray([255, 0, 255, 255, 255, 0, 255, 120]);
@@ -155,7 +155,7 @@ describe("the grid", () => {
   });
 });
 
-describe("the section in view (E-3)", () => {
+describe("the section in view", () => {
   const tops = [0, 100, 400, 900];
   it("is the last section whose top is at or above the scroll position", () => {
     expect(sectionInView(tops, 0)).toBe(0);

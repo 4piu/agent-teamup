@@ -1,4 +1,4 @@
-// Replay of the delivery order behind AT-440 (Rex): the scroll-rest timer reads the new offset before the native scroll arrives.
+// The scroll-rest timer reads the new offset before the native scroll arrives.
 // @vitest-environment jsdom
 import {act, useLayoutEffect, useRef} from "react";
 import {createRoot} from "react-dom/client";
@@ -8,7 +8,7 @@ import type {Message} from "./types";
 
 const messages = Array.from({length: 100}, (_, index) => ({id: "m" + index} as Message));
 
-it("a range the scroll-rest read moved before the native scroll is committed in the scroll frame, once (AT-440)", () => {
+it("a range the scroll-rest read moved before the native scroll is committed in the scroll frame, once", () => {
   vi.useFakeTimers({toFake: ["setTimeout", "clearTimeout"]});
   let serial = 0;
   const frames = new Map<number, FrameRequestCallback>();

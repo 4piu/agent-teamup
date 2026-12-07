@@ -39,7 +39,7 @@ async function mount(){
   return {button,controller,complete:()=>complete({messages:Array.from({length:40},(_,i)=>message(i+1)),has_more:false,next_at_or_before_sequence:null})};
 }
 
-it.each(["commit-first","frame-first","other-focus","navigation"] as const)("A-9 actual App/controller ordering discriminator: %s",async order=>{
+it.each(["commit-first","frame-first","other-focus","navigation"] as const)("actual App/controller ordering discriminator: %s",async order=>{
   const {button,controller,complete}=await mount();
   if(order==="commit-first")await act(async()=>complete());
   else {
@@ -49,7 +49,7 @@ it.each(["commit-first","frame-first","other-focus","navigation"] as const)("A-9
   }
   const frame=frames.find(fn=>fn.toString().includes("isConnected"));
   expect(controller.current().messages).toHaveLength(80);
-  // The page is added by one synchronous commit (MB-11b(2)): there is no interval between the controller's publication and React's commit
+  // The page is added by one synchronous commit: there is no interval between the controller's publication and React's commit
   // in which the button is still connected, so the later focus changes act on the committed page.
   if(order!=="commit-first")expect(button.isConnected).toBe(false);
   const other=host.querySelector<HTMLTextAreaElement>("#composer-text")!;
@@ -66,7 +66,7 @@ it.each(["commit-first","frame-first","other-focus","navigation"] as const)("A-9
   else expect(document.activeElement).toBe(host.querySelector("#message-scroller"));
 });
 
-it("both pagers are disabled while either end reads, and only the reading one says Loading (MB-11)",async()=>{
+it("both pagers are disabled while either end reads, and only the reading one says Loading",async()=>{
   const {controller,complete}=await mount();
   await act(async()=>complete());
   const c=controller as unknown as {patch:(patch:object)=>void;newerOwner?:number;olderOwner?:number;channelRequest:number};

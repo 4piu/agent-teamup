@@ -1,10 +1,10 @@
-/* Where today's tokens went (AT-62 C1; the accent is --primary, generated in accent-presets.css):
+/* Where today's tokens went (the accent is --primary, generated in accent-presets.css):
    --bg → --background; --panel → --card (and --popover); --ink → --foreground; --muted → --muted-foreground;
    --line → --border; --code-bg → --muted;
    --accent → --primary; --accent-soft → --primary-soft; --accent-ink → --primary-ink; --warn → --warning;
    --error → --destructive. The top bar is --primary-deep with --primary-deep-foreground and --primary-deep-muted,
    its unread badge --primary-bright; the fixed focus blue is --ring. Semantic colours stay as they were. */
-/* The design tokens (AT-62 C1): shadcn/ui's neutral roles in oklch, the semantic colours, and the scales. This file and
+/* The design tokens: shadcn/ui's neutral roles in oklch, the semantic colours, and the scales. This file and
    accent-presets.css are the only places raw colour, radius, shadow, font-size and z-index values may appear
    (tokens.test.ts enforces it). Light is the default; dark applies for the system's preference unless the theme is
    forced light, and when the theme is forced dark: the two dark blocks are identical (the test compares them). */
@@ -46,7 +46,7 @@
   --tooltip: oklch(0.22 0.01 170); --tooltip-foreground: oklch(0.97 0.005 170);
   --viewer-surface: oklch(0.2 0 0 / 80%); --viewer-bar: oklch(0.18 0 0); --viewer-foreground: #fff; --viewer-border: oklch(0.7 0 0); --viewer-hover: oklch(0.32 0 0);
   --on-deep-hover: oklch(1 0 0 / 12%);
-  /* The top bar: a soft accent tint in the light theme, the deep accent in the dark one (AT-455). */
+  /* The top bar: a soft accent tint in the light theme, the deep accent in the dark one. */
   --topbar-bg: var(--primary-soft); --topbar-foreground: var(--foreground); --topbar-muted: var(--muted-foreground);
   --topbar-line: var(--border); --topbar-hover: var(--accent);
   --shadow-topbar-search-focus: inset 0 0 0 1px var(--ring), inset 0 0 0 3px color-mix(in oklab, var(--ring) 40%, transparent);
@@ -189,5 +189,5 @@
   --limit-l: 58%;
 }
 
-/* The Animations choice (AT-364, MO-6): Fast halves the two motion durations. Off is in styles.css. */
+/* The Animations choice: Fast halves the two motion durations. Off is in styles.css. */
 :root[data-motion="fast"] { --duration-fast: 0.06s; --duration-normal: 0.09s; }

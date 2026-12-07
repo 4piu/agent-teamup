@@ -212,7 +212,7 @@ function ToolGroup({part,expanded,onToggle,children}: {part:ConversationPart;exp
     if (!element) return;
     element.hidden=!expanded;
     if (!request || document.documentElement.dataset.motion==="off") return;
-    // Put the final layout in place before the parent's WU-18 anchor measurement.
+    // Put the final layout in place before the parent measures the visible tool-row anchor.
     element.hidden=false;
     const height=expanded ? element.scrollHeight : 0;
     element.style.height=`${height}px`;

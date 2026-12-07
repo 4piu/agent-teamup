@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// AT-488 (RB-1 to RB-3): the reconnect delays reset only when the connection is whole again: a stream opens needing no refresh, or the
+// the reconnect delays reset only when the connection is whole again: a stream opens needing no refresh, or the
 // refresh its opening starts succeeds. A refresh that keeps failing waits 250, 500, 1000 ... up to 10 000 ms.
 import {describe, expect, it, vi} from "vitest";
 import {HTTPError, RoomController} from "./state";
@@ -28,8 +28,8 @@ const reopen = async (room: PathsRoom) => {
 };
 const refuse = (room: PathsRoom) => room.extra.set("/api/v1/snapshot", () => { throw new HTTPError(503, {error: {message: "refused"}}); });
 
-describe("AT-488: the reconnect delays", () => {
-  it("A-1, RB-2: eight reopenings whose refresh fails each time wait 250 500 1 000 2 000 4 000 8 000 10 000 10 000 ms, one attempt at a time", async () => {
+describe("the reconnect delays", () => {
+  it("eight reopenings whose refresh fails each time wait 250 500 1 000 2 000 4 000 8 000 10 000 10 000 ms, one attempt at a time", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const {room, controller} = await started();
     try {
@@ -48,7 +48,7 @@ describe("AT-488: the reconnect delays", () => {
     } finally { controller.stop(); }
   });
 
-  it("A-2, RB-1: a reopening whose refresh succeeds resets the delays: the next loss waits 250 ms", async () => {
+  it("a reopening whose refresh succeeds resets the delays: the next loss waits 250 ms", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const {room, controller} = await started();
     try {
@@ -64,7 +64,7 @@ describe("AT-488: the reconnect delays", () => {
     } finally { controller.stop(); }
   });
 
-  it("A-3, RB-1: a stream that opens needing no refresh resets the backed-off delays: the next loss waits 250 ms", async () => {
+  it("a stream that opens needing no refresh resets the backed-off delays: the next loss waits 250 ms", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     // A page load whose room read keeps failing backs off (not resumed: there is no cursor yet), then a read succeeds and the first stream opens.
     const room = new PathsRoom({[channelA]: range(1, 5)});

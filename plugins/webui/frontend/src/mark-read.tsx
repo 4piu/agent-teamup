@@ -7,7 +7,7 @@ import type {InboxView} from "./types";
 import {t, useT} from "./i18n";
 import {say, type Text} from "./words";
 
-/** The channel to open next: the first with unread messages after `fromID` in sidebar order, wrapping to the top; never `fromID` itself (R-11, R-12). */
+/** The channel to open next: the first with unread messages after `fromID` in sidebar order, wrapping to the top; never `fromID` itself. */
 export function nextUnreadChannel(order: string[], unread: Record<string, number>, fromID: string | undefined): string | undefined {
   const start = fromID === undefined ? -1 : order.indexOf(fromID);
   for (let step = 1; step <= order.length; step++) {
@@ -18,7 +18,7 @@ export function nextUnreadChannel(order: string[], unread: Record<string, number
 }
 
 /**
- * R-12: a dialog or menu is open. The menus keep their popups mounted while closed (under a `hidden` positioner, still `role=menu`), so a menu counts
+ * a dialog or menu is open. The menus keep their popups mounted while closed (under a `hidden` positioner, still `role=menu`), so a menu counts
  * only while it is visible.
  */
 export function overlayOpen(root: ParentNode = document): boolean {
@@ -26,7 +26,7 @@ export function overlayOpen(root: ParentNode = document): boolean {
   return [...root.querySelectorAll<HTMLElement>("[role='menu']")].some(element => element.hasAttribute("data-open") && !element.closest?.("[hidden]") && (element.checkVisibility?.() ?? true));
 }
 
-/** The confirmation heading of R-10. */
+/** The heading for the mark-all-as-read confirmation. */
 export function markEverythingText(total: number, channels: number): string {
   return t("markRead.everything", {messages: t("markRead.messages", {count: total}), channels: t("markRead.channels", {count: channels})});
 }
@@ -34,7 +34,7 @@ export function markEverythingText(total: number, channels: number): string {
 export interface ChannelMarkRead { channelID: string; sending: boolean; reason?: Text }
 
 /**
- * R-9: one channel's mark-as-read action. It captures its request once, when started; Try again resends that request. A new action
+ * one channel's mark-as-read action. It captures its request once, when started; Try again resends that request. A new action
  * captures afresh, and a late answer or failure settles only the action it belongs to.
  */
 export function useChannelMarkRead(capture: (channelID: string) => MarkRequest, send: (request: MarkRequest) => Promise<void>) {
@@ -75,7 +75,7 @@ export function ChannelMarkReadNotice({state, label, retry, dismiss}: {state: Ch
 }
 
 /**
- * R-10: the confirmation for marking everything read. Its action captures the request at the first confirm and Try again resends
+ * the confirmation for marking everything read. Its action captures the request at the first confirm and Try again resends
  * it. A failure keeps the dialog open. A closed dialog's late answer changes nothing here, even if another dialog is open.
  */
 export function MarkEverythingDialog({inbox, capture, send, onClose}: {inbox: InboxView | undefined; capture: () => MarkRequest; send: (request: MarkRequest) => Promise<void>; onClose: () => void}) {

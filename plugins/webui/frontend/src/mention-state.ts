@@ -5,7 +5,7 @@ export interface MentionView {open: boolean; token: MentionToken; index: number}
 
 /**
  * The open mention list: which token is being typed, whether the list shows and which row is chosen. It lives outside the page
- * component so that typing a mention query re-renders only the message box and its list (AT-421 rule 1).
+ * component so that typing a mention query re-renders only the message box and its list.
  */
 export class MentionState {
   private view: MentionView = {open: false, token: undefined, index: 0};

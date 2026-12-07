@@ -3,7 +3,7 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
 import {JumpToLatestButton} from "./jump-to-latest-button";
 
-describe("AT-446 Jump to latest badge", () => {
+describe("Jump to latest badge", () => {
   it.each([
     [0, undefined, "Jump to latest"],
     [1, "1", "Jump to latest: 1 new message"],

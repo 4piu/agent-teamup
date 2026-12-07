@@ -53,7 +53,7 @@ describe("activation transport boundary", () => {
       release();await Promise.all([read,upload]);expect(fetcher).toHaveBeenCalledTimes(1);expect(xhrCount).toBe(1);
     } finally {vi.unstubAllGlobals();}
   });
-  // AT-144 A6 (P4): only a read that lost its answer to a fetch failure says the room can't be reached.
+  // only a read that lost its answer to a fetch failure says the room can't be reached.
   it("marks a lost answer as a read only for GET and HEAD, so the page can say the room can't be reached", async () => {
     const {vi} = await import("vitest");
     const {createBrowserTransport, TransportResponseLostError} = await import("./transport");

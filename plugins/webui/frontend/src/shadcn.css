@@ -4,7 +4,7 @@
 @import "tw-animate-css";
 @import "./shadcn-variants.css";
 
-/* Control sizes follow the surface (DS-5, SP-0): a dialog, sheet or popover is regular, a row, menu or the top bar is compact (ui.css sets the variables);
+/* Control sizes follow the surface: a dialog, sheet or popover is regular, a row, menu or the top bar is compact (ui.css sets the variables);
    on a phone every control is at least --hit-height. */
 @utility h-control { height: max(var(--control-height), var(--hit-height)); }
 @utility min-h-control { min-height: max(var(--control-height), var(--hit-height)); }
@@ -12,7 +12,7 @@
 @utility size-icon-button { width: max(var(--icon-button-size), var(--hit-height)); height: max(var(--icon-button-size), var(--hit-height)); }
 
 
-/* DS-4: our z-index and duration scales as utilities (Tailwind v4 has no theme namespace for them). */
+/* our z-index and duration scales as utilities (Tailwind v4 has no theme namespace for them). */
 @utility max-h-menu { max-height: min(var(--available-height, 100dvh), calc(100dvh - var(--space-4))); }
 /* A popover is at most 22rem; a popover that sizes itself sets --popover-max-width (a utility would beat its own rule in the legacy layer). */
 @utility max-w-popover { max-width: var(--popover-max-width, min(22rem, calc(100vw - var(--space-4)))); }
@@ -34,7 +34,7 @@
   @media (prefers-color-scheme: dark) { &:where(:root:not([data-theme="light"]), :root:not([data-theme="light"]) *) { @slot; } }
 }
 
-/* DS-8, closed form: Tailwind's default colours, shadows and font sizes are reset, and only the page's own tokens (below) are declared, so a class
+/* closed form: Tailwind's default colours, shadows and font sizes are reset, and only the page's own tokens (below) are declared, so a class
    that is not one of them produces no CSS. */
 @theme {
   --color-*: initial;
@@ -118,7 +118,7 @@
 
 
 
-/* SB-1: style both axes while preserving the system's idle visibility. */
+/* style both axes while preserving the system's idle visibility. */
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) transparent;
@@ -128,7 +128,7 @@
   *:hover { scrollbar-color: var(--scrollbar-thumb-hover) transparent; }
 }
 
-/* DS-2/DS-9: the part of Tailwind's preflight the shadcn parts rely on, scoped to the parts themselves (every shadcn part carries data-slot),
+/* the part of Tailwind's preflight the shadcn parts rely on, scoped to the parts themselves (every shadcn part carries data-slot),
    so the page's own elements keep their current look. Tailwind's full preflight changed all 198 elements of the primitives gallery. */
 @layer base {
   [data-slot] { box-sizing: border-box; border: 0 solid; border-color: var(--border); }
@@ -157,9 +157,9 @@
     align-items: center;
     gap: var(--space-2) var(--space-4);
   }
-  /* F-2: a trusted browser's name and detail column takes the row's free width; the buttons sit at its end. Below 640 px the row stacks (next rule). */
+  /* a trusted browser's name and detail column takes the row's free width; the buttons sit at its end. Below 640 px the row stacks (next rule). */
   @media (min-width: 640px) { .trusted-browser-row { grid-template-columns: minmax(0, 1fr) auto; } }
-  /* ST-4: a control column of two or more lines (stacked options, a switch with a note under it) aligns the label with its first line. */
+  /* a control column of two or more lines (stacked options, a switch with a note under it) aligns the label with its first line. */
   .form-row:has(> .ui-form-control > * + *) { align-items: start; }
   .form-row[data-wide] { grid-template-columns: minmax(0, 1fr); }
   .form-row.settings-advanced-toggle { grid-template-columns: minmax(0, 1fr) auto; }
@@ -182,7 +182,7 @@
     :is(.form-row, .trusted-browser-row) { grid-template-columns: minmax(0, 1fr); }
   }
 
-  /* A checkbox or radio is a native input drawn as the shadcn checkbox and radio-group parts (DS-3: our tokens). */
+  /* A checkbox or radio is a native input drawn as the shadcn checkbox and radio-group parts (using our tokens). */
   .choice-mark { appearance: none; flex: none; display: inline-grid; place-items: center; width: 1rem; height: 1rem; --choice-offset: calc((var(--leading-sm) - var(--space-4)) / 2); margin: var(--choice-offset) 0 0; border: 1px solid var(--muted-foreground); border-radius: var(--radius-sm); background: var(--background); box-shadow: var(--shadow-xs); transition: background-color var(--duration-fast) var(--ease), border-color var(--duration-fast) var(--ease); }
   .choice-mark[type="checkbox"] { border-color: var(--input); }
   .choice-mark[type="radio"] { border-radius: 50%; }
@@ -207,7 +207,7 @@
   .ui-dialog[hidden], .ui-sheet[hidden] { display: none; }
 }
 
-/* DS-5: one type scale. Page text is 14 px; 12 px is only for badges, counts, timestamps and keyboard hints. Headings are weight 600. */
+/* one type scale. Page text is 14 px; 12 px is only for badges, counts, timestamps and keyboard hints. Headings are weight 600. */
 @layer base {
   body { font-size: var(--text-sm); line-height: var(--leading-sm); }
   h1, h2, h3, h4, h5, h6, legend { font-weight: 600; }
@@ -228,6 +228,6 @@
   input[data-slot="input"] { width: 100%; min-width: 0; height: max(var(--control-height), var(--hit-height)); padding-inline: var(--control-padding); }
   textarea[data-slot="textarea"] { display: flex; width: 100%; padding-block: var(--space-1); padding-inline: var(--control-padding); resize: vertical; max-height: 40dvh; }
   select[data-slot="native-select"] { width: 100%; min-width: 0; height: max(var(--control-height), var(--hit-height)); padding-inline: var(--control-padding) var(--space-8); }
-  /* AT-457: the composer's priority choice keeps a clear gap between its longest choice and the chevron, at every width and font size. */
+  /* the composer's priority choice keeps a clear gap between its longest choice and the chevron, at every width and font size. */
   .composer .priority-field select[data-slot="native-select"] { padding-inline-end: var(--space-10); }
 }

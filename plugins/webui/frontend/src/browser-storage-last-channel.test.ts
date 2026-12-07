@@ -5,7 +5,7 @@ import type {ProjectEntry} from "./browser-entry";
 const entry = {projectID: "prj_1", publicPrefix: "/p/"} as ProjectEntry;
 const memory = (): Storage => { const m = new Map<string, string>(); return {getItem: k => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v)} as Storage; };
 
-describe("last channel (F-2)", () => {
+describe("last channel", () => {
   it("is kept per member and read back", () => {
     const storage = memory();
     writeLastChannel(entry, "mem_a", "chn_alpha", () => storage);

@@ -37,7 +37,7 @@ export function buildSections(drawable: (emoji: string) => boolean = () => true,
   return sections.filter((section) => section.items.length > 0).sort((a, b) => sectionNames.indexOf(a.name) - sectionNames.indexOf(b.name));
 }
 
-/** The sections in the order they are checked and shown (Unicode's, E-1). */
+/** The sections in the order they are checked and shown (Unicode's order). */
 export const sectionNames: readonly string[] = ["Smileys & people", "Animals & nature", "Food & drink", "Travel & places", "Activities", "Objects", "Symbols", "Flags"];
 
 /** Substring of the name, case-insensitively, in data order. */

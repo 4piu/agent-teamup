@@ -13,7 +13,7 @@ const failing = () => Promise.resolve(new Response("{}", {status: 503}));
 // The room page's notice stack, as the app builds it from the failure.
 function Page() { return <NoticeStack notices={languageNotices(useFailedLanguage(), "Dismiss")}/>; }
 
-describe("the catalog-failure notice on the room page (AT-460 L-3)", () => {
+describe("the catalog-failure notice on the room page", () => {
   it("shows once, in English, as a dismissible notice, and is gone after it is dismissed", async () => {
     const host = document.createElement("div");
     const root = createRoot(host);

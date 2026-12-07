@@ -30,16 +30,16 @@ export function settingsTabs(pluginAdministration: boolean, accessAvailable: boo
  * not mix (owner, 2026-10-13). Web UI is for everyone; Plugins and
  * Diagnostics appear for a plugin administrator.
  */
-/** UN-6: the small round dot that says a plugin update is waiting; the text is on its owner's name. */
+/** the small round dot that says a plugin update is waiting; the text is on its owner's name. */
 export function UpdateDot({className = ""}: {className?: string}) { return <span className={`update-dot ${className}`.trim()} aria-hidden="true" />; }
-/** UN-5/UN-7: whether a plugin update is waiting, following the controller's latest reads. */
+/** whether a plugin update is waiting, following the controller's latest reads. */
 export function useUpdateWaiting(controller: RoomController): boolean {
   const [runtime, setRuntime] = useState(() => controller.runtime.current());
   useEffect(() => controller.runtime.subscribe(setRuntime), [controller]);
   return updateWaiting(runtime.knownPlugins, runtime.knownReleases);
 }
 
-/** UN-5: the top bar's dot. Only a plugin administrator starts the reads (the room refuses them to anyone else) or sees the dot. */
+/** the top bar's dot. Only a plugin administrator starts the reads (the room refuses them to anyone else) or sees the dot. */
 export function useUpdateDot(controller: RoomController, administrator: boolean): boolean {
   useEffect(() => administrator ? controller.runtime.watchUpdates() : undefined, [controller, administrator]);
   return useUpdateWaiting(controller) && administrator;
@@ -135,14 +135,14 @@ function pluginNames(id: string): [string, string] | undefined {
   return keys && [t(keys[0]), t(keys[1])];
 }
 
-/** PN-1: Teamup's own plugins by their plain names, any other by its package's display name, else its ID. */
-/** The reasons behind a plugin row's ⚠ (AT-426): what to do about an installed update or a process that may be left over. */
+/** Teamup's own plugins by their plain names, any other by its package's display name, else its ID. */
+/** The reasons behind a plugin row's ⚠: what to do about an installed update or a process that may be left over. */
 function rowWarning(plugin: PluginStatus, client: boolean): ReactNode {
   const lines = [plugin.enabled && !client && plugin.restart_needed ? t("runtime.warn.updateInstalledRestart") : "", plugin.runtime_reason === "stop_unconfirmed" ? t("runtime.warn.leftover") : ""].filter(Boolean);
   return lines.length ? lines.map(line => <p key={line}>{line}</p>) : null;
 }
 
-/** The reasons behind the details title's ⚠ (AT-426). */
+/** The reasons behind the details title's ⚠. */
 function detailWarning(plugin: PluginStatus): ReactNode {
   const lines = [plugin.restart_needed ? t("runtime.warn.updateInstalled") : "", plugin.runtime_reason === "stop_unconfirmed" ? t("runtime.warn.leftover") : "",
     plugin.registration_changed && !plugin.restart_needed ? t("runtime.warn.bundleChanged") : ""].filter(Boolean);
@@ -308,12 +308,12 @@ export function pluginStateText(plugin:PluginStatus):string {
   return failure&&reason?t("runtime.state.notRunningBoth",{failure,reason}):failure?t("runtime.state.notRunningFailure",{failure}):reason?t("runtime.state.notRunningReason",{reason}):t("runtime.state.notRunning");
 }
 
-/** The card's `Running version` row (page.md §18.4). */
+/** The card's `Running version` row. */
 export function runningVersionText(plugin: PluginStatus): string {
   if (plugin.component_kind === "client") return t("runtime.notApplicable");
   return plugin.runtime_state === "running" ? plugin.running_version ?? t("runtime.unknown") : plugin.pinned_version ?? t("runtime.notRunningShort");
 }
-/** The card's `Runtime` row (page.md §18.4). */
+/** The card's `Runtime` row. */
 export function runtimeRowText(plugin: PluginStatus): string {
   if (plugin.component_kind === "client") return t("runtime.state.fromTerminal");
   if (plugin.runtime_reason === "stop_unconfirmed") return t("runtime.state.stopUnconfirmed");

@@ -1,4 +1,4 @@
-/** MB-5a: how a search result row shows its excerpt. Offsets are code points, as the room's excerpt ranges are. */
+/** how a search result row shows its excerpt. Offsets are code points, as the room's excerpt ranges are. */
 export const EXCERPT_LEAD = 40;
 /** At phone width (640 px or less) a row has fewer characters per line, so the lead is shorter. */
 export const EXCERPT_LEAD_PHONE = 16;

@@ -1,4 +1,4 @@
-/* The page's one stylesheet entry (DS-9). Tailwind and the shadcn parts first; the colour tokens; then every legacy stylesheet in
+/* The page's one stylesheet entry. Tailwind and the shadcn parts first; the colour tokens; then every legacy stylesheet in
    `@layer legacy`, below Tailwind's utilities, so a part's classes always win over an old rule. The legacy sheets leave as the
    DSYS slices rebuild their screens. */
 @import "./shadcn.css";
@@ -18,13 +18,13 @@
 @import "./styles.css" layer(legacy);
 @import "./phone.css" layer(legacy);
 
-/* The panel widths are not inherited: a divider drag changes them on the shell alone, so the page's ~5,000 elements are not restyled on every move (SE-4). They are declared here, outside `@layer legacy` (a rule inside a layer does not register the property), with initial values in px (a registered initial value cannot use rem). */
+/* The panel widths are not inherited: a divider drag changes them on the shell alone, so the page's ~5,000 elements are not restyled on every move. They are declared here, outside `@layer legacy` (a rule inside a layer does not register the property), with initial values in px (a registered initial value cannot use rem). */
 @property --channels-w { syntax: "<length-percentage>"; inherits: false; initial-value: 256px; }
 @property --roster-w { syntax: "<length-percentage>"; inherits: false; initial-value: 380px; }
 @property --channels-track { syntax: "<length-percentage>"; inherits: false; initial-value: 256px; }
 @property --roster-track { syntax: "<length-percentage>"; inherits: false; initial-value: 380px; }
 
-/* SF-1: dialog and sheet frames share the raised surface with menus and popovers. */
+/* dialog and sheet frames share the raised surface with menus and popovers. */
 .ui-dialog:not(.image-viewer), .ui-sheet { background-color: var(--surface-raised); }
 
 /* Keep controls clear of overlay scrollbars and reserve the classic gutter. */
@@ -57,7 +57,7 @@
 .ui-truncated-text[data-fitted] > :is(.ui-truncated-head, .ui-truncated-tail) { opacity: 0; }
 .ui-truncated-fitted { position: absolute; inset: 0; white-space: nowrap; overflow: hidden; }
 
-/* MB-10 gives the floating count badge a solid accent and a round shape. */
+/* gives the floating count badge a solid accent and a round shape. */
 .new-messages > .ui-badge {
   position: absolute;
   inset-block-start: calc(var(--space-1) * -1);

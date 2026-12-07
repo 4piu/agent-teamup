@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// AT-469 BF-3: the originals a window's reply quotes need are read together, once, and a failed request is asked again with the next window change.
+// the originals a window's reply quotes need are read together, once, and a failed request is asked again with the next window change.
 import {act} from "react";
 import {createRoot, type Root} from "react-dom/client";
 import {afterEach, beforeEach, expect, it, vi} from "vitest";

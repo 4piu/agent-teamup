@@ -6,7 +6,7 @@ import type {Reorder} from "./sidebar-order-ui";
 import {RoomController, type RoomTransport} from "./state";
 import type {Member} from "./types";
 
-it("MR-1..MR-3 presence is the dot; line 2 holds only what the dot cannot say; a busy agent reads Busy", () => {
+it("presence is the dot; line 2 holds only what the dot cannot say; a busy agent reads Busy", () => {
   const at = "2026-10-29T12:00:00Z";
   const member: Member = {id: "mem_human", kind: "human", display_name: "Ada", avatar_seed: null, membership: "active", authority_epoch: 1,
     presence: "online", activity: null, runtime: null, mail_paused:false,worker:null, control_mode: null, revision: 1, created_at: at, updated_at: at,
@@ -72,7 +72,7 @@ it("UIFIX shows an offline paused agent as Messages paused, text only", () => {
  } finally { controller.stop(); }
 });
 
-it("AT-335 U-1 line 2 holds no presence word: the pending command, else the fact, else nothing", () => {
+it("line 2 holds no presence word: the pending command, else the fact, else nothing", () => {
   const at = "2026-10-29T12:00:00Z";
   const base = {id: "mem_a", kind: "agent", display_name: "Ada", membership: "active", control_mode: "managed", mail_paused: false, activity: null, runtime: null, last_online_at: null,
     presence: "online", worker: {state: "running", sub_state: "idle", host_id: "svc_a", activity: null}} as unknown as Member;

@@ -3,7 +3,7 @@ import {usePreference} from "./browser-storage";
 import {t} from "./i18n";
 
 /**
- * The Animations choice (AT-364, MO-6): remembered in this browser like the theme. `system` follows the system's
+ * The Animations choice: remembered in this browser like the theme. `system` follows the system's
  * reduced-motion setting.
  */
 export type MotionChoice = "system" | "normal" | "fast" | "off";

@@ -120,7 +120,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
   // The writers of the placement state (atBottom, revealed, revealTarget, revealThen, anchor, previous, ownTop, scrollIntent) and how each meets a
   // pending reveal. Every entry that reads or writes the placement starts with `settleReveal()`, so an applied reveal is recorded first and no writer
   // reads a stale one. Entries: the delivered scroll event (onScroll), the resize observer, the message-list layout effect (arrivals, a send, paging
-  // older and newer, the latest window, a channel switch), the virtual-anchor capture, `preserveLayout` (composer), the folded-row reveal (MD-4),
+  // older and newer, the latest window, a channel switch), the virtual-anchor capture, `preserveLayout` (composer), the folded-row reveal,
   // the reader's scroll intent (arm: it cancels only the page's put-back; the browser's reveal is still to come), `recordPlacement` for the page's own jumps, and Jump to latest (a new navigation replaces an earlier put-back; so does the reader's own message). The last two record the jump as a placement
   // and, while a reveal is still to come, remember to put the reader back where the page put them when that reveal lands (`revealThen`); so does
   // the latest window; a channel switch forgets the reveal. Not entries: the focus handlers (focusin records a reveal Chromium already applied, then
@@ -129,7 +129,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
   // `scrollIntoView`, the virtualizer's `scrollToIndex`) reach the hook through onScroll or `recordPlacement`.
   const revealTarget = useRef<Element | null>(null);
   // Where the page itself put the reader (`bottom` or `anchor`) after the focus whose reveal is still to come. The browser's reveal is later than that
-  // navigation and cannot be cancelled, so when it lands the page puts the reader back (MB-8, MB-11b(3)); the reader's own scroll cancels it.
+  // navigation and cannot be cancelled, so when it lands the page puts the reader back; the reader's own scroll cancels it.
   const revealThen = useRef<"bottom" | "anchor" | null>(null);
   const intentBinding = useRef<{element: HTMLElement; dispose: () => void}>(undefined);
   const scrollToBottom = useCallback(() => {
@@ -226,7 +226,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     const pointer = (event: PointerEvent) => {
       if (event.button === 0 && onVerticalScrollbar(element, event.clientX)) arm();
     };
-    // A focus reveal (MD-4) moves the reader off the latest: stop following until they return to the bottom (G-1).
+    // A focus reveal moves the reader off the latest: stop following until they return to the bottom.
     const reveal = () => {
       settleReveal();
       unreadPlacement.current = false;
@@ -376,7 +376,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
       const own = arrived.some((message) => message.sender_member_id === selfID);
       const others = arrived.filter((message) => message.sender_member_id !== selfID).length;
       // A scroll the page hasn't been told of yet (its event is still to come) is where the reader is now: restoring the unread anchor
-      // recorded before it would undo it (KA-3). It is told from a layout change by the sizes: the scroller moved off where the page put
+      // recorded before it would undo it. It is told from a layout change by the sizes: the scroller moved off where the page put
       // it while neither it nor its content changed size. The unread placement ends as with any scroll by the reader.
       const unseenScroll = unreadPlacement.current && unreadTop.current !== undefined && Math.abs(scroller.scrollTop - unreadTop.current) > 1 &&
         scroller.scrollHeight === before.scrollHeight && scroller.clientHeight === before.clientHeight;
@@ -503,7 +503,7 @@ const inTextField = (target: unknown): boolean => {
 };
 
 /**
- * W5-4: an opened message (For you, Search, Teamup mail, a same-channel open) stays shown while the layout changes after the open (the
+ * an opened message (For you, Search, Teamup mail, a same-channel open) stays shown while the layout changes after the open (the
  * composer appearing, images or footers loading). On every frame, a row no taller than the scroller that is not wholly inside it is centered
  * again; a taller row is never re-scrolled. It lasts `durationMs` and ends sooner on a scroll intent on the scroller (wheel, touchstart,
  * pointerdown), on a scrolling key outside a text field (arrows, Page Up and Down, Home, End, Space), when another navigation started
@@ -537,8 +537,8 @@ export function keepRevealed(article: HTMLElement, scroller: HTMLElement, curren
 }
 
 /**
- * KEEPFOCUS K-1: whether the Jump to latest button is drawn. It follows the
- * show condition (MB-10), except that it never leaves while it has keyboard
+ * whether the Jump to latest button is drawn. It follows the
+ * show condition, except that it never leaves while it has keyboard
  * focus; it leaves once focus moves off it.
  */
 export function jumpToLatestShown(conditionHolds: boolean, focused: boolean): boolean {

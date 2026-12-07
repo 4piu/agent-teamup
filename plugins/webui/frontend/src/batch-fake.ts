@@ -1,6 +1,6 @@
 import {HTTPError} from "./transport";
 
-/** The IDs of a `GET /api/v1/messages:batch-get` path (AT-469), or undefined for any other path. */
+/** The IDs of a `GET /api/v1/messages:batch-get` path, or undefined for any other path. */
 export function batchIDs(path: string): string[] | undefined {
   const match = /^\/api\/v1\/messages:batch-get\?message_ids=(.*)$/.exec(path);
   return match ? match[1].split(",").map(decodeURIComponent) : undefined;
@@ -20,7 +20,7 @@ export async function answerBatch(path: string, read: (id: string) => unknown | 
   return {messages, missing_message_ids: missing};
 }
 
-/** Test seam: announces the messages to the controller's owed ledger and reads them now, as the collection time would (OL-2, OL-3). */
+/** Test seam: announces the messages to the controller's owed ledger and reads them now, as the collection time would. */
 export async function deliverArrivals(controller: unknown, ids: string[]): Promise<void> {
   const inner = controller as {generation: number; owed: {raise(id: string, kind: "arrival"): void; startRead(): string[] | undefined}; readOwed(generation: number, ids: string[]): Promise<void>};
   for (const id of ids) inner.owed.raise(id, "arrival");

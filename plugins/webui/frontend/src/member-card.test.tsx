@@ -63,26 +63,26 @@ describe("usage-limit bars", () => {
 });
 
 describe("opening and closing the card", () => {
-  it("W3 retains the card after pointer leave while focus is inside, then closes on focus leaving", () => {
+  it("retains the card after pointer leave while focus is inside, then closes on focus leaving", () => {
     const {timers, m} = machine();
     m.activate("mouse"); m.cardEnter(); m.cardFocusIn(true); m.cardLeave();
     timers.advance(graceMs + 1); expect(m.open).toBe(true);
     m.cardFocusOut(false); expect(m.open).toBe(false);
   });
-  it("W3 focus cancels an existing close timer and preserves a return to the anchor", () => {
+  it("focus cancels an existing close timer and preserves a return to the anchor", () => {
     const {timers, m} = machine();
     m.activate("mouse"); m.cardLeave(); m.cardFocusIn(true);
     timers.advance(graceMs + 1); expect(m.open).toBe(true);
     m.cardFocusOut(true); expect(m.open).toBe(true);
     m.cardLeave(); timers.advance(graceMs); expect(m.open).toBe(false);
   });
-  it("W3 keeps pointer-held cards on focus leaving and Escape/outside still close", () => {
+  it("keeps pointer-held cards on focus leaving and Escape/outside still close", () => {
     const {m} = machine();
     m.activate("mouse"); m.cardEnter(); m.cardFocusIn(true); m.cardFocusOut(false); expect(m.open).toBe(true);
     m.cardFocusIn(true); m.escape(); expect(m.open).toBe(false);
     m.activate("mouse"); m.cardFocusIn(true); m.outside(); expect(m.open).toBe(false);
   });
-  it("U-1 AT-351 closes graceMs after the pointer leaves a card holding only a click's focus, however often its content changes", () => {
+  it("closes graceMs after the pointer leaves a card holding only a click's focus, however often its content changes", () => {
     const {timers, m} = machine();
     m.hoverEnter("mouse"); timers.advance(hoverDelayMs); m.hoverLeave("mouse"); m.cardEnter();
     m.cardFocusIn(false); // a click on a control inside the card
@@ -91,7 +91,7 @@ describe("opening and closing the card", () => {
     timers.advance(1); expect(m.open).toBe(false);
     timers.advance(5000); expect(m.open).toBe(false);
   });
-  it("U-1 AT-351 a click's focus after keyboard focus inside the card no longer holds it", () => {
+  it("a click's focus after keyboard focus inside the card no longer holds it", () => {
     const {timers, m} = machine();
     m.activate("mouse"); m.cardEnter(); m.cardFocusIn(true); m.cardFocusIn(false); m.cardLeave();
     timers.advance(graceMs + 1); expect(m.open).toBe(false);

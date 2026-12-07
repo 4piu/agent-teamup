@@ -1,7 +1,7 @@
 import {describe, expect, it} from "vitest";
 import {scanSource} from "../tools/scan-text.mjs";
 
-// AT-460 A-3: the scanner itself finds what it must (a text that is only visible, whatever its shape) and leaves catalog keys alone.
+// the scanner itself finds what it must (a text that is only visible, whatever its shape) and leaves catalog keys alone.
 const found = (source: string) => scanSource("probe.tsx", `export const X = () => ${source};`, {}).map(item => item.text);
 
 describe("the stray-text scanner", () => {

@@ -10,7 +10,7 @@ export interface StorageDiagnostics {
 }
 export interface PluginRelease { plugin_id: string; newest_version: string; versions: string[] }
 export interface PluginReleases { releases_state: "available" | "none" | "unreachable"; plugins: PluginRelease[] }
-// newerRelease: Semantic Versioning 2.0 precedence (AT-505 RC-7), so a dev
+// newerRelease: Semantic Versioning 2.0 precedence, so a dev
 // is older than the stable it leads to and newer than the previous one.
 export function newerRelease(release: string, pinned?: string): boolean {
   const parse = (v: string) => /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(v);
@@ -32,12 +32,12 @@ export function newerRelease(release: string, pinned?: string): boolean {
   return a.length > b.length;
 }
 
-/** UN-5/UN-7: the dot shows when an installed plugin has a newer release (PP-11's test). */
+/** the dot shows when an installed plugin has a newer release. */
 export function updateWaiting(installed: {plugin_id: string; observed_version?: string}[] | undefined, releases: PluginReleases | undefined): boolean {
     if (!installed || releases?.releases_state !== "available") return false;
     return releases.plugins.some(release => installed.some(plugin => plugin.plugin_id === release.plugin_id && newerRelease(release.newest_version, plugin.observed_version)));
 }
-/** UN-5: how often the page asks again while open. */
+/** how often the page asks again while open. */
 export const updateCheckInterval = 24 * 60 * 60 * 1000;
 export interface StagedPackage {
     package_id: string; plugin_id: string; display_name: string; plugin_version: string;
@@ -67,7 +67,7 @@ export interface RuntimeView {
     storageError?: Text;
     plugins: PluginStatus[];
     pluginPending: Record<string, string>;
-    /** The latest answers behind the update dot (UN-5); a failed read leaves them undefined. */
+    /** The latest answers behind the update dot; a failed read leaves them undefined. */
     knownReleases?: PluginReleases;
     knownPlugins?: {plugin_id: string; observed_version?: string}[];
 }
@@ -103,7 +103,7 @@ export class RuntimeController {
             if (--this.holders === 0) this.close();
         };
     }
-    /** UN-5: reads the releases and installed plugins once now and every 24 hours until released; a failed read clears the dot. */
+    /** reads the releases and installed plugins once now and every 24 hours until released; a failed read clears the dot. */
     watchUpdates() {
         if (this.stopped) return () => {};
         let live = true, timer: number | undefined;

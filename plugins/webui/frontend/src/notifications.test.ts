@@ -7,7 +7,7 @@ it("scopes notification tags by application, project, prefix, and person", () =>
 });
 
 // The bell's state is the app's own preference plus the browser's permission,
-// which can change outside the page (owner's Safari report, AT-16).
+// which can change outside the page in Safari.
 interface Fake {
   env: PermissionEnv;
   api: {permission: NotificationPermission; requests: number; next: () => Promise<NotificationPermission> | NotificationPermission};
@@ -367,7 +367,7 @@ describe("what the bell says", () => {
   });
 });
 
-// AT-144 D2 #8: Settings says why notifications are off, in plain words.
+// #8: Settings says why notifications are off, in plain words.
 it("says in plain words why notifications are off, and nothing when they are on", () => {
   expect(notificationHint({enabled: false, support: "denied", requestFailed: false})).toBe("Your browser blocked notifications for this page.");
   expect(notificationHint({enabled: false, support: "insecure", requestFailed: false})).toBe("Notifications require HTTPS or localhost.");

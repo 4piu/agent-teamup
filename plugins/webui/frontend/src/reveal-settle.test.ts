@@ -30,7 +30,7 @@ function fixture(article: DOMRect) {
   return {element, scroller, scrolled, keep, frame, run, fire, listeners, frames, state};
 }
 
-describe("W5-4 a revealed message stays shown while the layout settles", () => {
+describe("a revealed message stays shown while the layout settles", () => {
   it("centers a row that falls outside the view again, and checks again on later frames", () => {
     const f = fixture(box(735, 824));
     f.keep(); f.frame();

@@ -98,7 +98,7 @@ function DialogFooter({
   )
 }
 
-/** DS-5: a dialog's title is 18 px, weight 600. */
+/** a dialog's title is 18 px, weight 600. */
 function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
   return (
     <DialogPrimitive.Title

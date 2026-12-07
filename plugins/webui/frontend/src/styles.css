@@ -7,7 +7,7 @@ body { margin: 0; min-width: 20rem; background: var(--surface-base); overflow: h
 .ui-gallery { min-height: 100dvh; overflow: auto; padding: var(--space-6); display: grid; align-content: start; gap: var(--space-5); background: var(--background); color: var(--foreground); }
 .ui-gallery h1,.ui-gallery h2,.ui-gallery p { margin: 0; }.ui-gallery section { display: grid; gap: var(--space-2); }.ui-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 button:not(.ui-button) { font: inherit; }
-/* RINGFIT FR-1/FR-2: a focus ring is drawn inside the element's box and only while the person uses the keyboard
+/* A focus ring is drawn inside the element's box and only while the person uses the keyboard
    (the root's data-input, input-mode.ts). With a pointer a text field shows its caret and a ring-coloured border. */
 :where(:root[data-input="keyboard"]) :focus-visible { outline: var(--ring-width) solid var(--ring); outline-offset: calc(var(--ring-width) * -1); }
 :where(:root:not([data-input="keyboard"])) :focus-visible { outline: 0; }
@@ -108,7 +108,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 .virtual-message-list > li { position: absolute; inset-inline: 0; display: flow-root; }
 /* Compact message rows (polish phase 2). */
 .message-row { padding: var(--space-1_5) var(--space-2_5); border-radius: var(--radius-md); }
-/* The highlight is inset 2px top and bottom so two highlighted neighbours never touch (PAGEPOLISH M-1). */
+/* The highlight is inset 2px top and bottom so two highlighted neighbours never touch. */
 .message-row { margin-block: var(--space-0_5); padding-block: calc(var(--space-1_5) - var(--space-0_5)); }
 .message-row:hover, .message-row:focus-within { background: var(--row-hover); }
 .message-row time { color: var(--muted-foreground); font-size: var(--text-xs); }
@@ -124,7 +124,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 .reaction-chip:disabled, .reaction-chip[aria-disabled="true"] { cursor: not-allowed; opacity: .65; }
 .reaction-error { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1_5); color: var(--reaction-error-ink); font-size: var(--text-sm); margin: var(--space-1) 0 0; }
 .reaction-error button { color: inherit; }
-/* The emoji picker (PAGEPOLISH layout sheet): pinned search and category row, one scrolling body, pinned footer. */
+/* The emoji picker: pinned search and category row, one scrolling body, pinned footer. */
 .reaction-popover { position: relative; display: flex; flex-direction: column; width: min(352px, calc(100vw - var(--space-4))); height: min(420px, 70dvh, var(--available-height, 420px)); overflow: hidden; padding: 0; border: 0; outline: 1px solid var(--border); --popover-max-width: min(352px, calc(100vw - var(--space-4))); }
 .reaction-popover > * { flex: none; }
 /* On a phone the picker is the screen's width: wider than the window leaves the positioner's 8 px edge padding, which the margin takes back. */
@@ -215,7 +215,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 .attachment-error > span:first-child { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .attachment-error > span:last-child { flex: none; }
 .ui-dialog.image-viewer { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--viewer-foreground); overflow: hidden; touch-action: none; }
-/* ST-10: the viewer's backdrop is the dialog part's overlay (components/ui/dialog.tsx): the strong scrim plus an 8 px blur of the page behind; a browser without backdrop-filter shows the scrim alone. */
+/* the viewer's backdrop is the dialog part's overlay (components/ui/dialog.tsx): the strong scrim plus an 8 px blur of the page behind; a browser without backdrop-filter shows the scrim alone. */
 .image-viewer h2 { position: absolute; inset-inline-start: 1rem; top: .75rem; margin: 0; max-width: calc(100% - 20rem); font-size: var(--text-base); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--viewer-foreground); background: var(--viewer-bar); padding: var(--space-0_5) var(--space-1_5); border-radius: var(--radius-sm); }
 .image-viewer-toolbar { position: absolute; inset-inline-end: .5rem; top: .5rem; z-index: calc(var(--z-base) + 2); display: flex; align-items: center; gap: var(--space-1_5); background: var(--viewer-surface); border-radius: var(--radius-md); padding: var(--space-1); }
 .image-viewer-toolbar .icon-button, .image-viewer-toolbar button { color: var(--viewer-foreground); background: transparent; border: 1px solid var(--viewer-border); min-width: 32px; min-height: 32px; border-radius: var(--radius-sm); font: inherit; }
@@ -307,7 +307,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 .manager-form-grid { display: grid; gap: var(--space-3); grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); margin-top: var(--space-2_5); }
 .operation-form { margin: 0; }
 .runtime-toolbar { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-/* One card per worker (plan D6): name and state chips, actions, then disclosures. */
+/* One card per worker: name and state chips, actions, then disclosures. */
 .worker-list { list-style: none; padding: 0; display: grid; gap: var(--space-3); }
 .worker-card { border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-3); display: grid; gap: var(--space-2); min-width: 0; }
 .worker-card > * { margin: 0; }
@@ -443,7 +443,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 .message-row footer:empty { display: none; }
 
 /* Give a continuation's actions a column beside its first content line. `data-plain-continuation` is set by the row itself (a continuation with
-   no badge and no reply deadline): a `:has()` rule here made every DOM change anywhere restyle the whole page (AT-472). */
+   no badge and no reply deadline): a `:has()` rule here made every DOM change anywhere restyle the whole page. */
 .message-row[data-plain-continuation="true"] > .message-main {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -464,7 +464,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 .recipient-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); min-width: 0; margin: 0; padding: 0; list-style: none; }
 .recipient-chips li { max-width: 100%; min-width: 0; display: inline-flex; align-items: center; gap: var(--space-0_5); padding-block: 0; padding-inline: var(--space-2) var(--chip-inset); outline: 1px solid var(--border); outline-offset: -1px; border-radius: 999px; font-size: var(--text-sm); }
 .recipient-chips li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* AT-465: the remove button is a circle inset evenly from the pill's top, bottom and end; the name is centred on the pill's middle. */
+/* the remove button is a circle inset evenly from the pill's top, bottom and end; the name is centred on the pill's middle. */
 .recipient-chips { --chip-inset: var(--space-1); --chip-remove: calc(var(--recipient-height) - 2 * var(--chip-inset)); }
 .recipient-chips .icon-button { flex: none; width: var(--chip-remove); height: var(--chip-remove); min-width: var(--chip-remove); min-height: var(--chip-remove); padding: 0; border-radius: 50% !important; }
 .recipient-chips li > span { line-height: var(--recipient-height); }
@@ -510,7 +510,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 @container message-pane (max-height: 7rem) { .icon-button.new-messages { display: none; } }
 @media (hover: none) { .actions-toggle { opacity: 1; } }
 /* Restructure (owner, 2026-10-13): Settings, Add agent and the person menu. */
-/* AT-486: the segmented switch is one control. One 1 px --input edge and --radius-md around both halves; the halves draw no border, radius, background or
+/* the segmented switch is one control. One 1 px --input edge and --radius-md around both halves; the halves draw no border, radius, background or
    shadow of their own (the button part's own utilities sit above this sheet, hence !important); the pressed half fills edge to edge. A 1 px gap
    holds the divider (a browser's hit test reaches about a pixel past a box edge, so flush halves would capture each other's edge). */
 .segmented { display: inline-flex; align-items: stretch; box-sizing: border-box; height: var(--space-8); gap: 1px; margin-bottom: var(--space-2_5); border: 1px solid var(--input); border-radius: var(--radius-md); }
@@ -535,7 +535,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 /* A long option never widens a dialog past the screen (owner, 2026-10-14). */
 /* Add agent keeps one width as its fields appear (rule 13). */
 .ui-dialog.add-agent { width: min(28rem, calc(100vw - 2rem)); }
-/* C-031/P-10: header, result and actions stay pinned around the scrolling choices. */
+/* header, result and actions stay pinned around the scrolling choices. */
 .ui-dialog.add-agent[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); max-height: calc(100dvh - var(--space-8)); overflow: hidden; }
 .ui-dialog.add-agent > .compact-form { display: flex; flex-direction: column; min-height: 0; margin: 0; overflow: hidden; gap: 0; }
 .add-agent-content { min-height: 0; overflow-y: auto; display: grid; align-content: start; }
@@ -582,7 +582,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 /* Seen, not read: the same picture, faded, with a dashed ring. */
 .reader.seen { border: 2px dashed var(--muted-foreground); }
 .reader.seen .member-avatar { opacity: .55; }
-/* Round 4: the channel bar is slimmer; each channel row offers a pencil on
+/* the channel bar is slimmer; each channel row offers a pencil on
    hover or keyboard focus, inside the row on the right (like Slack). */
 .channels li { position: relative; }
 .channel-scroller .channels-section > ul > li { display: flex; align-items: center; border-radius: var(--radius-md); }
@@ -590,7 +590,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 .channel-row[data-current="true"] { background: var(--primary-soft); color: var(--primary-ink); font-weight: 600; }
 .channel-scroller .channels-section > ul > li .channel-button { flex: 1; min-width: 0; padding-inline-end: var(--space-2); background: transparent; }
 .channel-unread-action { flex: none; border: 0; min-width: max(1.5rem, var(--hit-height)); padding: 0; cursor: pointer; }
-/* The unread bar (contract UI-2 §4): in the flow under the channel header and notices, so it never covers the header or the first message. */
+/* The unread bar: in the flow under the channel header and notices, so it never covers the header or the first message. */
 .unread-bar { align-self: center; display: flex; align-items: center; gap: var(--space-1); max-width: calc(100% - 1rem); margin: var(--space-1) auto; border: 1px solid var(--border); border-radius: 999px; padding: var(--space-1) var(--space-2_5); background: var(--card); color: var(--foreground); white-space: nowrap; flex: none; }
 .unread-navigation-banner > .icon { transform: rotate(180deg); }
 .unread-navigation-error { font-size: var(--text-sm); white-space: normal; border-radius: var(--radius-lg); }
@@ -623,11 +623,11 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 }
 .field-note { color: var(--muted-foreground); font-size: var(--text-sm); margin: 0; display: block; }
 .compact-form input, .compact-form textarea, .compact-form select { font-weight: 400; }
-/* The channel dialog's sections (SR-13): the section gap alone sets them apart; the Danger zone is one bordered group with a row per action. */
+/* The channel dialog's sections: the section gap alone sets them apart; the Danger zone is one bordered group with a row per action. */
 .details-panel .dialog-section { margin-block: 0; }
 .details-panel .dialog-section + .dialog-section { margin-top: var(--space-6); }
 .dialog-section-title { margin: 0 0 var(--space-2); font-size: var(--text-base); line-height: var(--leading-base); font-weight: 600; color: var(--foreground); }
-/* A field label, the legend of "Agents in this channel" included, stays the 14 px label style, a step below the section headings (SR-13). */
+/* A field label, the legend of "Agents in this channel" included, stays the 14 px label style, a step below the section headings. */
 .channel-settings legend { margin: 0 0 var(--space-1); padding: 0; font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: 650; }
 .dialog-section > .attachment-list, .dialog-section > .compact-form { margin-block: 0; }
 .danger-zone { display: grid; grid-template-columns: minmax(0, 1fr) max-content; border: 1px solid var(--error-border); border-radius: var(--radius-lg); }
@@ -692,7 +692,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
   scroll-padding-inline: var(--settings-tab-inset);
   scroll-snap-type: x mandatory;
 }
-/* ST-1/ST-2: the Settings tab classes set the desktop size and one 2 px underline. */
+/* the Settings tab classes set the desktop size and one 2 px underline. */
 .settings-tabs [role="tab"] {
   position: relative;
   flex: none;
@@ -787,7 +787,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 .webui-settings label { display: flex; align-items: center; gap: var(--space-2); }
 .webui-settings .settings-note { margin: 0; color: var(--muted-foreground); font-size: var(--text-sm); }
 
-/* R-8: the running project name in the header. */
+/* the running project name in the header. */
 .project-name { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
 .project-name h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
@@ -814,7 +814,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 .search-scope { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); font-size: var(--text-sm); }
 .search-results { list-style: none; padding: 0; margin: var(--space-2) 0; display: grid; gap: var(--space-1); }
 .search-result { width: 100%; text-align: start; color: inherit; font: inherit; }
-/* AT-417: personal message lists fill the content area; the 40rem cap stays on other .ui-list users. */
+/* personal message lists fill the content area; the 40rem cap stays on other .ui-list users. */
 .search-results.ui-list { max-width: none; }
 /* Head line: the facts follow the channel and wrap under the sender by the row's own width; sender and channel are never cut to make room. */
 .ui-list-row.search-result .ui-list-title-line { flex-wrap: wrap; }
@@ -832,7 +832,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 .search-result-head { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2_5); font-size: var(--text-sm); color: var(--muted-foreground); }
 .search-result-head strong { color: var(--foreground); }
 .search-excerpt { overflow-wrap: anywhere; white-space: normal; }
-/* MB-5a: semibold text on --primary-soft with a 1 px inset --primary ring, so a match stays bounded on the row and on its hover fill in both themes. */
+/* semibold text on --primary-soft with a 1 px inset --primary ring, so a match stays bounded on the row and on its hover fill in both themes. */
 .search-excerpt mark, .search-file-name mark { background: var(--primary-soft); color: var(--foreground); font-weight: 600; padding-inline: var(--space-0_5); padding-block: 0; margin: 0; box-shadow: var(--shadow-inset-primary); border-radius: var(--radius-sm); }
 .search-results:empty { display: none; }
 .search-results[data-stale="true"] { opacity: .55; }
@@ -879,7 +879,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 .status-popover button:hover, .status-popover button[aria-pressed="true"] { background: var(--primary-soft); }
 .status-popover label { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1_5); padding: var(--space-1_5) 0; border-top: 1px solid var(--border); font-size: var(--text-sm); }
 .status-popover select { max-width: 100%; }
-/* At desktop width the popover stays inside the 256 px sidebar; the away row stacks there (the control under its label, DS-14) and never squeezes the select. */
+/* At desktop width the popover stays inside the 256 px sidebar; the away row stacks there (the control under its label) and never squeezes the select. */
 @media (min-width: 1024px) { .status-popover { --popover-max-width: min(calc(100vw - 2rem), var(--available-width), 15rem); } }
 .status-error { position: absolute; bottom: 100%; inset-inline-start: .5rem; inset-inline-end: .5rem; padding: var(--space-1_5); background: var(--surface-raised); color: var(--destructive); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: var(--text-sm); display: flex; align-items: center; gap: var(--space-1); }
 .status-error > span { flex: 1; min-width: 0; }
@@ -920,7 +920,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
   grid-template-columns: max-content;
 }
 .attachment-chips[data-measuring] > li { max-width: none; }
-/* AT-384: the strip wraps its chips onto more rows and scrolls only past its height limit. Its padding keeps each chip's outline and the list's focus ring inside the scrolling box, so nothing is clipped; there is never a sideways scrollbar. */
+/* the strip wraps its chips onto more rows and scrolls only past its height limit. Its padding keeps each chip's outline and the list's focus ring inside the scrolling box, so nothing is clipped; there is never a sideways scrollbar. */
 .attachment-chips-scroll { box-sizing: border-box; width: 100%; max-height: 10rem; overflow-x: hidden; overflow-y: auto; padding: var(--space-0_5); margin-block: calc(var(--space-1_5) - var(--space-0_5)); scrollbar-width: thin; }
 .attachment-chips { margin: 0; }
 .message-attachments .attachment-item { height: 100%; margin: 0; }
@@ -942,7 +942,7 @@ button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; ba
 .attachment-list-row .ui-list-title, .attachment-list-row .ui-list-primary, .attachment-list-row .ui-truncated { width: 100%; max-width: 100%; min-width: 0; }
 .attachment-list-row .ui-list-primary { text-overflow: clip; }
 .attachment-list-row .attachment-details { color: var(--muted-foreground); display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1_5); min-width: 0; font-size: var(--text-sm); }
-/* ST-7: one header line (search and a sort icon button), the count under it; it stays at the top while the list scrolls, with a bottom border once the list is under it. */
+/* one header line (search and a sort icon button), the count under it; it stays at the top while the list scrolls, with a bottom border once the list is under it. */
 .attachment-list-sentinel { height: 1px; margin-bottom: -1px; pointer-events: none; }
 .attachment-list-head { position: sticky; top: 0; z-index: var(--z-sticky); background: var(--surface-raised); padding: var(--space-1) 0; border-bottom: 1px solid transparent; }
 .attachment-list-head[data-stuck] { border-bottom-color: var(--border); }
@@ -1061,7 +1061,7 @@ button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; ba
    readable return guidance with usable composer. Evidence: a 100dvh shell plus
    a sibling overflows. Alternative: an overlay hides controls. Cost: local layout. */
 .authenticated-frame {height:var(--room-viewport-height, 100dvh);min-height:0;display:flex;flex-direction:column;}
-/* PF-3: while the visual viewport is shorter than the layout viewport, the frame is the visible box: as tall as it and as far down as it is. */
+/* while the visual viewport is shorter than the layout viewport, the frame is the visible box: as tall as it and as far down as it is. */
 :root[data-room-viewport="visual"] .authenticated-frame {position:fixed;inset-inline:0;top:var(--room-viewport-top, 0px);}
 .authenticated-notice {flex:none;margin: 0;padding: var(--space-1_5) var(--space-2_5);color:var(--muted-foreground);font-size: var(--text-sm);overflow-wrap:anywhere;}
 .mention-chip{display:inline;height:auto;min-height:0;min-width:0;line-height:inherit;border:0;border-radius:var(--radius-sm);padding:0 var(--space-0_5);background:var(--muted);color:inherit;font:inherit;font-weight:600;cursor:pointer}.mention-chip.ui-button{background:transparent;color:var(--primary-ink);font-size:var(--text-sm);font-weight:500}.mention-chip[data-self],.mention-chip.ui-button[data-self]{background:var(--primary-soft);color:var(--primary-ink)}.mention-chip[data-inactive]{color:var(--muted-foreground)}.mention-anchor{position:relative;display:inline}.mention-card{position:absolute;z-index:var(--z-overlay);inset-inline-start:0;top:calc(100% + 4px);min-width:12rem;padding:var(--space-2);border:1px solid var(--border);border-radius:var(--radius-md);background:var(--popover);box-shadow:var(--shadow-lg);display:grid;gap:var(--space-1)}.mention-card small,.mention-card span{display:block;color:var(--muted-foreground)}
@@ -1072,13 +1072,13 @@ button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; ba
 .authenticated-content {flex:1;min-height:0;}
 .authenticated-frame .app-shell {height:100%;}
 
-/* One non-modal shell notice for a browser preference that cannot be read or saved (AT-45). */
+/* One non-modal shell notice for a browser preference that cannot be read or saved. */
 .preference-notice { position: fixed; inset-inline-start: var(--space-4); bottom: var(--space-4); z-index: var(--z-toast); max-width: min(28rem, calc(100vw - var(--space-8))); margin: 0; box-shadow: var(--shadow-md); pointer-events:none; }
-/* C2 primitive target oracle: every icon control has a 24px square hit area. Dense split controls may touch; each half itself remains 24px. */
+/* primitive target oracle: every icon control has a 24px square hit area. Dense split controls may touch; each half itself remains 24px. */
 button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 .orderable>.drag-handle { min-width: 24px; }
 
-/* Shared list-page presentation (UI-3). */
+/* Shared list-page presentation. */
 .list-page-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
 .list-page-header p { margin: 0; color: var(--muted-foreground); font-size: var(--text-sm); }
 .ui-list-row.search-result { border: 0; border-radius: var(--radius-lg); cursor: default; }
@@ -1106,11 +1106,11 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 .trusted-browser-current { flex-shrink: 0; }
 .trusted-browser-times { display: block; font-size: var(--text-sm); color: var(--muted-foreground); }
 .trusted-browser-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
-/* AT-480: Rename, Automatic revocation and Revoke are icon buttons (colours are the kit's utilities on the buttons: they sit above this sheet). */
+/* Rename, Automatic revocation and Revoke are icon buttons (colours are the kit's utilities on the buttons: they sit above this sheet). */
 /* Below 640 px the buttons wrap under line 2 and each glyph is centred in its tap area: pull the group back by that inset so the first glyph lines up with the name's left edge. The tap areas keep 44 px and their spacing. */
 @media (max-width: 639px) { .trusted-browser-actions { --action-inset: calc((max(var(--space-7), var(--hit-height, var(--space-7))) - var(--space-4)) / 2); margin-inline-start: calc(var(--action-inset) * -1); } }
 
-/* Phone targets (artboards 5 and 6, contract A5): the header Channels and Members buttons and every sheet's Close are 44 px. */
+/* Phone targets: the header Channels and Members buttons and every sheet's Close are 44 px. */
 @media (max-width: 52rem) {
   .mobile-actions .icon-button { min-width: 2.75rem; min-height: 2.75rem; }
 }
@@ -1119,7 +1119,7 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 /* Storage diagnostics stays inside the Settings panel at phone widths. */
 .storage-notice { min-width: 0; overflow-wrap: anywhere; }
 
-/* A failed open's Retry beside the control used: above a list row's stretched primary target, and free to wrap (JUMPTO B-3). */
+/* A failed open's Retry beside the control used: above a list row's stretched primary target, and free to wrap. */
 .open-failure-retry { position: relative; z-index: var(--z-base); }
 .attachment-list-row .ui-list-footer { white-space: normal; overflow: visible; }
 
@@ -1145,13 +1145,13 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
   .plugin-source-controls .ui-button { min-height: 44px; }
 }
 
-/* RINGFIT FR-5: the recipients start at the left and Priority sits at the row's right end, on the first line. */
-.composer-meta { flex-wrap: nowrap; align-items: flex-start; justify-content: space-between; margin-bottom: calc(var(--space-1_5) - var(--space-1)); /* AT-384: the space below the row (to the message box) equals the space above it (to the divider): the composer's 6 px padding */ }
+/* The recipients start at the left and Priority sits at the row's right end, on the first line. */
+.composer-meta { flex-wrap: nowrap; align-items: flex-start; justify-content: space-between; margin-bottom: calc(var(--space-1_5) - var(--space-1)); /* The space below the row (to the message box) equals the space above it (to the divider): the composer's 6 px padding */ }
 .composer-meta > .recipients-field { flex: 1 1 auto; }
 .composer-meta > .priority-field { flex: none; margin-inline-start: auto; min-height: max(var(--control-height), var(--hit-height)); }
-/* RINGFIT FR-9: the key hint shares the toolbar line, between the attach and send buttons. */
+/* The key hint shares the toolbar line, between the attach and send buttons. */
 .composer-actions > .hint { flex: 1 1 0; min-width: 0; font-size: var(--text-sm); }
-/* RINGFIT FR-7: a message's attachment tile has two lines: icon and name, then the size and the actions. */
+/* A message's attachment tile has two lines: icon and name, then the size and the actions. */
 .message-attachments .attachment-item { display: grid; grid-template-columns: 1rem minmax(0, 1fr); align-items: center; column-gap: var(--space-1_5); row-gap: var(--space-1); }
 .message-attachments .attachment-file, .message-attachments .attachment-file-title { display: contents; }
 .message-attachments .attachment-item > .icon, .message-attachments .attachment-item > svg { grid-area: 1 / 1; align-self: center; }
@@ -1181,18 +1181,18 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 .message-attachments .attachment-file > :not(.attachment-file-title), .message-attachments .attachment-item > .validation-error { grid-column: 1 / -1; grid-row: 3; }
 .ui-truncated-text { gap: 0; }
 
-/* DSYS-1 review: a radio or checkbox row is the mark and its label on one line, the whole row the hit area (C); a fieldset in a dialog or panel has no frame of its own (I). */
+/* review: a radio or checkbox row is the mark and its label on one line, the whole row the hit area (C); a fieldset in a dialog or panel has no frame of its own (I). */
 label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: row; align-items: center; gap: var(--space-2); min-height: max(var(--control-height), var(--hit-height)); font-weight: 400; cursor: pointer; }
-/* ST-4/ST-5: options in a settings row sit on a 28 px pitch (a 20 px line and the 8 px gap); a coarse pointer keeps a 44 px tap area by extending it invisibly. */
+/* options in a settings row sit on a 28 px pitch (a 20 px line and the 8 px gap); a coarse pointer keeps a 44 px tap area by extending it invisibly. */
 .ui-form-control :is(label.ui-choice, .accent-swatch) { min-height: var(--leading-sm); position: relative; }
 .ui-form-control label.ui-choice .choice-mark { margin: 0; }
 @media (pointer: coarse) { .ui-form-control :is(label.ui-choice, .accent-swatch)::after { content: ""; position: absolute; inset-inline: 0; top: 50%; height: 44px; transform: translateY(-50%); } }
 .ui-dialog fieldset, .details-panel fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .ui-dialog legend, .details-panel legend { padding: 0; }
-/* AT-349: the channel's agent checklist is a bordered box about eight rows tall that scrolls inside; rows are the compact control height (44px at phone width via --hit-height). */
+/* the channel's agent checklist is a bordered box about eight rows tall that scrolls inside; rows are the compact control height (44px at phone width via --hit-height). */
 .agent-checklist { --agent-row: max(1.75rem, var(--hit-height)); box-sizing: border-box; margin-top: var(--space-2); padding: var(--space-1) var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-md); max-height: calc(8.5 * var(--agent-row) + 2 * var(--space-1) + 2px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
 .agent-checklist label.ui-choice { min-height: var(--agent-row); gap: var(--space-2); }
-/* SP-2: a text action under a message starts on the body's x: an empty picture stack leaves no gap before the label (L). */
+/* a text action under a message starts on the body's x: an empty picture stack leaves no gap before the label (L). */
 .receipt-trigger .avatar-stack:empty { display: none; }
 /* The viewer's toolbar is a dark surface in both themes: its outline buttons take the viewer's own colours (M). */
 .image-viewer-toolbar { --background: transparent; --border: var(--viewer-border); --input: var(--viewer-border); --foreground: var(--viewer-foreground); --accent: var(--viewer-hover); }
@@ -1236,7 +1236,7 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 }
 .settings-tab-cue { font-size: var(--text-2xl); }
 
-/* AT-341 QR-1: when Members is a page panel, its heading uses the same title
+/* when Members is a page panel, its heading uses the same title
    metrics and vertical padding as the conversation heading beside it. */
 @media (min-width: 40.0625rem) {
   #roster-panel { padding-block-start: 0; }
@@ -1270,7 +1270,7 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 }
 .plugin-source h3 { font-size: var(--text-base); line-height: var(--leading-base); }
 
-/* AT-342 DSYS-2: remaining list and detail surfaces use the shared page rhythm. */
+/* remaining list and detail surfaces use the shared page rhythm. */
 .question-detail-heading-spacer { display: block; width: 0; height: var(--control-height); }
 .banner-search .search-results { margin-bottom: 0; gap: 0; }
 .details-panel section.attachment-list { margin-block-start: 0; }
@@ -1282,11 +1282,11 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 .runtime-plugin-list > .runtime-card:last-child { border-bottom: 0; }
 .runtime-card > .ui-details-summary, .runtime-card > details > .ui-details-summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
 .runtime-card > .ui-details-summary > strong, .runtime-card > details > .ui-details-summary > strong { font-weight: 500; overflow-wrap: anywhere; }
-/* AT-426: the plugin-details ⚠ sits outside the summary, over the title row, right after the name (placed by PluginCard). */
+/* the plugin-details ⚠ sits outside the summary, over the title row, right after the name (placed by PluginCard). */
 .runtime-card { position: relative; }
 .runtime-card-tip { position: absolute; display: flex; translate: 0 -50%; }
 
-/* ST-8: the attachment list runs the width of its container with 1 px dividers; the hover fill is inset 4 px from both sides and rounded, so it never touches the edges. */
+/* the attachment list runs the width of its container with 1 px dividers; the hover fill is inset 4 px from both sides and rounded, so it never touches the edges. */
 .attachment-list > ul.ui-list { max-width: none; }
 .attachment-list .attachment-item { position: relative; isolation: isolate; padding: var(--space-3); border: 0; border-radius: 0; background: transparent; }
 /* The divider is a line under each row but the last, behind the inset hover fill (a pseudo-element, so the kit's own border rules cannot remove it). */
@@ -1294,44 +1294,44 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 .attachment-list .attachment-item:is(:hover, :focus-within) { background: transparent; }
 .attachment-list .attachment-item::before { content: ""; position: absolute; inset-block: 0; inset-inline: var(--space-1); z-index: calc(var(--z-base) - 1); border-radius: var(--radius-md); pointer-events: none; }
 .attachment-list .attachment-item:is(:hover, :focus-within)::before { background: var(--row-hover); }
-/* ST-7: the sort menu's checked choice. */
+/* the sort menu's checked choice. */
 .ui-menu-check { display: inline-grid; place-items: center; width: 1rem; flex: none; }
 .ui-menu-check .icon { width: 1rem; height: 1rem; }
 
-/* AT-426: a long state badge wraps instead of squeezing the plugin's name; on a phone it goes under the name. */
+/* a long state badge wraps instead of squeezing the plugin's name; on a phone it goes under the name. */
 .plugin-row > .plugin-state { white-space: normal; text-align: start; height: auto; }
 @media (max-width: 639px) {
   .plugin-row { grid-template-columns: minmax(0, 1fr); }
   .plugin-row > .plugin-state { justify-self: start; }
 }
 
-/* AT-426: under the Settings h2 these are h3 (heading order); "Available" keeps the 14 px size it had as an h4. */
+/* under the Settings h2 these are h3 (heading order); "Available" keeps the 14 px size it had as an h4. */
 .runtime-subheading { font-size: var(--text-sm); line-height: var(--leading-sm); }
-/* AT-426: a warned card keeps room after its name for the ⚠ and the overhang of its 44 px tap target, so a name that wraps never puts the icon or its target on the state badge. */
+/* a warned card keeps room after its name for the ⚠ and the overhang of its 44 px tap target, so a name that wraps never puts the icon or its target on the state badge. */
 .runtime-card-warned > details > .ui-details-summary > strong { padding-inline-end: var(--info-tip-reserve); }
 
-/* AT-437 / CO-23 and R-17a: the storage lines, one per row, laid over the foot of the message list above the composer. They take no space, so they never move the composer. */
+/* the storage lines, one per row, laid over the foot of the message list above the composer. They take no space, so they never move the composer. */
 .pane-notes { position: absolute; inset-inline: 0; bottom: 0; display: grid; margin: 0; background: var(--card); pointer-events: none; }
 .pane-notes > p { margin: 0; padding: var(--space-2); color: var(--muted-foreground); font-size: var(--text-sm); line-height: var(--leading-sm); overflow-wrap: anywhere; }
-/* AT-437: while the lines show, the list keeps their height clear below its last message and Jump to latest sits above them. */
+/* while the lines show, the list keeps their height clear below its last message and Jump to latest sits above them. */
 .message-pane > .messages-region { padding-bottom: calc(var(--space-4) + var(--pane-notes-height, 0px) + var(--unread-scroll-space, 0px)); scroll-padding-bottom: calc(var(--space-14) + var(--pane-notes-height, 0px)); }
 .message-pane > .new-messages { bottom: calc(var(--pane-notes-height, 0px) + .75rem); }
 
-/* AT-452 W-3: the automatic-revocation switch with its After select: side by side, the select below the switch when the row is narrow. */
+/* the automatic-revocation switch with its After select: side by side, the select below the switch when the row is narrow. */
 .expiry-control { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); min-width: 0; }
 .expiry-after { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
 .expiry-popover { min-width: 0; }
 
-/* AT-456: numbers that change in place keep their width. */
+/* numbers that change in place keep their width. */
 time, .ui-badge, .icon-text, .unread-bar, .pairing-code-expiry, .question-count-badge, .attachment-page-number, .question-number { font-variant-numeric: tabular-nums; }
 
-/* AT-460: the Language select and its ⓘ share one line under the section title. */
+/* the Language select and its ⓘ share one line under the section title. */
 .language-control { display: flex; align-items: center; gap: var(--space-2); }
 
-/* UN-6: the update dot, 8 px in the primary colour with a 2 px ring in the surface it sits on; no motion. */
+/* the update dot, 8 px in the primary colour with a 2 px ring in the surface it sits on; no motion. */
 .update-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--primary); flex: none; pointer-events: none; }
 .topbar-settings, .more-button { position: relative; }
 .update-dot-button { position: absolute; top: 4px; inset-inline-end: 4px; box-shadow: var(--shadow-update-dot); }
-/* The Plugins tab's own flex gap is the 6 px (UN-6); only the menu row's inline label needs a margin. */
+/* The Plugins tab's own flex gap is the 6 px; only the menu row's inline label needs a margin. */
 .update-dot-tab { vertical-align: middle; }
 .ui-menu-label > .update-dot-tab { margin-inline-start: var(--space-1_5); }

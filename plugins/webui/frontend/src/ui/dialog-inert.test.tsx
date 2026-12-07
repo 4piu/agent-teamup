@@ -4,7 +4,7 @@ import {act} from "react";
 import {createRoot, type Root} from "react-dom/client";
 import {Dialog} from "./dialog";
 
-// AT-364: dialogs overlap now that a closing one stays on the page; the page behind stays inert while any is open and is given back by the last.
+// dialogs overlap now that a closing one stays on the page; the page behind stays inert while any is open and is given back by the last.
 let root: Root | undefined, host: HTMLElement | undefined;
 afterEach(() => { act(() => root?.unmount()); host?.remove(); root = undefined; host = undefined; document.body.innerHTML = ""; });
 it("keeps the page inert until the last overlapping dialog closes", async () => {

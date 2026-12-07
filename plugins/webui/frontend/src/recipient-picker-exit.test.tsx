@@ -5,7 +5,7 @@ import {createRoot, type Root} from "react-dom/client";
 import {RecipientPicker} from "./recipient-picker";
 import type {Member} from "./types";
 
-// AT-364: the picker is the same element through its close (marked closing and inert), and is placed from its layout size.
+// the picker is the same element through its close (marked closing and inert), and is placed from its layout size.
 let root: Root | undefined, host: HTMLElement | undefined;
 const proto = HTMLElement.prototype as unknown as {showPopover?: () => void; hidePopover?: () => void};
 const matches = Element.prototype.matches;

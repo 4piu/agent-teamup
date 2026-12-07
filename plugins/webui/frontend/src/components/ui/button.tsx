@@ -3,7 +3,7 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 
 /**
- * DS-5/DS-7: a variant with a resting cue is a fill (`default`, `secondary`, `destructive`) or a border (`outline`); `ghost` and `link`
+ * a variant with a resting cue is a fill (`default`, `secondary`, `destructive`) or a border (`outline`); `ghost` and `link`
  * have none and are for icon buttons, header actions and text under a message. Sizes: `default` follows the surface (regular or
  * compact, ui.css), `sm` is compact whatever the surface, `icon` is the icon button of the surface and `icon-sm` the compact one.
  */
@@ -12,7 +12,7 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        // A disabled solid button is the same button dimmed, its label still at 3:1 or more against its own fill (P-12a); the shared 50% would leave under 3:1.
+        // A disabled solid button is the same button dimmed, its label still at 3:1 or more against its own fill; the shared 50% would leave under 3:1.
         default: "bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-80",
         outline:
           "border-border bg-background shadow-xs hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground dark:border-dark-control-fill dark:bg-dark-control-fill/30 dark:hover:bg-dark-control-fill/50",

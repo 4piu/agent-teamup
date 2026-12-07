@@ -18,7 +18,7 @@ function ErrorNotice({error, dismiss, retry}: {error: Notice | null; dismiss: (e
     action={retry ? {label: t("trusted.tryAgain"), onClick: retry} : undefined} onDismiss={() => dismiss(error)} dismissLabel={t("trusted.dismissError")} />;
 }
 
-/** The After choices of the automatic-revocation setting (W-3). */
+/** The After choices of the automatic-revocation setting. */
 const daysText = (days: string) => t("trusted.days", {count: Number(days), days});
 /** Labels are read when shown (a getter), so they follow the page's language. */
 export const afterPresets: Array<{value: string; label: string}> = ["1", "7", "30", "90"].map(value => ({value, get label() { return daysText(value); }}));
@@ -44,7 +44,7 @@ export function expiryText(client: Pick<TrustedClient, "expire_after_days">): st
 }
 
 /**
- * The switch **Automatically revoke if inactive** with its **After** select (W-3). Off saves no automatic revocation and disables After;
+ * The switch **Automatically revoke if inactive** with its **After** select. Off saves no automatic revocation and disables After;
  * on saves the shown After value (30 days when none was stored); choosing a value saves it. `days` is the stored value: a string, null for
  * none, undefined while it is not known yet.
  */
@@ -103,7 +103,7 @@ export function PairingCodeBlock({code, receivedAt = 0, now = monotonicNow, onEx
   </FormRow>;
 }
 
-/** Settings → Access: who can open the room (AT-40). */
+/** Settings → Access: who can open the room. */
 export function TrustedClientSettings({access}: {access: BrowserAccess}) {
   const t = useT();
   const store = useMemo(() => new TrustedClientsStore(createBrowserTransport(access, access.path), () => access.deny()), [access]);

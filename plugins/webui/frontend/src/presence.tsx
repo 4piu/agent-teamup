@@ -18,7 +18,7 @@ export function useReleaseClosed() { return useContext(Closing).release; }
  * A part its owner mounts only while it is wanted (`{wanted && <Dialog/>}`) would vanish in one frame. Wrap it instead:
  * `<Presence>{wanted && <Dialog/>}</Presence>`. When it is no longer wanted the same element keeps rendering, told to close
  * (the kit's dialog, sheet and popover read `useClosing`; a plain element takes the `closing` props), so its own close motion runs on the live element; it is dropped when that motion has run.
- * A part wanted again meanwhile is the same element with `reuse` (a popover: its motion reverses from where it is, MO-2); otherwise it is a
+ * A part wanted again meanwhile is the same element with `reuse` (a popover: its motion reverses from where it is); otherwise it is a
  * new one, so a form never comes back with the last opening's state.
  */
 export const Presence = memo(function Presence({children, closing, reuse = false}: {children: ReactElement | null | false | undefined; closing?: Record<string, unknown>; reuse?: boolean}) {

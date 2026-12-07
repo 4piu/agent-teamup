@@ -2,7 +2,7 @@ import {describe, expect, it} from "vitest";
 import {chooseLanguage} from "./language";
 import {t, i18n} from "./i18n";
 
-describe("choosing the language (AT-460 L-1)", () => {
+describe("choosing the language", () => {
   it("follows the first browser language we have", () => {
     expect(chooseLanguage("auto", ["fr-CA", "en"])).toBe("fr");
     expect(chooseLanguage("auto", ["de", "es-MX"])).toBe("es");

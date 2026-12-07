@@ -12,7 +12,7 @@ afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.useRealT
 const message=(n:number):Message=>({id:`m${n}`,accepted_sequence:n,channel_id:"c",sender_member_id:"s",recipient_member_ids:[],content:{format:"text/plain",text:String(n)},priority:"normal",created_at:"2026-11-04T00:00:00Z"});
 const page=(before:number):MessagePage=>({messages:Array.from({length:Math.min(before,20)},(_,i)=>message(Math.max(1,before-19)+i)),has_more:before>20,next_at_or_before_sequence:Math.max(0,before-20)});
 
-it.each(["involving","mentions"] as const)("PAGESCALE %s keeps older pages and serves a one-second burst with only the newest page",async kind=>{
+it.each(["involving","mentions"] as const)("%s keeps older pages and serves a one-second burst with only the newest page",async kind=>{
   vi.useFakeTimers();
   const snapshot={through_sequence:60,caller:{member_id:"self"}} as RoomSnapshot;
   const read=vi.fn(async(_id:string,before:number)=>page(before));
@@ -31,7 +31,7 @@ it.each(["involving","mentions"] as const)("PAGESCALE %s keeps older pages and s
   expect(host.querySelector("li")!.textContent).toBe("m62");expect(host.querySelector("li:last-child")!.textContent).toBe("m1");
 });
 
-it("READSCROLL R-8 a person's scroll within one scroller height of an end loads that end; a programmatic scroll never does",async()=>{
+it("a person's scroll within one scroller height of an end loads that end; a programmatic scroll never does",async()=>{
   const loadNewer=vi.fn(),loadOlder=vi.fn();
   const controller={current:()=>({selectedChannelID:"c"}),loadNewer,loadOlder} as unknown as RoomController;
   function View(){const ref=useRef<HTMLElement|null>(null),auto=useHistoryAutoload(ref,controller,true,"c");return <section ref={ref} onScroll={auto.onScroll}/>;}
@@ -56,7 +56,7 @@ it("READSCROLL R-8 a person's scroll within one scroller height of an end loads 
 });
 
 
-it.each(["involving","mentions"] as const)("PS-7 %s reconnect catches up in two pages and replaces an unbridged gap",async kind=>{
+it.each(["involving","mentions"] as const)("%s reconnect catches up in two pages and replaces an unbridged gap",async kind=>{
   const snapshot={through_sequence:160,caller:{member_id:"self"}} as RoomSnapshot;
   const read=vi.fn(async(_id:string,before:number)=>page(before));
   const controller={involvingMessages:read,mentionedMessages:read,retainMessageWindow:vi.fn(),releaseMessageWindow:vi.fn()} as unknown as RoomController;

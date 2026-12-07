@@ -16,7 +16,7 @@ const loaded = () => Promise.resolve(new Response(JSON.stringify(french)));
 const failing = () => Promise.resolve(new Response("{}", {status: 503}));
 const noticeText = (host: HTMLElement) => host.querySelector(".storage-notice")?.textContent;
 
-// AT-460 L-2, L-3, L-10: every screen drawn before the app mounts, against the three states of the chosen catalog.
+// every screen drawn before the app mounts, against the three states of the chosen catalog.
 // [name, screen, English heading, English body, French heading, French body]
 const screens: Array<[string, () => ReactElement, string, string, string, string]> = [
   ["the tab waiting screen", () => <TabLimitScreen/>, "Too many Teamup tabs", "4 tabs are already open. This one connects when one closes.", french["tabLimit.heading"], french["tabLimit.message"]],
@@ -41,7 +41,7 @@ describe("the screens before the app mounts", () => {
       expect(noticeText(host)).toBeUndefined();
       await stop();
     });
-    it("failed: stays in English, silently (the room page tells it, L-3)", async () => {
+    it("failed: stays in English, silently (the room page explains the failure)", async () => {
       const {host, stop} = await mount();
       await act(async () => { await applyLanguage("fr", [], failing); });
       expect(host.querySelector("h1")!.textContent).toBe(english);

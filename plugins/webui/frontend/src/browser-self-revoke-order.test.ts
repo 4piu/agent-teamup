@@ -46,7 +46,7 @@ async function fixture() {
   return {access, store, fetcher, receipt: (status = 200) => receipt(json(status === 200 ? {revision: 2} : {error: {code: "trust_unwritable"}}, status)), loseReceipt: () => loseReceipt(new TypeError("response lost")), external: () => {revoked = true;}};
 }
 
-it("P-2 self-revoke keeps its sentence when the stream closes before its successful receipt", async () => {
+it("self-revoke keeps its sentence when the stream closes before its successful receipt", async () => {
   const f = await fixture();
   const revoke = f.store.revoke(id);
   await vi.waitFor(() => expect(f.fetcher.mock.calls.some(([url]) => String(url).endsWith(":revoke"))).toBe(true));
@@ -60,7 +60,7 @@ it("P-2 self-revoke keeps its sentence when the stream closes before its success
   expect(say(f.access.error)).toBe(selfText);
 });
 
-it("P-2 receipt-first self-revoke control keeps its sentence", async () => {
+it("receipt-first self-revoke control keeps its sentence", async () => {
   const f = await fixture();
   const revoke = f.store.revoke(id);
   f.receipt();
@@ -70,7 +70,7 @@ it("P-2 receipt-first self-revoke control keeps its sentence", async () => {
   expect(say(f.access.error)).toBe(selfText);
 });
 
-it("P-2 external-revoke control keeps the unauthenticated sentence", async () => {
+it("external-revoke control keeps the unauthenticated sentence", async () => {
   const f = await fixture();
   f.external();
   await f.access.checkStream();
@@ -78,7 +78,7 @@ it("P-2 external-revoke control keeps the unauthenticated sentence", async () =>
   expect(say(f.access.error)).toBe(externalText);
 });
 
-it.each(["refused", "lost"])("P-2 %s self-revoke receipt cannot claim confirmed self-revocation", async outcome => {
+it.each(["refused", "lost"])("%s self-revoke receipt cannot claim confirmed self-revocation", async outcome => {
   const f = await fixture();
   const revoke = f.store.revoke(id);
   const rejected = expect(revoke).rejects.toThrow();

@@ -49,7 +49,7 @@ export interface MessageRowProps {
   reactionsArchived?: boolean;
   /** The batch of questions on this message, after its body and before files. */
   questions?: React.ReactNode;
-  /** Opens the message a Teamup mail is about; false when it can't be read (W5-5). */
+  /** Opens the message a Teamup mail is about; false when it can't be read. */
   onOpenRegarding?: (messageID: string) => Promise<boolean | undefined>;
   composeLocked: boolean;
   onReply: (message: Message, all: boolean) => void;
@@ -86,7 +86,7 @@ export function MessageRow({message, senderName, recipientNames, continued, repl
   const actionsAnchor = useRef<HTMLDivElement>(null);
   const [regardingGone, setRegardingGone] = useState(false);
   const regardingOpen = useOpenFailure(message.regarding_message_id ?? "");
-  // On a touch device the actions are one overflow button; its sheet lists them with icons leading (contract UI-2 §1).
+  // On a touch device the actions are one overflow button; its sheet lists them with icons leading.
   const replyLocked = composeLocked || isTeamupMail(message);
   const refusal = isTeamupMail(message) ? teamupRefusalText() : undefined;
   const refusalID = useId();

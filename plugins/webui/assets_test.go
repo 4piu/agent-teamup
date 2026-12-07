@@ -48,7 +48,7 @@ func TestEmbeddedRoomShellBuild(t *testing.T) {
 			t.Fatalf("room shell omitted endpoint %q", endpoint)
 		}
 	}
-	// P6 R-5/R-12a/R-46 replace service operations with connected hosts,
+	// replace service operations with connected hosts,
 	// worker admission, command history and reads of the exact admitted command.
 	// Member and command IDs are interpolated, so check their stable route parts.
 	for _, endpoint := range [][]byte{[]byte("/api/v1/hosts"), []byte("/api/v1/workers"), []byte("/api/v1/workers/"), []byte("/commands?"), []byte("/commands/")} {
@@ -56,7 +56,7 @@ func TestEmbeddedRoomShellBuild(t *testing.T) {
 			t.Fatalf("room shell omitted worker endpoint %q", endpoint)
 		}
 	}
-	// P6 R-1/R-36/R-46 retain independent mail pause and host/command hints.
+	// retain independent mail pause and host/command hints.
 	for _, feature := range [][]byte{[]byte("mail_paused"), []byte("host.updated"), []byte("worker.command")} {
 		if !bytes.Contains(script, feature) {
 			t.Fatalf("room shell omitted worker feature %q", feature)
@@ -73,7 +73,7 @@ func TestEmbeddedRoomShellBuild(t *testing.T) {
 			t.Fatalf("room shell still contains removed delivery feature %q", removed)
 		}
 	}
-	// P5-2 uses Seen receipts and ordinary messages instead of notices and
+	// The Web UI uses Seen receipts and ordinary messages instead of notices and
 	// acknowledgment/summary controls. Keep the retired route suffixes absent.
 	for _, removed := range [][]byte{[]byte("/inbox:acknowledge"), []byte("/inbox/summary"), []byte("/notices/"), []byte("/room-actions")} {
 		if bytes.Contains(script, removed) {

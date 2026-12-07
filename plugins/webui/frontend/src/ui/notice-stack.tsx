@@ -11,7 +11,7 @@ export function dedupeNotices(notices: Notice[]): Notice[] {
 }
 
 /**
- * The one region at the top of the main content for info and warning notices (P13). It sits in the page flow, so it never
+ * The one region at the top of the main content for info and warning notices. It sits in the page flow, so it never
  * overlays the composer or the profile. Renders nothing when there is nothing to say.
  */
 export function NoticeStack({notices}: {notices: Notice[]}) {

@@ -1,7 +1,7 @@
 import {describe, expect, it} from "vitest";
 import {cancelReply, rememberAddressing} from "./reply-cancel";
 
-// REPLYCARET U-1: the cancel-reply decision (RC-1).
+// the cancel-reply decision.
 const restore = {recipients: ["a", "b"], aggregate: true, channelID: "global"};
 const defaults = (id: string | undefined) => ({ids: id === "webui" ? ["x"] : [], aggregate: true});
 

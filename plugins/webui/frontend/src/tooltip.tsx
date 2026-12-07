@@ -87,7 +87,7 @@ export function TooltipLayer() {
     };
   }, []);
 
-  // The tooltip fades out where it was (AT-364, MO-1): the last one stays on screen, inert, until its close motion ends.
+  // The tooltip fades out where it was: the last one stays on screen, inert, until its close motion ends.
   const last = useRef<Tip>(undefined);
   const [leaving, setLeaving] = useState<Tip>();
   useLayoutEffect(() => {

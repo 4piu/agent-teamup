@@ -10,7 +10,7 @@ export interface ConfigEntry {
   unit: ConfigUnit; minimum: number | null; maximum: number | null; never_value: number | null;
   key: string; saved: unknown; running: unknown; default: unknown;
   start_only: boolean; applies_at_next_start: boolean; meaning: string;
-  /** S-2: the key of a boolean entry whose `true` makes this entry matter; the page shows it only then. */
+  /** the key of a boolean entry whose `true` makes this entry matter; the page shows it only then. */
   shown_with?: string | null;
 }
 export interface ConfigDocument extends ConfigBase {problems: string[]; entries: ConfigEntry[]; files_edited?: boolean}
@@ -69,7 +69,7 @@ export class ConfigSettingsStore {
     },10000);
   }
   /**
-   * CF-3: one read at a time. A request made while a read is in flight, or while a save or reload runs, waits; one read is sent when
+   * one read at a time. A request made while a read is in flight, or while a save or reload runs, waits; one read is sent when
    * it can be (the one in flight has ended, the save or reload is over or is sending its own read-back), and its answer serves every
    * request made before it was sent. A request made after it was sent needs the next read.
    */
@@ -94,7 +94,7 @@ export class ConfigSettingsStore {
   ensure(): void {
     if (this.view.document === undefined && this.view.error === undefined && this.inflight === undefined && this.queue.length === 0 && !this.view.saving && !this.view.reloading) void this.load();
   }
-  /** The read after a save or a reload (R-3a): the one read that starts once the write has answered, serving every request made meanwhile. */
+  /** The read after a save or a reload: the one read that starts once the write has answered, serving every request made meanwhile. */
   private async readBack(): Promise<ConfigDocument | undefined> {
     this.readBackReady = true;
     try { return await this.request(); } finally { this.readBackReady = false; }

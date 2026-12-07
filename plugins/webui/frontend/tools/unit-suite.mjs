@@ -1,4 +1,4 @@
-// The Web UI unit suite's shape, in one place (UNITLOUD, AT-283).
+// The Web UI unit suite's shape, in one place.
 //
 // vite.config.ts loads these values for vitest, and tools/run-unit-tests.mjs
 // loads the same ones to prove that a run really ran every test file, so the
@@ -92,12 +92,12 @@ function resolvesFrom(pkgRoot, name) {
   }
 }
 
-// UNITLOUD L-1 (spec change 50e0230, 2026-11-05): the name of the first
+// Find the name of the first
 // package from package.json — dependencies, then devDependencies, each in
 // file order — whose package.json does not resolve from the package root,
 // or null when the install is complete. The test files' imports are not
 // read or parsed and versions are not compared: a file that imports
-// something undeclared and fails to load is L-2's failure to report.
+// something undeclared and fails to load is reported when the runner checks which test files ran.
 // An unreadable manifest gets the same interface rather than a crash.
 export function missingUnitTestDependency(pkgRoot) {
   let manifest;

@@ -28,7 +28,7 @@ export interface MenuItem {
   detail?: string;
   /** Selecting the row leaves the menu open, so the person sees the state change. */
   keepOpen?: boolean;
-  /** A small update dot after the label (UN-8); `ariaLabel` then names the row with that fact. */
+  /** A small update dot after the label; `ariaLabel` then names the row with that fact. */
   dot?: boolean;
   ariaLabel?: string;
 }
@@ -53,7 +53,7 @@ export function Menu({trigger, items, onSelect, onOpenChange, className, note, o
   });
   const movingAnchor = useMovingAnchor(triggerElement, !point && isOpen);
   const [popup, setPopup] = usePopupFocusRef(triggerElement);
-  // Base UI would return focus when the exit motion ends; it returns now (AT-364, MO-2).
+  // Base UI would return focus when the exit motion ends; it returns now.
   useReturnFocusAtClose(open ?? internalOpen, popup, () => finalFocus ? (closeReason.current === "escape-key" ? finalFocus() : null) : triggerElement);
   const choices = items.some((item) => item.checked !== undefined);
   // Item actions own their resulting focus; only Escape requests an explicit return.
@@ -65,7 +65,7 @@ export function Menu({trigger, items, onSelect, onOpenChange, className, note, o
   }, [open, focusFirst]);
   return <BaseMenu.Root open={isOpen} onOpenChange={(open, details) => {closeReason.current = open ? undefined : details.reason;setInternalOpen(open);onOpenChange?.(open);}}>
     <BaseMenu.Trigger ref={setTriggerElement} render={trigger} />
-    {/* A menu that has started to close takes no Tab stop and no pointer while its exit motion runs (CP-7). The positioner is inert, not only the popup: Base UI's focus guards sit beside the popup inside it (AT-396). */}
+    {/* A menu that has started to close takes no Tab stop and no pointer while its exit motion runs. The positioner is inert, not only the popup: Base UI's focus guards sit beside the popup inside it. */}
     {/* Keep the press point inside the menu gutter even when collision makes it open above. */}
     <BaseMenu.Portal keepMounted><BaseMenu.Positioner inert={!isOpen} positionMethod="fixed" className="ui-positioner z-toast" align={point ? "start" : align} sideOffset={point ? -2 : 4} collisionPadding={edge} anchor={point ? {getBoundingClientRect: () => new DOMRect(point.x, point.y, 0, 0)} : movingAnchor}>
       <BaseMenu.Popup ref={setPopup} tabIndex={0} finalFocus={false} className={cn("ui-popup ui-menu max-w-(--available-width) min-w-48", menuPopupClass, className)}>

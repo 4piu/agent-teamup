@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// AT-428. The page's own navigations against a pending focus reveal, with real article geometry (orders from the AT-428 writer review): Jump to
+// The page's own navigations against a pending focus reveal, with real article geometry: Jump to
 // latest records its placement so an arrival before its scroll event follows; a native reveal that lands after the page navigated the reader is put
-// back where the page left them (MB-8, MB-11b(3)) unless the reader scrolled first; older and newer paging keep a reveal held until its event.
+// back where the page left them unless the reader scrolled first; older and newer paging keep a reveal held until its event.
 import {act, useRef} from "react";
 import {createRoot} from "react-dom/client";
 import {expect, test, vi} from "vitest";

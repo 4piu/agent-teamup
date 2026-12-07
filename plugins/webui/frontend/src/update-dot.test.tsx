@@ -3,12 +3,12 @@ import {describe, expect, it, vi} from "vitest";
 import {RuntimeController, updateCheckInterval, updateWaiting, type PluginReleases} from "./runtime";
 import type {RoomTransport} from "./transport";
 
-// AT-507 A-3: UN-5 and UN-7, the update dot's logic.
+// the update dot's logic.
 const installed = (version: string | undefined, id = "teamup.session-manager") => [{plugin_id: id, observed_version: version}];
 const releases = (newest: string, state: PluginReleases["releases_state"] = "available", id = "teamup.session-manager"): PluginReleases =>
   ({releases_state: state, plugins: [{plugin_id: id, newest_version: newest, versions: [newest]}]});
 
-describe("AT-507 UN-5 when the dot shows", () => {
+describe("when the dot shows", () => {
   it.each([
     ["0.1.0", "0.2.0", "available", true],
     ["0.2.0", "0.2.0", "available", false],
@@ -37,7 +37,7 @@ function setup(answer: (path: string) => unknown) {
   return {runtime, fetchJSON, timers, dot, flush};
 }
 
-describe("AT-507 UN-5 the page's reads", () => {
+describe("the page's reads", () => {
   it("reads once on watching, then again every 24 hours, and stops when released", async () => {
     let newest = "0.2.0";
     const {runtime, fetchJSON, timers, dot, flush} = setup(path => path === "/api/v1/plugin-releases" ? releases(newest) : {plugins: installed("0.1.0")});
@@ -61,7 +61,7 @@ describe("AT-507 UN-5 the page's reads", () => {
   });
 });
 
-describe("AT-507 UN-7 Settings › Plugins reads refresh the dot", () => {
+describe("Settings › Plugins reads refresh the dot", () => {
   it("a Plugins read that finds a newer release raises the dot, and an install that brings the plugin up to date clears it", async () => {
     let version = "0.1.0", newest = "0.1.0";
     const {runtime, dot} = setup(path => path === "/api/v1/plugin-releases" ? releases(newest) : path === "/api/v1/plugins" ? {plugins: installed(version)} : {outcome: "updated"});
@@ -83,7 +83,7 @@ describe("AT-507 UN-7 Settings › Plugins reads refresh the dot", () => {
 });
 
 import {moreMenuItems} from "./more-menu";
-describe("AT-507 UN-8 phone width", () => {
+describe("phone width", () => {
   const notifications = {enabled: false, support: "supported"} as never;
   it("the More menu's Settings row carries the dot and its own accessible name only while an update waits", () => {
     const row = (waiting?: boolean) => moreMenuItems(notifications, false, waiting).find(item => item.id === "settings")!;
@@ -93,7 +93,7 @@ describe("AT-507 UN-8 phone width", () => {
   });
 });
 
-describe("AT-507 review: the watch's lifetime and ordering", () => {
+describe("review: the watch's lifetime and ordering", () => {
   it("releasing the watch while a read is in flight arms no timer and patches nothing", async () => {
     let done!: (value: unknown) => void;
     const {runtime, timers, dot} = setup(path => new Promise(resolve => { if (path === "/api/v1/plugin-releases") done = resolve; else resolve({plugins: installed("0.1.0")}); }));
@@ -129,7 +129,7 @@ describe("AT-507 review: the watch's lifetime and ordering", () => {
     const {runtime, dot} = setup(path => path === "/api/v1/plugin-releases" ? (defer ? new Promise(resolve => { release = resolve; }) : releases("0.2.0")) : {plugins: installed(version)});
     await runtime.open();
     defer = true; runtime.watchUpdates(); await new Promise(resolve => setTimeout(resolve, 0)); // the watch's read is in flight, with the old answer
-    defer = false; version = "0.2.0"; await runtime.refresh(); await runtime.refreshReleases(); // the install's refresh, then PP-11's read
+    defer = false; version = "0.2.0"; await runtime.refresh(); await runtime.refreshReleases(); // the install's refresh, then the release read
     release!(releases("0.2.0")); await new Promise(resolve => setTimeout(resolve, 0));
     expect(dot()).toBe(false);
     runtime.stop();

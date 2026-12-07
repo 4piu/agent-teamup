@@ -50,7 +50,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
 }) {
   const t = useT();
   const [query, setQuery] = useState("");
-  // At phone width search is a button until asked for (AT-361 PL-1); Back and Escape return focus to it.
+  // At phone width search is a button until asked for; Back and Escape return focus to it.
   const phone = usePhone();
   const searchButton = useRef<HTMLButtonElement>(null);
   const focusSearchButton = useRef(false);
@@ -71,7 +71,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
   const statusID = useId();
   const channelID = room.selectedChannelID;
   const channelName = (id: string) => room.snapshot?.channels.find((channel) => channel.id === id)?.name ?? "deleted channel";
-  // The shown results already answer this text and scope: nothing is read again (F-5).
+  // The shown results already answer this text and scope: nothing is read again.
   const answered = (shown: Results | undefined) => Boolean(shown && shown.query === query && shown.scope === scope && shown.channelID === (scope === "channel" ? channelID : undefined));
   const shownRef = useRef(results); shownRef.current = results;
   const tooLong = new TextEncoder().encode(query).length > maxQueryBytes;
@@ -120,7 +120,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
   // so an older answer or a stale continuation can never land.
   useEffect(() => {
     latest.current++;
-    // A change of query, scope or visibility ends the previous result's open: its failure and Retry go with it (B-3).
+    // A change of query, scope or visibility ends the previous result's open: its failure and Retry go with it.
     openAttempt.current++; setOpenFailed(undefined); setNotice(undefined);
     if (!expanded) return;
     setBusy(false);
@@ -135,7 +135,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
 
   const count = results?.messages.length ?? 0;
   useEffect(() => { if (error) requestAnimationFrame(() => panelRef?.current?.querySelector<HTMLElement>(".ui-alert")?.scrollIntoView({block:"nearest"})); }, [error, panelRef]);
-  // A result opens in its channel; the dropdown closes only on success, and a failure reads in the status line with Retry (B-3).
+  // A result opens in its channel; the dropdown closes only on success, and a failure reads in the status line with Retry.
   const openResult = async (message: Message) => {
     const mine = ++openAttempt.current;
     setNotice(undefined); setOpenFailed(undefined);
@@ -192,7 +192,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
 }
 
 /** The excerpt with its matched spans marked; code points, never markup. */
-/** `lead` windows the text (MB-5a for the row's excerpt, MB-5b for a file name): it starts at most that many characters before the first match. Without it the text is shown whole from its start. */
+/** `lead` windows the text (a row excerpt or a file name): it starts at most that many characters before the first match. Without it the text is shown whole from its start. */
 export function Excerpt({excerpt, format, className = "search-excerpt", lead}: {excerpt?: SearchExcerpt; format?: string; className?: string; lead?: number}) {
   const t = useT();
   // The core sends an excerpt with every result; a response without one is
@@ -216,7 +216,7 @@ export function Excerpt({excerpt, format, className = "search-excerpt", lead}: {
   return <span className={className} dir="auto">{excerpt.cut_before && "…"}{parts}{excerpt.cut_after && "…"}</span>;
 }
 
-/** Search names remain literal text; ranges use the same code-point marking as excerpts. Only the first matched name is trimmed to start near its match (MB-5b); the others are shown whole with their ranges marked. */
+/** Search names remain literal text; ranges use the same code-point marking as excerpts. Only the first matched name is trimmed to start near its match; the others are shown whole with their ranges marked. */
 export function SearchResultBody({message, excerpt}: {message: Message; excerpt?: React.ReactNode}) {
   const t = useT();
   const files = (message.search_files ?? []).flatMap(match => {

@@ -1,5 +1,5 @@
 /**
- * PF-3: with the on-screen keyboard open, the page's bottom edge is the keyboard's top edge.
+ * with the on-screen keyboard open, the page's bottom edge is the keyboard's top edge.
  *
  * Some browsers shrink only the visual viewport for the keyboard and may also move it down inside the layout viewport
  * (`offsetTop` above 0) to keep the caret in view. The room's frame must then be the visible box: as tall as the visual

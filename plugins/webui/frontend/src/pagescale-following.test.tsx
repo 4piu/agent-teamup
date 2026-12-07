@@ -33,7 +33,7 @@ async function mount(){
   return {controller,element:host.querySelector("section")!};
 }
 
-it("A-2 keeps following through a no-input layout displacement and the 300-row boundary",async()=>{
+it("keeps following through a no-input layout displacement and the 300-row boundary",async()=>{
   const {controller,element}=await mount();expect(element.scrollTop).toBe(4450);
   height=5407;client=628;element.scrollTop=4711;
   await act(async()=>element.dispatchEvent(new Event("scroll")));

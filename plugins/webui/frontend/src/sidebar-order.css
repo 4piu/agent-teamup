@@ -1,9 +1,9 @@
-/* The owner's order for the channel and member lists (AT-29): a drag handle
+/* The owner's order for the channel and member lists: a drag handle
    in the panel's left margin that shows on hover or focus, plus notices for a
    failed or conflicting move. Channel details owns the single-pointer buttons;
    rows retain drag and Alt+↑ / Alt+↓. */
 
-/* RINGFIT FR-6: the handle sits in the row's own left padding, inside its border box, --space-1 from the border and
+/* The handle sits in the row's own left padding, inside its border box, --space-1 from the border and
    from what follows it. Every row in a list has that padding, so their text starts at the same x (SP-9). The handle is
    out of the row's flow; the member row's grid keeps its two columns, with the avatar and the body placed explicitly. */
 .orderable { --drag-handle-width: 1.4rem; position: relative; }
@@ -23,7 +23,7 @@
 .order-notice { margin: var(--space-1_5) 0; padding: var(--space-1_5) var(--space-2); display: flex; align-items: center; gap: var(--space-1); font-size: var(--text-sm); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
 .order-notice > span { flex: 1; min-width: 0; }
 
-/* ST-6: a channel row highlights as one piece. The handle and the ⋯ draw no fill of their own in any state; on their own hover only the icon darkens. */
+/* a channel row highlights as one piece. The handle and the ⋯ draw no fill of their own in any state; on their own hover only the icon darkens. */
 .channel-row.orderable > .drag-handle, .channel-row.orderable > .drag-handle:is(:hover, :focus-visible, :active, [aria-expanded="true"]),
 .channel-row .channel-actions, .channel-row .channel-actions:is(:hover, :focus-visible, :active, [aria-expanded="true"]) { background: transparent; }
 .channel-row .channel-actions { color: var(--muted-foreground); }

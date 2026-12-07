@@ -20,7 +20,7 @@ describe("the usage summary", () => {
     expect(lines[0]).toMatchObject({percent: 50, fresh: true, warn: false});
     expect(lines[0].text).toMatch(/^Claude · 5-hour 50%, resets /);
   });
-  it("names a 43200-minute window monthly (QS-7)", () => {
+  it("names a 43200-minute window monthly", () => {
     const lines = usageLines([member("a", [win({bucket_id: "copilot", slot: "other", kind: "other", window_minutes: 43200, used_percent: 30})])], NOW, 80);
     expect(lines.map((line) => line.text.replace(/, resets .*$/, ""))).toEqual(["Copilot · monthly 30%"]);
   });
@@ -52,7 +52,7 @@ describe("the usage summary", () => {
     expect(text("opencode", null)).toBe("OpenCode · 5-hour 42%");
     expect(text("weird", null)).toBe("weird · 5-hour 42%");
   });
-  it("groups Antigravity windows by app and sorts by kind and shortened group (UW-6)", () => {
+  it("groups Antigravity windows by app and sorts by kind and shortened group", () => {
     const lines = usageLines([member("a", [
       win({bucket_id: "antigravity.a", bucket_label: " Gemini Models ", slot: "weekly", kind: "weekly", window_minutes: 10080, used_percent: 85}),
       win({bucket_id: "antigravity.z", bucket_label: "Claude and GPT models", slot: "weekly", kind: "weekly", window_minutes: 10080}),
@@ -110,7 +110,7 @@ describe("the usage summary", () => {
     expect(usageWarnPercent(undefined)).toBe(80);
     expect(usageWarnPercent([])).toBe(80);
     expect(usageWarnPercent([{key: "usage_warn_percent", running: "90"}])).toBe(80);
-    // B-11: the warning switch is on unless the room says false; on while it can't be read.
+    // the warning switch is on unless the room says false; on while it can't be read.
     expect(usageWarningOn(undefined)).toBe(true);
     expect(usageWarningOn([])).toBe(true);
     expect(usageWarningOn([{key: "usage_warning", running: true}])).toBe(true);

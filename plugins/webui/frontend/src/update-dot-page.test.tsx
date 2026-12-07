@@ -8,7 +8,7 @@ import {BrowserPreferenceStore, BrowserStorageProvider} from "./browser-storage"
 import type {RoomController} from "./state";
 import {ProjectStore} from "./project";
 
-// AT-507 UN-5 to UN-8: the page wiring. Operator-only, the dots and their accessible names.
+// the page wiring. Operator-only, the dots and their accessible names.
 Element.prototype.scrollIntoView = () => {};
 window.matchMedia ??= ((query: string) => ({matches: false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined, onchange: null, dispatchEvent: () => false})) as unknown as typeof window.matchMedia;
 const now = "2026-12-04T00:00:00Z";
@@ -33,7 +33,7 @@ const store = () => new BrowserPreferenceStore({projectID: "prj_test", publicPre
 const page = (controller: RoomController) => renderToStaticMarkup(<BrowserStorageProvider store={store()}><App controller={controller} /></BrowserStorageProvider>);
 function Probe({controller, administrator}: {controller: RoomController; administrator: boolean}) { return <p>{useUpdateDot(controller, administrator) ? "dot" : "none"}</p>; }
 
-describe("AT-507 the top bar's dot", () => {
+describe("the top bar's dot", () => {
   it("with an update waiting an operator's Settings button carries the dot and their names", () => {
     const markup = page(stub("operator", true).controller);
     expect(markup).toContain('aria-label="Settings, update available"');
@@ -59,7 +59,7 @@ describe("AT-507 the top bar's dot", () => {
   });
 });
 
-describe("AT-507 the Plugins tab's dot", () => {
+describe("the Plugins tab's dot", () => {
   const panel = (controller: RoomController) => renderedMarkup(<SettingsPanel controller={controller} close={() => undefined} webui={<p>general</p>} attachments={null} />);
   it("an operator's Plugins tab carries the dot and its name while an update waits", async () => {
     const markup = await panel(stub("operator", true).controller);

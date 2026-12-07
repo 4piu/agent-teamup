@@ -23,7 +23,7 @@ type OpenDetails = Parameters<NonNullable<ComponentProps<typeof BasePopover.Root
 
 /**
  * How a popover avoids the viewport edge. A `holdSide` popover shifts along its anchor from its first frame, so it never
- * opens on the far alignment and then moves to the near one (AT-363, MO-3); it may flip to the other side only until the
+ * opens on the far alignment and then moves to the near one; it may flip to the other side only until the
  * side it opened with is read, then it keeps that side.
  */
 export function collisionFor(holdSide: boolean | undefined, held: Side | undefined, fallbackAxisSide: "start" | "end" | "none" | undefined) {
@@ -44,7 +44,7 @@ export function Popover({trigger, anchor, children, label, open: wantedOpen, onO
   collisionPadding?: number;
   /** The trigger also opens it on pointer hover (after Base UI's standard delay) and closes it on leave; focus and click work as ever. */
   openOnHover?: boolean;
-  /** Keeps the side the popover opened on while it is open: content that grows extends away from the anchor instead of flipping it (AT-351 HC-3). */
+  /** Keeps the side the popover opened on while it is open: content that grows extends away from the anchor instead of flipping it. */
   holdSide?: boolean;
   /** Pointer entry and exit of the popover's whole outer box, rounded corners included. */
   onPointerEnter?: PointerEventHandler<HTMLDivElement>; onPointerLeave?: PointerEventHandler<HTMLDivElement>;
@@ -63,9 +63,9 @@ export function Popover({trigger, anchor, children, label, open: wantedOpen, onO
   const movingAnchor = useMovingAnchor(anchor ?? triggerElement, isOpen);
   const [positioner, setPositioner] = useState<HTMLElement | null>(null);
   const [held, setHeld] = useState<Side>();
-  // A popover that has started to close takes no Tab stop and no pointer while its exit motion runs (CP-7); the part stays mounted until the motion ends. The positioner is inert, not only the popup: Base UI's focus guards are tabbable siblings of the popup inside it, and a Tab that lands on one while the part unmounts drops focus to the document (AT-396).
+  // A popover that has started to close takes no Tab stop and no pointer while its exit motion runs; the part stays mounted until the motion ends. The positioner is inert, not only the popup: Base UI's focus guards are tabbable siblings of the popup inside it, and a Tab that lands on one while the part unmounts drops focus to the document.
   const [popup, setPopup] = usePopupFocusRef(triggerElement ?? (anchor && anchor instanceof HTMLElement ? anchor : null));
-  // Focus returns as the popover starts to close, not when its exit motion ends (MO-2): to `finalFocus`, else the trigger, else where it was on open.
+  // Focus returns as the popover starts to close, not when its exit motion ends: to `finalFocus`, else the trigger, else where it was on open.
   const opener = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => { if (isOpen) opener.current = document.activeElement as HTMLElement | null; }, [isOpen]);
   useReturnFocusAtClose(isOpen, popup, () => finalFocus === false ? null : finalFocus?.current ?? triggerElement ?? (opener.current?.isConnected ? opener.current : null));

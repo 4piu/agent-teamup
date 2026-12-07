@@ -144,17 +144,17 @@ details[open] > .ui-details-summary > .icon { transform: none; }
 /* Theme palette changes commit before control-state transitions resume. */
 :root[data-theme-repainting],:root[data-theme-repainting] * { transition-property: none !important; }
 :root[data-theme-repainting]::before,:root[data-theme-repainting]::after,:root[data-theme-repainting] *::before,:root[data-theme-repainting] *::after { transition-property: none !important; }
-/* Motion (AT-364). Anchored parts (popover, menu, member card, usage popover) fade and scale from .98 on open and run it back on close:
+/* Motion. Anchored parts (popover, menu, member card, usage popover) fade and scale from .98 on open and run it back on close:
    Base UI keeps the part mounted while the transition runs and marks it data-starting-style / data-ending-style. Only opacity and
    transform move (MO-4); the positioner is already at its final place (MO-3). A closing part takes no pointer input (MO-2). */
 .ui-popup{opacity:1;transform:scale(1);transform-origin:var(--transform-origin);transition:opacity var(--duration-fast) var(--ease),transform var(--duration-fast) var(--ease)}
-/* Opening is the same transition run forwards, so a part reopened during its close continues from where the close is (MO-2): the start
+/* Opening is the same transition run forwards, so a part reopened during its close continues from where the close is: the start
    state applies only to a part that is new or was not displayed (a mounted-open card, a keepMounted menu), never to one still closing. */
 @starting-style{.ui-popup[data-open]{opacity:0;transform:scale(.98)}}
 .ui-popup[data-starting-style],.ui-popup[data-ending-style]{opacity:0;transform:scale(.98)}
 .ui-popup[data-ending-style],.ui-positioner:has(>.ui-popup[data-ending-style]){pointer-events:none}
 
-/* Dialogs, sheets and panels close the way they opened (AT-364): Base UI keeps the closing part on the page until its transition ends; a part that is not open has the closed look, so the end of the close starts no motion back. Opening is the same transition run forwards, so a part reopened during its close reverses from where it is. */
+/* Dialogs, sheets and panels close the way they opened: Base UI keeps the closing part on the page until its transition ends; a part that is not open has the closed look, so the end of the close starts no motion back. Opening is the same transition run forwards, so a part reopened during its close reverses from where it is. */
 .ui-dialog{opacity:1;transform:scale(1);transition:opacity var(--duration-normal) var(--ease),transform var(--duration-normal) var(--ease)}
 .ui-dialog[data-starting-style],.ui-dialog:not([data-open]){opacity:0;transform:scale(.98)}
 @starting-style{.ui-dialog[data-open]{opacity:0;transform:scale(.98)}}
@@ -175,7 +175,7 @@ details[open] > .ui-details-summary > .icon { transform: none; }
 .ui-sheet:not([data-open]){transition-duration:var(--duration-fast)}
 .ui-sheet.member-sheet,.ui-sheet.member-sheet[data-starting-style],.ui-sheet.member-sheet:not([data-open]){transform:none}
 @starting-style{.ui-sheet.member-sheet[data-open]{transform:none}}
-/* A closing part takes no input (MO-2), nor does its scrim, and a scrim that is not open (the kit keeps it on the page) never covers the page. */
+/* A closing part takes no input, nor does its scrim, and a scrim that is not open (the kit keeps it on the page) never covers the page. */
 .ui-dialog:not([data-open]),.ui-sheet:not([data-open]),[data-slot="dialog-overlay"]:not([data-open]),[data-slot="sheet-overlay"]:not([data-open]){pointer-events:none}
 [data-slot="dialog-overlay"],[data-slot="sheet-overlay"]{transition:opacity var(--duration-normal) var(--ease)}
 [data-slot="dialog-overlay"][data-starting-style],[data-slot="dialog-overlay"]:not([data-open]),[data-slot="sheet-overlay"][data-starting-style],[data-slot="sheet-overlay"]:not([data-open]){opacity:0}
@@ -195,7 +195,7 @@ details[open] > .ui-details-summary > .icon { transform: none; }
 .ui-list-title:has(> .ui-button) { overflow-x: clip; overflow-y: visible; }
 .ui-list-title > .ui-button { height: auto; min-height: 0; padding-block: 0; max-width: 100%; }
 
-/* AT-426: the info and warning icon. 24 px visible, 44 px touch target; the bubble is the Popover part. */
+/* the info and warning icon. 24 px visible, 44 px touch target; the bubble is the Popover part. */
 .ui-info-tip.ui-button { position: relative; width: var(--info-tip-size); height: var(--info-tip-size); min-width: 0; min-height: 0; padding: 0; vertical-align: middle; margin-inline-start: var(--space-0_5); margin-block: var(--info-tip-margin); }
 /* Inline middle aligns to the font's x-height. Raise label tips to the text line's centre. */
 :is(.ui-form-label-tail, .plugin-copy) > .ui-info-tip.ui-button { inset-block-start: calc(-1 * var(--space-0_5)); }

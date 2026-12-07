@@ -2,8 +2,8 @@
 import {expect, it} from "vitest";
 import {sentryPort} from "./sentry-port";
 
-// The real SDK, no mock: what the launcher needs in an envelope reaches the page's own transport (AT-404: the header must name the DSN).
-it("AT-404 the SDK's envelope names the DSN in its header, so the launcher accepts it; AT-406 console.error keeps its own text", async () => {
+// The real SDK, no mock: what the launcher needs in an envelope reaches the page's own transport (the header must name the DSN).
+it("the SDK's envelope names the DSN in its header, so the launcher accepts it; console.error keeps its own text", async () => {
   const dsn = "https://0123456789abcdef@sentry.invalid/42";
   const posted: string[] = [];
   sentryPort.start({dsn, tunnel: "/p/c/n/error-reports", post: async (body) => { posted.push(body); return 202; }});
@@ -19,8 +19,8 @@ it("AT-404 the SDK's envelope names the DSN in its header, so the launcher accep
   sentryPort.stop();
 });
 
-// ER-1: what is logged while reporting is off is not kept for the next start.
-it("AT-406 ER-1: console errors logged while off are not captured, kept as breadcrumbs or marked as seen for the next start", async () => {
+// what is logged while reporting is off is not kept for the next start.
+it("console errors logged while off are not captured, kept as breadcrumbs or marked as seen for the next start", async () => {
   const dsn = "https://0123456789abcdef@sentry.invalid/42";
   const posted: string[] = [];
   const options = {dsn, tunnel: "/p/c/n/error-reports", post: async (body: string) => { posted.push(body); return 202; }};

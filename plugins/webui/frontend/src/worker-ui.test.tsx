@@ -10,7 +10,7 @@ import { WorkerCardCommands, WorkerCardResult } from "./member-runtime";
 import type { Member } from "./types";
 import {say} from "./words";
 let cleanup = () => { };
-it("W3b auto-compact accepts default and inclusive bounds, rejecting non-integer syntax", () => {
+it("auto-compact accepts default and inclusive bounds, rejecting non-integer syntax", () => {
     const range = {min: 100000, max: 1000000};
     expect(autocompactChoice("auto", "", range)).toEqual({value: "auto"});
     for (const value of [range.min, range.max]) expect(autocompactChoice("limit", String(value), range)).toEqual({value});
@@ -89,7 +89,7 @@ it.each(["create","add_existing","remove","clear","compact","change_model","paus
  expect(element.textContent).toBe(result_text);
 });
 
-it("W3 card expires a hinted result after ten seconds and clears its timer on unmount", async () => {
+it("card expires a hinted result after ten seconds and clears its timer on unmount", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(1000);
     let current = {...command, kind: "start" as const, state: "pending" as const} as WorkerCommand;
@@ -117,7 +117,7 @@ it("W3 card expires a hinted result after ten seconds and clears its timer on un
     expect(vi.getTimerCount()).toBe(0);
 });
 
-it("W3 history pages twenty at a time, retains older commands on hints and shows only host undo wording", async () => {
+it("history pages twenty at a time, retains older commands on hints and shows only host undo wording", async () => {
     const items: WorkerCommand[] = Array.from({length: 25}, (_, index) => ({...command, command_id: `wcmd_${25 - index}`, kind: "clear", result_text: `Result ${25 - index}`}));
     items[0] = {...items[0], result: {type: "undo", undone: [], not_undone: [{step: "retire old conversation", reason: "app refused", detail: "diagnostics only"}]}};
     let newest: WorkerCommand | undefined;
@@ -151,7 +151,7 @@ it("W3 history pages twenty at a time, retains older commands on hints and shows
     expect(element.textContent).toContain("Result 1");
 });
 
-it("W3 history keeps its button after a failed read and can reopen an empty history", async () => {
+it("history keeps its button after a failed read and can reopen an empty history", async () => {
     const fetchJSON = vi.fn().mockRejectedValueOnce(new Error("Read failed")).mockResolvedValue({items: [], has_more: false});
     const controller = new RoomController({fetchJSON, cancelLater: () => {}} as unknown as RoomTransport);
     const element = document.createElement("div"), root = createRoot(element);
@@ -165,7 +165,7 @@ it("W3 history keeps its button after a failed read and can reopen an empty hist
     expect(element.querySelector('[role="alert"]')).toBeNull();
 });
 
-it("W3 History omits null, empty and whitespace result lines and preserves nonempty wording", async () => {
+it("History omits null, empty and whitespace result lines and preserves nonempty wording", async () => {
     const values = [null, "", "  \t ", "  Verbatim host result.  "];
     const fetchJSON = vi.fn(async () => ({items: values.map((result_text, index) => ({...command, command_id: `wcmd_${index}`, result_text})), has_more: false}));
     const controller = new RoomController({fetchJSON, cancelLater: () => {}} as unknown as RoomTransport);
@@ -178,14 +178,14 @@ it("W3 History omits null, empty and whitespace result lines and preserves nonem
     expect(rows[3].querySelector("p:last-child")!.textContent).toBe(values[3]);
 });
 
-it.each(["forbidden", "no_host", "host_not_connected", "host_offline", "name_taken", "unknown_value", "input_invalid", "adapter_unavailable", "conversation_in_room", "byoc_worker", "not_found", "member_removed"])("PLAINWORDS P-3 shows the room's reviewed %s sentence",code=>{
+it.each(["forbidden", "no_host", "host_not_connected", "host_offline", "name_taken", "unknown_value", "input_invalid", "adapter_unavailable", "conversation_in_room", "byoc_worker", "not_found", "member_removed"])("shows the room's reviewed %s sentence",code=>{
  expect(say(workerFailure(new HTTPError(400,{error:{code,message:"Written for a person."}})))).toBe("Written for a person.");
 });
-it.each(["invalid_request", "internal_error", "future_code"])("PLAINWORDS P-3 maps unreviewed %s",code=>{
+it.each(["invalid_request", "internal_error", "future_code"])("maps unreviewed %s",code=>{
  expect(say(workerFailure(new HTTPError(400,{error:{code,message:"internal value is invalid"}})))).toBe("The room didn't accept this. Check what you entered and try again.");
 });
 
-it("M-7 a busy-worker form closes once the room admits the command; an idle one waits for done", async () => {
+it("a busy-worker form closes once the room admits the command; an idle one waits for done", async () => {
     const pending = { ...command, kind: "change_model" as const, state: "pending" as const, result_text: null, finished_at: null };
     for (const [closeOnAdmission, calls] of [[true, 1], [false, 0]] as const) {
         const fetchJSON = vi.fn().mockResolvedValue(pending), controller = new RoomController({ fetchJSON } as unknown as RoomTransport), element = document.createElement("div"), root = createRoot(element), onDone = vi.fn();

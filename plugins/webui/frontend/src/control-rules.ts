@@ -1,6 +1,6 @@
 import ts from "typescript";
 
-// The static check for raw controls (contract UI-1 §3): outside src/ui/, no .tsx may render a <button>, <select>, <dialog>, <input>
+// The static check for raw controls: outside src/ui/, no .tsx may render a <button>, <select>, <dialog>, <input>
 // or <textarea>. Feature code uses the src/ui/ components. It reads the JSX syntax tree, so a comment or a string that
 // mentions an element is not a finding. There are no waivers.
 

@@ -69,7 +69,7 @@ function rowOwner(root: Root, row: HTMLLIElement): RenderFiber {
     if (!fiber || fiber.stateNode === row) return fiber;
     return findRow(fiber.child) ?? findRow(fiber.sibling);
   }
-  // AT-399 measures the nearest function that owns the list item. Checking
+  // measures the nearest function that owns the list item. Checking
   // only MessageRow rendering would miss work in the host row wrapper.
   let owner = findRow(current)?.return;
   while (owner && ![0, 11, 14, 15].includes(owner.tag)) owner = owner.return;
@@ -77,7 +77,7 @@ function rowOwner(root: Root, row: HTMLLIElement): RenderFiber {
   return owner;
 }
 
-it.each([true,false])("PAGESCALE updates only dependent rows and keeps mounted identity across prepend and remeasurement, original loaded=%s",async loaded=>{
+it.each([true,false])("updates only dependent rows and keeps mounted identity across prepend and remeasurement, original loaded=%s",async loaded=>{
   const source={onopen:null,onerror:null,onmessage:null,close(){},addEventListener:vi.fn()};
   const listeners=new Map<string,(event:MessageEvent<string>)=>void>();
   source.addEventListener.mockImplementation((type:string,callback:(event:MessageEvent<string>)=>void)=>{listeners.set(type,callback);});
@@ -157,7 +157,7 @@ it.each([true,false])("PAGESCALE updates only dependent rows and keeps mounted i
   controller.stop();
 });
 
-it("PAGESCALE parses annotated Markdown once for unchanged text and spans, then parses an edit",async()=>{
+it("parses annotated Markdown once for unchanged text and spans, then parses an edit",async()=>{
   const parse=vi.spyOn(markdown,"renderMarkdown");
   const first={...message(1),content:{format:"text/markdown",text:"**Hello @Me**"},mentions:[{start:8,length:3,kind:"member" as const,id:"me",name:"Me",state:"active",source:"explicit"}]};
   const render=(m:Message)=>act(async()=>root.render(<MentionMarkdown message={m} members={new Map()} channels={[]}/>));

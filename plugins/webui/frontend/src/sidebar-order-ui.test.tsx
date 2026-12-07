@@ -139,7 +139,7 @@ describe("the touch Move up / Move down menu", () => {
   });
 });
 
-describe("AT-335 MR-4 the row is dragged by itself", () => {
+describe("the row is dragged by itself", () => {
   const press = (props: ReturnType<NonNullable<Reorder["rowDragProps"]>>, target: Element) => props.onPointerDown!({clientX: 0, clientY: 0, target} as unknown as React.PointerEvent<HTMLLIElement>);
   const moveBy = (props: ReturnType<NonNullable<Reorder["rowDragProps"]>>, dy: number) => props.onPointerMove!({clientY: dy, buttons: 1} as unknown as React.PointerEvent<HTMLLIElement>);
   const dragStart = (props: ReturnType<NonNullable<Reorder["rowDragProps"]>>) => {

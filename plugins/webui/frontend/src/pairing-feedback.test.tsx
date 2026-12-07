@@ -15,7 +15,7 @@ async function attempt(answer:()=>Promise<Response>) {
   await act(async()=>host.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
   return fetcher;
 }
-it("R-17 disables Pair browser and shows Pairing until the refusal arrives beside the code",async()=>{
+it("disables Pair browser and shows Pairing until the refusal arrives beside the code",async()=>{
   let finish!:(value:Response)=>void;
   const fetcher=await attempt(()=>new Promise(resolve=>{finish=resolve;}));
   expect(host.querySelector("button")!.textContent).toBe("Pairing…");expect(host.querySelector("button")!.disabled).toBe(true);
@@ -24,7 +24,7 @@ it("R-17 disables Pair browser and shows Pairing until the refusal arrives besid
   expect(host.textContent).toContain("That pairing code is not correct. Check the code the Web UI shows and try again.");expect(host.querySelector("button")!.disabled).toBe(false);
   const input=host.querySelector("input")!;expect(input.value).toBe("ABCD-EFGH");expect(document.activeElement).toBe(input);expect([input.selectionStart,input.selectionEnd]).toEqual([0,9]);
 });
-it("R-17 pairing_locked uses local clock time from reset_at",async()=>{
+it("pairing_locked uses local clock time from reset_at",async()=>{
   vi.useFakeTimers();vi.setSystemTime(new Date("2026-10-29T09:41:00Z"));
   const reset="2026-10-29T09:42:00Z";
   const fetcher=await attempt(async()=>new Response(JSON.stringify({error:{code:"pairing_locked",message:"internal lock text",reset_at:reset}}),{status:429}));

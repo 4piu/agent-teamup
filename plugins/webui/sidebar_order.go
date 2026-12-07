@@ -10,7 +10,7 @@ import (
 	"regexp"
 )
 
-// The owner's order for the channel list and the member list (AT-29). One
+// The owner's order for the channel list and the member list. One
 // document holds both lists and is replaced whole under a revision, next to the
 // picture document, so every browser shows the same order. Nothing outside the
 // Web UI reads it: agents never see it, and it has no effect on messaging,

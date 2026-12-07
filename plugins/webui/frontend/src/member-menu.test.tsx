@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { MemberMenu, managedActions, orderActions, profileChangeExplanation } from "./member-menu";
 import type { Member, WorkerHost } from "./types";
 const member = { id: "mem_a", kind: "agent", control_mode: "managed", worker: { host_id: "svc_a", adapter: "claude-stream-json", state: "running", sub_state: "busy" } } as Member;
-it("P6 lifecycle controls require a connected host and room-declared managed ownership", () => { const choose = vi.fn(), hosts = [{ host_id: "svc_a" } as WorkerHost]; expect(managedActions(member, [], choose)).toEqual([]); expect(managedActions({ ...member, control_mode: "byoc" }, hosts, choose)).toEqual([]); const actions = managedActions(member, hosts, choose); expect(actions.map(action => action.label)).toEqual(["Stop"]); actions[0].run(); expect(choose).toHaveBeenCalledWith("stop", "Stop"); });
+it("lifecycle controls require a connected host and room-declared managed ownership", () => { const choose = vi.fn(), hosts = [{ host_id: "svc_a" } as WorkerHost]; expect(managedActions(member, [], choose)).toEqual([]); expect(managedActions({ ...member, control_mode: "byoc" }, hosts, choose)).toEqual([]); const actions = managedActions(member, hosts, choose); expect(actions.map(action => action.label)).toEqual(["Stop"]); actions[0].run(); expect(choose).toHaveBeenCalledWith("stop", "Stop"); });
 it("keeps sidebar movement reasons and profile explanations", () => { const up = vi.fn(), down = vi.fn(); const actions = orderActions({ up, down, upUnavailable: "Already first" }); expect(actions[0].unavailable).toBe("Already first"); actions[1].run(); expect(down).toHaveBeenCalledOnce(); expect(profileChangeExplanation(false)).toBe("It can then manage channels, members and agents."); });
 let cleanup = () => { };
 afterEach(() => {cleanup();vi.unstubAllGlobals();});
@@ -36,7 +36,7 @@ it("seam menu waits for the first host read before applying offline restrictions
  await vi.waitFor(()=>expect([...document.querySelectorAll('[role="menuitem"]')].map(item=>item.textContent)).toEqual(["Make a coordinator","Pause room delivery","Remove from room"]));
 });
 
-it("AUTORESUME L-15 a limited worker's Start is shown as Try now and still sends start", () => {
+it("a limited worker's Start is shown as Try now and still sends start", () => {
   const choose = vi.fn(), hosts = [{ host_id: "svc_a" } as WorkerHost];
   const limited = {...member, worker: {...member.worker!, state: "limited", sub_state: null, resumes_at: "2026-10-29T16:00:00Z"}} as typeof member;
   const actions = managedActions(limited, hosts, choose);
@@ -44,7 +44,7 @@ it("AUTORESUME L-15 a limited worker's Start is shown as Try now and still sends
   actions[0].run();
   expect(choose).toHaveBeenCalledWith("start", "Try now");
 });
-it.each(['operator','member'].flatMap(role=>[false,true].map(touch=>({role,touch}))))("CP-6 groups for $role touch=$touch; unavailable moves remain selectable",async ({role,touch})=>{
+it.each(['operator','member'].flatMap(role=>[false,true].map(touch=>({role,touch}))))("groups for $role touch=$touch; unavailable moves remain selectable",async ({role,touch})=>{
  vi.stubGlobal('matchMedia',vi.fn((query:string)=>({matches:query==='(hover: none)'&&touch,addEventListener:()=>{},removeEventListener:()=>{}})));
  const hosts=[{host_id:'svc_a',report:{adapters:[{adapter:'claude-stream-json',capabilities:{stop_task:true,compact:true}}]}}] as unknown as WorkerHost[];
  const controller=new RoomController({fetchJSON:async()=>({hosts}),cancelLater:()=>{}} as unknown as RoomTransport);
@@ -59,7 +59,7 @@ it.each(['operator','member'].flatMap(role=>[false,true].map(touch=>({role,touch
  expect(document.querySelectorAll('[role="separator"]')).toHaveLength(role==='operator'?3:1);
  expect(items.find(x=>x.textContent==='Move up')?.getAttribute('aria-disabled')).toBe('true');
 });
-it.each([true,false])('WU-10 own roster row has moves only (moves=%s)',async moves=>{
+it.each([true,false])('own roster row has moves only (moves=%s)',async moves=>{
  vi.stubGlobal('matchMedia',vi.fn(()=>({matches:true,addEventListener:()=>{},removeEventListener:()=>{}})));
  const controller=new RoomController({fetchJSON:async()=>({hosts:[]}),cancelLater:()=>{}} as unknown as RoomTransport);
  const snapshot={members:[],caller:{role:'operator',member_id:'mem_a'}} as unknown as RoomSnapshot;
@@ -69,7 +69,7 @@ it.each([true,false])('WU-10 own roster row has moves only (moves=%s)',async mov
  if(moves){await act(async()=>element.querySelector('button')!.click());expect([...document.querySelectorAll('[role="menuitem"]')].map(x=>x.textContent)).toEqual(['Move up','Move down']);}
  else expect(element.querySelector('button')).toBeNull();
 });
-it.each([true,false])('AT-335 MR-5 own hover row offers the moves, and no menu without them (moves=%s)',async moves=>{
+it.each([true,false])('own hover row offers the moves, and no menu without them (moves=%s)',async moves=>{
  const controller=new RoomController({fetchJSON:async()=>({hosts:[]}),cancelLater:()=>{}} as unknown as RoomTransport);
  const snapshot={members:[],caller:{role:'operator',member_id:'mem_a'}} as unknown as RoomSnapshot;
  const element=document.createElement('div'),root=createRoot(element);document.body.append(element);
@@ -77,7 +77,7 @@ it.each([true,false])('AT-335 MR-5 own hover row offers the moves, and no menu w
  await act(async()=>root.render(<MemberMenu member={{...member,control_mode:'byoc',display_name:'Ada',membership:'active'}} room={{...controller.current(),snapshot}} controller={controller} order={moves?{up:()=>{},down:()=>{}}:undefined} onMessage={()=>{}} onRemove={()=>{}}/>));
  expect(element.querySelector('button')===null).toBe(!moves);
 });
-it('WU-10 the profile line keeps its single Edit profile button',async()=>{
+it('the profile line keeps its single Edit profile button',async()=>{
  const controller=new RoomController({fetchJSON:async()=>({hosts:[]}),cancelLater:()=>{}} as unknown as RoomTransport);
  const snapshot={members:[],caller:{role:'operator',member_id:'mem_a'}} as unknown as RoomSnapshot;
  const element=document.createElement('div'),root=createRoot(element);document.body.append(element);

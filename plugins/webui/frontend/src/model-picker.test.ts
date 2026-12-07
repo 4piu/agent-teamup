@@ -8,7 +8,7 @@ const models = [
 ];
 const names = (query: string) => groupModels(models, query).map((group) => [group.provider, group.rows.map((row) => row.name)]);
 
-describe("the model picker's list (OpenCode screen, D4)", () => {
+describe("the model picker's list for OpenCode", () => {
   it("groups by provider A to Z with Other last, and orders names A to Z inside each group", () => {
     expect(names("")).toEqual([
       ["opencode", ["Flint 40B", "gemini-4-argon", "minimax-m3.1-flash-free", "Muse-wonder-1.0", "Quartz"]],

@@ -7,14 +7,14 @@ export interface ReadRow { id: string; top: number; unread: boolean }
 export interface ReadView {
   rows: ReadRow[];
   scrollerTop: number;
-  /** The window reaches the channel's latest message (MB-11). */
+  /** The window reaches the channel's latest message. */
   reachesLatest: boolean;
-  /** The scroller is at its bottom (MB-10), which includes a channel that doesn't overflow. */
+  /** The scroller is at its bottom, which includes a channel that doesn't overflow. */
   atBottom: boolean;
 }
 
 /**
- * R-1 and R-2: the unread messages that are read now, in window order. A message whose top edge is above the scroller's
+ * the unread messages that are read now, in window order. A message whose top edge is above the scroller's
  * top edge has been scrolled past; at the bottom of a window that reaches the latest, everything is read. Folded messages
  * are rows like any other, and there is no dwell time.
  */
@@ -24,8 +24,8 @@ export function readDue(view: ReadView): string[] {
 }
 
 /**
- * R-6: whether reading is held for the opening. Held before the channel's entry is captured; while a jump to its first unread runs;
- * and from a late capture until that jump has started (unless the person scrolled first). Never held after the open is over: R-1 and R-2
+ * whether reading is held for the opening. Held before the channel's entry is captured; while a jump to its first unread runs;
+ * and from a late capture until that jump has started (unless the person scrolled first). Never held after the open is over: the scroll and bottom-of-list checks
  * then apply as written, including to a channel that doesn't overflow.
  */
 export function openingHold(state: {captured: boolean; jumping: boolean; entryPending: boolean; scrolled: boolean; jumpStarted: boolean}): boolean {
@@ -34,7 +34,7 @@ export function openingHold(state: {captured: boolean; jumping: boolean; entryPe
 }
 
 /**
- * R-6: whether the first-unread open applies to the channel. `intent` is how the channel was entered: undefined for the first load, the
+ * whether the first-unread open applies to the channel. `intent` is how the channel was entered: undefined for the first load, the
  * channel's ID when the person opened it (sidebar, badge, bar, Next unread, `N`), null for a targeted open (For you, search, a reply quote, a
  * notification), a restoration or a personal view, which never open at the first unread.
  */
@@ -42,7 +42,7 @@ export function opensAtFirstUnread(intent: string | null | undefined, channelID:
   return intent === undefined || intent === channelID;
 }
 
-/** R-6: whether the late-capture open to the first unread starts now: once per entry, never after the person scrolled, never for a non-entry. */
+/** whether the late-capture open to the first unread starts now: once per entry, never after the person scrolled, never for a non-entry. */
 export function firstUnreadOpenDue(state: {entryPending: boolean; opensAtFirstUnread: boolean; scrolled: boolean; started: boolean}): boolean {
   return state.entryPending && state.opensAtFirstUnread && !state.scrolled && !state.started;
 }
@@ -63,11 +63,11 @@ export function keyScrolls(event: {key: string; target: unknown; currentTarget: 
 
 /** What the model needs from the browser; injected so the logic runs without a DOM. */
 export interface ReadEnv {
-  /** Visible, focused, and no modal dialog open (R-3). */
+  /** Visible, focused, and no modal dialog open. */
   attending(): boolean;
-  /** The `Mark messages as read on scroll` setting (R-5). */
+  /** The `Mark messages as read on scroll` setting. */
   enabled(): boolean;
-  /** The channel's unread entry is captured and the opening is over: reading may begin (R-6). */
+  /** The channel's unread entry is captured and the opening is over: reading may begin. */
   ready(): boolean;
   view(): ReadView | undefined;
   nextFrame(callback: () => void): unknown;
@@ -75,7 +75,7 @@ export interface ReadEnv {
 }
 
 /**
- * The read-on-scroll model for one channel view (R-1 to R-5). `check` is called after every scroll and every change to the
+ * The read-on-scroll model for one channel view. `check` is called after every scroll and every change to the
  * window; the work runs at most once per animation frame. A message is handed on once, until the room no longer lists it unread.
  */
 export class ReadOnScroll {
@@ -90,7 +90,7 @@ export class ReadOnScroll {
     this.frame = this.env.nextFrame(() => { this.frame = undefined; this.run(); });
   }
 
-  /** The tab is attended again: R-1 and R-2 are checked at once (R-3). */
+  /** The tab is attended again: the scroll and bottom-of-list checks are checked at once. */
   attend(): void { if (!this.disposed) this.run(); }
 
   dispose(): void {
@@ -113,7 +113,7 @@ export class ReadOnScroll {
   }
 }
 
-/** The bottom slack of MB-10, in CSS pixels. */
+/** The slack for reaching the bottom, in CSS pixels. */
 export const bottomSlack = 48;
 
 export const documentAttending = (): boolean =>
@@ -162,7 +162,7 @@ export function useReadOnScroll(options: {scroller: React.RefObject<HTMLElement 
     window.addEventListener("resize", check);
     document.addEventListener("visibilitychange", attend);
     window.addEventListener("focus", attend);
-    // A modal dialog closing (or focus coming back inside the document) makes the tab attended again without a window event (R-3).
+    // A modal dialog closing (or focus coming back inside the document) makes the tab attended again without a window event.
     let attended = documentAttending();
     const transition = () => { const now = documentAttending(); if (now && !attended) next.attend(); attended = now; };
     const attendance = new MutationObserver(transition);

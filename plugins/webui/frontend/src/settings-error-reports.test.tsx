@@ -20,7 +20,7 @@ const props = {theme: {theme: "system" as const, set: noop}, accent: {accent: "b
   historyScroll: {enabled: true, set: noop}, markReadOnScroll: {enabled: true, set: noop}};
 const sw = () => host.querySelector<HTMLInputElement>("#settings-error-reports")!;
 
-it("AT-402 General: the last group Error reports has the switch, off by default, never disabled, with the developers' hint", async () => {
+it("General: the last group Error reports has the switch, off by default, never disabled, with the developers' hint", async () => {
   const set = vi.fn();
   await act(async () => root.render(<WebUISettings {...props} errorReports={{enabled: false, set}} />));
   const legends = [...host.querySelectorAll("legend")].map((el) => el.textContent);
@@ -46,13 +46,13 @@ async function mount(fetcher: typeof fetch) {
   await act(async () => root.render(<BrowserStorageProvider store={store}><Probe access={access()} /></BrowserStorageProvider>));
 }
 
-it("AT-402 ER-1: with the switch off the page neither asks for the DSN nor starts the SDK", async () => {
+it("with the switch off the page neither asks for the DSN nor starts the SDK", async () => {
   const fetcher = vi.fn(async (..._args: unknown[]) => ({ok: true, json: async () => ({error_reports_dsn: dsn})}) as Response);
   await mount(fetcher as unknown as typeof fetch);
   expect(fetcher).not.toHaveBeenCalled(); expect(sentry.start).not.toHaveBeenCalled();
 });
 
-it("AT-402 ER-1: switching on reads the launcher's DSN and starts the SDK with it, switching off stops it", async () => {
+it("switching on reads the launcher's DSN and starts the SDK with it, switching off stops it", async () => {
   const fetcher = vi.fn(async (..._args: unknown[]) => ({ok: true, json: async () => ({error_reports_dsn: dsn})}) as Response);
   await mount(fetcher as unknown as typeof fetch);
   await act(async () => host.querySelector<HTMLButtonElement>("#flip")!.click());
@@ -63,7 +63,7 @@ it("AT-402 ER-1: switching on reads the launcher's DSN and starts the SDK with i
   expect(sentry.stop).toHaveBeenCalledTimes(1);
 });
 
-it("AT-402 ER-5: a launcher that gives no DSN starts nothing and shows nothing", async () => {
+it("a launcher that gives no DSN starts nothing and shows nothing", async () => {
   const fetcher = vi.fn(async () => ({ok: true, json: async () => ({project_id: "p"})}) as Response);
   await mount(fetcher as unknown as typeof fetch);
   await act(async () => host.querySelector<HTMLButtonElement>("#flip")!.click());

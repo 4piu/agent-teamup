@@ -12,7 +12,7 @@ const entry = {projectID: "prj_one", publicPrefix: "/a/"};
 const tokens = stylesheets["tokens.css"];
 const seconds = (css: string, name: string, scope: RegExp) => Number(new RegExp(`${name}:\\s*([0-9.]+)s`).exec(css.match(scope)![0])![1]);
 
-describe("AT-364 U-1: the Animations choice (MO-6)", () => {
+describe("the Animations choice", () => {
   it("System is Off with reduced motion and Normal without; the other choices stand", () => {
     expect(resolveMotion("system", true)).toBe("off");
     expect(resolveMotion("system", false)).toBe("normal");

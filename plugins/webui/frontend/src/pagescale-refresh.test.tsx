@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Revised PS-7: status snapshots do not invalidate personal histories.
+// Status snapshots do not invalidate personal histories.
 import {act,useState} from "react";
 import {createRoot} from "react-dom/client";
 import {expect,it,vi} from "vitest";
@@ -9,7 +9,7 @@ import {usePersonalWindow} from "./personal-window";
 import type {RoomController} from "./state";
 import type {HumanStatus,Message,RoomSnapshot} from "./types";
 
-it.each(["involving","mentions"] as const)("A-7 default auto-away snapshot reads no retained %s pages",async kind=>{
+it.each(["involving","mentions"] as const)("default auto-away snapshot reads no retained %s pages",async kind=>{
   vi.useFakeTimers();vi.setSystemTime(0);vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
   const host=document.createElement("div");document.body.append(host);const root=createRoot(host);
   const initial={through_sequence:160,caller:{member_id:"self"}} as RoomSnapshot;

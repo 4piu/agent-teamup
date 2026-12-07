@@ -19,7 +19,7 @@ const configView={problems:[],reloadVersion:0};
 const rowStubs = {runtime:{current:()=>({}),subscribe:()=>()=>undefined,watchUpdates:()=>()=>undefined},workers:{current:()=>workerView,subscribe:()=>()=>undefined},configSettings:{current:()=>configView,subscribe:()=>()=>undefined,load:async()=>undefined}};
 
 describe("room shell", () => {
-  it("IBF R-49 keeps one Retry for each uncertain send and uses the channel prefix",()=>{
+  it("keeps one Retry for each uncertain send and uses the channel prefix",()=>{
     const text="It may have been sent. Retry won't send it twice.";
     const now="2026-10-30T00:00:00Z";
     const state:RoomView={connection:"connected",selectedChannelID:"chn_global",messages:[],hasMore:false,loadingOlder:false,
@@ -39,9 +39,9 @@ describe("room shell", () => {
     const audience = ["mem_claude", "human_peer", "mem_worker"];
     expect(recipientPillIDs(audience, new Set(audience))).toEqual(audience);
     expect(recipientPillIDs(audience, new Set(audience), audience)).toEqual(["*"]);
-    // A one-member audience shows that member's pill, never Everyone, also when the field holds the aggregate (AT-358 RO-1).
+    // A one-member audience shows that member's pill, never Everyone, also when the field holds the aggregate.
     expect(recipientPillIDs(["mem_claude"], new Set(["mem_claude"]), ["mem_claude"])).toEqual(["mem_claude"]);
-    // Two members stay Everyone (RO-2).
+    // Two members stay Everyone.
     expect(recipientPillIDs(["mem_claude","human_peer"], new Set(["mem_claude","human_peer"]), ["mem_claude","human_peer"])).toEqual(["*"]);
   });
 
@@ -118,12 +118,12 @@ describe("room shell", () => {
       ]};
     const controller = {current: () => view, subscribe: () => () => undefined, ...rowStubs} as unknown as RoomController;
     const markup = renderToStaticMarkup(<TestApp controller={controller} />);
-    // The untracked message has no footer; the group message has one (W5-2: any non-empty read state). The unread message holds only the
-    // person's own receipt, which is hidden by default (AT-452 W-5).
+    // The untracked message has no footer; the group message has one (any non-empty read state). The unread message holds only the
+    // person's own receipt, which is hidden by default.
     expect(markup.match(/aria-label="Read state"/g)).toHaveLength(1);
     // Ada and Dee read the group message; Bob has not: the line says "Seen by 2". The owner has not seen the third: "Sent".
     expect(markup).toContain('aria-label="Seen by 2; show who"');
-    expect(markup).not.toContain('aria-label="Sent; show who"'); // the person's own receipt is hidden by default (W-5)
+    expect(markup).not.toContain('aria-label="Sent; show who"'); // the person's own receipt is hidden by default
     expect(markup).not.toContain("Seen by 3");
     // Observation times are diagnostics, not people-panel facts.
     expect(markup).not.toContain("Last observed");
@@ -136,14 +136,14 @@ describe("room shell", () => {
     expect(markup).toContain("Busy");
     // Its menu is drawn only when opened (a Menu portal); the browser specs read its items.
     expect(markup).toContain("Actions for");
-    // W5-7: the low unread message keeps its badge; the pre-landing wake copy is gone.
+    // the low unread message keeps its badge; the pre-landing wake copy is gone.
     expect(markup).toContain(">Low</span>");
     expect(markup).not.toContain("Shown on your next read or wake.");
     for (const removed of ["Redeliver", "Clear pending queue", "Recipient actions", "Queued in Teamup", "Queued in harness", "Awaiting receipt", "Steered",
       "Outcome unknown", "Inbox committed", "Native input accepted", "Waiting for message action receipts"]) expect(markup).not.toContain(removed);
   });
 
-  it("W5-6 replaces the Teamup channel's composer with the refusal and names its unread badge", () => {
+  it("replaces the Teamup channel's composer with the refusal and names its unread badge", () => {
     const now = "2026-01-01T00:00:00Z";
     const mail: Message = {id: "msg_mail", accepted_sequence: 1, sender_member_id: "mem_system", sender_label: "Teamup", channel_id: "chn_mail", recipient_member_ids: ["mem_owner"],
       priority: "normal", content: {format: "text/plain", text: "Your message was withdrawn."}, created_at: now, regarding_message_id: "msg_original",
@@ -181,7 +181,7 @@ describe("room shell", () => {
     expect(members.filter(note).map((member) => member.display_name)).toEqual(["Aaa"]);
   });
 
-  it("shows the out-of-date and not-saved notices only while connected, and never forgets them (AT-144 D1)", () => {
+  it("shows the out-of-date and not-saved notices only while connected, and never forgets them", () => {
     const base: RoomView = {connection: "connected", messages: [], hasMore: false, loadingOlder: false};
     const controller = {refreshOutOfDate: vi.fn(async () => undefined), retryReadMarks: vi.fn(async () => undefined)};
     expect(backgroundNotices(base, controller)).toEqual([]);
@@ -200,7 +200,7 @@ describe("room shell", () => {
     expect(retrying[0]).toMatchObject({detail: "Trying again…", action: undefined});
   });
 
-  describe("W-6 connection states", () => {
+  describe("connection states", () => {
     const shown = (patch: Partial<RoomView>) => {
       const view: RoomView = {connection: "connected", messages: [], hasMore: false, loadingOlder: false, ...patch};
       const controller = {current: () => view, subscribe: () => () => undefined, ...rowStubs} as unknown as RoomController;

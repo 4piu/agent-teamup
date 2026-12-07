@@ -16,8 +16,8 @@ const icon = () => host.querySelector<HTMLButtonElement>(".ui-info-tip")!;
 const bubble = () => document.querySelector<HTMLElement>("[data-open]");
 const description = (button: Element) => document.getElementById(button.getAttribute("aria-describedby")!)!.textContent;
 
-describe("AT-426 InfoTip", () => {
-  it("A-3 names the icon and describes it with the bubble text", async () => {
+describe("InfoTip", () => {
+  it("names the icon and describes it with the bubble text", async () => {
     await act(async () => root.render(<><InfoTip kind="info" label="Idle timeout">Stops an unused room.</InfoTip><InfoTip kind="warning" label="Sound">Blocked.</InfoTip></>));
     const [info, warn] = [...host.querySelectorAll(".ui-info-tip")];
     expect(info.getAttribute("aria-label")).toBe("About Idle timeout");
@@ -25,7 +25,7 @@ describe("AT-426 InfoTip", () => {
     expect(warn.getAttribute("aria-label")).toBe("Why Sound is unavailable");
     expect(description(warn)).toBe("Blocked.");
   });
-  it("AT-482 localizes both accessible names around the translated setting label", async () => {
+  it("localizes both accessible names around the translated setting label", async () => {
     i18n.addResourceBundle("fr", "translation", fr);
     const previousLanguage = i18n.language;
     try {
@@ -43,7 +43,7 @@ describe("AT-426 InfoTip", () => {
       i18n.removeResourceBundle("fr", "translation");
     }
   });
-  it("A-2 opens on click and closes on a second click, Escape and an outside click", async () => {
+  it("opens on click and closes on a second click, Escape and an outside click", async () => {
     await act(async () => root.render(<><InfoTip kind="info" label="Idle timeout">Stops an unused room.</InfoTip><button id="outside">x</button></>));
     expect(icon().getAttribute("aria-expanded")).toBe("false");
     await act(async () => icon().click());
@@ -58,14 +58,14 @@ describe("AT-426 InfoTip", () => {
     expect(icon().getAttribute("aria-expanded")).toBe("false");
     expect(bubble()).toBeNull();
   });
-  it("A-2 opens on keyboard focus and closes on blur", async () => {
+  it("opens on keyboard focus and closes on blur", async () => {
     await act(async () => root.render(<><InfoTip kind="info" label="Idle timeout">Stops an unused room.</InfoTip><button id="after">x</button></>));
     await act(async () => icon().focus());
     expect(icon().getAttribute("aria-expanded")).toBe("true");
     await act(async () => document.getElementById("after")!.focus());
     expect(icon().getAttribute("aria-expanded")).toBe("false");
   });
-  it("A-2 Escape closes the bubble and returns focus to the icon", async () => {
+  it("Escape closes the bubble and returns focus to the icon", async () => {
     await act(async () => root.render(<InfoTip kind="info" label="Idle timeout">Stops an unused room.</InfoTip>));
     await act(async () => icon().click());
     expect(icon().getAttribute("aria-expanded")).toBe("true");
@@ -95,14 +95,14 @@ describe("AT-426 InfoTip", () => {
   });
 });
 
-describe("AT-426 Settings warnings", () => {
+describe("Settings warnings", () => {
   const noop = () => undefined;
   const base = {theme: {theme: "system" as const, set: noop}, accent: {accent: "blue" as never, set: noop}, motion: {motion: "system" as const, set: noop},
     recipients: {choice: "everyone" as const, set: noop}, receipts: {show: true, set: noop, hideOwn: false, setHideOwn: noop}, sendKey: {choice: "enter" as const, set: noop},
     historyScroll: {enabled: true, set: noop}, markReadOnScroll: {enabled: true, set: noop}};
   const notifications = (extra: object) => ({enabled: false, support: "available" as const, requestFailed: false, toggle: noop, sound: false, toggleSound: noop, soundBlocked: false, ...extra});
   const tips = () => [...host.querySelectorAll<HTMLElement>(".ui-info-tip-warning")].map((el) => [el.getAttribute("aria-label"), description(el)]);
-  it("A-4 shows a ⚠ for each reason notifications are unavailable, and none when they are", async () => {
+  it("shows a ⚠ for each reason notifications are unavailable, and none when they are", async () => {
     for (const [support, text] of [["denied", "Your browser blocked notifications for this page."], ["insecure", "Notifications require HTTPS or localhost."], ["unsupported", "This browser cannot show notifications."]] as const) {
       await act(async () => root.render(<WebUISettings {...base} notifications={notifications({support})} />));
       expect(tips()).toEqual([["Why Desktop notifications is unavailable", text]]);
@@ -111,13 +111,13 @@ describe("AT-426 Settings warnings", () => {
     await act(async () => root.render(<WebUISettings {...base} notifications={notifications({})} />));
     expect(tips()).toEqual([]);
   });
-  it("A-4 shows a ⚠ on Message sound when the browser blocked sound", async () => {
+  it("shows a ⚠ on Message sound when the browser blocked sound", async () => {
     await act(async () => root.render(<WebUISettings {...base} notifications={notifications({sound: true, soundBlocked: true})} />));
     expect(tips()).toEqual([["Why Message sound is unavailable", "This browser didn't allow sound."]]);
   });
 });
 
-describe("AT-426 InfoTip focus rules", () => {
+describe("InfoTip focus rules", () => {
   it("a pointer press that focuses the icon does not open it before its click, so the click opens it once", async () => {
     await act(async () => root.render(<InfoTip kind="info" label="Idle timeout">Stops an unused room.</InfoTip>));
     await act(async () => { icon().dispatchEvent(new Event("pointerdown", {bubbles: true})); icon().focus(); });
@@ -141,7 +141,7 @@ describe("AT-426 InfoTip focus rules", () => {
   });
 });
 
-describe("AT-429 the bubble takes no Tab stop", () => {
+describe("the bubble takes no Tab stop", () => {
   it("closes on Tab and on Shift+Tab before focus moves, so none of its focus guards catches the key", async () => {
     await act(async () => root.render(<InfoTip kind="info" label="Idle timeout">Stops an unused room.</InfoTip>));
     for (const shiftKey of [false, true]) {

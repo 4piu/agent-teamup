@@ -6,8 +6,8 @@ import {i18n, t} from "./i18n";
 const answer = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), {status, headers: {"Content-Type": "application/json"}}));
 afterEach(() => resetLanguageForTest());
 
-describe("showing a language (AT-460 L-1 to L-4)", () => {
-  it("swaps the catalog and document direction on auto and explicit switches (AT-481)", async () => {
+describe("showing a language", () => {
+  it("swaps the catalog and document direction on auto and explicit switches", async () => {
     const seen: string[][] = [];
     const observe = () => {
       const {lang, dir} = document.documentElement;
@@ -46,12 +46,12 @@ describe("showing a language (AT-460 L-1 to L-4)", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(shownLanguage()).toBe("es");
   });
-  it("a key a language lacks shows its English text, never the key (L-4)", async () => {
+  it("a key a language lacks shows its English text, never the key", async () => {
     await applyLanguage("ru", [], () => answer({}));
     expect(shownLanguage()).toBe("ru");
     expect(t("settings.language")).toBe("Language");
   });
-  it("a failed load keeps the previous language and reports in English; the next try loads (L-3)", async () => {
+  it("a failed load keeps the previous language and reports in English; the next try loads", async () => {
     await applyLanguage("fr", [], () => answer({"settings.language": "Langue"}));
     await applyLanguage("ru", [], () => answer({}, 503));
     expect(shownLanguage()).toBe("fr");

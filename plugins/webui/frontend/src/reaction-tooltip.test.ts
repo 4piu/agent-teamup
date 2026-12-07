@@ -6,7 +6,7 @@ const names: Record<string, string> = {mem_a: "Alice", mem_b: "Bob", mem_c: "Car
 const nameOf = (id: string) => names[id];
 const chip = (member_ids: string[], more_members = 0): ReactionSummary => ({emoji: "👍", count: member_ids.length + more_members, reacted_by_caller: member_ids.includes("mem_me"), member_ids, more_members});
 
-describe("who reacted (R-2)", () => {
+describe("who reacted", () => {
   it("names one, two and three members", () => {
     expect(reactionTooltip(chip(["mem_a"]), "mem_me", nameOf)).toBe("Alice reacted with 👍");
     expect(reactionTooltip(chip(["mem_a", "mem_b"]), "mem_me", nameOf)).toBe("Alice and Bob reacted with 👍");

@@ -37,4 +37,4 @@ async function checkBuild() {
 
 const first = await checkBuild();
 assert.deepEqual(await checkBuild(), first, "clean builds produced different assets or maps");
-console.log("A-1 to A-3 (build): matching debug IDs, byte-identical outputs, and private maps");
+console.log("Build checks passed: matching debug IDs, byte-identical outputs, and private maps");

@@ -6,7 +6,7 @@ import {MessageRow} from "../message-row";
 import type {Message} from "../types";
 import {Time} from "./time";
 
-// AT-399: a row that skips renders while nothing it shows changes must still show "1 min" a minute after "now".
+// a row that skips renders while nothing it shows changes must still show "1 min" a minute after "now".
 let root: Root, host: HTMLElement;
 beforeEach(() => {
   (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;

@@ -24,7 +24,7 @@ describe("the composer's priority choice", () => {
     expect(field("normal")).toMatch(/<option value="normal" selected="">Normal<\/option>/);
   });
 
-  it("describes the selected option from the room's running delays (W5-8)", () => {
+  it("describes the selected option from the room's running delays", () => {
     const delays = {normal_delay_ms: 60_000, low_delay_ms: 1_800_000};
     for (const priority of composerPriorities) {
       const markup = field(priority, false, delays);
@@ -37,7 +37,7 @@ describe("the composer's priority choice", () => {
     expect(field("low")).not.toMatch(/<option[^>]*title=/);
   });
 
-  it("B-12 lists all three priorities, in order, whichever is selected", () => {
+  it("lists all three priorities, in order, whichever is selected", () => {
     const delays = {normal_delay_ms: 60_000, low_delay_ms: 1_800_000};
     expect(priorityTooltip(delays).split("\n")).toEqual([
       "Urgent: Arrives now, even mid-task.",
@@ -100,7 +100,7 @@ describe("the priority markers on a message", () => {
   });
 });
 
-describe("the remembered priority (M-2)", () => {
+describe("the remembered priority", () => {
   const value = () => { const data = new Map<string, string>(); return new LocalValue("p", () => ({getItem: (key) => data.get(key) ?? null, setItem: (key, v) => void data.set(key, v)})); };
   it("starts at Normal and keeps the last non-urgent choice, never Urgent", () => {
     const store = value();
@@ -117,7 +117,7 @@ describe("the remembered priority (M-2)", () => {
   });
 });
 
-describe("AT-457 the chevron's gap", () => {
+describe("the chevron's gap", () => {
   const css = (name: string) => readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
   it("the composer's priority select reserves a clear end gap, and the phone select sizes to its choices", () => {
     expect(css("shadcn.css")).toMatch(/\.composer \.priority-field select\[data-slot="native-select"\] \{ padding-inline-end: var\(--space-10\); \}/);

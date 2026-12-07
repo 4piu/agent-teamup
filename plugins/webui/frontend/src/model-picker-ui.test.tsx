@@ -5,7 +5,7 @@ import {ModelPicker, ModelPickerView} from "./model-picker-ui";
 const models: Array<{model: string; display_name?: string}> = [{model: "opencode/gemini-4-argon"}, {model: "opencode-go/gemini-4-argon"}, {model: "opencode/flint-40b-free"}];
 const html = (value: string, defaultLabel?: string, list: typeof models = models) => renderToStaticMarkup(<ModelPicker label="Model" models={list} value={value} onChange={() => undefined} defaultLabel={defaultLabel} />);
 
-describe("the model picker (OpenCode screen, D4)", () => {
+describe("the model picker for OpenCode", () => {
   it("has a search box, one heading per provider, and each model once with its full ID as its name", () => {
     const markup = html("");
     expect(markup).toContain('type="search"');

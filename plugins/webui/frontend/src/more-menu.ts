@@ -5,8 +5,8 @@ import {t} from "./i18n";
 export type MoreMenuID = "notifications" | "sound" | "settings";
 
 /**
- * The rows of the phone's More menu (AT-361 PL-2): Notifications and Sound each with their state, then Settings.
- * When notifications can't be used here the Notifications row always says why (PF-2, AT-444).
+ * The rows of the phone's More menu: Notifications and Sound each with their state, then Settings.
+ * When notifications can't be used here the Notifications row always says why.
  */
 export function moreMenuItems(notifications: NotificationState, sound: boolean, updateWaiting = false): MenuItem[] {
   const blocked = !notifications.enabled && ["insecure", "unsupported", "denied"].includes(notifications.support);

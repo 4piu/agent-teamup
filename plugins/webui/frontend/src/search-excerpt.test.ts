@@ -4,7 +4,7 @@ import {EXCERPT_LEAD, EXCERPT_LEAD_PHONE, excerptLead, excerptStart, flattenLine
 const words = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon";
 const at = (text: string, word: string): [number, number] => { const from = Array.from(text.slice(0, text.indexOf(word))).length; return [from, from + Array.from(word).length]; };
 
-describe("search excerpt window (MB-5a)", () => {
+describe("search excerpt window", () => {
   it("keeps a text whose first match is near the start whole", () => {
     const shown = shownExcerpt({text: words, ranges: [at(words, "gamma")], cut_before: false});
     expect(shown.text).toBe(words);

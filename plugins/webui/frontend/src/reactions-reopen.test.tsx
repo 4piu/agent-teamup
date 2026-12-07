@@ -9,7 +9,7 @@ import type {Message} from "./types";
 let root: Root | undefined, host: HTMLElement | undefined, open: ((anchor: HTMLElement) => void) | undefined;
 afterEach(async () => { await act(async () => root?.unmount()); host?.remove(); root = host = open = undefined; });
 
-describe("AT-395 reopening the reaction picker", () => {
+describe("reopening the reaction picker", () => {
   it("starts every opening with an empty search, even when the picker was wanted again during its close motion", async () => {
     const message = {id: "msg_1", accepted_sequence: 1, sender_member_id: "a", channel_id: "c", recipient_member_ids: ["b"], priority: "normal",
       content: {format: "text/plain", text: "hi"}, created_at: "2026-01-01T00:00:00Z"} as Message;

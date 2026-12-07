@@ -9,7 +9,7 @@
 }
 
 .composer-box { display: contents; }
-/* AT-361: the compact phone layout, at 640 px and below. Wider than that nothing here applies. Controls the kit sizes with
+/* the compact phone layout, at 640 px and below. Wider than that nothing here applies. Controls the kit sizes with
    utilities carry !important where they must differ. A control drawn smaller than 44 px is a real 44 px box (a transparent
    6 px or 12 px border, background clipped to the padding box), so its tap area is measurable and neighbours never overlap. */
 .ui-menu-label { flex: 1 1 auto; text-align: start; }
@@ -46,7 +46,7 @@
   header.topbar .banner-search[data-phone-search="open"] .search-form input[type="search"]:focus-visible { box-shadow: var(--shadow-topbar-search-focus) !important; }
   header.topbar .banner-search[data-phone-search="open"] { z-index: var(--z-dropdown); }
   header.topbar .search-form input[type="search"]::-webkit-search-cancel-button { display: none; }
-  /* AT-462: Clear is the standard clear-field control: Lucide circle-x at the field's end, inside it, only while the field has text; its 44 px target is unchanged and the field's text stops short of it. */
+  /* Clear is the standard clear-field control: Lucide circle-x at the field's end, inside it, only while the field has text; its 44 px target is unchanged and the field's text stops short of it. */
   header.topbar .banner-search[data-phone-search="open"] .search-input-wrap > input[type="search"] { width: 100%; padding-inline-end: var(--space-10) !important; }
   header.topbar .search-input-wrap > .search-clear-button.icon-button { position: absolute; inset-inline-end: 0; top: 50%; transform: translateY(-50%); background: transparent !important; color: var(--muted-foreground); }
   header.topbar .search-input-wrap > .search-clear-button.icon-button:is(:active, :focus-visible) { background: transparent !important; color: var(--foreground); }
@@ -54,7 +54,7 @@
   header.topbar .search-input-wrap > .search-clear-button .icon { width: var(--space-4); height: var(--space-4); }
   header.topbar .banner-search .search-dropdown { position: fixed; top: calc(var(--room-viewport-top, 0px) + 48px); inset-inline-start: 0; inset-inline-end: 0; width: auto; max-width: none; height: calc(var(--room-viewport-height, 100dvh) - 48px); max-height: none; transform: none; border-width: 1px 0 0; border-radius: 0; margin: 0; }
 
-  /* Channel banner: every phone banner is 44 px. A control in it (Edit, For you's Mark all as read, Questions' switch) is drawn 32 px, centred; its tap area is the banner's full height, inside the banner (an invisible extension, PL-5). */
+  /* Channel banner: every phone banner is 44 px. A control in it (Edit, For you's Mark all as read, Questions' switch) is drawn 32 px, centred; its tap area is the banner's full height, inside the banner (an invisible extension). */
   .app-shell[data-phone-search-open="true"] .composer { visibility: hidden; }
   .conversation-heading { height: 44px; min-height: 44px; padding-block: 0; padding-inline: var(--space-3_5) var(--space-2); gap: var(--space-1); flex-wrap: nowrap; }
   .conversation-heading h2 { font-size: var(--text-base); font-weight: 600; line-height: 1.2; }
@@ -73,7 +73,7 @@
 
   /* Attachments list: one ⋯ button drawn 32 px inside a 44 px tap area. */
   .attachment-list .attachment-item .attachment-row-actions { opacity: 1; width: 44px !important; height: 44px !important; min-width: 44px; min-height: 44px; border: 6px solid transparent !important; background-clip: padding-box; margin-block: calc(var(--space-1_5) * -1); }
-  /* CO-20: Retarget is a compact button in the notice, drawn 32 px inside a 44 px tap area. */
+  /* Retarget is a compact button in the notice, drawn 32 px inside a 44 px tap area. */
   .composer .draft-retarget .ui-button { box-sizing: border-box; height: 44px !important; min-height: 44px; margin-block: calc(var(--space-1_5) * -1); padding-block: 0; border: 6px solid transparent !important; background-clip: padding-box; box-shadow: var(--shadow-inset-border); font-size: var(--text-phonesm); }
   /* Composer: two rows. */
   .composer { padding: var(--space-2) var(--space-2_5); gap: var(--space-1_5); }

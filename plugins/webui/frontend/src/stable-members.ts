@@ -15,7 +15,7 @@ export interface StableMembers {
 }
 
 /**
- * The members projection for the conversation (AT-399 rule 3a). A live member or runtime update rebuilds the room's member map on
+ * The members projection for the conversation. A live member or runtime update rebuilds the room's member map on
  * every change; handing that map to the messages would re-render every loaded message for a change none of them shows. This keeps
  * the previous map while every member's shown fields, and the set of members, are unchanged, and returns a new one otherwise.
  */

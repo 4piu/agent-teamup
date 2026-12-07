@@ -2,7 +2,7 @@ import {describe, expect, it} from "vitest";
 import {roomViewportBox} from "./room-viewport";
 
 const full = 844;
-describe("roomViewportBox (PF-3)", () => {
+describe("roomViewportBox", () => {
   it("has no box while the visual viewport is as tall as the layout viewport (keyboard closed, or the layout viewport shrank)", () => {
     expect(roomViewportBox({height: 844, offsetTop: 0, scale: 1}, full)).toBeUndefined();
     expect(roomViewportBox({height: 524, offsetTop: 0, scale: 1}, 524)).toBeUndefined();

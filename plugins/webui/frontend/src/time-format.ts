@@ -1,5 +1,5 @@
 import {formattingLocale, t} from "./i18n";
-// The one time format (contract UI-1 §4). With d = now − t: a time more than 45 s in the future (clock skew) is shown absolute,
+// The one time format. With d = now − t: a time more than 45 s in the future (clock skew) is shown absolute,
 // never "in N min"; within 45 s it is "now"; up to an hour "N min"; then the local time on the same local day, "Mon 14:02" within
 // the previous 6 local days, "Oct 12" in the same local year, and "Oct 12, 2025" before that. Local days are midnights in the
 // viewer's time zone. `now`, the zone and the locale are injected so tests can pin them.
@@ -11,12 +11,12 @@ const SECOND = 1000, MINUTE = 60 * SECOND, DAY_MS = 86_400_000;
 /**
  * Building an `Intl.DateTimeFormat` costs far more than using one, and every visible time asks for two or three per render, so one is
  * kept for each locale and option set (a few at most): a render of a page full of times, as on each keystroke in the composer, stays
- * within a frame (AT-399 rule 1).
+ * within a frame.
  */
 const formats = new Map<string, Intl.DateTimeFormat>();
 function format(locale: string | string[] | undefined, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
   // The offset is in the key so a change of the system time zone (or a DST change) shows from the next render, as it always did.
-  // With no locale given, the page's active language is the locale (AT-460 L-7).
+  // With no locale given, the page's active language is the locale.
   const shown = locale ?? formattingLocale();
   const key = JSON.stringify([shown, options, new Date().getTimezoneOffset()]);
   let found = formats.get(key);
@@ -33,7 +33,7 @@ function localDay(at: number, timeZone: string | undefined): {day: number; year:
   return {day: Math.round(Date.UTC(part("year"), part("month") - 1, part("day")) / DAY_MS), year: part("year")};
 }
 
-/** When a waiting worker resumes (AUTORESUME): the clock time on the same local day, otherwise the weekday and the clock time; in the viewer's locale. */
+/** When a waiting worker resumes: the clock time on the same local day, otherwise the weekday and the clock time; in the viewer's locale. */
 export function formatResumeTime(value: string | number | Date, options: TimeOptions = {}): string {
   const at = toMillis(value);
   if (!Number.isFinite(at)) return String(value);

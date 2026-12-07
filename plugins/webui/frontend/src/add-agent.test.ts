@@ -11,7 +11,7 @@ import type { HostAdapter, WorkerCommand, WorkerHost } from "./types";
 const adapter: HostAdapter = { adapter: "claude-stream-json", available: true, capabilities: {compact: false, stop_task: false, change_model: true}, models: [{ model: "listed", efforts: ["high", "low"] }], default_model: "listed", default_effort: "high", remove_options: ["keep"], candidates: [{ conversation: "native_1", title: "Existing work", folder: "/native" }] };
 const host: WorkerHost = { host_id: "svc_h", display_name: "Local", report: { default_folder: "/project", adapters: [adapter] }, reported_at: "2026-10-29T14:00:00Z" };
 const templates = { second: { adapter: "claude-stream-json", model: "listed", reasoning_effort: "high" }, first: { adapter: "codex-app-server", model: "other" } };
-it("W3b unavailable app messages follow first template order without duplicates", () => {
+it("unavailable app messages follow first template order without duplicates", () => {
  const claude = {...adapter, available: false, unavailable_reason: "Claude unavailable."};
  const codex = {...adapter, adapter: "codex-app-server" as const, available: false, unavailable_reason: "Codex unavailable."};
  const current = {...host, report: {...host.report!, adapters: [codex, claude]}};
@@ -24,10 +24,10 @@ const command: WorkerCommand = { command_id: "wcmd_a", member_id: "mem_a", kind:
 let cleanup = () => { };
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 it("uses template key order and only listed model/effort defaults", () => { expect(availableTemplates(templates, host).map(item => item.key)).toEqual(["second"]); expect(initialModel(templates.second as never, adapter)).toEqual({ model: "listed", effort: "high" }); expect(initialModel({ adapter: adapter.adapter, model: "missing", reasoning_effort: "high" }, adapter)).toEqual({ model: "", effort: "" }); });
-it.each(["界".repeat(50), "界".repeat(64), "😀".repeat(64)])("D-R8 accepts valid Unicode worker names: %s", name => {
+it.each(["界".repeat(50), "界".repeat(64), "😀".repeat(64)])("accepts valid Unicode worker names: %s", name => {
     expect(memberDetailsProblem(name, "")).toBeUndefined();
 });
-it.each(["a".repeat(65), "a\u0000b", "a\u0085b"])("D-R8 refuses invalid worker names with its exact text: %s", name => {
+it.each(["a".repeat(65), "a\u0000b", "a\u0085b"])("refuses invalid worker names with its exact text: %s", name => {
     expect(memberDetailsProblem(name, "")).toBe("Names must be 1–64 characters with no control characters.");
 });
 async function mount(hosts = [host], pending: {hostResult?: Promise<unknown>; configResult?: Promise<unknown>} = {}, mode: "create" | "add_existing" = "create") {
@@ -49,7 +49,7 @@ for (const mode of ["create", "add_existing"] as const) {
         }
         return result;
     }
-    it.each(["a".repeat(65), "é".repeat(65), "😀".repeat(65), "agent\u0001name"])(`R-46 ${mode} exposes the invalid name refusal: %s`, async value => {
+    it.each(["a".repeat(65), "é".repeat(65), "😀".repeat(65), "agent\u0001name"])(`${mode} exposes the invalid name refusal: %s`, async value => {
         const { element, fetchJSON } = await readyForm();
         await input(element, "Name", value);
         const name = label(element, "Name").querySelector("input")!, primary = element.querySelector<HTMLButtonElement>('button[type="submit"]')!;
@@ -62,7 +62,7 @@ for (const mode of ["create", "add_existing"] as const) {
         await act(async () => element.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
         expect(fetchJSON.mock.calls.filter(([path]) => path === "/api/v1/workers")).toEqual([]);
     });
-    it(`R-46 ${mode} clears invalid name presentation for valid and empty names`, async () => {
+    it(`${mode} clears invalid name presentation for valid and empty names`, async () => {
         const { element } = await readyForm();
         await input(element, "Name", "a".repeat(65));
         const name = label(element, "Name").querySelector("input")!, primary = element.querySelector<HTMLButtonElement>('button[type="submit"]')!;
@@ -109,7 +109,7 @@ it("a lost Create retries identical args and key while template/mode remain lock
 });
 it.each([[[], "Managed agents are starting or not running. Check them in Settings."], [[host, { ...host, host_id: "svc_second" }], "More than one agent manager found. Can't choose yet."]] as const)("does not invent a host choice", async (hosts, text) => { const { element } = await mount([...hosts]); expect(element.querySelector('[role="status"]')?.textContent).toBe(text); expect(element.querySelector("form")).not.toBeNull(); expect(element.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true); expect(element.textContent).toContain("Cancel"); });
 
-it.each(["hostResult", "configResult"] as const)("R-46a mounts the full form before %s answers and keeps its drafts and nodes", async key => {
+it.each(["hostResult", "configResult"] as const)("mounts the full form before %s answers and keeps its drafts and nodes", async key => {
     let resolve!: (value: unknown) => void;
     const pending = {[key]: new Promise<unknown>(done => { resolve = done; })};
     const {element, fetchJSON} = await mount([host], pending);
@@ -133,7 +133,7 @@ it.each(["hostResult", "configResult"] as const)("R-46a mounts the full form bef
     expect(label(element,"Folder").querySelector("input")!.value).toBe("/project");
 });
 
-it("R-46a retries both reads after failure at five seconds and cancels its timer on close", async()=>{
+it("retries both reads after failure at five seconds and cancels its timer on close", async()=>{
     vi.useFakeTimers(); const warn=vi.spyOn(console,"warn").mockImplementation(()=>{});
     const failure=new Error("raw host failure"), pending:{hostResult:Promise<unknown>}={hostResult:Promise.reject(failure)};
     const {element,fetchJSON}=await mount([host],pending);
@@ -150,7 +150,7 @@ it("R-46a retries both reads after failure at five seconds and cancels its timer
     cleanup(); cleanup=()=>{}; expect(vi.getTimerCount()).toBe(0);
 });
 
-it("R-46a retries no-host but never many-host or no-template states",async()=>{
+it("retries no-host but never many-host or no-template states",async()=>{
     vi.useFakeTimers();
     let mounted=await mount([]); expect(vi.getTimerCount()).toBe(1);
     cleanup();cleanup=()=>{}; expect(vi.getTimerCount()).toBe(0);
@@ -161,7 +161,7 @@ it("R-46a retries no-host but never many-host or no-template states",async()=>{
     expect(vi.getTimerCount()).toBe(0);
 });
 
-it("R-46a keeps the Effort row for models without efforts and explains empty Conversation choices",async()=>{
+it("keeps the Effort row for models without efforts and explains empty Conversation choices",async()=>{
     const hosts = [{...host,report:{...host.report!,adapters:[{...adapter,models:[{model:"listed",efforts:[]}],candidates:[]}]}}];
     const {element}=await mount(hosts);
     const effort=label(element,"Effort").querySelector("select")!;
@@ -232,7 +232,7 @@ it("seam add_existing pending dialog uses Creating name",async()=>{
 });
 
 // The native-browser case checks pixels; this checks the layout cause in both forms.
-it.each(["create", "add_existing"] as const)("R-46 %s footer does not stretch Cancel around the refusal wrapper", async mode => {
+it.each(["create", "add_existing"] as const)("%s footer does not stretch Cancel around the refusal wrapper", async mode => {
  const {element} = await mount([host], {}, mode);
  element.className = "ui-dialog add-agent";
  const sheet = document.createElement("style");
@@ -251,7 +251,7 @@ it.each(["create", "add_existing"] as const)("R-46 %s footer does not stretch Ca
  } finally {sheet.remove();}
 });
 
-it.each(["create", "add_existing"] as const)("R-46 %s reserves auto-compact and both detail validation lines from the first frame", async mode => {
+it.each(["create", "add_existing"] as const)("%s reserves auto-compact and both detail validation lines from the first frame", async mode => {
     const {element} = await mount([host], {}, mode);
     const lines = Array.from(element.querySelectorAll<HTMLElement>('[role="alert"]'));
     expect(lines).toHaveLength(3);
@@ -279,7 +279,7 @@ it("lists templates only for adapters whose current report is available true", (
 });
 
 
-it("P-10 pins the failed-create result outside choices and before actions", async () => {
+it("pins the failed-create result outside choices and before actions", async () => {
     const {element, fetchJSON} = await mount();
     expect(element.querySelector(".add-agent-result")).toBeNull();
     await input(element, "Name", "Ada");
@@ -299,7 +299,7 @@ it("P-10 pins the failed-create result outside choices and before actions", asyn
     expect(content.scrollTop).toBe(80);
 });
 
-it("P-10 pins the command status in the same conditional result region", async () => {
+it("pins the command status in the same conditional result region", async () => {
     const {element} = await mount();
     await input(element, "Name", "Ada");
     await act(async () => element.querySelector("form")!.dispatchEvent(new Event("submit", {bubbles: true, cancelable: true})));

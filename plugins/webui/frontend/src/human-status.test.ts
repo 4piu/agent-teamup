@@ -92,7 +92,7 @@ it("the controller uses activity only for a manual choice, before the passive PU
   expect(fetchJSON).toHaveBeenCalledTimes(1);
 });
 
-it("A-5: continuous activity reports at once, then at most once a minute, the last after the last activity", async () => {
+it("continuous activity reports at once, then at most once a minute, the last after the last activity", async () => {
   const {machine, report} = setup();
   for (let second = 0; second < 300; second++) { machine.activity(); await vi.advanceTimersByTimeAsync(1000); }
   expect(report.mock.calls.length).toBeGreaterThanOrEqual(5); expect(report.mock.calls.length).toBeLessThanOrEqual(6);
@@ -104,7 +104,7 @@ it("a failed activity report is not retried; the next activity reports again", a
   machine.activity(); await vi.advanceTimersByTimeAsync(120_000); expect(report).toHaveBeenCalledTimes(1);
   machine.activity(); expect(report).toHaveBeenCalledTimes(2); machine.stop();
 });
-it("A-6: active_elsewhere re-arms the away after the named time, not before; the away carries idle_minutes", async () => {
+it("active_elsewhere re-arms the away after the named time, not before; the away carries idle_minutes", async () => {
   const {machine, send} = setup();
   send.mockRejectedValueOnce(new HTTPError(409, {error: "active_elsewhere", retry_after_ms: 120_000}));
   await vi.advanceTimersByTimeAsync(300_000); expect(send).toHaveBeenCalledTimes(1);
@@ -123,7 +123,7 @@ it("the controller reports activity with a bare POST and sends idle_minutes only
   expect(JSON.parse((fetchJSON.mock.lastCall as unknown as [string, {body: string}])[1].body)).toEqual({state: "available", automatic: true});
 });
 
-it("A-5: the trailing report goes out at 60 s after the last report when more activity came meanwhile, once", async () => {
+it("the trailing report goes out at 60 s after the last report when more activity came meanwhile, once", async () => {
   const {machine, report} = setup();
   machine.activity(); expect(report).toHaveBeenCalledTimes(1);
   await vi.advanceTimersByTimeAsync(10_000); machine.activity(); expect(report).toHaveBeenCalledTimes(1);

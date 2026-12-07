@@ -45,7 +45,7 @@ type coreClient struct {
 	// wakeSlot serializes wakes; waiting for it honours the caller's context.
 	wakeSlot chan struct{}
 	closing  atomic.Bool
-	// loadEnded tells whether a newer load ended a load (OL-2); an ended load
+	// loadEnded tells whether a newer load ended a load; an ended load
 	// never opens a room connection. Nil in tests that need no launcher.
 	loadEnded func(clientID, tab, load string) bool
 }
@@ -53,7 +53,7 @@ type coreClient struct {
 // A failed operator bootstrap cannot have sent the requested API mutation.
 // Once Do starts, a network error cannot prove that the core did not commit it.
 // coreRefusal is the room's own protocol refusal (409 teamup_updated), kept so
-// the browser sees the genuine code instead of a generic 502 (W-6 A7).
+// the browser sees the genuine code instead of a generic 502.
 type coreRefusal struct{ document []byte }
 
 func (refusal *coreRefusal) Error() string { return "the Teamup room refused this protocol" }

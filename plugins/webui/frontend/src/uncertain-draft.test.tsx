@@ -22,7 +22,7 @@ function transport(answer: () => Promise<unknown> = async () => config("Apollo")
 const member = (extra: Partial<Member> = {}): Member => ({id: "member", kind: "human", display_name: "Ada", description: "Original", avatar_seed: "kept-seed", revision: 3, membership: "active", presence: "online", activity: null, runtime: null, mail_paused:false,worker:null, control_mode: null, authority_epoch: 1, created_at: "2026-10-29T00:00:00Z", updated_at: "2026-10-29T00:00:00Z", last_online_at: null, ...extra});
 
 
-describe("CO-25 uncertain retry draft retention", () => {
+describe("uncertain retry draft retention", () => {
   let root: Root | undefined; let host: HTMLDivElement;
   const entry = {projectID: "review-channel-drafts", publicPrefix: "/test/"};
   const draftKey = (channel: string) => `teamup.webui.v1:${JSON.stringify([entry.projectID, entry.publicPrefix, "draft", "member", channel])}`;
@@ -92,7 +92,7 @@ describe("CO-25 uncertain retry draft retention", () => {
     const requests=wire.fetchJSON.mock.calls.filter(([path,init])=>path==="/api/v1/messages"&&init?.method==="POST");
     expect(requests[1][1]?.body).toBe(requests[0][1]?.body);
     expect(requests[1][1]?.headers).toEqual(requests[0][1]?.headers);
-    // The channel's audience is one member, so the reset field names that member (AT-358 RO-1).
+    // The channel's audience is one member, so the reset field names that member.
     expect(host.textContent).not.toContain("Everyone in # global");
     expect(host.querySelector('[aria-label="Remove Other"]')).not.toBeNull();
     expect(text.value).toBe("");
@@ -176,7 +176,7 @@ describe("CO-25 uncertain retry draft retention", () => {
     await act(async () => { window.dispatchEvent(new Event("blur")); });
     expect(JSON.parse(localStorage.getItem(draftKey("channel"))!)).toMatchObject({sending: false});
   });
-  it("R-17a shows the project-address line first in the same overlay as the draft line, outside the composer", async () => {
+  it("shows the project-address line first in the same overlay as the draft line, outside the composer", async () => {
     const notice = "This browser can't save the address. Reloading may need pairing again.";
     const {text, fill} = await mount(undefined, notice);
     const save = Storage.prototype.setItem;
@@ -204,7 +204,7 @@ describe("CO-25 uncertain retry draft retention", () => {
       .find(node => node.textContent === "This browser can't keep this draft after a reload.");
     expect(refusal()).toBeDefined();
     expect(refusal()?.querySelector("button")).toBeNull();
-    // CO-23: the line is laid over the list's foot, outside the composer, so it takes none of the composer's space.
+    // the line is laid over the list's foot, outside the composer, so it takes none of the composer's space.
     expect(refusal()?.closest("form")).toBeNull();
     expect(refusal()?.className).toBe("draft-kept-note");
     await open("second");
@@ -216,9 +216,9 @@ describe("CO-25 uncertain retry draft retention", () => {
     expect(refusal()).toBeDefined();
   });
 
-  describe("AT-421 typing stays instant and drafts save after a pause", () => {
+  describe("typing stays instant and drafts save after a pause", () => {
     const stored = () => { const raw = localStorage.getItem(draftKey("channel")); return raw === null ? null : (JSON.parse(raw) as {text: string}).text; };
-    it("A-2 rule 1: after the first character a keystroke re-renders only the message box, not the page", async () => {
+    it("after the first character a keystroke re-renders only the message box, not the page", async () => {
       const {text, fill} = await mount();
       await fill("a");
       renders.page = 0;
@@ -226,7 +226,7 @@ describe("CO-25 uncertain retry draft retention", () => {
       expect(text.value).toBe("abcdef");
       expect(renders.page).toBe(0);
     });
-    it("A-2 rule 1: typing a mention query keeps the list open and re-renders only the message box and its list", async () => {
+    it("typing a mention query keeps the list open and re-renders only the message box and its list", async () => {
       const {text, fill} = await mount();
       await fill("@O");
       expect(text.getAttribute("aria-haspopup")).toBe("listbox");
@@ -237,7 +237,7 @@ describe("CO-25 uncertain retry draft retention", () => {
       expect(text.getAttribute("aria-activedescendant")).not.toBeNull();
       expect(renders.page).toBe(0);
     });
-    it("A-3 rule 3 and 4: nothing is written while typing; one write comes 1 s after the last key", async () => {
+    it("and 4: nothing is written while typing; one write comes 1 s after the last key", async () => {
       const {fill} = await mount();
       vi.useFakeTimers();
       try {
@@ -263,14 +263,14 @@ describe("CO-25 uncertain retry draft retention", () => {
         await act(async () => { document.dispatchEvent(new Event("visibilitychange")); }); state.mockRestore();
       }],
       ["the page being left", async () => { await act(async () => { window.dispatchEvent(new Event("pagehide")); }); }],
-    ])("A-4 rule 4: typed text is stored at once on %s", async (_name, leave) => {
+    ])("typed text is stored at once on %s", async (_name, leave) => {
       const t = await mount();
       await t.fill("typed just now");
       expect(stored()).toBeNull();
       await leave(t as never);
       expect(stored()).toBe("typed just now");
     });
-    it("A-4 rule 4: sending stores the draft before the request leaves", async () => {
+    it("sending stores the draft before the request leaves", async () => {
       const {text, fill, submit} = await mount();
       await fill("send me");
       await act(async () => text.form!.dispatchEvent(new Event("submit", {bubbles: true, cancelable: true})));

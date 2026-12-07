@@ -7,7 +7,7 @@ import {MarkEverythingDialog} from "./mark-read";
 vi.mock("./ui", async original => ({...await original<typeof import("./ui")>(),
   Dialog: ({children}: {children: import("react").ReactNode}) => <div role="dialog">{children}</div>}));
 
-it("READSCROLL R-10 a closed dialog's late answer does not close a dialog opened after it", async () => {
+it("a closed dialog's late answer does not close a dialog opened after it", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let answer!: () => void;
   const sends: Array<Promise<void>> = [new Promise<void>(resolve => { answer = resolve; }), new Promise<void>(() => undefined)];

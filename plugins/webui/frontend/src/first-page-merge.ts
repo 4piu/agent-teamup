@@ -1,5 +1,5 @@
 /**
- * The first page of a list read again, joined to the rows already loaded (P-5, P-6). The fresh page replaces the loaded rows
+ * The first page of a list read again, joined to the rows already loaded. The fresh page replaces the loaded rows
  * down to its last row that the list already held; everything loaded after that row stays, in order, so a row that moved past
  * the page boundary is not lost. A fresh page that shares no row with the list starts it again. Returns the rows and whether
  * the loaded tail was kept (its continuation cursor is then still the right one).

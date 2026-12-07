@@ -2,7 +2,7 @@ import {useEffect, useRef, useState} from "react";
 import {Button} from "./ui";
 import {useT} from "./i18n";
 
-/** What a failed open of a message says, with Retry, next to the control the person used (JUMPTO B-3). */
+/** What a failed open of a message says, with Retry, next to the control the person used. */
 function OpenFailureMessage() { const t = useT(); return <>{t("openFailure.message")}</>; }
 /** An element, not a string, so it follows the page language. */
 export const openFailureText = <OpenFailureMessage />;

@@ -41,7 +41,7 @@ function gestureEvent(type: "gesturestart" | "gesturechange" | "gestureend", ext
   return Object.assign(new Event(type, {bubbles: true, cancelable: true}), extra);
 }
 
-describe("image viewer backdrop tap (CO-19)", () => {
+describe("image viewer backdrop tap", () => {
   afterEach(() => { vi.useRealTimers(); document.body.innerHTML = ""; });
   it("an unavailable image's viewer closes on a still backdrop tap, after one double-tap window", async () => {
     vi.useFakeTimers();
@@ -71,7 +71,7 @@ describe("image viewer backdrop tap (CO-19)", () => {
   });
 });
 
-describe("image viewer trackpad pinch and wheel zoom (IV-6, IV-7)", () => {
+describe("image viewer trackpad pinch and wheel zoom", () => {
   let activeRoot: Root | undefined;
   afterEach(async () => {
     if (activeRoot) {
@@ -100,7 +100,7 @@ describe("image viewer trackpad pinch and wheel zoom (IV-6, IV-7)", () => {
     return {close, viewport, image, zoomOutput, zoomInButton: document.querySelector<HTMLButtonElement>('button[aria-label="Zoom in"]')!};
   }
 
-  it("A-1: Safari gesturestart/gesturechange zooms around the event point and clamps at 25%–800% (IV-6)", async () => {
+  it("Safari gesturestart/gesturechange zooms around the event point and clamps at 25%–800%", async () => {
     const {viewport, image, zoomOutput, zoomInButton} = await mountViewer();
     await act(async () => { zoomInButton.click(); });
     expect(zoomOutput.textContent).toBe("125%");
@@ -146,7 +146,7 @@ describe("image viewer trackpad pinch and wheel zoom (IV-6, IV-7)", () => {
     expect(readView(image).scale).toBe(8);
   });
 
-  it("does not count wheel events as zoom during an active Safari gesture (IV-6)", async () => {
+  it("does not count wheel events as zoom during an active Safari gesture", async () => {
     const {viewport, image} = await mountViewer();
     const clientX = 620, clientY = 270;
 
@@ -165,7 +165,7 @@ describe("image viewer trackpad pinch and wheel zoom (IV-6, IV-7)", () => {
     expect(readView(image).scale).toBeCloseTo(2 * Math.exp(0.2));
   });
 
-  it("A-3: wheel with ctrlKey zooms by exp(-deltaY * 0.002) and keeps the image point under the pointer (IV-7)", async () => {
+  it("wheel with ctrlKey zooms by exp(-deltaY * 0.002) and keeps the image point under the pointer", async () => {
     const {viewport, image, zoomOutput} = await mountViewer();
     const clientX = 620, clientY = 270;
     const anchor = imageUnder(readView(image), clientX, clientY);
@@ -178,7 +178,7 @@ describe("image viewer trackpad pinch and wheel zoom (IV-6, IV-7)", () => {
     expectSamePoint(screenAt(readView(image), anchor), {x: clientX, y: clientY});
   });
 
-  it("prevents default while unavailable without zooming, and removes listeners on unmount (IV-5, CO-19)", async () => {
+  it("prevents default while unavailable without zooming, and removes listeners on unmount", async () => {
     const {viewport, image, zoomOutput} = await mountViewer();
     await act(async () => { image.dispatchEvent(new Event("error")); });
     expect(viewport.textContent).toContain("File unavailable.");
@@ -209,7 +209,7 @@ describe("image viewer trackpad pinch and wheel zoom (IV-6, IV-7)", () => {
     expect(afterWheel.defaultPrevented).toBe(false);
   });
 
-  it("backdrop tap pending close is not cancelled by a wheel or Safari gesturestart (CO-19)", async () => {
+  it("backdrop tap pending close is not cancelled by a wheel or Safari gesturestart", async () => {
     vi.useFakeTimers();
     const {close, viewport, image} = await mountViewer();
     image.getBoundingClientRect = () => ({x: 300, y: 200, left: 300, top: 200, width: 400, height: 300, right: 700, bottom: 500, toJSON: () => ({})});
@@ -254,7 +254,7 @@ describe("image viewer trackpad pinch and wheel zoom (IV-6, IV-7)", () => {
     expect(readView(image).scale).toBe(1);
   });
 
-  it("releases gesture and wheel listeners while Presence holds the closing viewer (CP-7, IV-5)", async () => {
+  it("releases gesture and wheel listeners while Presence holds the closing viewer", async () => {
     vi.useFakeTimers();
     (document.documentElement as unknown as {getAnimations: () => unknown[]}).getAnimations = () => [];
     const close = vi.fn();

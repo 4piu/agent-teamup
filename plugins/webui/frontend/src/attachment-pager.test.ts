@@ -23,7 +23,7 @@ const ids = (pager: AttachmentPager) => pager.state.page!.attachments.map((entry
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
-describe("attachment paging (A-1 to A-3)", () => {
+describe("attachment paging", () => {
   it("shows 50 rows a page with the range, and Previous uses the saved cursor", async () => {
     const {fetch, calls} = room();
     const pager = new AttachmentPager(fetch, () => undefined);
@@ -153,7 +153,7 @@ describe("attachment paging (A-1 to A-3)", () => {
   });
 });
 
-describe("attachment page size and jumps (U-2)", () => {
+describe("attachment page size and jumps", () => {
   it("changes page size on page 1 with the same applied search and sort", async () => {
     const {fetch, calls} = room(200);
     const pager = new AttachmentPager(fetch, () => undefined);

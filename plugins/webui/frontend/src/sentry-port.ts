@@ -1,5 +1,5 @@
-// AT-400/AT-404: the one place the page imports the Sentry SDK. The SDK's own report goes out unchanged (ER-3); this file starts it, keeps page load
-// and navigation traces off, and hands every envelope to the page's own sender (ER-5: any answer but 202 is dropped).
+// the one place the page imports the Sentry SDK. The SDK's own report goes out unchanged; this file starts it, keeps page load
+// and navigation traces off, and hands every envelope to the page's own sender (any answer but 202 is dropped).
 import * as Sentry from "@sentry/react";
 import pkg from "../../package.json";
 import type {SdkOptions, SdkPort} from "./error-reports";
@@ -9,8 +9,8 @@ const decoder = new TextDecoder();
 
 let frames: PerformanceObserver | undefined;
 /**
- * ER-2.3: a long animation frame over 50 ms is its own short trace, so it is sent without a page load or navigation to hang it on. The SDK's own
- * long-frame spans only attach to such a trace, and this page starts none (ER-4).
+ * 3: a long animation frame over 50 ms is its own short trace, so it is sent without a page load or navigation to hang it on. The SDK's own
+ * long-frame spans only attach to such a trace, and this page starts none.
  */
 function watchLongFrames() {
   if (frames || !PerformanceObserver.supportedEntryTypes?.includes("long-animation-frame")) return;
@@ -24,11 +24,11 @@ function watchLongFrames() {
   frames.observe({type: "long-animation-frame", buffered: false});
 }
 
-// ER-1 (2.0 SDK limit): Sentry.close() leaves the SDK's own listeners and observers on the page and a second init adds a second set, so the SDK is
+// (2.0 SDK limit): Sentry.close() leaves the SDK's own listeners and observers on the page and a second init adds a second set, so the SDK is
 // started at most once per page load. Off only detaches `current`: events, spans and queued envelopes are dropped until the next start.
 let current: SdkOptions | undefined;
 let started = false;
-// ER-1: the SDK's console capture and breadcrumbs stay on the page after Off, so what is logged while off must not wait for the next start. The capture reads
+// the SDK's console capture and breadcrumbs stay on the page after Off, so what is logged while off must not wait for the next start. The capture reads
 // this array on every console call (an empty one captures nothing and marks no Error as seen), and every start clears the breadcrumbs gathered before it.
 const consoleLevels: ("error")[] = [];
 function forgetBreadcrumbs() {
@@ -47,9 +47,9 @@ export const sentryPort: SdkPort = {
       dsn: options.dsn,
       release,
       environment: "owner",
-      // ER-3: the SDK's own report, with no user, cookie or IP data (v11 replaced `sendDefaultPii` with `dataCollection`) and its default breadcrumbs and integrations.
+      // the SDK's own report, with no user, cookie or IP data (v11 replaced `sendDefaultPii` with `dataCollection`) and its default breadcrumbs and integrations.
       dataCollection: {userInfo: false, cookies: false},
-      // ER-2: console.error goes through the SDK's own console capture (the call's own text, an Error argument as its exception) with the call's stack.
+      // console.error goes through the SDK's own console capture (the call's own text, an Error argument as its exception) with the call's stack.
       attachStacktrace: true,
       integrations: [Sentry.captureConsoleIntegration({levels: consoleLevels}), Sentry.browserTracingIntegration({
         instrumentPageLoad: false, instrumentNavigation: false, instrumentBfcacheRestore: false,
@@ -60,7 +60,7 @@ export const sentryPort: SdkPort = {
         linkPreviousTrace: "off"
       })],
       tracesSampleRate: 1,
-      // With a tunnel the SDK writes the DSN into each envelope's header, which the launcher's check needs (AT-404). The transport below is the page's own, so the
+      // With a tunnel the SDK writes the DSN into each envelope's header, which the launcher's check needs. The transport below is the page's own, so the
       // SDK never fetches this URL itself; the launcher's `POST /error-reports` is where the page sends.
       tunnel: options.tunnel,
       transport: (transportOptions) => Sentry.createTransport(transportOptions, async (request) => {

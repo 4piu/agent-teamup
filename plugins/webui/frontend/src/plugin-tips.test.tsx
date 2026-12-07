@@ -8,7 +8,7 @@ import type {RoomController} from "./state";
 import type {PluginStatus} from "./types";
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
 
-// AT-426 A-4 / A-1: the plugin list row and the details card show their reasons behind ⚠ and their notes behind ⓘ.
+// the plugin list row and the details card show their reasons behind ⚠ and their notes behind ⓘ.
 let host: HTMLDivElement, root: Root;
 beforeEach(() => { host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); document.body.replaceChildren(); });
@@ -20,7 +20,7 @@ const card = (value: PluginStatus) => act(async () => root.render(<PluginCard pl
 const description = (button: Element) => document.getElementById(button.getAttribute("aria-describedby")!)!.textContent;
 const tips = (kind: "warning" | "info") => [...host.querySelectorAll(`.ui-info-tip-${kind}`)];
 
-describe("AT-426 plugin list row", () => {
+describe("plugin list row", () => {
   it("shows a restart-needed plugin's reason behind one ⚠ on its name, with no hint line", async () => {
     await list([plugin("custom.restart", {restart_needed: true})]);
     expect(tips("warning")).toHaveLength(1);
@@ -49,7 +49,7 @@ describe("AT-426 plugin list row", () => {
   });
 });
 
-describe("AT-426 plugin details", () => {
+describe("plugin details", () => {
   it("puts the update notice behind a ⚠ on the title", async () => {
     await card(plugin("custom.restart", {restart_needed: true}));
     expect(tips("warning")).toHaveLength(1);

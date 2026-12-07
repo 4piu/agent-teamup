@@ -18,7 +18,7 @@ type Reading = {
     dirty: boolean;
     promise?: Promise<void>;
 };
-/** The P6 room-command owner. Reads follow hints and explicit actions; there is no worker polling loop. */
+/** Tracks pending room commands. Reads follow hints and explicit actions; there is no worker polling loop. */
 export class WorkerCommands {
     private view: WorkerView = { hosts: [], hostsLoaded: false, commands: {}, latest: {}, openCommands: [], results: {}, commandHints: {} };
     private listeners = new Set<() => void>();
@@ -93,7 +93,7 @@ export class WorkerCommands {
         });
     }
     /**
-     * Asks the room to have the host read its conversation lists now; true only for an answer of 204 within 15 s (SCALEHOST R-9).
+     * Asks the room to have the host read its conversation lists now; true only for an answer of 204 within 15 s.
      * The 15 s bound covers the whole request, including any wait for the browser session, not only the fetch.
      */
     async requestCandidates(host: string): Promise<boolean> {

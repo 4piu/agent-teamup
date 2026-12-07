@@ -9,10 +9,10 @@ function setup() {
   const store = new ConfigSettingsStore({fetchJSON} as unknown as RoomTransport);
   return {store,fetchJSON,set:(value: ReturnType<typeof config>)=>{doc=value;}};
 }
-it("R-1/R-7 formats stored JSON without time conversion", () => {
+it("formats stored JSON without time conversion", () => {
   expect(formatConfigValue(null)).toBe("none");expect(formatConfigValue("hello")).toBe('"hello"');expect(formatConfigValue(12000)).toBe("12000");
 });
-it("R-2 serializes one exact entry save and publishes only after confirmation and reread", async () => {
+it("serializes one exact entry save and publishes only after confirmation and reread", async () => {
   const {store,fetchJSON,set} = setup();await store.load();
   let confirm!: (value: unknown)=>void;
   fetchJSON.mockImplementationOnce(()=>new Promise(resolve=>{confirm=resolve;}));
@@ -25,7 +25,7 @@ it("R-2 serializes one exact entry save and publishes only after confirmation an
   expect(fetchJSON.mock.calls[1]).toEqual(["/api/v1/config/settings",expect.objectContaining({method:"PUT",body:JSON.stringify({expected_revision:"r1",values:{timeout_ms:20}})})]);
   expect(store.current().document?.entries[0].saved).toBe(20);expect(store.current().saving).toBeUndefined();
 });
-it("R-2 refuses concurrent writes and keeps the prior confirmed document on rejection", async () => {
+it("refuses concurrent writes and keeps the prior confirmed document on rejection", async () => {
   const {store,fetchJSON} = setup();await store.load();let reject!: (error: unknown)=>void;
   fetchJSON.mockImplementationOnce(()=>new Promise((_resolve,no)=>{reject=no;}));
   const saving = store.save({expected_revision:"r1",values:{timeout_ms:20}});
@@ -33,15 +33,15 @@ it("R-2 refuses concurrent writes and keeps the prior confirmed document on reje
   reject(new HTTPError(409,{error:{code:"config_stale"}}));await expect(saving).rejects.toThrow();
   expect(store.current().document?.entries[0].saved).toBe(10);expect(fetchJSON).toHaveBeenCalledTimes(2);
 });
-it("R-3 reload handles refused 200 and rereads config, without another write", async () => {
+it("reload handles refused 200 and rereads config, without another write", async () => {
   const {store,fetchJSON} = setup();await store.load();fetchJSON.mockResolvedValueOnce({outcome:"refused",revision:"r1",lines:[],problems:["settings.json: wrong"]});
   await store.reload();expect(say(store.current().reloadText)).toBe("Reload refused:");expect(store.current().reloadProblems).toEqual(["settings.json: wrong"]);
   expect(fetchJSON.mock.calls.slice(1).map(([path,init])=>[path,init?.method??"GET"])).toEqual([["/api/v1/config:reload","POST"],["/api/v1/config","GET"]]);
 });
-it.each([["applied","Reloaded."],["unchanged","Nothing changed."]])("R-3 reload %s", async (outcome,text) => {
+it.each([["applied","Reloaded."],["unchanged","Nothing changed."]])("reload %s", async (outcome,text) => {
   const {store,fetchJSON}=setup();fetchJSON.mockResolvedValueOnce({outcome,revision:"r1",lines:[],problems:[]});await store.reload();expect(say(store.current().reloadText)).toBe(text);
 });
-it("P-4 expires results after 10 seconds and retires the old timer on the next Reload", async()=>{
+it("expires results after 10 seconds and retires the old timer on the next Reload", async()=>{
   vi.useFakeTimers();
   try {
     const {store,fetchJSON}=setup();
@@ -59,15 +59,15 @@ it("P-4 expires results after 10 seconds and retires the old timer on the next R
     await vi.advanceTimersByTimeAsync(5000);expect(store.current().reloadText).toBeUndefined();
   } finally {vi.useRealTimers();}
 });
-it("R-3 routes only this key's 422 problems under the field", () => {
+it("routes only this key's 422 problems under the field", () => {
   const result = configSaveFailure(new HTTPError(422,{error:{code:"config_invalid"},problems:["settings.json: timeout_ms: too small","settings.json: other: unknown key"]}),"timeout_ms");
   expect(result).toEqual({messages:["too small"],problems:["settings.json: other: unknown key"]});
 });
-it.each([[409,"config_edited","The configuration files were edited. Run teamup config reload first.","reload"],[409,"config_stale","The configuration changed. Reload it and try again.","reload"],[403,"forbidden","Only the room's owner can change settings.",undefined],[500,"internal","Something went wrong. Try again.","retry"]])("R-3 %s %s", (status,code,text,action) => {
+it.each([[409,"config_edited","The configuration files were edited. Run teamup config reload first.","reload"],[409,"config_stale","The configuration changed. Reload it and try again.","reload"],[403,"forbidden","Only the room's owner can change settings.",undefined],[500,"internal","Something went wrong. Try again.","retry"]])("%s %s", (status,code,text,action) => {
   const result=configSaveFailure(new HTTPError(status as number,{error:{code}}),"timeout_ms");expect(result.messages.map(line=>say(line))).toEqual([text]);expect(result.action).toBe(action);
 });
 
-it("U-1 CF-3 a read asked for while one is in flight waits; one read is sent when it ends and its answer serves every request made meanwhile", async()=>{
+it("a read asked for while one is in flight waits; one read is sent when it ends and its answer serves every request made meanwhile", async()=>{
   const {store,fetchJSON}=setup();
   const answers:Array<(value:unknown)=>void>=[];
   fetchJSON.mockImplementation(()=>new Promise(resolve=>{answers.push(resolve);}));
@@ -81,7 +81,7 @@ it("U-1 CF-3 a read asked for while one is in flight waits; one read is sent whe
   expect(store.current().document?.revision).toBe("second");
   expect(fetchJSON).toHaveBeenCalledTimes(2);
 });
-it("U-1 CF-3/CF-5 a failure of the follow-up read is shown and keeps the last good document", async()=>{
+it("a failure of the follow-up read is shown and keeps the last good document", async()=>{
   const {store,fetchJSON}=setup();
   const settle:Array<{ok:(value:unknown)=>void;fail:(error:unknown)=>void}>=[];
   fetchJSON.mockImplementation(()=>new Promise((ok,fail)=>{settle.push({ok,fail});}));
@@ -92,7 +92,7 @@ it("U-1 CF-3/CF-5 a failure of the follow-up read is shown and keeps the last go
   expect(store.current().error).toBeTruthy();
   expect(store.current().document?.revision).toBe("first");
 });
-it("U-1 C-1/C-2 a request during a save or a reload waits for it and one read is sent after it ends", async()=>{
+it("a request during a save or a reload waits for it and one read is sent after it ends", async()=>{
   const {store,fetchJSON}=setup();
   let release!:(value:unknown)=>void;
   fetchJSON.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;}));
@@ -119,7 +119,7 @@ async function duringOperation(operation: "save" | "reload") {
   await Promise.resolve();
   expect(gets).toBe(0);expect(answered).toBe(false);
   finishOperation(operation==="save"?{}:{outcome:"applied",problems:[]});
-  // CF-3: the operation's own read-back starts after the request, so it is the one read that serves it
+  // the operation's own read-back starts after the request, so it is the one read that serves it
   await vi.waitFor(()=>expect(gets).toBe(1));
   await Promise.resolve();await Promise.resolve();
   expect(answered).toBe(false);
@@ -127,9 +127,9 @@ async function duringOperation(operation: "save" | "reload") {
   expect(answered).toBe(true);expect(store.current().document?.revision).toBe("post");
   expect(gets).toBe(1);
 }
-it("U-1 C-2 a request during a save is answered by the one read sent after the save ends", async()=>{await duringOperation("save");});
-it("U-1 C-2 a request during a reload is answered by the one read sent after the reload ends", async()=>{await duringOperation("reload");});
-it("U-1 CF-3 two requests in one moment send one read, then one more that serves the second", async()=>{
+it("a request during a save is answered by the one read sent after the save ends", async()=>{await duringOperation("save");});
+it("a request during a reload is answered by the one read sent after the reload ends", async()=>{await duringOperation("reload");});
+it("two requests in one moment send one read, then one more that serves the second", async()=>{
   const {store,fetchJSON}=setup();
   const answers:Array<(value:unknown)=>void>=[];
   fetchJSON.mockImplementation(()=>new Promise(resolve=>{answers.push(resolve);}));
@@ -141,7 +141,7 @@ it("U-1 CF-3 two requests in one moment send one read, then one more that serves
 });
 
 const turns = async () => { for (let index = 0; index < 8; index++) await Promise.resolve(); };
-it("U-1 CF-3 a save's read-back waits for a read already in flight, then is the one read that follows it", async()=>{
+it("a save's read-back waits for a read already in flight, then is the one read that follows it", async()=>{
   const {store,fetchJSON}=setup();
   const gets:Array<(value:unknown)=>void>=[];
   fetchJSON.mockImplementation((_path:string,init?:RequestInit)=>init?.method==="PUT"?Promise.resolve({}):new Promise(resolve=>{gets.push(resolve);}));
@@ -155,7 +155,7 @@ it("U-1 CF-3 a save's read-back waits for a read already in flight, then is the 
   expect(store.current().document?.revision).toBe("readback");
   expect(gets).toHaveLength(2);
 });
-it("U-1 CF-3 a request made while a save runs is served by the save's read-back, not by a second read", async()=>{
+it("a request made while a save runs is served by the save's read-back, not by a second read", async()=>{
   const {store,fetchJSON}=setup();
   let release!:(value:unknown)=>void,gets=0;
   fetchJSON.mockImplementation((_path:string,init?:RequestInit)=>{
@@ -169,7 +169,7 @@ it("U-1 CF-3 a request made while a save runs is served by the save's read-back,
   expect(gets).toBe(1);expect(answered).toBe(true);
 });
 
-it("U-1 CF-3 a request made before the read-back starts is served by it: startup, read-back and a request meanwhile are two GETs", async()=>{
+it("a request made before the read-back starts is served by it: startup, read-back and a request meanwhile are two GETs", async()=>{
   const {store,fetchJSON}=setup();
   const gets:Array<(value:unknown)=>void>=[];
   fetchJSON.mockImplementation((_path:string,init?:RequestInit)=>init?.method==="PUT"?Promise.resolve({}):new Promise(resolve=>{gets.push(resolve);}));
@@ -182,7 +182,7 @@ it("U-1 CF-3 a request made before the read-back starts is served by it: startup
   gets[1]({...config(),revision:"readback"});await Promise.all([startup,saving,meanwhile]);
   expect(gets).toHaveLength(2);expect(store.current().document?.revision).toBe("readback");
 });
-it("U-1 CF-3 a read queued behind one in flight does not start while a save is writing; the read-back serves it", async()=>{
+it("a read queued behind one in flight does not start while a save is writing; the read-back serves it", async()=>{
   const {store,fetchJSON}=setup();
   const gets:Array<(value:unknown)=>void>=[];let releasePut!:(value:unknown)=>void;
   fetchJSON.mockImplementation((_path:string,init?:RequestInit)=>init?.method==="PUT"?new Promise(resolve=>{releasePut=resolve;}):new Promise(resolve=>{gets.push(resolve);}));

@@ -20,9 +20,9 @@ const restartChoices = () => [
 const pluginPath = "/api/v1/config/plugins/teamup.session-manager";
 
 /**
- * The room's agents-after-restart setting (PAGEPOLISH S-2, S-3): its value is read from the page's one configuration document
- * (AT-470 CF-1) and saved at once on choosing. A failed read shows the error with Retry until one read succeeds (CF-5); a save's
- * read-back is the shared read (R-11).
+ * The room's agents-after-restart setting: its value is read from the page's one configuration document
+ *  and saved at once on choosing. A failed read shows the error with Retry until one read succeeds; a save's
+ * read-back is the shared read.
  */
 export class AgentsAfterRestartStore {
   private saving = false;

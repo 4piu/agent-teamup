@@ -11,7 +11,7 @@
 .presence-dot[data-online="false"] { background: var(--presence-surface, var(--surface-panel)); border-color: var(--presence-off); }
 
 .member-card.ui-popover { box-sizing: border-box; width: 22rem; max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); overflow: auto; padding: var(--space-3); font-size: var(--text-sm); }
-/* AT-351 HC-3: once the side is held, the card scrolls inside the room that side has. */
+/* once the side is held, the card scrolls inside the room that side has. */
 .member-card.ui-popover[data-held] { max-height: min(calc(100dvh - 16px), var(--available-height)); }
 .member-card-content { display: grid; gap: var(--space-2_5); min-width: 0; }
 .member-sheet-header { padding: 0 var(--space-4) var(--space-2); }
@@ -22,7 +22,7 @@
 .member-card-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
 .member-card-close { flex: none; }
 .member-card-head[data-managed] > .member-card-close { align-self: start; }
-/* MC-4: a worker's reason or warning is its own line under the badges: warning colour, wrapping, never cut. */
+/* a worker's reason or warning is its own line under the badges: warning colour, wrapping, never cut. */
 .member-card-reason { margin: 0; min-width: 0; color: var(--warning); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .member-card-alert { font-size: var(--text-sm); }
 .member-card-note { margin: 0; color: var(--muted-foreground); font-size: var(--text-sm); }
@@ -34,7 +34,7 @@
 .member-facts dd[data-short] { white-space: nowrap; }
 /* The Copy button sits in the value's line without making the row taller than its label. */
 .member-facts .ui-truncated .ui-button { width: max(var(--space-6), var(--hit-height)); height: max(var(--space-6), var(--hit-height)); }
-/* AT-350: a label and the first line of a value with a copy button share a baseline; the button's extra height falls above and below the line. */
+/* a label and the first line of a value with a copy button share a baseline; the button's extra height falls above and below the line. */
 .member-facts dt:has(+ dd .ui-truncated), .member-facts dd:has(.ui-truncated) { align-self: baseline; }
 .member-facts .ui-truncated { vertical-align: baseline; }
 .member-facts .fact[data-historical="true"] dd { color: var(--muted-foreground); }

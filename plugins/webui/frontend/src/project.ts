@@ -1,6 +1,6 @@
 import type {ConfigDocument, LimitResumePolicy} from "./types";
 
-/** R-8: the running room configuration owns the project display name. The shared configuration document (AT-470) is the only read; the store only holds the name from it. */
+/** the running room configuration owns the project display name. The shared configuration document is the only read; the store only holds the name from it. */
 export interface ProjectSettings {displayName: string | null; limitResume?: LimitResumePolicy}
 
 export class ProjectStore {

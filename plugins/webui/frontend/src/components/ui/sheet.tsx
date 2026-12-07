@@ -56,7 +56,7 @@ function SheetContent({
   )
 }
 
-/** DS-5: a sheet's title is 18 px, weight 600. */
+/** a sheet's title is 18 px, weight 600. */
 function SheetTitle({ className, ...props }: SheetPrimitive.Title.Props) {
   return (
     <SheetPrimitive.Title

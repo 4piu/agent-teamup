@@ -1,4 +1,4 @@
-/* A managed worker's conversation panel (AT-77): a side panel, full screen on a phone. */
+/* A managed worker's conversation panel: a side panel, full screen on a phone. */
 .ui-dialog.conversation-panel { position: fixed; inset-block: 0; inset-inline: auto 0; margin: 0; width: min(34rem, 100vw); max-width: 100vw; height: 100dvh; max-height: 100dvh; padding: 0; display: flex; flex-direction: column;
   border: 0; border-inline-start: 1px solid var(--border); background: var(--background); color: var(--foreground); box-shadow: var(--shadow-lg); overflow: hidden; }
 .ui-dialog.conversation-panel:not([open]) { display: none; }
@@ -36,7 +36,7 @@
 .process-list span { color: var(--muted-foreground); }
 .conversation-button { margin-top: var(--space-2); }
 
-/* The transcript (AT-83): the sender's bubbles on the right, the worker's on the left, room-side lines centred. */
+/* The transcript: the sender's bubbles on the right, the worker's on the left, room-side lines centred. */
 .transcript-frame { position: relative; flex: 1; min-height: 10rem; display: flex; flex-direction: column; }
 .transcript-scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-3) var(--space-4); overflow-anchor: none; }
 .transcript { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }

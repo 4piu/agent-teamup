@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// READSCROLL R-6: the first-unread open applies only to an entry. An open that targets a message (search, For you, a reply quote, a notification) is not an entry at the channel's first unread.
+// the first-unread open applies only to an entry. An open that targets a message (search, For you, a reply quote, a notification) is not an entry at the channel's first unread.
 // The entry is still captured, and neither the first-unread open nor the late-capture open moves the target.
 import {act} from "react";
 import {createRoot, type Root} from "react-dom/client";
@@ -33,7 +33,7 @@ const unreadB = {through_sequence: 400, total: 3, urgent: 0, channels: [{channel
 const mounted: RoomController[] = [];
 afterEach(() => { for (const controller of mounted.splice(0)) controller.stop(); });
 
-/** The unread summary is answered only when `release` is called, so the entry is captured after the channel opened (R-6 late capture). */
+/** The unread summary is answered only when `release` is called, so the entry is captured after the channel opened. */
 async function start(held: boolean, summary = unreadB, longA = false) {
   const room = new PathsRoom({[channelA]: longA ? range(1, 300) : range(1, 40), [channelB]: range(41, 400, channelB)});
   let release = () => {};
@@ -53,7 +53,7 @@ async function start(held: boolean, summary = unreadB, longA = false) {
 }
 const firstUnreadReads = (room: PathsRoom, mark: number) => room.requests.slice(mark).filter(request => request.includes("msg_chn_b_300"));
 const seenWrites = (room: PathsRoom, mark: number) => room.requests.slice(mark).filter(request => /seen/i.test(request));
-/** The window is the channel's latest 100 messages (MB-9), never its oldest page. */
+/** The window is the channel's latest 100 messages, never its oldest page. */
 const latestPage = (controller: RoomController) => { const ids = controller.current().messages.map(message => message.id); return ids.length === 100 && ids[0] === "msg_chn_a_201" && ids.at(-1) === "msg_chn_a_300"; };
 const sidebarChannel = () => [...host.querySelectorAll<HTMLElement>("button")].find(button => /^# b\b/.test(button.textContent?.trim() ?? ""))!;
 

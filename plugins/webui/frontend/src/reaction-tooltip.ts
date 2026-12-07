@@ -2,7 +2,7 @@ import type {ReactionSummary} from "./types";
 import {t} from "./i18n";
 
 /**
- * Who reacted, for the tooltip on a reaction chip (PAGEPOLISH R-2): the names in the chip's order with `You` first, then the
+ * Who reacted, for the tooltip on a reaction chip: the names in the chip's order with `You` first, then the
  * members the page doesn't know and those beyond the listed ones, counted as others. Your own reaction is known from the chip, so
  * `You` leads even when you are beyond the listed members.
  */

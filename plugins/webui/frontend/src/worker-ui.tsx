@@ -44,7 +44,7 @@ export function useWorkerCommand(controller: RoomController, submitted: WorkerCo
 }
 export const commandAge = (created: string, now = Date.now()) => { const seconds = Math.max(0, Math.floor((now - Date.parse(created)) / 1000)); return seconds < 60 ? `${seconds}s` : seconds < 3600 ? `${Math.floor(seconds / 60)}m` : `${Math.floor(seconds / 3600)}h`; };
 export const newestPendingCommand = (items: OpenCommand[], member: string) => items.find(item => item.command.member_id === member && item.command.state === "pending");
-/** The words of a pending command's status, one entry per line (R-22); the card shows them as lines and a member row joins them. */
+/** The words of a pending command's status, one entry per line; the card shows them as lines and a member row joins them. */
 const pendingWords = ({command, member_name}: OpenCommand, busy: boolean): string[] => {
     if (command.kind === "change_model" && busy) {
         const {model, effort} = command.args as {model?: string; effort?: string | null};
@@ -63,7 +63,7 @@ export function PendingWorkerStatus({item, busy = false}: {item: OpenCommand; bu
     useSecondTick();
     return <div className="worker-command-status" role="status">{pendingWords(item, busy).map(line => <p key={line}>{line}</p>)}</div>;
 }
-/** The same words as one line of text, for a member row's second line (AT-335). */
+/** The same words as one line of text, for a member row's second line. */
 export function PendingLineText({item, busy = false}: {item: OpenCommand; busy?: boolean}) {
     useT();
     useSecondTick();

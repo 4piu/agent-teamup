@@ -41,7 +41,7 @@ export interface MenuOrder {
 }
 export const orderActions = (order: MenuOrder): MenuAction[] => [{ icon: "up", label: t("member.moveUp"), unavailable: order.upUnavailable, run: order.up }, { icon: "down", label: t("member.moveDown"), unavailable: order.downUnavailable, run: order.down }];
 export {profileChangeExplanation} from "./admin";
-/** Offer precisely the W3 D-R21 lifecycle cells, in the existing menu order. */
+/** Choose lifecycle actions from the worker state and show them in menu order. */
 export function managedActions(member: Member, hosts: WorkerHost[], choose: (operation: WorkerKind, label: string) => void): MenuAction[] {
     const allowed = workerActions(member, workerHostOffline(member, hosts), adapterOffer(member, hosts));
     return ([["play", t("member.start"), "start"], ["stop", t("member.stopTask"), "stop_task"], ["stop", t("member.stop"), "stop"], ["conversation", t("member.clearConversation"), "clear"], ["conversation", t("member.compact"), "compact"]] as const).filter(([, , operation]) => allowed.includes(operation)).map(([icon, label, operation]) => { const shown = operation === "start" && member.worker?.state === "limited" ? t("member.tryNow") : label; return { icon, label: shown, run: () => choose(operation, shown) }; });

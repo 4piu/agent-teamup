@@ -1,4 +1,4 @@
-// The static check for the design tokens (AT-62 C1): outside the token files, a stylesheet may not carry a raw
+// The static check for the design tokens: outside the token files, a stylesheet may not carry a raw
 // colour (also inside a custom property), border-radius, box-shadow, font-size, z-index, padding/margin/gap or
 // transition/animation duration and easing. A new legitimate value becomes a token, never an exception.
 

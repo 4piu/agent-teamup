@@ -35,9 +35,9 @@ export function formatSettingValue(value: unknown, unit: ConfigUnit, neverValue:
   }
   return `${value}${unit === "percent" ? "%" : unit === "per_second" ? ` ${t("configUnits.perSecond")}` : ""}`;
 }
-/** The bounds sentence kept as words: the numbers and units are read when it is shown, so it follows a language switch (L-10). */
+/** The bounds sentence kept as words: the numbers and units are read when it is shown, so it follows a language switch. */
 export function boundsWords(entry: Pick<ConfigEntry,"unit"|"minimum"|"maximum">): Words {
-  // Bounds for counts, percent and rates use plain numbers, as TD-12 specifies.
+  // Bounds for counts, percent and rates use plain numbers.
   const unit = entry.unit === "duration_ms" || entry.unit === "bytes" ? entry.unit : "count";
   const min = () => formatSettingValue(entry.minimum,unit), max = () => formatSettingValue(entry.maximum,unit);
   return entry.minimum !== null && entry.maximum !== null ? words("configUnits.useRange", {min, max}) : entry.minimum !== null ? words("configUnits.useAtLeast", {min}) : words("configUnits.useAtMost", {max});

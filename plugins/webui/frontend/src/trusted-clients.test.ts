@@ -55,7 +55,7 @@ it("a code view's countdown starts at the monotonic time it arrived",async()=>{
  const store=new TrustedClientsStore({fetchJSON:async()=>view}as unknown as RoomTransport,()=>{},()=>now);await store.loadCode();expect(store.codeReceivedAt).toBe(1234);now=9999;await store.loadCode();expect(store.codeReceivedAt).toBe(9999);
 });
 
-it.each([{},null,{...initial,clients:[null]},{...initial,default_expire_after_days:"invalid"}])("IBF M-103 wrong-shaped list is an unreadable room reply: %j",async(answer)=>{
+it.each([{},null,{...initial,clients:[null]},{...initial,default_expire_after_days:"invalid"}])("wrong-shaped list is an unreadable room reply: %j",async(answer)=>{
  const fetchJSON=vi.fn().mockResolvedValueOnce(initial).mockResolvedValueOnce(answer).mockResolvedValueOnce(initial);
  const store=new TrustedClientsStore({fetchJSON} as unknown as RoomTransport,()=>{});
  await store.load();const prior=store.value;await store.load();

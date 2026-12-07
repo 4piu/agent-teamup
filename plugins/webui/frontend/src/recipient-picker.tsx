@@ -16,7 +16,7 @@ export function recipientChoices(members: Member[], selected: string[], audience
  const audienceIDs = new Set(audience);
  const remaining = members.filter(member => !selectedIDs.has(member.id) && member.display_name.toLowerCase().includes(filter));
  const everyone = t("recipient.everyone", {channel, count: audience.length});
- // Everyone stands for two or more members; with one, that member is the choice (AT-358 RO-1).
+ // Everyone stands for two or more members; with one, that member is the choice.
  return {everyone: audience.length > 1 && audience.some(id => !selectedIDs.has(id)) && everyone.toLowerCase().includes(filter) ? everyone : undefined,
   inChannel: remaining.filter(member => audienceIDs.has(member.id)),
   notInChannel: remaining.filter(member => !audienceIDs.has(member.id))};
@@ -36,7 +36,7 @@ export function RecipientPicker(props: Props) {
  const popup = useRef<HTMLDivElement>(null), search = useRef<HTMLInputElement>(null);
  const committed = useRef(props), returnFocus = useRef(false), focusedChoice = useRef<string | null>(null);
  const previousChannel = useRef(props.channelID);
- // On the page while open and while its close motion runs (AT-364): the same element, marked closing and inert, until the motion ends.
+ // On the page while open and while its close motion runs: the same element, marked closing and inert, until the motion ends.
  const [shown, setShown] = useState(props.open);
  if (props.open && !shown) setShown(true);
  const closedSince = useRef(false);
@@ -104,7 +104,7 @@ export function RecipientPicker(props: Props) {
    const key = [at.top,at.left,at.right,at.bottom,x,y,width,height,element.scrollHeight].join(":");
    if (key !== last) {
     last = key;element.style.width = `${panelWidth}px`;element.style.maxHeight = `${Math.max(0, available)}px`;
-    // Layout size, not the painted box: the opening animation scales the picker and would shrink this read (AT-364).
+    // Layout size, not the painted box: the opening animation scales the picker and would shrink this read.
     const size = {width: element.offsetWidth, height: element.offsetHeight};
     const start = getComputedStyle(anchor).direction === "rtl" ? at.right - size.width : at.left;
     element.style.left = `${Math.max(x + edge, Math.min(start, x + width - edge - size.width))}px`;

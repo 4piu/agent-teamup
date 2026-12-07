@@ -17,8 +17,8 @@ describe("channel panels", () => {
     const details = await renderedMarkup(<ChannelPanel room={state} controller={{} as RoomController} channelID="chn_global" close={() => undefined} showAttachmentMessage={async () => false} />);
     const creation = await renderedMarkup(<NewChannelPanel room={state} controller={{} as RoomController} close={() => undefined} />);
     const markup = details + creation;
-    // Channel details shows Save and Cancel only once a value differs from what is saved (AT-40);
-    // an emptied instruction is an ordinary save. New channel always ends in Cancel, then Create (contract A5).
+    // Channel details shows Save and Cancel only once a value differs from what is saved;
+    // an emptied instruction is an ordinary save. New channel always ends in Cancel, then Create.
     expect(details).not.toMatch(/>Save<\/button>/);
     expect(details).not.toContain(">Cancel<");
     expect(creation.match(/<button[^>]*>(Cancel|Create)<\/button>/g)?.map((button) => button.replace(/<[^>]*>/g, ""))).toEqual(["Cancel", "Create"]);
@@ -32,7 +32,7 @@ describe("channel panels", () => {
     expect(markup).toMatch(/<button(?=[^>]*\sdisabled="")(?=[^>]*\stype="submit")[^>]*>Create<\/button>/);
   });
 
-  describe("SR-13 the channel dialog's sections", () => {
+  describe("the channel dialog's sections", () => {
     const now = "2026-01-01T00:00:00Z";
     const room = (caller: {role: string; member_id?: string}, status = "active"): RoomView => ({connection: "connected", messages: [], hasMore: false, loadingOlder: false,
       snapshot: {project: {project_id: "prj_test"}, through_sequence: 1,

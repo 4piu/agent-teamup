@@ -23,7 +23,7 @@ describe("mention draft logic",()=>{
  it("publishes failure fallback and visible loading again before Retry",async()=>{let reads=0;const states:unknown[]=[];const member={id:"former",display_name:"Former",membership:"dismissed"} as never;const loader=new MentionMemberLoader(async()=>{reads++;if(reads===1)throw new Error("offline");return member;},state=>states.push(state));await loader.open();expect(states).toEqual(["loading","failed"]);await loader.retry();expect(states).toEqual(["loading","failed","loading",member]);expect(reads).toBe(2);});
 });
 
-describe("Escape closes the mention list (AT-373)", () => {
+describe("Escape closes the mention list", () => {
   it("the select event after Escape keeps the caret and must not reopen the list; a caret move or typing allows it again", () => {
     let closedAt: number | null = 7; // Escape at caret 7 after pasting @name
     let step = mentionSelect(closedAt, 7);

@@ -12,12 +12,12 @@ const policy = (value: unknown, revision?: string) => document({restart_policy: 
 const transport = (answers: unknown[]) => ({fetchJSON: vi.fn(async () => {
   const answer = answers.shift(); if (answer instanceof Error) throw answer; return answer;
 })}) as unknown as RoomTransport;
-// AT-470: the value is read from the page's one configuration document; Retry is the shared read.
+// the value is read from the page's one configuration document; Retry is the shared read.
 const build = (wire: RoomTransport) => new AgentsAfterRestartStore(wire, new ConfigSettingsStore(wire));
 const markup = (store: AgentsAfterRestartStore) => renderToStaticMarkup(createElement(AgentsAfterRestartControl, {store}));
 const text = (store: AgentsAfterRestartStore) => markup(store).replace(/<[^>]*>/g, "").replaceAll("&quot;", '"').replaceAll("&#x27;", "'");
 
-describe("the agents-after-restart select (S-2)", () => {
+describe("the agents-after-restart select", () => {
   it.each([
     ["last_state", "Restart agents that were running"],
     ["on", "Start all agents"],
@@ -57,7 +57,7 @@ describe("the agents-after-restart select (S-2)", () => {
   });
 });
 
-describe("save failures (S-3)", () => {
+describe("save failures", () => {
   it.each(["config_edited", "config_stale"])("a 409 %s reloads the configuration and says the setting changed elsewhere", async (code) => {
     const store = build(transport([policy("last_state", "r1"), new HTTPError(409, {error: {code}}), policy("on", "r5")]));
     await store.load(); await store.save("off");

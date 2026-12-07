@@ -4,7 +4,7 @@ import {createRoot, type Root} from "react-dom/client";
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 import {DraftAttachments} from "./attachments";
 
-// AT-399 rule 2: a change of a grid's width, as while a divider is dragged, only recomputes its columns. It does not measure the
+// a change of a grid's width, as while a divider is dragged, only recomputes its columns. It does not measure the
 // chips again, which would force a layout for every grid on every move.
 let root: Root, host: HTMLElement, observers: Array<(entries: Array<{contentRect: {width: number}}>) => void>;
 let reads: number, measuring: number;

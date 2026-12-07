@@ -5,7 +5,7 @@ import {createRoot, type Root} from "react-dom/client";
 import {Menu} from "./menu";
 import {Popover} from "./popover";
 
-// AT-364 MO-2: where focus goes as a menu or popover starts to close (Base UI would do it when the exit motion ends).
+// where focus goes as a menu or popover starts to close (Base UI would do it when the exit motion ends).
 let root: Root | undefined, host: HTMLElement | undefined;
 afterEach(() => { act(() => root?.unmount()); host?.remove(); root = undefined; host = undefined; });
 const render = async (node: ReactNode) => {

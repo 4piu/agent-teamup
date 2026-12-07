@@ -26,7 +26,7 @@ export function HumanProfile({member, choices, connection}: {member: Member; cho
   const [boundary, setBoundary] = useState<Element | null>(null);
   useEffect(() => {setBoundary(trigger.current?.closest("#channel-panel") ?? null);}, []);
   const status = member.human_status;
-  // R-50: the profile follows the live connection as well as the room report.
+  // the profile follows the live connection as well as the room report.
   const lost = connection !== "connected";
   const online = !lost && member.presence === "online";
   const presence = online ? t("status.online") : t("status.offline");

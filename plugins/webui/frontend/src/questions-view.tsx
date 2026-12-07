@@ -17,13 +17,13 @@ import {say, type Text} from "./words";
 type Tab = "open" | "answered";
 interface Results {items: Message[]; next: number; hasMore: boolean; total: number | null}
 
-/** Rows kept in a list (P-6); the pages read again to fill the first rows are the same size as the first read. */
+/** Rows kept in a list; the pages read again to fill the first rows are the same size as the first read. */
 export const questionRowLimit = 300;
 const questionPageSize = 50;
 /** Answered is read newest first from the top of the sequence range. */
 const newest = Number.MAX_SAFE_INTEGER;
 
-/** The first page read again joins the loaded rows without losing any that moved past the page boundary (P-6). */
+/** The first page read again joins the loaded rows without losing any that moved past the page boundary. */
 export function mergeFirstQuestionPage(old: Results | undefined, fresh: Results, headDropped = false): Results {
   if (!old) return fresh;
   const {rows, keptTail, overlapped} = joinFirstPage(old.items, fresh.items, item => item.id);
@@ -35,11 +35,11 @@ export function mergeFirstQuestionPage(old: Results | undefined, fresh: Results,
   return cut ? {...merged, items: cut.rows, next: cut.cursor!, hasMore: true} : merged;
 }
 
-/** The message's first lines shown before Show more (QD-2). */
+/** The message's first lines shown before Show more. */
 const clampLines = 5;
 /**
  * The asker's message in the detail card: its first five lines, the last fading out, with Show more under it when it is longer. The message
- * element itself has no scroll box and no tabindex (QD-3); a clip around it hides the rest. The clamp is judged again when the card's width
+ * element itself has no scroll box and no tabindex; a clip around it hides the rest. The clamp is judged again when the card's width
  * changes. The parent keys it by message, so another question set starts clamped.
  */
 export function ClampedMessage({children}: {children: ReactNode}) {
@@ -135,7 +135,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   const listRef = useRef<HTMLOListElement>(null);
   const slid = useRef<{scroller: HTMLElement; shift: number}>(undefined);
   const headDropped = useRef(false);
-  // Messages the room reported gone: they stay out of the list across later reads (G-4).
+  // Messages the room reported gone: they stay out of the list across later reads.
   const goneIDs = useRef(new Set<string>());
   useLayoutEffect(() => { const slide = slid.current; slid.current = undefined; if (slide) slide.scroller.scrollTop -= slide.shift; }, [results]);
   const viewerID = snapshot.caller.member_id ?? "";
@@ -169,7 +169,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
     } finally { if (request === latest.current) setBusy(false); }
   };
 
-  // A tab (or a new controller) starts its list; a question event for the person reads the first page again (P-6).
+  // A tab (or a new controller) starts its list; a question event for the person reads the first page again.
   const started = useRef<{tab: Tab; controller: QuestionsController}>(undefined);
   useEffect(() => {
     const fresh = started.current?.tab !== tab || started.current?.controller !== controller;

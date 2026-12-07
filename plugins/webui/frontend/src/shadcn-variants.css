@@ -1,4 +1,4 @@
-/* shadcn/ui's variants for Base UI parts (MIT), vendored in place of the `shadcn` package (DS-1): the state attributes a part reads
+/* shadcn/ui's variants for Base UI parts (MIT), vendored in place of the `shadcn` package: the state attributes a part reads
    (open, closed, checked, active, horizontal, vertical ...). Its scroll-fade, shimmer and accordion utilities are not used and are left out. */
 @custom-variant data-open {
   &:where([data-state="open"]),

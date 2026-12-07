@@ -2,7 +2,7 @@
 import {describe, expect, it} from "vitest";
 import {caretOffset, createTextMirror, oneOrdinaryCharacter, scrollToShow} from "./caret-view";
 
-// REPLYCARET RC-2: the least scroll that shows the caret's line.
+// the least scroll that shows the caret's line.
 describe("scrollToShow", () => {
   it("leaves the scroll alone when the line is inside", () => { expect(scrollToShow(100, 200, 150, 170)).toBe(100); });
   it("scrolls up just enough when the line is above", () => { expect(scrollToShow(100, 200, 80, 100)).toBe(80); });
@@ -18,7 +18,7 @@ describe("caretOffset", () => {
   });
 });
 
-// AT-448: the hidden copy that tells the box when its line count changed, without a forced layout per key.
+// the hidden copy that tells the box when its line count changed, without a forced layout per key.
 describe("createTextMirror", () => {
   it("writes the text and a marker, copies the width and typography, and goes away with the box", () => {
     const box = document.createElement("textarea");
@@ -63,7 +63,7 @@ describe("createTextMirror", () => {
   });
 });
 
-// AT-448: which edits leave the caret on its line, so they are followed by the caret copy's height and not by a layout of their own.
+// which edits leave the caret on its line, so they are followed by the caret copy's height and not by a layout of their own.
 describe("oneOrdinaryCharacter", () => {
   it("accepts one character typed or deleted at the caret", () => {
     expect(oneOrdinaryCharacter("ab", "abc", 3, true)).toBe(true);

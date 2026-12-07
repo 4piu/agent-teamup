@@ -38,7 +38,7 @@ export function EmojiResults({matches, ...pick}: {matches: readonly EmojiItem[]}
 }
 
 /**
- * The picker's body (layout sheet in the PAGEPOLISH spec): a pinned search field and category row, the one scrolling body of
+ * The picker's body: a pinned search field and category row, the one scrolling body of
  * titled sections (Recent first), and a pinned footer previewing the emoji under the pointer or focus. Typing replaces the sections
  * with one grid of matches and clearing restores the scroll position. It is mounted only while the picker is open.
  */

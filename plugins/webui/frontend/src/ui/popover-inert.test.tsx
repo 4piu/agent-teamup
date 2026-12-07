@@ -6,7 +6,7 @@ import {Popover} from "./popover";
 
 afterEach(() => { document.body.replaceChildren(); });
 
-describe("CP-7 a closing popover is inert", () => {
+describe("a closing popover is inert", () => {
   async function mount() {
     (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
     let set: (value: boolean) => void = () => undefined;
@@ -23,7 +23,7 @@ describe("CP-7 a closing popover is inert", () => {
     expect(positioner().hasAttribute("inert")).toBe(false);
     await set(false);
     expect(popup()).not.toBeNull();
-    // The whole positioner is inert, so the popup and Base UI's tabbable focus guards beside it are out of the Tab order (AT-396).
+    // The whole positioner is inert, so the popup and Base UI's tabbable focus guards beside it are out of the Tab order.
     expect(positioner().hasAttribute("inert")).toBe(true);
     expect(popup().closest("[inert]")).toBe(positioner());
     for (const guard of positioner().querySelectorAll("[data-base-ui-focus-guard]")) expect(guard.closest("[inert]")).toBe(positioner());

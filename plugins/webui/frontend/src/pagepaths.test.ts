@@ -3,7 +3,7 @@ import {RoomController} from "./state";
 import type {AttachmentEntry, AttachmentPage, Message} from "./types";
 import {channelA, channelB, me, message, PathsRoom, range, settle, type UnreadSummary} from "./paths-fixture";
 
-// PAGEPATHS P-1 to P-6: every page action and live event costs a bounded handful of requests.
+// every page action and live event costs a bounded handful of requests.
 const reset = (cursor: number) => ({members: [], runtime: {state: "ready"}, cursor_reset: true, cursor});
 async function started(channels: Parameters<typeof range>[0] extends never ? never : Record<string, ReturnType<typeof range>>, unread?: UnreadSummary) {
   const room = new PathsRoom(channels);
@@ -17,8 +17,8 @@ async function started(channels: Parameters<typeof range>[0] extends never ? nev
 const history = (room: PathsRoom, mark: number) => room.since(mark).filter(path => path.startsWith("/api/v1/messages?") || /^\/api\/v1\/messages(?:\/|:batch-get\?message_ids=)msg_/.test(path));
 const ids = (controller: RoomController) => controller.current().messages.map(m => m.accepted_sequence);
 
-describe("P-1 a refresh keeps the window, not the history", () => {
-  it("A-1 after a deep jump, a cursor_reset reads the snapshot and three history requests and keeps the reader's message", async () => {
+describe("a refresh keeps the window, not the history", () => {
+  it("after a deep jump, a cursor_reset reads the snapshot and three history requests and keeps the reader's message", async () => {
     const {room, controller} = await started({[channelA]: range(1, 6500)});
     await controller.openAround("msg_chn_a_3000");
     controller.setViewAnchor(() => "msg_chn_a_3010");
@@ -32,7 +32,7 @@ describe("P-1 a refresh keeps the window, not the history", () => {
     expect(ids(controller)).toEqual(ids(controller).slice().sort((a, b) => a - b));
     controller.stop();
   });
-  it("A-2 a window that follows the latest reads one latest page after a gap, plus the unread summary", async () => {
+  it("a window that follows the latest reads one latest page after a gap, plus the unread summary", async () => {
     const {room, controller} = await started({[channelA]: range(1, 400)});
     room.channels.set(channelA, range(1, 1000));
     const mark = room.requests.length;
@@ -49,11 +49,11 @@ describe("P-1 a refresh keeps the window, not the history", () => {
   });
 });
 
-describe("P-2 unread counts come from the summary", () => {
+describe("unread counts come from the summary", () => {
   const summary: UnreadSummary = {through_sequence: 9, total: 3, urgent: 1, channels: [
     {channel_id: channelA, unread: 1, first_unread_message_id: "msg_chn_a_2", first_unread_sequence: 2},
     {channel_id: channelB, unread: 2, first_unread_message_id: "msg_chn_b_5", first_unread_sequence: 5}]};
-  it("A-3 starting reads the summary once, never the inbox pages", async () => {
+  it("starting reads the summary once, never the inbox pages", async () => {
     const {room, controller} = await started({[channelA]: range(1, 10), [channelB]: range(1, 10, channelB)}, summary);
     expect(room.count(/\/unread$/)).toBe(1);
     expect(room.count(/\/inbox\?/)).toBe(0);
@@ -73,8 +73,8 @@ describe("P-2 unread counts come from the summary", () => {
   });
 });
 
-describe("P-3 per-message events touch only what is shown", () => {
-  it("A-4 Seen marks of messages that are not shown cost no message read; shown ones are read once each, together", async () => {
+describe("per-message events touch only what is shown", () => {
+  it("Seen marks of messages that are not shown cost no message read; shown ones are read once each, together", async () => {
     const {room, controller} = await started({[channelA]: range(1, 40), [channelB]: range(1, 3000, channelB)});
     const mark = room.requests.length;
     const base = room.through() + 100;
@@ -83,13 +83,13 @@ describe("P-3 per-message events touch only what is shown", () => {
     room.runTimers();
     await settle(60);
     const reads = room.since(mark).filter(path => /^\/api\/v1\/messages(?:\/|:batch-get\?message_ids=)msg_/.test(path));
-    // AT-469 BF-4: the 40 shown messages are read in one request, each once.
+    // the 40 shown messages are read in one request, each once.
     expect(reads).toHaveLength(1);
     expect(reads[0].split("message_ids=")[1].split(",")).toHaveLength(40);
     expect(reads.some(path => path.includes("msg_chn_b_"))).toBe(false);
     controller.stop();
   });
-  it("A-5 more than 40 shown messages changing at once reads the window again, not each message", async () => {
+  it("more than 40 shown messages changing at once reads the window again, not each message", async () => {
     const {room, controller} = await started({[channelA]: range(1, 300)});
     while (controller.current().hasMore) await controller.loadOlder();
     expect(ids(controller)).toHaveLength(300);
@@ -103,8 +103,8 @@ describe("P-3 per-message events touch only what is shown", () => {
   });
 });
 
-describe("P-4 member, channel and question events do not refresh the page", () => {
-  it("A-6 member events read only that member", async () => {
+describe("member, channel and question events do not refresh the page", () => {
+  it("member events read only that member", async () => {
     const {room, controller} = await started({[channelA]: range(1, 60)});
     const mark = room.requests.length;
     for (let index = 0; index < 30; index++) {
@@ -151,7 +151,7 @@ describe("P-4 member, channel and question events do not refresh the page", () =
   });
 });
 
-describe("P-6 questions", () => {
+describe("questions", () => {
   it("answered is read newest first with before_sequence and continues with next_before_sequence", async () => {
     const {room, controller} = await started({[channelA]: range(1, 5)});
     const page = await controller.questionBatches({state: "answered", before: Number.MAX_SAFE_INTEGER, limit: 50});
@@ -240,7 +240,7 @@ describe("review findings: the real paths", () => {
     expect(controller.current().questionListRevision ?? 0).toBe(before);
     controller.stop();
   });
-  it("a question put to the person arriving as a message moves the badge, not the lists (P-6)", async () => {
+  it("a question put to the person arriving as a message moves the badge, not the lists", async () => {
     const {room, controller} = await started({[channelA]: range(1, 5)});
     const before = controller.current().questionListRevision ?? 0;
     room.channels.get(channelA)!.push({...range(6, 6)[0], question_batch: questionFor(me, "open", 6)});
@@ -319,7 +319,7 @@ describe("review delta findings", () => {
     controller.stop();
     return moved;
   };
-  it("a burst of more than 40 live arrivals moves the Attachments list once, whatever the page shows, and never the Questions lists (P-5, P-6)", async () => {
+  it("a burst of more than 40 live arrivals moves the Attachments list once, whatever the page shows, and never the Questions lists", async () => {
     const arrivals = range(101, 200);
     arrivals[0] = message(101, channelA, {attachments: [{id: "att_old", file_name: "f", media_type: "text/plain", size_bytes: 1, sha256: "x", removed: false}] as Message["attachments"]});
     expect(await burst(arrivals)).toEqual({files: 1, lists: 0});

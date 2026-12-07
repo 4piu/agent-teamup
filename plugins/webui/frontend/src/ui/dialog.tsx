@@ -9,7 +9,7 @@ import {useClosing, useReleaseClosed} from "../presence";
 
 /** The side panels and the image viewer keep their own layout until their screens are rebuilt; they take no dialog chrome. */
 const panelClass = /\b(details-panel|worker-conversation-panel|conversation-panel|image-viewer)\b/;
-/** The panels that slide in from the edge rather than appear in the middle (AT-364). */
+/** The panels that slide in from the edge rather than appear in the middle. */
 const drawerClass = /\b(details-panel|worker-conversation-panel|conversation-panel)\b/;
 
 /** How many dialogs hold the page behind them inert. */
@@ -78,12 +78,12 @@ export function Dialog({open: wanted = true, title, context, children, onClose, 
     return () => { if (dialogRef) dialogRef.current = null; };
   }, [dialogRef]);
   const shown = open && !suspended;
-  // Close mirrors open (AT-364): the part stays on the page, closing, until the kit says its close motion has ended.
+  // Close mirrors open: the part stays on the page, closing, until the kit says its close motion has ended.
   const [onPage, setOnPage] = useState(shown);
   if (shown && !onPage) setOnPage(true);
   return <DialogPart open={shown} onOpenChange={(next) => { if (!next) onClose(); }} onOpenChangeComplete={(next) => { if (!next) {setOnPage(false);release();} }}>
     <DialogContent ref={popup} panel={panelClass.test(className ?? "")} className={drawerClass.test(className ?? "") ? `${className} drawer` : className} {...({open: (shown || onPage) || undefined})}
-      // P-8: header actions such as Reload precede Close in DOM order, so the contracted control takes focus on open, not the first one.
+      // header actions such as Reload precede Close in DOM order, so the contracted control takes focus on open, not the first one.
       initialFocus={() => closeRef.current ?? popup.current?.querySelector<HTMLElement>("[data-autofocus]") ?? true} finalFocus={false}
       onClick={(event) => event.stopPropagation()}>
       <div className="ui-dialog-header"><div className="ui-dialog-heading"><DialogTitle title={title}><bdi dir="auto">{title}</bdi></DialogTitle>{context !== undefined && <p className="ui-dialog-context text-sm text-muted-foreground">{context}</p>}</div>{headerActions}

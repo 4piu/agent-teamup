@@ -4,13 +4,13 @@ import {envelopeCost, ErrorReports, validAddress, VolumeLimit, type SdkOptions, 
 const dsn = "https://abc123@o1.ingest.sentry.io/42";
 const canary = "CANARY-SECRET-MESSAGE-TEXT-0123456789-ABCDEFGHIJKLMNOP";
 
-describe("AT-400 address (ER-1)", () => {
+describe("address", () => {
   it.each([[dsn, true], ["", false], ["http://k@h.io/1", false], ["https://h.io/1", false], ["https://k@h.io:8080/1", false], ["https://k@h.io/1?x=1", false], ["https://k@h.io/1#f", false], ["https://k@h.io/abc", false], ["https://k@h.io/1/2", false]])("%s -> %s", (address, ok) => {
     expect(validAddress(address)).toBe(ok);
   });
 });
 
-describe("AT-404 what an envelope costs (ER-4), read without changing it", () => {
+describe("what an envelope costs, read without changing it", () => {
   const line = (value: unknown) => JSON.stringify(value);
   it("counts events, transactions and span items", () => {
     const body = [line({dsn}), line({type: "event"}), line({x: 1}), line({type: "transaction"}), line({x: 2}), line({type: "span", item_count: 3}), line({items: []}), line({type: "session"}), line({sid: 1})].join("\n") + "\n";
@@ -22,7 +22,7 @@ describe("AT-404 what an envelope costs (ER-4), read without changing it", () =>
   });
 });
 
-describe("AT-400 volume (ER-4)", () => {
+describe("volume", () => {
   it("allows 30 events and 60 spans a minute, then again next minute", () => {
     let now = 0; const limit = new VolumeLimit(() => now);
     expect(Array.from({length: 35}, () => limit.allowEvents(1)).filter(Boolean)).toHaveLength(30);
@@ -44,7 +44,7 @@ function fake() {
   return {reports, calls, post};
 }
 
-describe("AT-400 switch and stop (ER-1)", () => {
+describe("switch and stop", () => {
   it("starts nothing while the address is empty or invalid or the switch is off", () => {
     const f = fake();
     f.reports.apply("", true); f.reports.apply("http://nope", true); f.reports.apply(dsn, false);
@@ -75,7 +75,7 @@ describe("AT-400 switch and stop (ER-1)", () => {
   });
 });
 
-describe("AT-404 sending: the SDK's report passes through unchanged (ER-3, ER-4, ER-5)", () => {
+describe("sending: the SDK's report passes through unchanged", () => {
   const line = (value: unknown) => JSON.stringify(value);
   const envelope = (...items: unknown[]) => [line({event_id: "e", dsn, trace: {trace_id: "t", public_key: "k", transaction: "kept"}, sdk: {name: "x"}}), ...items.map(line)].join("\n") + "\n";
   it("posts the envelope byte for byte and passes the status on", async () => {

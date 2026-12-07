@@ -16,10 +16,10 @@ let requested: Language | undefined;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach(fn => fn());
 
-/** The language the page shows now (L-2). */
+/** The language the page shows now. */
 export const shownLanguage = (): Language => shown;
 export const shownDirection = (): "ltr" | "rtl" => shown === "ar" ? "rtl" : "ltr";
-/** The language whose catalog failed to load and is not shown (L-3), until it is dismissed or a later switch or load succeeds. */
+/** The language whose catalog failed to load and is not shown, until it is dismissed or a later switch or load succeeds. */
 export const failedLanguage = (): Language | undefined => failed;
 /** The person has seen the failure notice on the room page: it is not shown again for this failure. */
 export function dismissLanguageFailure(): void { if (failed) { failed = undefined; emit(); } }
@@ -28,7 +28,7 @@ export function usePageDirection(): "ltr" | "rtl" {
   return useSyncExternalStore(subscribeLanguage, shownDirection, shownDirection);
 }
 export function useFailedLanguage(): Language | undefined { return useSyncExternalStore(subscribeLanguage, failedLanguage, failedLanguage); }
-/** L-3, always in English: the page stays in the language it had. */
+/** always in English: the page stays in the language it had. */
 export const languageFailureText = (language: Language): string => i18n.getFixedT("en")("language.loadFailed", {language: languageNames[language]});
 
 function show(language: Language): void {
@@ -53,7 +53,7 @@ async function fetchCatalog(language: Language, fetcher: Fetcher): Promise<Catal
 }
 
 /**
- * L-1 to L-4: shows the language the setting asks for. A language not yet loaded is fetched first and the page stays in the previous
+ * shows the language the setting asks for. A language not yet loaded is fetched first and the page stays in the previous
  * language until it arrives; a failure keeps the previous language and is reported by `failedLanguage`, and the stored setting stays so
  * the next load tries again. A later call supersedes one still loading.
  */
@@ -84,7 +84,7 @@ export function resetLanguageForTest(): void {
   sequence++; requested = undefined; show("en");
 }
 
-/** The Language choice of this browser (Settings → General); a change, from this tab or another, applies at once (L-2). */
+/** The Language choice of this browser (Settings → General); a change, from this tab or another, applies at once. */
 export function useLanguageSetting(): [LanguageSetting, (value: LanguageSetting) => void] {
   const [setting, set] = usePreference("language");
   useEffect(() => { void applyLanguage(setting); }, [setting]);

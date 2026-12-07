@@ -24,14 +24,14 @@ for(const kind of ["fetch","multipart"]){
   const x=await held(kind);x.access.visibility(false);x.access.visibility(true);await x.access.wait();expect(x.access.state).toBe("ready");expect(x.activation).toHaveBeenCalledTimes(2);
   x.release();expect(await x.result).toBeInstanceOf(HTTPError);expect(x.access.state).toBe("ready");
  });
- it(`${kind}: a current-generation activation_required re-activates silently once, and a second refusal in that generation denies (AT-122 A2)`,async()=>{
+ it(`${kind}: a current-generation activation_required re-activates silently once, and a second refusal in that generation denies`,async()=>{
   const x=await held(kind);x.release();expect(await x.result).toBeInstanceOf(HTTPError);
   const refuse=await x.access.wait();expect(x.access.state).toBe("ready");expect(x.activation).toHaveBeenCalledTimes(2);
   refuse(new HTTPError(401,{error:{code:"activation_required"}}));expect(x.access.state).toBe("denied");await expect(x.access.wait()).rejects.toThrow();expect(x.activation).toHaveBeenCalledTimes(2);
  });
 }
 it("a waiter spanning activation captures the ready generation actually selected, not its initial generation",async()=>{
- // AT-122 D2/C-10: a hide no longer supersedes an activation in flight, so the second hide/show adds no third attempt and the
+ // a hide no longer supersedes an activation in flight, so the second hide/show adds no third attempt and the
  // one answer is the generation the waiter's refusal is bound to.
  const answer=deferred<Response>();const activation=vi.fn<typeof fetch>().mockResolvedValueOnce(success()).mockReturnValueOnce(answer.promise).mockResolvedValueOnce(success());
  const access=createAccess(entry,path,activation);await access.start();access.visibility(false);access.visibility(true);
@@ -39,7 +39,7 @@ it("a waiter spanning activation captures the ready generation actually selected
  const result=createBrowserTransport(access, access.path).fetchJSON("/api/v1/snapshot").catch(error=>error);
  access.visibility(false);access.visibility(true);answer.resolve(success());await entered.promise;
  response.resolve(new Response(JSON.stringify({error:{code:"activation_required"}}),{status:401}));expect(await result).toBeInstanceOf(HTTPError);
- // The refusal was bound to the generation actually selected, so it is current: AT-122 A2 starts a silent re-activation, not a denial.
+ // The refusal was bound to the generation actually selected, so it is current: it starts a silent re-activation, not a denial.
  expect(access.state).toBe("activating");await access.wait();expect(access.state).toBe("ready");expect(activation).toHaveBeenCalledTimes(3);
 });
 

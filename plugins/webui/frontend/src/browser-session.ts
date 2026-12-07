@@ -7,7 +7,7 @@ export function authDenied(error: unknown): boolean {
   if (!(error instanceof HTTPError) || error.status !== 401) return false;
   return ["unauthenticated", "expired", "activation_required"].includes((error.document as {error?: {code?: string}})?.error?.code ?? "");
 }
-/** The room answered this tab's request 401 `replaced`: a newer load of the same tab took over (R-38). */
+/** The room answered this tab's request 401 `replaced`: a newer load of the same tab took over. */
 export function tabReplaced(error: unknown): boolean {
   return error instanceof HTTPError && error.status === 401 && (error.document as {error?: {code?: string}} | null | undefined)?.error?.code === "replaced";
 }
@@ -45,11 +45,11 @@ export class BrowserAccess implements BrowserSession {
   private attemptTimer?: ReturnType<typeof setTimeout>;
   private abort?: AbortController;
   private stopped = false;
-  /** R-38: a newer load of this tab took over. Terminal: no renewal, no activation and no room request follows. */
+  /** a newer load of this tab took over. Terminal: no renewal, no activation and no room request follows. */
   private replaced = false;
   private readonly replacedListeners = new Set<() => void>();
   onReplaced = (listener: () => void): void => {if (this.replaced) listener(); else this.replacedListeners.add(listener);};
-  /** The generation a refused room request last started; a refusal inside it denies (AT-122 A2), so recovery cannot loop. */
+  /** The generation a refused room request last started; a refusal inside it denies, so recovery cannot loop. */
   private recovered = 0;
   private readonly listeners = new Set<() => void>();
   private readonly streams = new Set<EventSourceLike>();
@@ -144,7 +144,7 @@ export class BrowserAccess implements BrowserSession {
   /**
    * A 401 with an auth code on a room request, a stream or the lease means the launcher lost this tab's activation (it restarted
    * and forgot it), not that trust ended: the trust cookie is still valid. So it starts one silent activation episode, and only
-   * a refused activation POST denies (AT-122 A2). If the episode succeeds and the next request in that same generation is
+   * a refused activation POST denies. If the episode succeeds and the next request in that same generation is
    * refused again, that one denies, so there is no loop.
    */
   refused(error: unknown): void {
@@ -155,7 +155,7 @@ export class BrowserAccess implements BrowserSession {
     this.recovered = this.generation;
   }
   /**
-   * R-38: a 401 `replaced` on a guarded request or on the lease ends this tab's use of the room. It is not a denial (the browser
+   * a 401 `replaced` on a guarded request or on the lease ends this tab's use of the room. It is not a denial (the browser
    * is still trusted), so the state stays; every timer and stream stops and every later request is refused here with the same
    * answer, which the room's guarded transport turns into the "replaced" notice. Reload starts a new tab ID.
    */

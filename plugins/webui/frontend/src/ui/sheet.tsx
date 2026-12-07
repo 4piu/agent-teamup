@@ -22,7 +22,7 @@ export function Sheet({open: wanted = true, title, header, children, onClose, re
   const popup = useRef<HTMLDivElement>(null);
   const titleID = useId();
   const drag = useRef<number>(undefined);
-  // Close mirrors open (AT-364): the part stays on the page, closing, until the kit says its close motion has ended.
+  // Close mirrors open: the part stays on the page, closing, until the kit says its close motion has ended.
   const [onPage, setOnPage] = useState(open);
   if (open && !onPage) setOnPage(true);
   useEffect(() => {

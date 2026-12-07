@@ -474,7 +474,7 @@ test("holds the article when an older pager added by forward paging resizes", as
   expect(Math.abs(article.getBoundingClientRect().top - before)).toBeLessThanOrEqual(1);
 });
 
-// MB-11b(2): the page waits while the person's gesture keeps the list from setting the scroll, and is woken by every release in the task of that release.
+// the page waits while the person's gesture keeps the list from setting the scroll, and is woken by every release in the task of that release.
 type Library = {_wheelTimer: number | null; _holdOffset: number; _canWriteScroll: () => boolean; _flushHoldIfReady: (sync: boolean) => void; _iosGesture: {end: () => void}};
 const pendingState = async (resolve: () => Promise<void>) => { let done = false; void resolve().then(() => { done = true; }); await Promise.resolve(); await Promise.resolve(); return () => done; };
 
@@ -522,7 +522,7 @@ test("an end() that is followed at once by a new gesture does not wake the page"
   expect(woken()).toBe(true);
 });
 
-test("a scroll that moved the library's range to rows that are not on screen is committed in its frame (AT-440)", () => {
+test("a scroll that moved the library's range to rows that are not on screen is committed in its frame", () => {
   const shown = {startIndex: 89, endIndex: 99};
   expect(rangeNeedsCommit({startIndex: 0, endIndex: 8}, shown)).toBe(true);
   expect(rangeNeedsCommit({startIndex: 89, endIndex: 100}, shown)).toBe(true);

@@ -7,7 +7,7 @@ const dir = new URL("./", import.meta.url);
 const walk = (folder = ""): string[] => readdirSync(new URL(folder, dir)).flatMap((name) => statSync(new URL(`${folder}${name}`, dir)).isDirectory() ? walk(`${folder}${name}/`) : [`${folder}${name}`]);
 const sources = walk().filter((file) => file.endsWith(".tsx") && !file.endsWith(".test.tsx"));
 
-describe("the token rule over class names (DS-8)", () => {
+describe("the token rule over class names", () => {
   it("refuses an arbitrary value and Tailwind's own z-index, shadow, duration, font-size and colour classes", () => {
     for (const token of ["h-[3px]", "bg-[#fff]", "text-[13px]", "md:w-[calc(100%-1rem)]", "after:content-['']", "[mask-type:luminance]", "z-50", "-z-10", "hover:z-10", "shadow-xl", "duration-200", "delay-75", "text-3xl", "bg-red-500", "text-white", "border-black/10", "ring-blue-500/50", "bg-mauve-500", "inset-shadow-sm", "drop-shadow-lg", "text-shadow-lg"]) {
       expect(classViolation(token), token).toBeTruthy();

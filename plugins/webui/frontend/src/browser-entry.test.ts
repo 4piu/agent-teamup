@@ -51,7 +51,7 @@ it("malformed pairing success has the frozen uncertainty repair, never a propert
  for(const body of [null,{},[]]){const fetcher=vi.fn<typeof fetch>().mockResolvedValue(response(body));await expect(pairBrowser(entry,"Laptop","ABCD-EFGH",fetcher)).rejects.toMatchObject({text:{key:uncertainPairingKey}});expect(fetcher).toHaveBeenCalledTimes(1);}
 });
 
-it("PLAINWORDS P-7 entry failures carry safe repair sentences",async()=>{
+it("entry failures carry safe repair sentences",async()=>{
  await expect(resolveEntry("/not-a-project/",vi.fn<typeof fetch>().mockResolvedValue(response({},404)))).rejects.toThrow("This isn't a Teamup project address. Open the address Teamup printed when it started.");
  await expect(resolveEntry(prefix,vi.fn<typeof fetch>().mockResolvedValue(response({})))).rejects.toThrow("Could not connect. Try the project address again.");
  await expect(proveLocator(`${prefix}c/${namespace}/`,entry,vi.fn<typeof fetch>().mockResolvedValue(response({project_id:"other",client_id:id,activation_required:true})))).rejects.toThrow("Pair this browser again with the current code.");

@@ -5,7 +5,7 @@ import {expect, test} from "vitest";
 
 const pkgRoot = resolve(fileURLToPath(import.meta.url), "../../..");
 
-test("an option value in the spaced form never waives the completeness check (UNITLOUD L-2)", () => {
+test("an option value in the spaced form never waives the completeness check", () => {
   // "--maxWorkers 2": the value 2 must not be mistaken for a file filter.
   // The filtered child runs one test file; the run must still fail, name the
   // files that did not run, and say how to run a subset.

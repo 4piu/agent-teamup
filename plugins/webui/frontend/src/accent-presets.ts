@@ -1,7 +1,7 @@
 import {oklch} from "./color";
 
 /**
- * The accent presets (AT-57, rebased onto the shadcn tokens by AT-62 C1): each is a hue and a chroma taken from
+ * Each accent preset takes its hue and chroma from
  * a Tailwind colour family (the `-600` step), turned into the `--primary` token family for both themes.
  * Teal is the default. There is no free colour picker: a preset's text pairs are checked for contrast
  * in both themes (accent-presets.test.ts), which a free choice could not guarantee.

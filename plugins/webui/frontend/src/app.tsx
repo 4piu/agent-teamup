@@ -84,7 +84,7 @@ interface AppProps { controller: RoomController; browserAccess?: BrowserAccess; 
 
 export function recipientPillIDs(recipients: string[], activeRecipientIDs: ReadonlySet<string>, audience: readonly string[] = []): string[] {
   const visible = recipients.filter((id) => activeRecipientIDs.has(id));
-  // Everyone stands for two or more members; a one-member audience is that member's own pill (AT-358 RO-1).
+  // Everyone stands for two or more members; a one-member audience is that member's own pill.
   if (audience.length > 1 && visible.length === audience.length) {
     const selected = new Set(visible);
     if (audience.every((id) => selected.has(id))) return ["*"];
@@ -208,8 +208,8 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
     for (const member of snapshot?.members ?? []) members.set(member.id, liveByMember.get(member.id) ?? member);
     return members;
   }, [snapshot, liveByMember, retained, retainedIDs, retainedRevision]);
-  // The messages and avatars read this projection, which keeps its identity through live updates that change nothing they show
-  // (AT-399 rule 3a). Its entries are refreshed in place after each commit, so a click handler reads the member as it is now.
+  // The messages and avatars read this projection, which keeps its identity through live updates that change nothing they show.
+  // Its entries are refreshed in place after each commit, so a click handler reads the member as it is now.
   // The map it keeps is only ever read through `rowSettings.members` and `AvatarContext`, never as the room's member map.
   const shownMembers = useRef<StableMembers | undefined>(undefined);
   const rowMembers = stableMembers(shownMembers.current, memberByID);
@@ -217,13 +217,13 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
     shownMembers.current = rowMembers;
     if (rowMembers.map !== memberByID) for (const [id, member] of memberByID) (rowMembers.map as Map<string, Member>).set(id, member);
   });
-  // R-10: derive pictures from the current canonical member projection.
+  // derive pictures from the current canonical member projection.
   const sidebar = useSidebarOrder(controller.sidebarOrder, Boolean(snapshot?.caller.member_id));
-  // Today's order is the fallback; the owner's saved order puts its channels first, new ones last (AT-29).
+  // Today's order is the fallback; the owner's saved order puts its channels first, new ones last.
   const channels = effectiveOrder((snapshot?.channels ?? []).filter((channel) => channel.status !== "archived" && !channel.archived_at)
     .sort((left, right) => Number(right.global) - Number(left.global) || left.name.localeCompare(right.name)), sidebar.order.channels);
   // Stable between renders that change neither the members nor their order, so a keystroke in the composer rebuilds neither the
-  // roster list nor the usage summary built from it (AT-399 rule 1).
+  // roster list nor the usage summary built from it.
   const members = useMemo(() => [...memberByID.values()].filter((member) => member.membership !== "dismissed" && !member.dismissed_at), [memberByID]);
   const rosterMembers = useMemo(() => effectiveOrder(members.filter((member) => member.id !== snapshot?.caller.member_id), sidebar.order.members), [members, snapshot?.caller.member_id, sidebar.order.members]);
   const channelLabel = (id: string) => { const channel = channels.find((item) => item.id === id); return channel ? (channel.global ? "# global" : `# ${channel.name}`) : id; };
@@ -271,7 +271,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   }, [drafts, mention, openComposerChannel]);
   // Choosing a recipient corrects the draft and removes the required-field mark.
   useEffect(() => { if (recipients.length > 0) setRecipientError(0); }, [recipients.length]);
-  // Typing is saved after a pause, and at once on every way of leaving the page (AT-421 rule 4).
+  // Typing is saved after a pause, and at once on every way of leaving the page.
   useEffect(() => {
     const save = () => drafts.flush();
     const hidden = () => { if (document.visibilityState === "hidden") drafts.flush(); };
@@ -306,15 +306,15 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
       historyFocus.current = undefined;
     } else if (!room.loadingOlder) historyFocus.current = undefined;
   });
-  // Seen (R-1 to R-5): a message is Seen once it is scrolled past, or at the bottom of the channel, while the tab is attended.
+  // Seen: a message is Seen once it is scrolled past, or at the bottom of the channel, while the tab is attended.
   const windowIDs = useMemo(() => room.messages.map(message => message.id), [room.messages]);
   const unreadByID = useMemo(() => new Map(room.messages.map(message => [message.id, unreadFor(message, snapshot?.caller.member_id)])), [room.messages, snapshot?.caller.member_id]);
   const markReadOnScroll = useMarkReadOnScroll();
   const errorReports = useErrorReports(browserAccess);
-  // R-6: until the entry is captured, and while an unread entry waits to be opened at, nothing is Seen. A person's scroll ends the wait.
+  // until the entry is captured, and while an unread entry waits to be opened at, nothing is Seen. A person's scroll ends the wait.
   const scrolledSinceEntry = useRef(false);
   const lateJump = useRef<string>(undefined);
-  // R-6: which channel the person entered, so that the first-unread open applies only to an entry. undefined: the first load (any channel);
+  // which channel the person entered, so that the first-unread open applies only to an entry. undefined: the first load (any channel);
   // a channel ID: opened by choice (sidebar, badge, bar, Next unread, N); null: a targeted open, a restoration or a personal view.
   const entryIntent = useRef<string | null | undefined>(undefined);
   const entryReady = () => {
@@ -341,7 +341,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
     element.addEventListener("keydown", key);
     return () => { element.removeEventListener("wheel", person); element.removeEventListener("touchmove", person); element.removeEventListener("pointerdown", pointer); element.removeEventListener("keydown", key); };
   }, [selected?.id, crossView]);
-  // R-6: an entry captured after the channel opened, before the person scrolled, opens the channel at its first unread.
+  // an entry captured after the channel opened, before the person scrolled, opens the channel at its first unread.
   useEffect(() => {
     const entry = room.unreadEntry;
     if (!entry || crossView || entry.channelID !== selected?.id) return;
@@ -363,7 +363,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   const [markEverything, setMarkEverything] = useState(false);
   const [readStatus, setReadStatus] = useState("");
   const historyAutoload = useHistoryAutoload(scroll.scrollerRef, controller, historyScroll.enabled, crossView ? undefined : selected?.id);
-  // R-11, R-12: the next channel with unread messages, in sidebar order, after the open one (from the top on a personal view).
+  // the next channel with unread messages, in sidebar order, after the open one (from the top on a personal view).
   const unreadCounts = room.inbox?.byChannel ?? {};
   const nextUnreadID = nextUnreadChannel(channelOrder.sorted(channels).map(channel => channel.id), unreadCounts, crossView ? undefined : selected?.id);
 
@@ -389,10 +389,10 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
     window.addEventListener("keydown", press);
     return () => { window.removeEventListener("keydown", press); window.clearTimeout(clear); };
   }, []);
-  // The notices at the top of the main content: in the page flow, never over the composer or the messages (contract UI-2 §5).
+  // The notices at the top of the main content: in the page flow, never over the composer or the messages.
   const connectionNotice: StackNotice[] = room.connection === "lost" && !room.blocked
     ? [{key: "connection-lost", tone: "warning", title: lostStreamTextFn()}] : [];
-  // A terminal refusal (W-6) is the only notice: nothing else is asked of the room until the page is reloaded.
+  // A terminal refusal is the only notice: nothing else is asked of the room until the page is reloaded.
   const blockedNotice: StackNotice[] = room.blocked ? [{key: "blocked", tone: "warning", title: blockedText(room.blocked),
     action: {label: t("app.reload"), onClick: () => {if(room.blocked === "replaced") browserAccess?.forgetTabID();window.location.reload();}}}] : [];
   const usage = useUsageSummary(members, controller.configSettings);
@@ -410,7 +410,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   }, [room.unreadEntry, unreadError]);
   const openChannel = (channelID: string, retryInitialRead = false): Promise<void> => {
     entryIntent.current = channelID;
-    // R-6: a channel with unread messages opens around its first unread, at the top; the capture is made first.
+    // a channel with unread messages opens around its first unread, at the top; the capture is made first.
     if (!retryInitialRead && controller.current().selectedChannelID !== channelID) {
       controller.enterUnreadChannel(channelID);
       if (controller.current().unreadEntry?.channelID === channelID) return jumpUnread(channelID);
@@ -439,7 +439,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
         if (!current()) return;
         const loaded = await controller.openAround(entry.id, {channelID, stillCurrent: current});
         if (!current()) return;
-        // B-3: the page leaves the view the person is on only once the open has succeeded.
+        // the page leaves the view the person is on only once the open has succeeded.
         if (loaded && !automatic) setView("channel");
         if (!loaded) {
           const remains = await controller.message(entry.id);
@@ -485,7 +485,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
     unreadJump.current = {id: entry.id, channelID, request, promise};
     return promise;
   };
-  // The failure of an unread jump shows where the person is (B-3): in the unread bar of the open channel, or above a personal view's list.
+  // The failure of an unread jump shows where the person is: in the unread bar of the open channel, or above a personal view's list.
   const unreadFailure = unreadError && room.unreadEntry?.id === unreadError.entry.id ? unreadError : undefined;
   const failureAway = Boolean(unreadFailure) && (view !== "channel" || unreadFailure!.entry.channelID !== selected?.id);
   const unreadErrorBar = unreadFailure && !(failureAway && unreadFailure.hidden) ? <div className="unread-bar unread-navigation-error">
@@ -526,7 +526,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
       document.removeEventListener("pointerdown", dismiss, true);
     };
   }, [bellNote]);
-  // Unsent answers and frozen submissions in this browser (contract E7); storage may be absent.
+  // Unsent answers and frozen submissions in this browser; storage may be absent.
   const questionStore = useMemo(() => snapshot?.caller.member_id ? new QuestionStore(() => window.localStorage, snapshot.project.project_id, snapshot.caller.member_id) : undefined,
     [snapshot?.project.project_id, snapshot?.caller.member_id]);
   useQuestionCount(controller, snapshot, room.questionListRevision);
@@ -548,7 +548,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
     await showMessage(messageID, request, replyPreviews.get(messageID)?.channelID);
   };
   // Search, For-you and the other lists open a message in its channel. When that channel isn't the open one, the message is read first
-  // (W5-4): a 404 returns false and changes neither channel nor view, so the row's own notice shows where the person is, and any other
+  // A 404 returns false and changes neither channel nor view, so the row's own notice shows where the person is, and any other
   // failure throws to the view's failure text. Only a readable message selects its channel. Returns false when gone, undefined when
   // superseded by a newer navigation.
   const openMessageAt = async (message: Pick<Message, "id" | "channel_id">, request: number, verified: boolean): Promise<boolean | undefined> => {
@@ -559,7 +559,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
     return shown;
   };
   const openSearchResult = (message: Pick<Message, "id" | "channel_id">) => openMessageAt(message, ++messageNavigation.current, false);
-  // Teamup mail's "Open the message" (W5-5): read the original, then open it in its channel as For you does; false when it can't be read.
+  // Teamup mail's "Open the message": read the original, then open it in its channel as For you does; false when it can't be read.
   // The read belongs to this navigation, so a newer one (For you, another channel) wins over a slow original.
   const openRegarding = async (messageID: string): Promise<boolean | undefined> => {
     const request = ++messageNavigation.current;
@@ -671,7 +671,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   const editDraft = (changes: Partial<ChannelDraft>) => {
     if (draftChannelID) drafts.edit(draftChannelID, changes, freshDraft(draftChannelID));
   };
-  // The text and its mentions are read when used: a keystroke doesn't re-render this page (AT-421 rule 1).
+  // The text and its mentions are read when used: a keystroke doesn't re-render this page.
   const editText = (text: string) => {
     const current = draftChannelID ? drafts.get(draftChannelID) : undefined;
     editDraft({text, mentions: reconcileMentions(current?.text ?? "", text, current?.mentions ?? [])});
@@ -760,7 +760,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
     setRosterOpen(false);
     requestAnimationFrame(() => composerRef.current?.focus());
   };
-  // The roster rows compare their actions by identity, so this one is stable and calls the current handler (AT-399 rule 1).
+  // The roster rows compare their actions by identity, so this one is stable and calls the current handler.
   const messageMemberNow = useRef(messageMember);
   messageMemberNow.current = messageMember;
   const messageMemberStable = useCallback((target: Member) => messageMemberNow.current(target), []);
@@ -771,10 +771,10 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
     open:(id,channel)=>rowActionRef.current.openSearchResult({id,channel_id:channel}),channel:id=>rowActionRef.current.onChannel(id)}),[]);
   const rowSettings=useMemo<RowSettings>(()=>({members:rowMembers.map as Map<string,Member>,channels:snapshot?.channels??[],selfID:snapshot?.caller.member_id,
     owner:snapshot?.caller.role==="operator",showReceipts:receiptDisplay.show,hideOwn:receiptDisplay.hideOwn,retained,controller,questionStore,composeLocked}),
-    // retainedRevision: a lookup that ends (also in failure, which adds no member) changes what a row's receipts show, so the rows render once more (W5-1).
+    // retainedRevision: a lookup that ends (also in failure, which adds no member) changes what a row's receipts show, so the rows render once more.
     [rowMembers.map,snapshot?.channels,snapshot?.caller.member_id,snapshot?.caller.role,receiptDisplay.show,receiptDisplay.hideOwn,retained,retainedRevision,controller,questionStore,composeLocked]);
   const newMessageCount=room.hasNewer?(room.newerCount??0):scroll.unseen;
-  // KEEPFOCUS K-1: Jump to latest stays while it has keyboard focus, so reaching the bottom never drops focus to the page.
+  // Jump to latest stays while it has keyboard focus, so reaching the bottom never drops focus to the page.
   const [latestFocused,setLatestFocused]=useState(false);
   const latestWanted=!scroll.atBottom||Boolean(room.hasNewer);
   // Rows keep their event handlers through arrivals. Read the current navigation
@@ -942,7 +942,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
         </span>}{controller.newerError&&room.connection==="connected"&&controller.newerErrorHidden&&<span className="error error-reserved" aria-hidden="true">{t("app.newerFailed")}<IconButton icon="close" label="" tabIndex={-1}/></span>}</div>}
 
       </section>
-      {/* CO-23 and R-17a: these lines are laid over the foot of the list, directly above the composer, so their coming and going never moves the composer or its controls. The project-address line comes first. */}
+      {/* these lines are laid over the foot of the list, directly above the composer, so their coming and going never moves the composer or its controls. The project-address line comes first. */}
       {(locatorNotice || (draftChannelID && drafts.storageRefused(draftChannelID))) && <PaneNotes>
         {locatorNotice && <p className="locator-note" role="status">{say(locatorNotice)}</p>}
         {draftChannelID && drafts.storageRefused(draftChannelID) && <p className="draft-kept-note" role="status">{t("app.draftNotKept")}</p>}
@@ -1148,7 +1148,7 @@ function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null
 			if (container.contains(event.target as Node) || (event.target as Element).closest?.(".ui-popup") || document.querySelector(openModalSelector)) return;
 			(focusable()[0] ?? container).focus();
 		};
-		// The drawer is a focus region (KEEPPLACE): a control in it that is removed or unavailable hands focus on inside it.
+		// The drawer is a focus region: a control in it that is removed or unavailable hands focus on inside it.
 		const addedTabIndex = !container.hasAttribute("tabindex");
 		if (addedTabIndex) container.tabIndex = -1;
 		const addedRegion = !container.hasAttribute("data-focus-region");
@@ -1226,7 +1226,7 @@ function useDocumentVisible(): boolean {
   return visible;
 }
 
-// ReadReceipts (W-5, W5-1 and W5-2): the footer is one button, "Seen by N" or "Sent", with a stack of up to three pictures. It opens one row
+// ReadReceipts: the footer is one button, "Seen by N" or "Sent", with a stack of up to three pictures. It opens one row
 // per recipient, in order, each with its main label and at most one second badge. Entries that closed unread keep their warning on the same line.
 export function ReadReceipts({message, memberByID, showReceipts = true, hideMemberID, lookupPending}: {message: Message; memberByID: Map<string, Member>; showReceipts?: boolean; hideMemberID?: string; lookupPending?: (id: string) => boolean}) {
   const t = useT();
@@ -1260,7 +1260,7 @@ export function ReadReceipts({message, memberByID, showReceipts = true, hideMemb
   </div>;
 }
 
-/** The read-state list: one row per recipient, in order, each with its main label and at most one second badge (W5-1). */
+/** The read-state list: one row per recipient, in order, each with its main label and at most one second badge. */
 export function ReceiptList({rows, memberByID}: {rows: {id: string; label: RecipientLabel; at?: string | null}[]; memberByID: Map<string, Member>}) {
   const t = useT();
   return <ul className="receipt-list">{rows.map(row => <li key={row.id}><Avatar memberID={row.id} size={20} /><span className="receipt-name">{memberName(memberByID, row.id)}</span>
@@ -1382,7 +1382,7 @@ export function useReplyPreviews(messages: Message[], memberByID: Map<string, Me
   const wanted=useMemo(()=>new Set([...messages.flatMap(m=>m.reply_to_message_id?[m.reply_to_message_id]:[]),...(draftReplyTo?[draftReplyTo]:[])]),[messages,draftReplyTo]);
   const currentWanted=useRef(wanted);currentWanted.current=wanted;
   const previewOwner=useRef(Symbol("reply previews"));
-  // OL-19: a ledger read or a reconnect's answer asks again for the originals that failed to load.
+  // a ledger read or a reconnect's answer asks again for the originals that failed to load.
   const [originalsRetry,setOriginalsRetry]=useState(0);
   useEffect(()=>controller.onOriginalsRetry?.(()=>setOriginalsRetry(n=>n+1)),[controller]);
   useEffect(()=>{controller.retainMessageWindow(previewOwner.current,[...fetched.values()].filter((m):m is Message=>Boolean(m&&wanted.has(m.id))));},[fetched,wanted,controller]);
@@ -1390,7 +1390,7 @@ export function useReplyPreviews(messages: Message[], memberByID: Map<string, Me
   useEffect(()=>{
     for(const id of requested.current)if(!wanted.has(id))requested.current.delete(id);
     setFetched(current=>{const kept=new Map([...current].filter(([id])=>wanted.has(id)));return kept.size===current.size?current:kept;});
-    // BF-3: the originals this window needs, neither shown nor already read, are read together; a failed request is asked again with the next change.
+    // the originals this window needs, neither shown nor already read, are read together; a failed request is asked again with the next change.
     const needed=[...wanted].filter(id=>!loaded.has(id)&&!requested.current.has(id)&&controller.knownMessage(id)===undefined);
     if(!needed.length)return;
     for(const id of needed)requested.current.add(id);
@@ -1428,8 +1428,8 @@ function snippetOf(text: string): string {
  * is kept until the draft is cleared.
  */
 /**
- * The message box: the only part that reads the draft's text as it changes, so a keystroke re-renders this and nothing else
- * (AT-421 rule 1). It follows the draft store's text notifications, not the page's.
+ * The message box: the only part that reads the draft's text as it changes, so a keystroke re-renders this and nothing else.
+ * It follows the draft store's text notifications, not the page's.
  */
 function ComposerTextarea({drafts, channelID, inputRef, selection, preserveLayout, sizing, mention, mentionListID, candidatesFor, ...props}: {
   mention: MentionState; mentionListID: string; candidatesFor: (token: MentionToken) => {id: string}[];
@@ -1488,7 +1488,7 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
       let dragging = false;
       let startInlineHeight = "";
       let width = element.getBoundingClientRect().width;
-      // AT-448: whether the text outgrows the box (it then scrolls and the caret has to be followed). It is read where the page has just
+      // whether the text outgrows the box (it then scrolls and the caret has to be followed). It is read where the page has just
       // been laid out (after a resize of the box, or when the line count changed), never per keystroke.
       let overflowing = false;
       const updateOverflow = () => {
@@ -1558,11 +1558,11 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
       mirror.sync();
       mirror.setText();
       mirrorObserver?.observe(mirror.node);
-      // RC-2: every caret change leaves the caret's line in view.
+      // every caret change leaves the caret's line in view.
       // selectionchange arrives in a later task than the key press that moved the caret, so a key's release follows the caret too; a
       // caret already followed (same selection, same scroll height) is not measured again.
       let followed = "";
-      // AT-448: only a box that outgrows its height scrolls, and only then is the caret followed. A key that adds or removes one ordinary
+      // only a box that outgrows its height scrolls, and only then is the caret followed. A key that adds or removes one ordinary
       // character leaves the caret on its line unless the line wraps, and the browser keeps that caret in view itself, so it only writes the
       // caret copy; the copy's height changes when the caret's line does, and its observer follows the caret then, where the page is
       // already laid out. Any other change (a caret move, Enter, a paste, a replacement) is followed in the event, with one layout.

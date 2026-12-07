@@ -41,7 +41,7 @@ describe("For you paging", () => {
   });
 });
 
-describe("row facts in the head line (AT-417)", () => {
+describe("row facts in the head line", () => {
   const attachment = (n: number) => ({id: `att_${n}`}) as unknown as NonNullable<Message["attachments"]>[number];
   it("joins a reply and its attachment count with a middle dot, and is empty for a plain row", () => {
     const base = message(1);

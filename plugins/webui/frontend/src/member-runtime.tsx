@@ -176,7 +176,7 @@ export function MemberCardHeader({member, hosts, titleID, onClose, pending, limi
   const narrow = useNarrow();
   const badge = memberBadge(member, pending);
   const presenceOnly = badge.kind === "online" || badge.kind === "offline";
-  // A limited worker says when it resumes (AUTORESUME L-15); its reason repeats the badge, so it is not added.
+  // A limited worker says when it resumes; its reason repeats the badge, so it is not added.
   const resumes = isManaged(member) && member.worker?.state === "limited" && member.worker.resumes_at ? member.worker.resumes_at : undefined;
   const hold = ownerLimitHold(member);
   let activityText = badge.label;

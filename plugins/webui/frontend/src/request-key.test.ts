@@ -4,7 +4,7 @@ import {newRequestKey} from "./request-key";
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("U-1 generates distinct UUID v4 request keys without randomUUID", () => {
+it("generates distinct UUID v4 request keys without randomUUID", () => {
   vi.stubGlobal("crypto", {getRandomValues: crypto.getRandomValues.bind(crypto)});
   const keys = Array.from({length: 32}, () => newRequestKey());
   for (const key of keys) {
@@ -13,7 +13,7 @@ it("U-1 generates distinct UUID v4 request keys without randomUUID", () => {
   expect(new Set(keys).size).toBe(keys.length);
 });
 
-it("U-1 finds no direct calls to randomUUID in page source", () => {
+it("finds no direct calls to randomUUID in page source", () => {
   const dir = new URL("./", import.meta.url);
   const walk = (folder: string): string[] => readdirSync(new URL(folder, dir)).flatMap(name => {
     const path = folder + name;

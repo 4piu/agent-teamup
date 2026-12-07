@@ -4,7 +4,7 @@ import {HTTPError, TransportResponseLostError} from "./transport";
 
 const failure = (status: number, error?: {code?: string; message?: string; details?: Record<string, unknown>}) => new HTTPError(status, error ? {error} : undefined);
 
-describe("failure sentences (AT-144 D4)", () => {
+describe("failure sentences", () => {
   it("maps each status to its kind and sentence", () => {
     // Only a real fetch failure on a read says the room can't be reached; a write that lost its answer is uncertain.
     expect(describeFailure(new TransportResponseLostError(new TypeError("Failed to fetch"), true))).toBe(unreachableTextFn());
@@ -70,7 +70,7 @@ describe("failure sentences (AT-144 D4)", () => {
     expect(describeFailure(failure(503, {code: "internal", message: "x"}))).toBe(serverTextFn());
   });
 
-  it("gives the statuses D4 left open their own sentences", () => {
+  it("gives each remaining refusal its own sentence", () => {
     expect(describeFailure(failure(410, {code: "attachment_removed", message: "the operator removed this attachment"}))).toBe("This file was removed.");
     // The room no longer sends retry_after_ms; a 429 (an agent-status, stream or plugin limit) always reads the same.
     expect(describeFailure(failure(429, {code: "rate_limited", details: {retry_after_ms: 1200}}))).toBe("Too many requests. Wait a moment and try again.");
@@ -93,7 +93,7 @@ describe("failure sentences (AT-144 D4)", () => {
   });
 });
 
-describe("a room that is too old for this app (S2, A15 and A17)", () => {
+describe("a room that is too old for this app", () => {
   const tooOld = () => failure(409, {code: "room_too_old", message: "This app needs a newer Teamup room. Update Teamup in this project to continue.", details: {room_protocol: 0, min_room_protocol: 1}});
 
   it("shows the sentence, not the generic conflict text", () => {

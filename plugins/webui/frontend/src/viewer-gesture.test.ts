@@ -7,7 +7,7 @@ const under = (view: View, screen: Point): Point => ({x: (screen.x - view.x) / v
 const near = (a: Point, b: Point) => { expect(Math.abs(a.x - b.x)).toBeLessThanOrEqual(.5); expect(Math.abs(a.y - b.y)).toBeLessThanOrEqual(.5); };
 
 describe("image viewer gestures", () => {
-  it("pinch out x2 at an off-centre midpoint keeps the point under the midpoint (IV-1)", () => {
+  it("pinch out x2 at an off-centre midpoint keeps the point under the midpoint", () => {
     const view: View = {scale: 1.5, x: 10, y: -20};
     const a = {x: 100, y: 50}, b = {x: 160, y: 50};
     const mid = {x: 130, y: 50};
@@ -23,7 +23,7 @@ describe("image viewer gestures", () => {
     expect(small.scale).toBe(.25);
     near(draw(small, under(FIT, {x: 5, y: 0})), {x: 5.25, y: 0});
   });
-  it("moving both fingers moves the image with the midpoint (IV-2)", () => {
+  it("moving both fingers moves the image with the midpoint", () => {
     const view: View = {scale: 2, x: 5, y: 5};
     const a = {x: 0, y: 0}, b = {x: 40, y: 0};
     const next = pinch({view, a, b}, {x: 30, y: 25}, {x: 70, y: 25});
@@ -31,7 +31,7 @@ describe("image viewer gestures", () => {
     expect(next.x).toBeCloseTo(35);
     expect(next.y).toBeCloseTo(30);
   });
-  it("pinch and move together in one gesture (IV-1 with IV-2)", () => {
+  it("pinch and move together in one gesture", () => {
     const view: View = {scale: 1, x: 0, y: 0};
     const a = {x: -20, y: 0}, b = {x: 20, y: 0};
     const before = under(view, {x: 0, y: 0});
@@ -39,7 +39,7 @@ describe("image viewer gestures", () => {
     expect(next.scale).toBeCloseTo(2.5);
     near(draw(next, before), {x: 80, y: 10});
   });
-  it("two fingers to one continues from where the view is, without a jump (IV-3)", () => {
+  it("two fingers to one continues from where the view is, without a jump", () => {
     const start = {view: FIT, a: {x: 0, y: 0}, b: {x: 50, y: 0}};
     const pinched = pinch(start, {x: -25, y: 0}, {x: 75, y: 0});
     // The remaining finger is at 75,0; the next move of it is a pure drag.
@@ -48,10 +48,10 @@ describe("image viewer gestures", () => {
     expect(next.x).toBeCloseTo(pinched.x + 5);
     expect(next.y).toBeCloseTo(pinched.y + 3);
   });
-  it("one finger drags (IV-3)", () => {
+  it("one finger drags", () => {
     expect(drag({scale: 3, x: 1, y: 2}, {x: 10, y: 10}, {x: 4, y: 16})).toEqual({scale: 3, x: -5, y: 8});
   });
-  it("double tap goes to 2x fit centred on the tap, and back to fit (IV-4)", () => {
+  it("double tap goes to 2x fit centred on the tap, and back to fit", () => {
     const tap = {x: 60, y: -40};
     const zoomed = doubleTap(FIT, tap);
     expect(zoomed.scale).toBe(2);
@@ -59,7 +59,7 @@ describe("image viewer gestures", () => {
     expect(doubleTap(zoomed, tap)).toEqual(FIT);
     expect(doubleTap({scale: 5, x: 3, y: 3}, tap)).toEqual(FIT);
   });
-  it("two taps within 300 ms and 24 px pair; others do not (IV-4)", () => {
+  it("two taps within 300 ms and 24 px pair; others do not", () => {
     const first = {t: 1000, at: {x: 0, y: 0}};
     expect(isDoubleTap(first, 1300, {x: 16, y: 16})).toBe(true);
     expect(isDoubleTap(first, 1301, {x: 0, y: 0})).toBe(false);
@@ -72,7 +72,7 @@ describe("image viewer gestures", () => {
     const next = anchorAt(view, 4, p, p);
     near(draw(next, under(view, p)), p);
   });
-  it("safariPinch scales from startScale, clamps at 25%–800% and keeps the point under the pointer (IV-6)", () => {
+  it("safariPinch scales from startScale, clamps at 25%–800% and keeps the point under the pointer", () => {
     const start: View = {scale: 1.5, x: 10, y: -20};
     const at = {x: 120, y: -90};
     const before = under(start, at);
@@ -86,7 +86,7 @@ describe("image viewer gestures", () => {
     expect(clampedHigh.scale).toBe(8);
     near(draw(clampedHigh, before), at);
   });
-  it("wheelZoom scales by exp(-deltaY * 0.002), clamps at limits and keeps the point under the pointer (IV-7)", () => {
+  it("wheelZoom scales by exp(-deltaY * 0.002), clamps at limits and keeps the point under the pointer", () => {
     const view: View = {scale: 1.25, x: -15, y: 25};
     const at = {x: 80, y: -60};
     const before = under(view, at);
@@ -102,7 +102,7 @@ describe("image viewer gestures", () => {
   });
 });
 
-describe("backdrop tap closes the viewer (CO-19)", () => {
+describe("backdrop tap closes the viewer", () => {
   const image = {left: 100, top: 100, right: 300, bottom: 300};
   const tap = {moved: false, down: {x: 20, y: 20}, held: 80};
   it("closes on a still tap on the backdrop", () => expect(isBackdropTap(tap, {x: 20, y: 20}, image, false)).toBe(true));
@@ -121,7 +121,7 @@ describe("backdrop tap closes the viewer (CO-19)", () => {
   });
 });
 
-describe("closing waits for a possible second tap (CO-19)", () => {
+describe("closing waits for a possible second tap", () => {
   afterEach(() => vi.useRealTimers());
   it("closes once, one double-tap window after a lone backdrop tap", () => {
     vi.useFakeTimers();

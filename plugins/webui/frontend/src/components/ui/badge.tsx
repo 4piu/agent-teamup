@@ -3,7 +3,7 @@ import { useRender } from "@base-ui/react/use-render"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 
-/** DS-5: a badge is 12 px. Tones are ours (`neutral accent success warning danger`); the colours are the page's tokens. */
+/** a badge is 12 px. Tones are ours (`neutral accent success warning danger`); the colours are the page's tokens. */
 const badgeVariants = cva(
   "group/badge overflow-hidden rounded-sm border border-transparent text-xs font-medium transition-colors duration-fast [&>svg]:pointer-events-none [&>svg]:size-3 data-count:min-w-5 data-count:tabular-nums",
   {

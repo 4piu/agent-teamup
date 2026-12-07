@@ -4,7 +4,7 @@ import {autocompactFact, appName, MemberCardBody, MemberCardHeader, memberFacts}
 import type {Member, MemberRuntime} from "./types";
 
 const at = "2026-10-16T12:00:00Z";
-it.each([[null, undefined], ["auto", "default"], [200000, "200k tokens"], [1000000, "1000k tokens"], [150500, "150.5k tokens"], [150001, "150.001k tokens"]] as const)("W3b auto-compact fact %s", (value, expected) => {
+it.each([[null, undefined], ["auto", "default"], [200000, "200k tokens"], [1000000, "1000k tokens"], [150500, "150.5k tokens"], [150001, "150.001k tokens"]] as const)("auto-compact fact %s", (value, expected) => {
   expect(autocompactFact(value)).toBe(expected);
 });
 const item = {observed_at: at, source: "test", historical: false};
@@ -63,7 +63,7 @@ describe("the profile card keeps every detail that left the row", () => {
     const blocked = agent(null, {activity: {status: "unavailable", reason: {code: "quota", summary: "Quota exhausted", retry_at: at}, observed_at: at, historical: false}});
     expect(text(label(blocked)["Activity"].value)).toBe(`Observed ${at}Quota exhausted · until ${at}`);
   });
-  it("AT-369 the card's agent badge reads Busy, text only, at the shared fixed width", () => {
+  it("the card's agent badge reads Busy, text only, at the shared fixed width", () => {
     const header = renderToStaticMarkup(<MemberCardHeader member={agent(null, {activity: {status: "busy", reason: null, observed_at: at, historical: false}})} />);
     expect(header).toContain(">Busy<");
     expect(header).toContain("data-fixed");
@@ -97,7 +97,7 @@ describe("the profile card keeps every detail that left the row", () => {
     expect(text(facts.Usage.value)).toContain("Weekly (spark secondary)");
     expect(text(facts.Usage.value)).toContain("5-hour");
   });
-  it("names a 43200-minute window Monthly and leaves other lengths alone (QS-7)", () => {
+  it("names a 43200-minute window Monthly and leaves other lengths alone", () => {
     const window = (slot: string, kind: "weekly" | "five_hour" | "other", window_minutes: number) =>
       ({...item, bucket_id: "copilot", bucket_label: null, slot, kind, window_minutes, used_percent: 50, resets_at: null});
     const facts = label(agent({...emptyRuntime, limits: [window("a", "other", 43200), window("b", "five_hour", 300), window("c", "weekly", 10080), window("d", "other", 1440)]}));
@@ -119,7 +119,7 @@ describe("the profile card keeps every detail that left the row", () => {
 });
 
 
-it("P6 managed facts show only the confirmed model and the worker's own limit windows",()=>{
+it("managed facts show only the confirmed model and the worker's own limit windows",()=>{
  const now="2026-10-29T14:00:00Z",window={bucket_id:"claude",bucket_label:null,slot:"five_hour",kind:"five_hour" as const,window_minutes:300,used_percent:72,resets_at:"2026-10-29T16:00:00Z",observed_at:now,source:"claude.stream",historical:false};
  const worker={activity:null,adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"idle" as const,reason:null,host_id:"svc_h",model:"confirmed",effort:"high",autocompact:null,context:null,resumes_at:null,limits:[window],reported_at:now};
  const member=agent(runtime("old-runtime"),{control_mode:"managed",worker});
@@ -133,7 +133,7 @@ it("a managed worker's limit window is greyed when its observation is historical
  expect(label(agent(null,{control_mode:"managed",worker})).Usage.historical).toBe(true);
 });
 
-it("L-15 a limited worker's card says when it resumes, without repeating the reason",async()=>{
+it("a limited worker's card says when it resumes, without repeating the reason",async()=>{
  const {MemberCardHeader} = await import("./member-runtime");
  const resumes=new Date(Date.now()+90*60_000).toISOString();
  const worker={activity:null,adapter:"claude-stream-json" as const,state:"limited" as const,sub_state:null,reason:"Claude Code reached its usage limit.",host_id:"svc_h",model:null,effort:null,autocompact:null,context:null,resumes_at:resumes,limits:[],reported_at:at};
@@ -142,13 +142,13 @@ it("L-15 a limited worker's card says when it resumes, without repeating the rea
  expect(markup).not.toContain("reached its usage limit");
 });
 
-it("L-15 an unknown worker state shows its own word and keeps the member",async()=>{
+it("an unknown worker state shows its own word and keeps the member",async()=>{
  const {MemberCardHeader} = await import("./member-runtime");
  const worker={activity:null,adapter:"claude-stream-json" as const,state:"hibernating",sub_state:null,reason:null,host_id:"svc_h",model:null,effort:null,autocompact:null,context:null,resumes_at:null,limits:[],reported_at:at};
  expect(renderToStaticMarkup(<MemberCardHeader member={agent(null,{control_mode:"managed",worker})}/>)).toContain("hibernating");
 });
 
-it("W3, MC-4 shows the host reason as its own line under the card badge and replaces the Reason fact", async () => {
+it("shows the host reason as its own line under the card badge and replaces the Reason fact", async () => {
   const {MemberCardHeader} = await import("./member-runtime");
   const worker = {activity:null,adapter:"claude-stream-json" as const,state:"recovering" as const,sub_state:null,reason:"Can't reach Claude Code. Still trying.",host_id:"svc_h",model:null,effort:null,autocompact:null,context:null,resumes_at:null,limits:[],reported_at:at};
   const member = agent(null, {control_mode:"managed",worker});
@@ -164,10 +164,10 @@ it("W3, MC-4 shows the host reason as its own line under the card badge and repl
   expect(recovered).not.toContain("Still trying.");
 });
 
-describe("AT-347 the card's Usage reads like Context", () => {
+describe("the card's Usage reads like Context", () => {
   const w = (kind: "five_hour" | "weekly", resets_at: string | null, historical = false) => ({...item, historical, bucket_id: "c", bucket_label: null, slot: kind, kind,
     window_minutes: kind === "weekly" ? 10080 : 300, used_percent: kind === "weekly" ? 4 : 20, resets_at});
-  it("U-1 one full-width block per window: caption under the bar, meters unchanged", () => {
+  it("one full-width block per window: caption under the bar, meters unchanged", () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-10-20T12:00:00Z"));
     try {
     const m = agent({...emptyRuntime, limits: [w("weekly", "2026-10-21T12:00:00Z"), w("five_hour", "2026-10-20T13:10:00Z")]});
@@ -184,7 +184,7 @@ describe("AT-347 the card's Usage reads like Context", () => {
     expect(renderToStaticMarkup(label(agent({...emptyRuntime, limits: [w("weekly", "2026-10-21T12:00:00Z")]})).Usage.value as never)).toContain('title="Wednesday, October 21, 2026 at ');
     } finally { clock.mockRestore(); }
   });
-  it("U-2 only the historical window's block carries the marker", () => {
+  it("only the historical window's block carries the marker", () => {
     const html = renderToStaticMarkup(label(agent({...emptyRuntime, limits: [w("five_hour", null, true), w("weekly", null)]})).Usage.value as never);
     expect(html.match(/data-historical/g)).toHaveLength(1);
   });

@@ -88,7 +88,7 @@ func (l *launcher) page(load string) (admitted bool, err error) {
 	return true, l.core.activity(ctx)
 }
 
-// A-1 (OL-1, OL-2): three loads of one tab, the first two pages gone; only the
+// three loads of one tab, the first two pages gone; only the
 // newest holds a room session, the older leases end "newer load", and no
 // request of an older load opens a connection again.
 func TestNewestLoadHoldsTheTabAndOlderLoadsNeverReconnect(t *testing.T) {
@@ -139,7 +139,7 @@ func TestNewestLoadHoldsTheTabAndOlderLoadsNeverReconnect(t *testing.T) {
 	}
 }
 
-// A-2 (OL-1): other tabs of the browser and the same tab of another browser
+// other tabs of the browser and the same tab of another browser
 // are not displaced.
 func TestOtherTabsAndBrowsersKeepTheirLeases(t *testing.T) {
 	l, _, logs := newLoadTestLauncher(t)
@@ -152,7 +152,7 @@ func TestOtherTabsAndBrowsersKeepTheirLeases(t *testing.T) {
 	}
 }
 
-// A-3 (OL-3): a 401 unauthenticated on the newest load's connection is
+// a 401 unauthenticated on the newest load's connection is
 // repaired once, as before.
 func TestNewestLoadReconnectsOnceOnUnauthenticated(t *testing.T) {
 	l, room, logs := newLoadTestLauncher(t)
@@ -178,7 +178,7 @@ func TestNewestLoadReconnectsOnceOnUnauthenticated(t *testing.T) {
 	_ = io.Discard
 }
 
-// OL-4: expiry, revocation and stop each log their own reason.
+// expiry, revocation and stop each log their own reason.
 func TestLeaseEndLogsItsReason(t *testing.T) {
 	l, _, logs := newLoadTestLauncher(t)
 	l.renewTab(testClientID, testTabID, loadOne)
@@ -195,8 +195,8 @@ func TestLeaseEndLogsItsReason(t *testing.T) {
 	}
 }
 
-// OL-2: a request of an older load after a newer one took the tab is answered
-// 401 `replaced` (the page shows R-38 and stops), takes no lease and opens no
+// a request of an older load after a newer one took the tab is answered
+// 401 `replaced` (the page reports that another load took over, then stops), takes no lease and opens no
 // room session, for a proxied request and for a lease renewal.
 func TestEndedLoadIsAnsweredReplacedAndOpensNothing(t *testing.T) {
 	room := &roomRecorder{activity: map[string]int{}, closed: map[string]bool{}}
@@ -230,7 +230,7 @@ func TestEndedLoadIsAnsweredReplacedAndOpensNothing(t *testing.T) {
 	}
 }
 
-// OL-1: the displaced load's open event stream ends when the newer load takes
+// the displaced load's open event stream ends when the newer load takes
 // the tab.
 func TestDisplacedLoadsStreamEnds(t *testing.T) {
 	l, _, _ := newLoadTestLauncher(t)
@@ -262,7 +262,7 @@ func TestEndedLoadsAreForgottenWhenTheTabLapses(t *testing.T) {
 	}
 }
 
-// F-1: closing a displaced load's room connection is a room call; it must not
+// closing a displaced load's room connection is a room call; it must not
 // hold the lock every browser request's admission takes.
 func TestSlowRoomCloseDoesNotStallAdmission(t *testing.T) {
 	block, entered := make(chan struct{}), make(chan struct{}, 1)

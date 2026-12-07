@@ -24,7 +24,7 @@ async function setup() {
   await act(async()=>root.render(<RoomInstructionsSettings store={store} snapshot={{caller:{role:"operator"}} as RoomSnapshot}/>));
   return {store,fetchJSON,set:(value:RoomInstructions)=>{current=value;}};
 }
-it("R-5 shows the revision and a delayed save is read-only with Saving, then Saved for 3s", async()=>{
+it("shows the revision and a delayed save is read-only with Saving, then Saved for 3s", async()=>{
   vi.useFakeTimers();const {fetchJSON,set}=await setup();expect(host.textContent).toContain("Revision 1");
   await edit("Draft");let finish!:(value:RoomInstructions)=>void;
   fetchJSON.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
@@ -32,7 +32,7 @@ it("R-5 shows the revision and a delayed save is read-only with Saving, then Sav
   set(policy(2,"Draft"));await act(async()=>finish(policy(2,"Draft")));
   expect(host.textContent).toContain("Saved");await act(async()=>vi.advanceTimersByTime(3000));expect(host.textContent).not.toContain("Saved");
 });
-it("R-4/R-5 conflict preserves text until its Reload replaces the draft with current text", async()=>{
+it("conflict preserves text until its Reload replaces the draft with current text", async()=>{
   const {fetchJSON,set,store}=await setup();await edit("My edit");set(policy(2,"Elsewhere"));
   fetchJSON.mockRejectedValueOnce(new HTTPError(409,{error:{code:"revision_conflict"}}));await click("Save");
   expect(host.querySelector("textarea")!.value).toBe("My edit");expect(host.textContent).toContain("Changed elsewhere. Your edit is kept. Reload to see the new value.");
@@ -41,7 +41,7 @@ it("R-4/R-5 conflict preserves text until its Reload replaces the draft with cur
   expect(host.querySelector("textarea")!.value).toBe("Elsewhere");expect(store.current().value?.revision).toBe(2);
 });
 
-it.each([new TransportResponseLostError(),new HTTPError(500)])("IBF X-2 retries the frozen instruction save without a speculative read: %s",async(cause)=>{
+it.each([new TransportResponseLostError(),new HTTPError(500)])("retries the frozen instruction save without a speculative read: %s",async(cause)=>{
  const {fetchJSON}=await setup();await edit("My edit");
  fetchJSON.mockRejectedValueOnce(cause);await click("Save");
  expect(host.textContent).not.toContain("Save outcome is unknown");
@@ -53,13 +53,13 @@ it.each([new TransportResponseLostError(),new HTTPError(500)])("IBF X-2 retries 
  expect(writes).toHaveLength(2);expect(writes[0]).toEqual(writes[1]);
  expect(host.textContent).toContain("Changed elsewhere. Your edit is kept. Reload to see the new value.");
 });
-it("IBF X-2 owner refusal preserves the draft with exact text and no Retry",async()=>{
+it("owner refusal preserves the draft with exact text and no Retry",async()=>{
  const {fetchJSON}=await setup();await edit("My edit");fetchJSON.mockRejectedValueOnce(new HTTPError(403));await click("Save");
  expect(host.textContent).toContain("Only the room's owner can change instructions.");
  expect([...host.querySelectorAll("button")].some(b=>b.textContent==="Retry")).toBe(false);
 });
 
-it("IBF X-2 a live confirmation after a lost answer still retries the frozen save until 409",async()=>{
+it("a live confirmation after a lost answer still retries the frozen save until 409",async()=>{
  const {fetchJSON,store}=await setup();await edit("Sent draft");fetchJSON.mockRejectedValueOnce(new TransportResponseLostError());await click("Save");
  await act(async()=>store.accept(policy(2,"Sent draft")));
  expect([...host.querySelectorAll("button")].some(button=>button.textContent==="Retry")).toBe(true);
@@ -67,7 +67,7 @@ it("IBF X-2 a live confirmation after a lost answer still retries the frozen sav
  expect(host.textContent).toContain("Changed elsewhere. Your edit is kept. Reload to see the new value.");
 });
 
-it("IBF F-1 retries the valid frozen request despite an invalid edited draft",async()=>{
+it("retries the valid frozen request despite an invalid edited draft",async()=>{
  const {fetchJSON}=await setup();await edit("Frozen valid draft");
  fetchJSON.mockRejectedValueOnce(new TransportResponseLostError());await click("Save");
  const original=fetchJSON.mock.calls.at(-1);

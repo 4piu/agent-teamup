@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// A-1: a late pairing starts a full lifetime independently of the fixed
+// a late pairing starts a full lifetime independently of the fixed
 // wrong-code window. Crossing that window resets guesses, not the code.
 func TestPaircodeLatePairingFullLifetime(t *testing.T) {
 	clock := newTestClock()
@@ -39,7 +39,7 @@ func TestPaircodeLatePairingFullLifetime(t *testing.T) {
 	}
 }
 
-// A-2: lockout counts all callers' guesses and ends at the fixed reset.
+// lockout counts all callers' guesses and ends at the fixed reset.
 // An unexpired code returns; a code expiring during lockout is replaced.
 func TestPaircodeLockoutReset(t *testing.T) {
 	for _, late := range []bool{false, true} {
@@ -84,7 +84,7 @@ func TestPaircodeLockoutReset(t *testing.T) {
 	}
 }
 
-// A-3: a consumed code and an expired code each use a wrong-code guess.
+// a consumed code and an expired code each use a wrong-code guess.
 func TestPaircodeUsedAndExpiredRefused(t *testing.T) {
 	clock := newTestClock()
 	running := startTestLauncher(t, newCoreFixture(t), Options{Now: clock.Now})

@@ -34,7 +34,7 @@ export function RoomInstructionsSettings({store, snapshot, grouped = true}: {sto
  * once the box differs from the saved text; emptying the box and saving clears
  * them, so there is no Clear button. A save is checked against the
  * revision the draft started from: a change elsewhere is reviewed before it is
- * kept or replaced. A failed save retries its frozen text and revision (R-5).
+ * kept or replaced. A failed save retries its frozen text and revision.
  */
 function InstructionsEditor({store, current, snapshot}: {store: RoomInstructionsStore; current: RoomInstructions; snapshot?: RoomSnapshot}) {
   const t = useT();

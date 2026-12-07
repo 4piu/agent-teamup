@@ -68,7 +68,7 @@ export function AddAgentForm({ controller, onClose, mode }: {
     const state = admitted ? "ready" : !answered ? "loading" : workers.hostsError || config.error ? "failed"
         : workers.hosts.length === 0 ? "no_host" : workers.hosts.length > 1 ? "many_hosts" : templates.length === 0 ? "no_template" : "ready";
     const ready = state === "ready";
-    // Add existing asks the host for a fresh conversation list once per opening (SCALEHOST R-9).
+    // Add existing asks the host for a fresh conversation list once per opening.
     const [listStale, setListStale] = useState(false), asked = useRef(false);
     useEffect(() => {
         if (mode !== "add_existing" || !currentHost || asked.current) return;

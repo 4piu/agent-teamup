@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// G-1 and G-4 on the real views and hook (review probes of the BASEFIXPAGE head).
+// Exercises response ordering with the rendered personal views and conversation scroll hook.
 import {act} from 'react';
 import {createRoot,type Root} from 'react-dom/client';
 import {beforeEach,afterEach,expect,it,vi} from 'vitest';
@@ -17,7 +17,7 @@ beforeEach(()=>{vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);vi.stubGlobal('CS
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.restoreAllMocks();vi.unstubAllGlobals()});
 const wrap=(child:any)=><BrowserResources tabID={'a'.repeat(32)} loadID={'b'.repeat(32)} base={'/public/c/'+'a'.repeat(43)+'/'}>{child}</BrowserResources>;
 const click=async(el:Element|undefined|null)=>{expect(el).toBeTruthy();await act(async()=>{(el as HTMLElement).click();await settle()})};
-for(const [label,View] of [['For you',ForYou],['Mentions',MentionsView]] as const)it(`G-4 ${label}: a pre-404 response containing the removed row must not restore it`,async()=>{
+for(const [label,View] of [['For you',ForYou],['Mentions',MentionsView]] as const)it(`${label}: a pre-404 response containing the removed row must not restore it`,async()=>{
  const items=[message(3),message(2)],pending=deferred<any>();let reads=0;
  const read=async()=>++reads===1?{messages:items,has_more:false}:pending.promise;
  const controller={involvingMessages:read,mentionedMessages:read,retainMessageWindow(){},releaseMessageWindow(){}} as any;

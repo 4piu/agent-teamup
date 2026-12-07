@@ -2,7 +2,7 @@
 import {afterEach, describe, expect, it, vi} from "vitest";
 import {measureFoldSoon, overFold} from "./fold-measure";
 
-// AT-448: the fold of every body mounted in one commit is decided with one read pass, after the commit and before the next paint.
+// the fold of every body mounted in one commit is decided with one read pass, after the commit and before the next paint.
 function body(height: number): HTMLElement {
   const element = document.createElement("div");
   element.style.lineHeight = "20px";

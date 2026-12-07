@@ -40,7 +40,7 @@ const stateLabel = (t: (key: string) => string, batch: QuestionBatch) => batch.s
 
 /**
  * One batch of questions, inline on its message or in the Questions detail,
- * over one shared draft (contract D2/E4). The answerer of an open batch
+ * over one shared draft. The answerer of an open batch
  * gets the form; everyone else, and every closed batch, reads it. Nothing
  * submits except an explicit Submit; a lost response is retried only as
  * itself.
@@ -131,7 +131,7 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
   const confirm = <Presence>{confirmWithdraw && <Dialog open actions="footer" title={t("question.withdrawTitle")} confirmLabel={t("question.withdraw")} onClose={() => setConfirmWithdraw(false)}
     onConfirm={() => { setConfirmWithdraw(false); void withdraw(store.addPendingWithdraw(message.id).key); }}><p>{t("question.withdrawBody")}</p></Dialog>}</Presence>;
 
-  // Compact for everyone but the answerer of an open batch, inline (E4).
+  // Compact for everyone but the answerer of an open batch, inline.
   if (variant === "inline" && !answering) {
     const bodyID = `${formID}-body`;
     return <section className="question-card" data-compact="true" aria-label={t("question.for", {who: names(batch.answerer_member_id)})}>
@@ -150,7 +150,7 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
     <p className="question-heading"><span>{summary}</span><Badge className="question-state" data-state={batch.state}>{stateLabel(t, batch)}</Badge></p>
     {!answering ? <><ReadOnlyQuestions batch={batch} answers={batch.answers} />{outcome}{withdrawControls}</>
       : frozen ? <>
-        {/* Frozen: the oldest submission's answers, in the order Retry exact follows (E7). */}
+        {/* Frozen: the oldest submission's answers, in the order Retry exact follows. */}
         <ReadOnlyQuestions batch={batch} answers={frozen.payload.answers} />
         <p className="question-pending result-unknown" role="status">
           {sending ? t("question.submitting") : pending.length === 1 ? t("question.submissionUnknown") : t("question.submissionsUnknown", {count: pending.length})}

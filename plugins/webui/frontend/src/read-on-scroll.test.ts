@@ -4,7 +4,7 @@ import {ReadOnScroll, firstUnreadOpenDue, keyScrolls, opensAtFirstUnread, openin
 const view = (tops: Array<[string, number, boolean?]>, extra: Partial<ReadView> = {}): ReadView =>
   ({rows: tops.map(([id, top, unread = true]) => ({id, top, unread})), scrollerTop: 100, reachesLatest: false, atBottom: false, ...extra});
 
-describe("READSCROLL R-1, R-2 which messages are read", () => {
+describe("which messages are read", () => {
   it("reads the unread messages whose top is above the scroller's top, in window order", () => {
     expect(readDue(view([["a", 10], ["b", 50, false], ["c", 99.5], ["d", 100], ["e", 300]]))).toEqual(["a", "c"]);
     expect(readDue(view([["a", 10], ["b", 40], ["c", 160]]))).toEqual(["a", "b"]);
@@ -31,7 +31,7 @@ function harness(initial: ReadView, flags: {attending?: boolean; enabled?: boole
   return {state, model, frame, flushed, frames};
 }
 
-describe("READSCROLL R-1 to R-5 the model", () => {
+describe("the model", () => {
   it("checks at most once per animation frame and hands a message on once", () => {
     const h = harness(view([["a", 10], ["b", 300]]));
     h.model.check(); h.model.check(); h.model.check();
@@ -57,7 +57,7 @@ describe("READSCROLL R-1 to R-5 the model", () => {
     h.model.check(); h.frame(); h.model.attend();
     expect(h.flushed).toEqual([]);
   });
-  it("reads nothing until the channel's entry is captured and its opening is over, then reads what was waiting (R-6)", () => {
+  it("reads nothing until the channel's entry is captured and its opening is over, then reads what was waiting", () => {
     const h = harness(view([["a", 300]], {reachesLatest: true, atBottom: true}), {ready: false});
     h.model.check(); h.frame();
     expect(h.flushed).toEqual([]);
@@ -80,7 +80,7 @@ describe("READSCROLL R-1 to R-5 the model", () => {
   });
 });
 
-describe("READSCROLL R-6 reading is held only for the opening", () => {
+describe("reading is held only for the opening", () => {
   const open = {captured: true, jumping: false, entryPending: false, scrolled: false, jumpStarted: false};
   it("holds before the entry is captured and while the jump to the first unread runs", () => {
     expect(openingHold({...open, captured: false})).toBe(true);
@@ -91,7 +91,7 @@ describe("READSCROLL R-6 reading is held only for the opening", () => {
     expect(openingHold({...open, entryPending: true, jumpStarted: true})).toBe(false);
     expect(openingHold({...open, entryPending: true, scrolled: true})).toBe(false);
   });
-  it("never holds after the open: a short channel that doesn't overflow becomes read at once (R-2)", () => {
+  it("never holds after the open: a short channel that doesn't overflow becomes read at once", () => {
     expect(openingHold(open)).toBe(false);
     const h = harness(view([["a", 10], ["b", 60]], {reachesLatest: true, atBottom: true}), {ready: !openingHold(open)});
     h.model.check(); h.frame();
@@ -99,7 +99,7 @@ describe("READSCROLL R-6 reading is held only for the opening", () => {
   });
 });
 
-describe("READSCROLL R-6 what counts as the person's scroll before a late capture", () => {
+describe("what counts as the person's scroll before a late capture", () => {
   const scroller = {}, button = {};
   it("counts a press on the scrollbar, not on a message, a link or a button in the scroller", () => {
     expect(pointerScrolls({target: scroller, currentTarget: scroller, offsetX: 1010}, 1000)).toBe(true);
@@ -115,7 +115,7 @@ describe("READSCROLL R-6 what counts as the person's scroll before a late captur
   });
 });
 
-describe("READSCROLL R-6 the first-unread open applies only to an entry", () => {
+describe("the first-unread open applies only to an entry", () => {
   it("applies to the first load and to a channel the person opened, not to a targeted open, a restoration or a personal view", () => {
     expect(opensAtFirstUnread(undefined, "chn_b")).toBe(true);
     expect(opensAtFirstUnread("chn_b", "chn_b")).toBe(true);

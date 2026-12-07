@@ -37,7 +37,7 @@ export function PanelResizer({panel, label, width, onResize}: {panel: Panel; lab
       const shell = handle.closest<HTMLElement>(".app-shell");
       handle.setPointerCapture?.(event.pointerId);
       let latest = startWidth;
-      // While the handle is held, the column and the handle's value follow the pointer directly; the page's state and the remembered width take the new width once, at release or cancel (SE-4).
+      // While the handle is held, the column and the handle's value follow the pointer directly; the page's state and the remembered width take the new width once, at release or cancel.
       const move = (moveEvent: PointerEvent) => {
         latest = clampWidth(panel, startWidth + direction * (moveEvent.clientX - startX));
         shell?.style.setProperty(widthVariable[panel], `${latest}px`);

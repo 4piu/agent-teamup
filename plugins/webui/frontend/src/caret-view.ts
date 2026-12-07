@@ -1,4 +1,4 @@
-// RC-2: keep the caret's line inside a text box that scrolls.
+// keep the caret's line inside a text box that scrolls.
 
 /** The least scroll change that puts the line [top, bottom] inside the view; the current scroll when it already is. */
 export function scrollToShow(scrollTop: number, viewHeight: number, top: number, bottom: number): number {
@@ -52,7 +52,7 @@ export function caretLine(element: HTMLTextAreaElement): {top: number; bottom: n
 
 /**
  * Scroll the text box by the least amount that shows the caret's line; does nothing when the box doesn't scroll. With a caret mirror
- * (AT-448) the text is written first and every read comes after, so the page is laid out once, where a fresh mirror took two. When the
+ *  the text is written first and every read comes after, so the page is laid out once, where a fresh mirror took two. When the
  * mirror's text is already current (`textWritten`, from its own resize observer) nothing is written and the reads need no new layout.
  */
 export function keepCaretInView(element: HTMLTextAreaElement, caretMirror?: TextMirror, textWritten = false): void {
@@ -71,7 +71,7 @@ export function keepCaretInView(element: HTMLTextAreaElement, caretMirror?: Text
 }
 
 /**
- * AT-448: a hidden copy of the text box's text with the same typography and width. Its height changes exactly when the number of lines
+ * a hidden copy of the text box's text with the same typography and width. Its height changes exactly when the number of lines
  * does, and a ResizeObserver reports that after layout, so a keystroke that keeps the line count costs the page no forced layout. The
  * copy is only written here; nothing on the keystroke's path reads its size. With `toCaret` it holds the text up to the caret instead, which
  * the caret follower measures.

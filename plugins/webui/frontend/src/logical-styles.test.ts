@@ -109,7 +109,7 @@ it("accepts logical utilities and spacing with matching RTL handling", () => {
   expect(cssFindings(".a { .b { color: red } inset-inline-start: 0; clear: inline-end; justify-self: start }")).toEqual([]);
 });
 
-it("AR-3 allows physical direction only in explicitly listed artwork", () => {
+it("allows physical direction only in explicitly listed artwork", () => {
   const unlisted: string[] = [];
   const listed = new Set<string>();
   for (const file of sourceFiles()) {

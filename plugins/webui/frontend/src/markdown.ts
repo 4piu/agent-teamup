@@ -2,7 +2,7 @@ import MarkdownIt from "markdown-it";
 import {t} from "./i18n";
 
 /**
- * Message formatting (plan D5). The supported syntax is an allowlist:
+ * Message formatting. The supported syntax is an allowlist:
  * paragraphs and line breaks, emphasis and strong, inline and fenced code,
  * ordered and unordered lists, block quotes, headings, links and tables
  * (owner, 2026-10-13: agents send tables). Raw HTML, images, horizontal

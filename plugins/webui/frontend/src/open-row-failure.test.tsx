@@ -14,7 +14,7 @@ const click=async(el:Element|null|undefined)=>{expect(el).toBeTruthy();await act
 for(const [name,View] of [['For you',ForYou],['Mentions',MentionsView]] as const){
  async function mount(open:(m:any)=>Promise<any>){const items=[message(1),message(2)];const snapshot=new PathsRoom({[channelA]:items}).snapshot();const controller={involvingMessages:async()=>({messages:items,has_more:false}),mentionedMessages:async()=>({messages:items,has_more:false}),retainMessageWindow:()=>{},releaseMessageWindow:()=>{}} as any;
  await act(async()=>{root.render(<BrowserResources tabID={'a'.repeat(32)} loadID={'b'.repeat(32)} base={'/public/c/'+'a'.repeat(43)+'/'}><View snapshot={snapshot} controller={controller} memberByID={new Map()} open={open} onChannel={()=>{}}/></BrowserResources>);await settle(60)});return items;}
- for(const outcome of ['failure'] as const)it(`${name}: an older ${outcome} must not replace the latest row failure (F-7)`,async()=>{
+ for(const outcome of ['failure'] as const)it(`${name}: an older ${outcome} must not replace the latest row failure`,async()=>{
  const pending=deferred<boolean>();const calls:string[]=[];await mount(m=>{calls.push(m.id);return calls.length===1?pending.promise:Promise.reject(Error('new HTTP 500'))});
  const rows=()=>[...host.querySelectorAll('.search-result')];const row=(id:string)=>rows().find(r=>r.textContent?.includes(id==='first'?'m1':'m2'))!;
  await click(row('first').querySelector('.ui-list-primary'));await click(row('second').querySelector('.ui-list-primary'));expect(row('second').textContent).toContain("Couldn't open the message.");

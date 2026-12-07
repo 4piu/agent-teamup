@@ -60,7 +60,7 @@ export function bellView(state: NotificationState): {tooltip: string; status: st
 
 /**
  * The bell's state: the app's own preference and the browser's permission,
- * which can change outside the page. Behaviour is the owner's AT-16 retry
+ * which can change outside the page. Retry behaviour:
  * report: the browser's permission is read again whenever the page returns
  * (never polled), a click always reads it live and never asks while it is
  * denied, and a request that throws, rejects or cannot be confirmed leaves
@@ -260,7 +260,7 @@ function show(title: string, body: string, tag: string): void {
 
 let audio: AudioContext | undefined;
 let soundEnabled = true;
-// Whether the browser refused sound after the person's own click or key press, so Settings can say so (AT-144 D2 #8).
+// Whether the browser refused sound after the person's own click or key press, so Settings can say so.
 let soundRefused = false;
 const soundWatchers = new Set<(refused: boolean) => void>();
 function soundAnswer(refused: boolean): void {

@@ -33,7 +33,7 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-describe("AT-462 the phone search field's Clear", () => {
+describe("the phone search field's Clear", () => {
   it("shows only while the field has text, inside the field, with the circle-x icon", async () => {
     await mount(true);
     expect(clear()).toBeNull();
