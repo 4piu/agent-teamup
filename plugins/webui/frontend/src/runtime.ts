@@ -158,7 +158,7 @@ export class RuntimeController {
     async discardPackage() {
         const pack = this.state.stagedPackage;
         this.patch({stagedPackage: undefined});
-        if (pack) try { await this.transport.fetchJSON(`/api/v1/plugin-packages/${pack.package_id}`, {method: "DELETE"}); } catch { /* PS-3 bounds the retained file. */ }
+        if (pack) try { await this.transport.fetchJSON(`/api/v1/plugin-packages/${pack.package_id}`, {method: "DELETE"}); } catch { /* The room keeps at most one staged package. */ }
     }
     async installPackage() {
         const pack = this.state.stagedPackage;

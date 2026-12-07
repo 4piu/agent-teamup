@@ -80,7 +80,7 @@ import {i18n, t, useT} from "./i18n";
 
 const noDraft = emptyChannelDraft({ids: [], aggregate: false}, "normal");
 
-interface AppProps { controller: RoomController; browserAccess?: BrowserAccess; /** R-17a: shown first in the overlay over the message list's foot when this browser cannot keep the project address. */ locatorNotice?: Text }
+interface AppProps { controller: RoomController; browserAccess?: BrowserAccess; /** Shown first in the overlay over the message list's foot when this browser cannot keep the project address. */ locatorNotice?: Text }
 
 export function recipientPillIDs(recipients: string[], activeRecipientIDs: ReadonlySet<string>, audience: readonly string[] = []): string[] {
   const visible = recipients.filter((id) => activeRecipientIDs.has(id));

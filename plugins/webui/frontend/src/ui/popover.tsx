@@ -49,7 +49,7 @@ export function Popover({trigger, anchor, children, label, open: wantedOpen, onO
   /** Pointer entry and exit of the popover's whole outer box, rounded corners included. */
   onPointerEnter?: PointerEventHandler<HTMLDivElement>; onPointerLeave?: PointerEventHandler<HTMLDivElement>;
   anchor?: Element | null; children: ReactNode; label: string; open?: boolean; onOpenChange?: (open: boolean, details?: OpenDetails) => void; side?: Side;
-  align?: "start" | "center" | "end"; className?: string; collisionBoundary?: Element | null; /** "none" keeps the popover on its side and lets it shrink, instead of moving beside its anchor when neither side fits (W5-9); unset keeps Base UI's default. */ fallbackAxisSide?: "start" | "end" | "none"; initialFocus?: RefObject<HTMLElement | null> | false; finalFocus?: RefObject<HTMLElement | null> | false}) {
+  align?: "start" | "center" | "end"; className?: string; collisionBoundary?: Element | null; /** "none" keeps the popover on its side and lets it shrink, instead of moving beside its anchor when neither side fits. Leaving it unset keeps Base UI's default. */ fallbackAxisSide?: "start" | "end" | "none"; initialFocus?: RefObject<HTMLElement | null> | false; finalFocus?: RefObject<HTMLElement | null> | false}) {
   const closing = useClosing();
   const release = useReleaseClosed();
   const [triggerElement, setTriggerElement] = useState<HTMLElement | null>(null);

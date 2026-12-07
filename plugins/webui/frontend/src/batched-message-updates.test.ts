@@ -95,7 +95,7 @@ it("a batch answered after a channel change or a refresh applies nothing", async
   }
 });
 
-// Review finding 1: only a refresh or a channel change makes a batch stale.
+// Only a refresh or a channel change makes a batch stale.
 it("a failed jump to the latest messages does not drop a read batch in flight", async () => {
   const f = fixture(); await f.start();
   const gates: (() => void)[] = [];
@@ -114,7 +114,6 @@ it("a failed jump to the latest messages does not drop a read batch in flight", 
   f.controller.stop();
 });
 
-// Review finding 2: a batch holding question messages notifies once for them.
 it("a read batch of question messages notifies the question revision once", async () => {
   const f = fixture(); f.flags.questions = true; await f.start();
   for (const id of ids) f.answer(id, async () => msg(id, true));

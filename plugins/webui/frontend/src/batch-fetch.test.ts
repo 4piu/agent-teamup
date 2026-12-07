@@ -254,8 +254,6 @@ describe("a reconnect's retry of a failed change batch", () => {
   });
 });
 
-// the replays of the reviewer's four findings, as the ledger answers them.
-
 describe("reconnect retains only the work actually owed", () => {
   const change = (room: PathsRoom, sequence: number, index: number) =>
     room.durable(sequence, "message.reactions.updated", "message", message(index).id);

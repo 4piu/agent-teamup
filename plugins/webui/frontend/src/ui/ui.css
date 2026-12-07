@@ -146,7 +146,7 @@ details[open] > .ui-details-summary > .icon { transform: none; }
 :root[data-theme-repainting]::before,:root[data-theme-repainting]::after,:root[data-theme-repainting] *::before,:root[data-theme-repainting] *::after { transition-property: none !important; }
 /* Motion. Anchored parts (popover, menu, member card, usage popover) fade and scale from .98 on open and run it back on close:
    Base UI keeps the part mounted while the transition runs and marks it data-starting-style / data-ending-style. Only opacity and
-   transform move (MO-4); the positioner is already at its final place (MO-3). A closing part takes no pointer input (MO-2). */
+   transform animate. The positioner is already at its final place. A closing part takes no pointer input. */
 .ui-popup{opacity:1;transform:scale(1);transform-origin:var(--transform-origin);transition:opacity var(--duration-fast) var(--ease),transform var(--duration-fast) var(--ease)}
 /* Opening is the same transition run forwards, so a part reopened during its close continues from where the close is: the start
    state applies only to a part that is new or was not displayed (a mounted-open card, a keepMounted menu), never to one still closing. */

@@ -1091,7 +1091,7 @@ export class RoomController {
       this.owed.refreshEnd(owedAtStart, fresh);
       // the answer of the refresh a reconnect starts asks again for every read whose last attempt failed.
       // The work belongs to the stream that is still the current one.
-      if (this.reconnectOwed !== undefined && this.reconnectOwed === this.source) { this.reconnectOwed = undefined; this.retry = 0; /* RB-1 */ this.owed.requeueFailed(this.clock()); this.retryOriginals(); this.reconnectCover = {stream: this.source, through: snapshot.through_sequence}; }
+      if (this.reconnectOwed !== undefined && this.reconnectOwed === this.source) { this.reconnectOwed = undefined; this.retry = 0; this.owed.requeueFailed(this.clock()); this.retryOriginals(); this.reconnectCover = {stream: this.source, through: snapshot.through_sequence}; }
       this.syncNotice();
       this.scheduleUnreadRead();
       // Every authoritative refresh (a reconnect, cursor_reset, an explicit resync) moves both open lists once. A burst of live arrivals read as one

@@ -7,12 +7,11 @@ import {RoomController} from "./state";
 import type {RoomTransport} from "./transport";
 import type {Member} from "./types";
 
-// opened on a worker that isn't running, the dialog says the change applies at its next start.
 it.each([
-  ["MC-3", "stopped", "Applies when it next starts."],
-  ["MC-3", "needs_you", "Applies when it next starts."],
-  ["usage-limited worker", "limited", "Applies now, and it tries again with the new model."],
-])("%s the dialog body for a %s worker", async (_case, state, body) => {
+  ["stopped", "Applies when it next starts."],
+  ["needs_you", "Applies when it next starts."],
+  ["limited", "Applies now, and it tries again with the new model."],
+])("shows when the model change applies for a %s worker", async (state, body) => {
   const controller = new RoomController({fetchJSON: vi.fn(), later: () => 1, cancelLater: () => {}} as unknown as RoomTransport);
   const snapshot = {...controller.workers.current(), hosts: [{host_id: "host", report: {adapters: [{adapter: "claude-stream-json", models: [{model: "old", efforts: []}]}]}}]};
   vi.spyOn(controller.workers, "current").mockReturnValue(snapshot as unknown as ReturnType<typeof controller.workers.current>);

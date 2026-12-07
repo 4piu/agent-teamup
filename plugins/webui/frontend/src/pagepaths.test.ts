@@ -175,7 +175,7 @@ describe("questions", () => {
   });
 });
 
-describe("review findings: the real paths", () => {
+describe("reconnect, question updates and channel edits", () => {
   const questionFor = (answerer: string, state = "open", sequence = 1) => ({id: "qb_test", state, sequence, asker_member_id: "mem_other", answerer_member_id: answerer, questions: [], answers: null}) as never;
   it("an ordinary stream reconnect after 600 arrivals reads the window once, not each replayed message", async () => {
     const {room, controller} = await started({[channelA]: range(1, 400)});
@@ -269,7 +269,7 @@ describe("review findings: the real paths", () => {
   });
 });
 
-describe("review delta findings", () => {
+describe("replay boundaries, live bursts and stale write responses", () => {
   it("a reconnect replay split into small groups still reads the window once, whatever the chunking", async () => {
     const {room, controller} = await started({[channelA]: range(1, 400)});
     const mark = room.requests.length;
