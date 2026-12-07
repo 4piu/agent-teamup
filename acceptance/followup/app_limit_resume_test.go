@@ -201,7 +201,7 @@ func a2CodexRoom(t *testing.T, retryMs int) (*codexRoom, *a2Provider) {
 		}
 	}
 	defer func() { codexRoomHook = nil }()
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	a2QuickMail(t, r)
 	a2Beat(t, r)
 	return r, provider
@@ -262,7 +262,7 @@ func a2OpenCodeRoom(t *testing.T, retryMs int) (*hostfixOC, *a2Provider) {
 		}
 	}
 	defer func() { codexRoomHook = nil }()
-	base := newP62Room(t)
+	base := newManagedCodexRoom(t)
 	a2QuickMail(t, base)
 	a2Beat(t, base)
 	return &hostfixOC{codexRoom: base, wrapper: wrapper}, provider

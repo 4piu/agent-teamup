@@ -134,7 +134,7 @@ func clRetryRoom(t *testing.T) (*copilotRoom, *clProvider) {
 	provider := newCLProvider(t)
 	copilotSectionHook = func(section map[string]any) { section["limit_retry_interval_ms"] = 60000 }
 	defer func() { copilotSectionHook = nil }()
-	r := newP62bRoom(t)
+	r := newManagedCopilotRoom(t)
 	script := fmt.Sprintf(`#!/bin/bash
 export COPILOT_OFFLINE=true COPILOT_PROVIDER_BASE_URL=%s/v1 COPILOT_PROVIDER_TYPE=openai COPILOT_PROVIDER_WIRE_API=completions COPILOT_PROVIDER_TRANSPORT=http COPILOT_MODEL=gpt-4.1 COPILOT_PROVIDER_API_KEY=COPILOTLIMIT-fake-only
 unset COPILOT_HOME

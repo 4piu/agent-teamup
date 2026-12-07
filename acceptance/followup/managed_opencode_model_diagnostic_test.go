@@ -19,7 +19,7 @@ func TestManagedOpenCodeInvestigateBefore(t *testing.T) {
 	if dir == "" || !filepath.IsAbs(dir) {
 		t.Skip("investigation entrypoint: set OPENCODE_MODEL_DIAGNOSTIC_EVIDENCE to an absolute directory")
 	}
-	r := newP63Room(t)
+	r := newManagedOpenCodeRoom(t)
 	m, ses := r.createOC("model-investigate")
 	s := r.mustWorkerServer(ses)
 	get, stop := s.events()

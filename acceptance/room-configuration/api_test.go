@@ -106,7 +106,7 @@ func (f *fixture) do(method, path, handle string, body any) apiResult {
 		req.Header.Set("Authorization", "TeamupSession "+handle)
 	}
 	if method != http.MethodGet {
-		req.Header.Set("Idempotency-Key", fmt.Sprintf("p2-%d-%d", time.Now().UnixNano(), atomic.AddUint64(&requestCounter, 1)))
+		req.Header.Set("Idempotency-Key", fmt.Sprintf("config-%d-%d", time.Now().UnixNano(), atomic.AddUint64(&requestCounter, 1)))
 	}
 	client := &http.Client{Transport: transport, Timeout: actionTimeout}
 	response, err := client.Do(req)

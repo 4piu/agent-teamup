@@ -162,7 +162,7 @@ func (h *managedRealHost) llSameConversation(before []managedLaunch) {
 
 // An idle worker's connector is killed, then a message is sent.
 func TestLinklostIdleWorkerRestarts(t *testing.T) {
-	h := newP6RealHost(t)
+	h := newManagedRealHost(t)
 	c := h.llStart("ll-a1")
 	before := h.launches()
 	killed := h.llKillConnector(c.MemberID)
@@ -181,7 +181,7 @@ func TestLinklostIdleWorkerRestarts(t *testing.T) {
 // a landing the app accepted but hasn't taken into a turn is
 // Dropped with the link, and the same batch lands once after recovery.
 func TestLinklostQueuedLandingRelands(t *testing.T) {
-	h := newP6RealHost(t)
+	h := newManagedRealHost(t)
 	c := h.llStart("ll-a2")
 	before := h.launches()
 	hold := filepath.Join(h.records, "hold")
@@ -205,7 +205,7 @@ func TestLinklostQueuedLandingRelands(t *testing.T) {
 
 // A busy turn isn't cut off; the loss is acted on at the next Idle.
 func TestLinklostBusyTurnFinishesFirst(t *testing.T) {
-	h := newP6RealHost(t)
+	h := newManagedRealHost(t)
 	c := h.llStart("ll-a3")
 	before := h.launches()
 	h.f.post(h.f.sender(), h.f.channelID(h.owner), c.MemberID, "ll-a3 (BUSY5) keep the turn open", nil)
@@ -233,7 +233,7 @@ func TestLinklostBusyTurnFinishesFirst(t *testing.T) {
 // the app itself is killed; the connector goes with it. One
 // Recovery cycle only.
 func TestLinklostAppKilledOneCycle(t *testing.T) {
-	h := newP6RealHost(t)
+	h := newManagedRealHost(t)
 	c := h.llStart("ll-a4")
 	before := h.launches()
 	if err := syscall.Kill(before[0].PID, syscall.SIGKILL); err != nil {
@@ -278,7 +278,7 @@ func (h *managedRealHost) llLaunchTimes() []time.Time {
 // backoff grows and never returns to its first delay, and the cycle ends only
 // after the worker stayed joined for recovery_warning_ms.
 func llCrashLoop(t *testing.T, ttlFile string, start func(h *managedRealHost, c managedCreated)) {
-	h := newP6RealHostConfigured(t, map[string]any{"recovery_warning_ms": 5000})
+	h := newConfiguredManagedRealHost(t, map[string]any{"recovery_warning_ms": 5000})
 	c := h.llStart("ll-a5")
 	ttl := filepath.Join(h.records, ttlFile)
 	if err := os.WriteFile(ttl, []byte("1000"), 0o600); err != nil {

@@ -54,7 +54,7 @@ func (h *managedRealHost) waitFrames(n int, within time.Duration) []string {
 // One 15 000-byte message lands whole and is Seen at the landing; twelve of
 // 15 000 bytes sent together land as the newest ten, whole, with two counted.
 func TestLandwholeManagedWorkerGetsWholeMessages(t *testing.T) {
-	h := newP6RealHost(t)
+	h := newManagedRealHost(t)
 	c := h.create("lw-worker", "sonnet", "medium")
 	if cmd := h.waitCommand(c.MemberID, c.Command.CommandID, 40*time.Second); cmd.State != "done" {
 		t.Fatalf("fixture precondition: the create ends done: %+v", cmd)

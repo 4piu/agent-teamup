@@ -47,7 +47,7 @@ func (h *managedRealHost) callManaged(tool string, args map[string]any) (text st
 
 // A managed Claude worker, the room paused.
 func TestStatusboundManagedClaudePausedRoom(t *testing.T) {
-	h := newP6RealHost(t)
+	h := newManagedRealHost(t)
 	c := h.create("sb-worker", "sonnet", "medium")
 	if cmd := h.waitCommand(c.MemberID, c.Command.CommandID, 40*time.Second); cmd.State != "done" {
 		t.Fatalf("fixture precondition: the create ends done: %+v", cmd)

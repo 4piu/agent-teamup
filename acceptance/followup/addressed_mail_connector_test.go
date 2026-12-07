@@ -45,10 +45,10 @@ func newStandIn() *standIn {
 
 // own shared replay seam; this stand-in keeps existing new-ID replay.
 func (s *standIn) ReplayMode() localroom.ReplayMode { return localroom.ReplayNewID }
-func (s *standIn) Name() string                     { return "p4a2-stand-in" }
+func (s *standIn) Name() string                     { return "mail-stand-in" }
 
 // RouteID: the stand-in has one native route for its whole life.
-func (s *standIn) RouteID() string { return "p4a2-route" }
+func (s *standIn) RouteID() string { return "mail-route" }
 
 func (s *standIn) Capacity() int64                        { return s.capacity }
 func (s *standIn) EncodedSize(p connectorchat.Prompt) int { return len(p.Text) }
@@ -102,7 +102,7 @@ func newConnectorRoomAs(t *testing.T, f *fixture, subject string) *connectorRoom
 	}
 	// Attaching needs a joined member: join first (a replay when the subject
 	// already joined).
-	joined, err := localroom.Enroll(ctx, options, "p4a2-join-"+subject)
+	joined, err := localroom.Enroll(ctx, options, "mail-join-"+subject)
 	if err != nil || joined.Outcome != localroom.JoinEnrolled {
 		t.Fatalf("fixture precondition: the connector cannot join: %v (outcome %q)", err, joined.Outcome)
 	}
@@ -1139,7 +1139,7 @@ func TestAddressedMailInstructionsInSeveralPlaces(t *testing.T) {
 	f.up()
 	c := newConnectorRoom(t, f)
 	c.setLanding(t, "normal_delay_ms", "1000")
-	second := f.liveChannel(f.operator(), "p4a2-c37")
+	second := f.liveChannel(f.operator(), "new-room")
 	f.liveCohort(f.operator(), second, c.member) // a cohort lists agents only
 	c.send("rules-before")
 	c.waitLanding(t, 1, 15*time.Second)
@@ -1160,8 +1160,8 @@ func TestAddressedMailInstructionsInSeveralPlaces(t *testing.T) {
 	if len(found) != 3 {
 		t.Fatalf("want three instruction lines, got %d:\n%.800s", len(found), got)
 	}
-	if got[found[0][2]:found[0][3]] != "room" || got[found[2][2]:found[2][3]] != "#p4a2-c37" || got[found[1][2]:found[1][3]] == "#p4a2-c37" {
-		t.Errorf("lines must be oldest change first: room, base channel, #p4a2-c37:\n%.800s", got)
+	if got[found[0][2]:found[0][3]] != "room" || got[found[2][2]:found[2][3]] != "#new-room" || got[found[1][2]:found[1][3]] == "#new-room" {
+		t.Errorf("lines must be oldest change first: room, base channel, #new-room:\n%.800s", got)
 	}
 	if strings.Index(got, "rules-after") < found[2][1] {
 		t.Errorf("the message must follow the instruction lines:\n%.800s", got)

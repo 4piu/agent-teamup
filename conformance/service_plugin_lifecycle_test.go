@@ -347,7 +347,7 @@ func TestEnableDisableEventSnapshotAndLiveFence(t *testing.T) {
 		t.Fatalf("event stream status=%d", streamResponse.StatusCode)
 	}
 	stream := bufio.NewReader(streamResponse.Body)
-	if event := readR6SSEEvent(t, stream); !strings.Contains(event, "event: live.snapshot") {
+	if event := readServiceSSEEvent(t, stream); !strings.Contains(event, "event: live.snapshot") {
 		t.Fatalf("first event was not a live snapshot: %q", event)
 	}
 
@@ -355,7 +355,7 @@ func TestEnableDisableEventSnapshotAndLiveFence(t *testing.T) {
 		"--json"))
 	plugin, _ := enabled["plugin"].(map[string]any)
 	serviceID, _ := plugin["service_id"].(string)
-	if event := readR6DurableEvent(t, stream); !strings.Contains(event, "service.enablement.updated") ||
+	if event := readDurableServiceEvent(t, stream); !strings.Contains(event, "service.enablement.updated") ||
 		!strings.Contains(event, serviceID) {
 		t.Fatalf("enable event = %q", event)
 	}
@@ -369,7 +369,7 @@ func TestEnableDisableEventSnapshotAndLiveFence(t *testing.T) {
 	harness.run(t, project, "plugin", "disable", "fixture.service", "--json")
 	var disableEvent string
 	for range 10 {
-		event := readR6DurableEvent(t, stream)
+		event := readDurableServiceEvent(t, stream)
 		if strings.Contains(event, "service.enablement.updated") && strings.Contains(event, serviceID) {
 			disableEvent = event
 			break
@@ -583,10 +583,10 @@ func snapshotEnabledServices(snapshot map[string]any) []map[string]any {
 	return services
 }
 
-func readR6DurableEvent(t *testing.T, reader *bufio.Reader) string {
+func readDurableServiceEvent(t *testing.T, reader *bufio.Reader) string {
 	t.Helper()
 	for attempts := 0; attempts < 8; attempts++ {
-		event := readR6SSEEvent(t, reader)
+		event := readServiceSSEEvent(t, reader)
 		if strings.Contains(event, "event: durable.event") {
 			return event
 		}
@@ -595,7 +595,7 @@ func readR6DurableEvent(t *testing.T, reader *bufio.Reader) string {
 	return ""
 }
 
-func readR6SSEEvent(t *testing.T, reader *bufio.Reader) string {
+func readServiceSSEEvent(t *testing.T, reader *bufio.Reader) string {
 	t.Helper()
 	var event strings.Builder
 	for {
@@ -634,7 +634,7 @@ func waitProcessExit(t *testing.T, process *os.Process) {
 	t.Fatal("project server did not exit after SIGKILL")
 }
 
-func runR6ResultWithin(harness *conformanceHarness, directory string, timeout time.Duration, arguments ...string) ([]byte, error) {
+func runServiceCommandWithin(harness *conformanceHarness, directory string, timeout time.Duration, arguments ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	command := exec.CommandContext(ctx, harness.executableFor(directory), arguments...)

@@ -22,7 +22,7 @@ func TestCommandAdmittedBeforeTheStreamOpensIsActedOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("TEAMUP_TEST_HOLD_HOST_STREAM", hold)
-	h := newP6RealHost(t) // up, plugin enabled, host listed with its report: the host is held before its stream
+	h := newManagedRealHost(t) // up, plugin enabled, host listed with its report: the host is held before its stream
 	c := h.create("hg-worker", "sonnet", "medium")
 	// Held: the command is admitted and pending, nothing has dispatched it.
 	time.Sleep(2 * time.Second)
@@ -82,7 +82,7 @@ func (h *managedRealHost) hgBaseBundle(t *testing.T) string {
 // created as soon as the install returns. Both workers reach running; the
 // Existing one keeps its conversation.
 func TestSecondWorkerRightAfterTheHostStarts(t *testing.T) {
-	h := newP6RealHost(t)
+	h := newManagedRealHost(t)
 	candidate := filepath.Join(h.f.root, "manager-bundle")
 	h.dwSelectHost(t, h.hgBaseBundle(t))
 	h.f.waitFor(45*time.Second, func() bool { return len(sqliteFiles(filepath.Join(h.f.teamup(), "data", "host"))) > 0 }, "the base host's store")

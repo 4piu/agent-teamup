@@ -16,7 +16,7 @@ import (
 // Real room and service credentials: events are observed
 // On independent service/member streams, never by reading the room database.
 func TestRefreshAuthorizationAndStreamIsolation(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	_, agent := r.f.connectOrFatal("scalehost-viewer", "scalehost-viewer")
 	path := "/v1/hosts/" + r.host.serviceID + "/candidates:refresh"
 	t.Run("non-controller", func(t *testing.T) {

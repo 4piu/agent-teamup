@@ -21,7 +21,7 @@ import (
 // workers table has the member's row. Fails at the base: the backup copies
 // The room database, attachments and config but never data/host/.
 func TestBackupHoldsTheHostStoreAndItsWorker(t *testing.T) {
-	h := newP6RealHost(t)
+	h := newManagedRealHost(t)
 	c := h.create("bk-worker", "sonnet", "medium")
 	if cmd := h.waitCommand(c.MemberID, c.Command.CommandID, 40*time.Second); cmd.State != "done" {
 		t.Fatalf("the create ends done: %+v", cmd)

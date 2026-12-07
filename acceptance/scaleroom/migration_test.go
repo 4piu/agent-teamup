@@ -158,7 +158,7 @@ func TestStoredClaudeSessionMigration(t *testing.T) {
 		t.Fatalf("production open of the migrated file: %v", err)
 	}
 	defer store.Close()
-	sessions, err := session.NewManager("restart-delivery-r1", session.Config{})
+	sessions, err := session.NewManager("restart-delivery", session.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

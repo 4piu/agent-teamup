@@ -92,7 +92,7 @@ func TestLimitResumeInterface(t *testing.T) {
 			t.Fatalf("stream: %d", response.StatusCode)
 		}
 		reader := bufio.NewReader(response.Body)
-		if first := readR6SSEEvent(t, reader); !strings.Contains(first, "event: live.snapshot\n") {
+		if first := readServiceSSEEvent(t, reader); !strings.Contains(first, "event: live.snapshot\n") {
 			t.Fatalf("first event: %q", first)
 		}
 		return reader
@@ -112,7 +112,7 @@ func TestLimitResumeInterface(t *testing.T) {
 	}{{targetStream, true}, {operatorStream, false}} {
 		retries := 0
 		for i := 0; i < 20; i++ {
-			frame := readR6SSEEvent(t, stream.reader)
+			frame := readServiceSSEEvent(t, stream.reader)
 			if strings.Contains(frame, "event: member.limit_retry\n") {
 				retries++
 				want := "event: member.limit_retry\ndata: {\"type\":\"member.limit_retry\",\"member_id\":\"" + memberID + "\"}\n\n"

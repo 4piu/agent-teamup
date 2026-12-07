@@ -21,7 +21,7 @@ import (
 // the owner's signed-in native applications.
 func integrationS4Host(t *testing.T, policy string) *managedRealHost {
 	t.Helper()
-	return newP6RealHostConfigured(t, map[string]any{
+	return newConfiguredManagedRealHost(t, map[string]any{
 		"restart_policy":  map[string]any{"default": policy},
 		"codex_binary":    "/nonexistent/teamup-integration-codex",
 		"copilot_binary":  "/nonexistent/teamup-integration-copilot",

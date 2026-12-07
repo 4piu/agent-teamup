@@ -318,7 +318,7 @@ func (r *codexRoom) uwSetWarn(t *testing.T, percent int) {
 
 // The usage journey covers desktop and phone.
 func TestUsagewarnJourney(t *testing.T) {
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	now := time.Now().UTC()
 	reset5, reset7 := now.Add(3*time.Hour), now.Add(5*24*time.Hour)
 	r.uwAnswer(42, 18, reset5, reset7)
@@ -416,7 +416,7 @@ func TestUsagewarnOwnersPath(t *testing.T) {
 	// The room, its members and the host come from the base build.
 	binary, smSourceRepo = baseBinary, baseRepo
 	t.Setenv("FU_EXPECTED_SHA256", baseSHA)
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	binary, smSourceRepo = candBinary, ""
 	t.Setenv("FU_EXPECTED_SHA256", candSHA)
 
@@ -514,7 +514,7 @@ func TestUsagewarnRealApps(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { codexRoomHook = old })
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	claude := r.uwCreateClaude("uw-real-claude")
 	codex := r.createCodex("uw-real-codex", "auto")
 	turnsBefore := userTurns(r.rollout(r.thread(codex)))

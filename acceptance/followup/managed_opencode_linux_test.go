@@ -15,7 +15,7 @@ import (
 
 // Stop and Start resume the same session under a new nonce.
 func TestManagedOpenCodeStopStartResumes(t *testing.T) {
-	r := newP63Room(t)
+	r := newManagedOpenCodeRoom(t)
 	m, ses := r.createOC("startup-worker")
 	r.ocTurn(m, ses, "(BEFORE-RESTART) Do nothing and end your turn.", "BEFORE-RESTART", false, 240*time.Second)
 	_, before := r.mcpChildOf(ses)

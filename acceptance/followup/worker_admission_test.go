@@ -21,7 +21,7 @@ import (
 // subject before any report), and the worker has no state until the host's
 // First report.
 func TestWorkerHostAddExistingRealSubject(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	const conv = "123e4567-e89b-12d3-a456-4266141740f1"
 	r.host.report(conv)
 	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "add_existing", "idempotency_key": "add-owner-run-worker", "args": map[string]any{
@@ -48,7 +48,7 @@ func TestWorkerHostAddExistingRealSubject(t *testing.T) {
 // lists, with its name available again. The host's failed Adopt carries
 // `The conversation <id> can't be opened.`
 func TestWorkerHostFailedOrRefusedAdmissionDismisses(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	ends := func(t *testing.T, c managedCreated, outcome, text string) {
 		t.Helper()
 		if !has(r.host, c.Command.CommandID) {
@@ -104,7 +104,7 @@ func TestWorkerHostFailedOrRefusedAdmissionDismisses(t *testing.T) {
 // system-dismissed (not listed, name free again); a create admitted under
 // The host's later session stays pending and reaches the host.
 func TestWorkerHostHostSessionEndsBeforeFetch(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	c := r.create("recreate-worker")
 	r.f.must("plugin", "disable", r.host.pluginID, "--json")
 	r.f.waitFor(actionTimeout, func() bool {
@@ -137,7 +137,7 @@ func TestWorkerHostHostSessionEndsBeforeFetch(t *testing.T) {
 // the command is unknown with `The host went offline during this command.`;
 // The host's result once it is back replaces unknown.
 func TestWorkerHostHostDropsMidCommand(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	c := r.create("temporary-worker")
 	r.completeCreate(c)
 	r.reportRunning(r.host, c.MemberID)
@@ -167,7 +167,7 @@ func TestWorkerHostHostDropsMidCommand(t *testing.T) {
 // A host refusal is recorded in history as refused with its text,
 // Not as failed and not omitted.
 func TestWorkerHostRefusalRecorded(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	c := r.create("launch-worker")
 	r.reportRunning(r.host, c.MemberID)
 	var clear managedCommand

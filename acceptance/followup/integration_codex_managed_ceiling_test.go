@@ -87,7 +87,7 @@ func TestIntegrationManagedCodexPlannerCeiling(t *testing.T) {
 		}
 	}
 	defer func() { codexRoomHook = nil }()
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	m := r.createCodex("planner-ceiling", "auto")
 	thread := r.thread(m)
 	var current struct {

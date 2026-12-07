@@ -45,7 +45,7 @@ func main() {
 		room, err = localroom.New(context.Background(), localroom.Options{
 			ProjectRoot: *project,
 			Profile: connectorchat.Profile{AdapterID: "scripted-log-writer", AdapterVersion: "1",
-				SubjectNamespace: "p3", DisplayPrefix: "SD", Description: "SCALEDISK log driver"},
+				SubjectNamespace: "fixture", DisplayPrefix: "SD", Description: "SCALEDISK log driver"},
 			Subject:       *subject,
 			InitialStatus: localroom.AgentStatus{Status: "unknown"},
 		})

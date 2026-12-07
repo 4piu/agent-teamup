@@ -188,7 +188,7 @@ func (c *clHost) hostLog() string {
 // owner's own history for).
 func newCLHost(t *testing.T) *clHost {
 	t.Helper()
-	h := newP6RealHost(t)
+	h := newManagedRealHost(t)
 	cfg := filepath.Join(h.f.root, "home", ".claude")
 	t.Cleanup(func() { _ = os.RemoveAll(cfg) })
 	return &clHost{h: h, cfg: cfg}

@@ -64,7 +64,7 @@ func TestQuickTeamAndRecoveryDocsInCleanRootlessHome(t *testing.T) {
 	repository := gitOutput(t, "rev-parse", "--show-toplevel")
 	assertDocumentedCommands(t, repository)
 
-	root, err := os.MkdirTemp("", "tu-r8-")
+	root, err := os.MkdirTemp("", "tu-quick-")
 	if err != nil {
 		t.Fatal(err)
 	}

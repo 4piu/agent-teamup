@@ -17,7 +17,7 @@ import (
 
 // Create a Codex worker with real Codex.
 func TestManagedCodexCreateCodexWorker(t *testing.T) {
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	m := r.createCodex("created-codex-worker", "auto")
 	thread := r.thread(m)
 	lines := r.rollout(thread)
@@ -38,7 +38,7 @@ func TestManagedCodexCreateCodexWorker(t *testing.T) {
 
 // Mail lands only when Codex is idle, and none is lost.
 func TestManagedCodexMailLandsOnlyWhenIdle(t *testing.T) {
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	m := r.createCodex("idle-delivery-worker", "auto")
 	r.turn(m, "(LANDED-IDLE) Do nothing and end your turn.", "LANDED-IDLE", 150*time.Second)
 	thread := r.thread(m)
@@ -63,7 +63,7 @@ func TestManagedCodexMailLandsOnlyWhenIdle(t *testing.T) {
 
 // Killing the host recovers the worker on the same thread.
 func TestManagedCodexHostRestartRecovers(t *testing.T) {
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	m := r.createCodex("restart-recovery-worker", "auto")
 	thread := r.thread(m)
 	hosts := codexProcesses(r.f.root, "teamup-session-manager")
@@ -89,7 +89,7 @@ func TestManagedCodexHostRestartRecovers(t *testing.T) {
 
 // Change_model is done once thread/read shows the pair; the next turn uses it.
 func TestManagedCodexChangeModel(t *testing.T) {
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	m := r.createCodex("model-change-worker", "auto")
 	model, effort := r.cheapModel()
 	next := "medium"
@@ -131,7 +131,7 @@ func TestManagedCodexChangeModel(t *testing.T) {
 
 // Stop_task interrupts a running turn.
 func TestManagedCodexStopTask(t *testing.T) {
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	m := r.createCodex("stop-task-worker", "auto")
 	// Create runs the worker's own onboarding turn, which completed: count it.
 	completedBefore := countLines(r.rolloutNow(r.thread(m)), `"type":"task_complete"`)
@@ -153,7 +153,7 @@ func TestManagedCodexStopTask(t *testing.T) {
 
 // Compact on an idle worker.
 func TestManagedCodexCompact(t *testing.T) {
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	m := r.createCodex("compact-worker", "auto")
 	r.turn(m, "(WORKER-READY) Do nothing and end your turn.", "WORKER-READY", 150*time.Second)
 	// Compact needs the worker idle.
@@ -166,7 +166,7 @@ func TestManagedCodexCompact(t *testing.T) {
 
 // Clear starts a new thread through Create; the old one stays readable.
 func TestManagedCodexClear(t *testing.T) {
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	m := r.createCodex("clear-conversation-worker", "auto")
 	old := r.thread(m)
 	if c := r.run(m, "clear", nil, 240*time.Second); c.State != "done" {
@@ -189,7 +189,7 @@ func TestManagedCodexClear(t *testing.T) {
 
 // Remove with keep, archive and delete, each on its own worker.
 func TestManagedCodexRemove(t *testing.T) {
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	threads := map[string]string{}
 	for _, mode := range []string{"keep", "archive", "delete"} {
 		m := r.createCodex("k9-"+mode, "auto")
@@ -216,7 +216,7 @@ func TestManagedCodexRemove(t *testing.T) {
 // a Codex thread made in the folder is a candidate and runs as a
 // Worker with no onboarding turn.
 func TestManagedCodexAddExisting(t *testing.T) {
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	model, effort := r.cheapModel()
 	n := r.native(r.work)
 	// The host lists adoptable threads under its project root (ListThreads(project)):
@@ -274,7 +274,7 @@ func TestManagedCodexAddExisting(t *testing.T) {
 // a conversation still open in another
 // Codex window is refused with its own text, and no worker is left.
 func TestManagedCodexOpenInAnotherWindow(t *testing.T) {
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	model, effort := r.cheapModel()
 	n := r.native(r.work)
 	res := n.call("thread/start", map[string]any{"cwd": r.f.project, "model": model, "reasoningEffort": effort, "sandbox": "read-only", "approvalPolicy": "never", "ephemeral": false})
@@ -322,7 +322,7 @@ func TestManagedCodexOpenInAnotherWindow(t *testing.T) {
 
 // The auto-compact limit, Codex (real) and Claude Code (fake-claude argv).
 func TestManagedCodexAutocompact(t *testing.T) {
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	m := r.createCodex("compact-worker", 151337)
 	if len(codexProcesses("app-server", "model_auto_compact_token_limit=151337")) == 0 {
 		t.Errorf("the app-server argv holds -c model_auto_compact_token_limit=151337")
@@ -422,7 +422,7 @@ func TestManagedCodexAutocompact(t *testing.T) {
 // current protocol values. The complete report also includes antigravity-acp,
 // Copilot-acp and opencode-service.
 func TestManagedCodexCapabilityReport(t *testing.T) {
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	got := r.adapters()
 	if len(got) != 5 {
 		t.Fatalf("GET /v1/hosts lists antigravity-acp, claude-stream-json, codex-app-server, copilot-acp and opencode-service: %+v", got)
@@ -458,7 +458,7 @@ func TestManagedCodexCapabilityReport(t *testing.T) {
 
 // A thread deleted natively while the worker is stopped needs you.
 func TestManagedCodexConversationLost(t *testing.T) {
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	m := r.createCodex("restore-worker", "auto")
 	thread := r.thread(m)
 	r.run(m, "stop", nil, 60*time.Second)
@@ -477,7 +477,7 @@ func TestManagedCodexConversationLost(t *testing.T) {
 // an onboarding turn that never completes fails the create and leaves
 // No thread. The gate wrapper withholds turn/completed (fake-codex-gate).
 func TestManagedCodexCreateFailureRollsBack(t *testing.T) {
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	if err := os.WriteFile(filepath.Join(r.wrapper, "gate-on"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}

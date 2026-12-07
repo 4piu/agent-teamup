@@ -213,7 +213,7 @@ func nmCodexRoom(t *testing.T) (*codexRoom, *nmProvider) {
 		}
 	}
 	defer func() { codexRoomHook = nil }()
-	return newP62Room(t), provider
+	return newManagedCodexRoom(t), provider
 }
 
 // nmOpenCodeRoom is an OpenCode room whose app talks only to the provider; the two
@@ -270,7 +270,7 @@ func nmOpenCodeRoom(t *testing.T) (*hostfixOC, *nmProvider) {
 		templates["opencode-worker"] = map[string]any{"adapter": "opencode-service", "sandbox": "danger-full-access"}
 	}
 	defer func() { codexRoomHook = nil }()
-	base := newP62Room(t)
+	base := newManagedCodexRoom(t)
 	return &hostfixOC{codexRoom: base, wrapper: wrapper}, provider
 }
 

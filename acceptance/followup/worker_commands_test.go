@@ -17,14 +17,14 @@ func (r *managedRoom) command(member, kind string, args map[string]any) apiResul
 	if args == nil {
 		args = map[string]any{}
 	}
-	return r.f.do(http.MethodPost, "/v1/workers/"+member+"/commands", r.owner, map[string]any{"kind": kind, "args": args, "idempotency_key": "p6-" + kind + "-" + randomHex32()[:12]})
+	return r.f.do(http.MethodPost, "/v1/workers/"+member+"/commands", r.owner, map[string]any{"kind": kind, "args": args, "idempotency_key": "worker-command-" + kind + "-" + randomHex32()[:12]})
 }
 
 // pause and resume are room kinds, done at
 // once whatever the host's state; the member carries mail_paused and never
 // Delivery_paused.
 func TestWorkerHostPauseResumeRoomKinds(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	c := r.create("model-refusal-worker")
 	for _, step := range []struct {
 		kind   string
@@ -56,7 +56,7 @@ func TestWorkerHostPauseResumeRoomKinds(t *testing.T) {
 // A host command on an agent the person runs themselves is
 // Refused at once with byoc_worker.
 func TestWorkerHostHostCommandOnOwnApp(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	id := r.f.enroll("owner-run-command-target", "owner-run-command-target")
 	r.f.connect("owner-run-command-target", "owner-run-command-target", nil)
 	for _, kind := range []string{"start", "stop", "clear", "compact", "stop_task"} {
@@ -68,7 +68,7 @@ func TestWorkerHostHostCommandOnOwnApp(t *testing.T) {
 // Every kind on a removed worker is refused `The worker was
 // Removed.`
 func TestWorkerHostCommandToRemovedWorker(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	c := r.create("cancel-worker")
 	if res := r.command(c.MemberID, "remove", map[string]any{"conversation": "keep"}); res.Status != http.StatusCreated {
 		t.Fatalf("remove = %d %s", res.Status, res.Body)
@@ -83,7 +83,7 @@ func TestWorkerHostCommandToRemovedWorker(t *testing.T) {
 // refused `The worker's host is offline.`; remove is admitted, the member is
 // Dismissed at once and the command stays pending.
 func TestWorkerHostHostOffline(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	c := r.create("state-worker")
 	r.completeCreate(c)
 	rep := r.host.call(http.MethodPut, "/v1/hosts/self/workers/"+c.MemberID, map[string]any{
@@ -116,7 +116,7 @@ func TestWorkerHostHostOffline(t *testing.T) {
 // History is newest first, pages by limit with has_more, and the
 // Before cursor continues without repeats.
 func TestWorkerHostHistoryOrderAndPaging(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	c := r.create("host-worker")
 	ids := []string{c.Command.CommandID}
 	for i := 0; i < 4; i++ {
@@ -176,7 +176,7 @@ func has(h *fakeHost, id string) bool {
 // reported by the second host has its next command sent there, not to the
 // Host that created it.
 func TestWorkerHostWorkerMovedToAnotherHost(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	other := r.f.installFakeHost("fu.host2", "Second Host", "claude-stream-json")
 	other.report()
 	var hosts struct {
@@ -206,7 +206,7 @@ func TestWorkerHostWorkerMovedToAnotherHost(t *testing.T) {
 // a failed remove may later become done under the same command ID; a failed
 // Stop may not.
 func TestWorkerHostRemoveResultAndRetry(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	c := r.create("delivery-history-worker")
 	r.reportRunning(r.host, c.MemberID)
 	var remove managedCommand
@@ -264,7 +264,7 @@ func TestWorkerHostRemoveResultAndRetry(t *testing.T) {
 // a sender without the right over the worker is refused
 // `You can't control this worker.`, before every other check.
 func TestWorkerHostCommandFromSomeoneNotAllowed(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	c := r.create("model-worker")
 	r.f.enroll("owner-run-stop-target", "owner-run-stop-target")
 	conn := r.f.connect("owner-run-stop-target", "owner-run-stop-target", nil)
@@ -281,7 +281,7 @@ func TestWorkerHostCommandFromSomeoneNotAllowed(t *testing.T) {
 // exactly the interface's fields; its context is the latest report's
 
 func TestWorkerHostWorkerObject(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	c := r.create("empty-worker")
 	var before map[string]json.RawMessage
 	r.f.do(http.MethodGet, "/v1/members/"+c.MemberID, r.owner, nil).decode(t, &before)

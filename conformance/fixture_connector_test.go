@@ -38,7 +38,7 @@ func newConformanceHarness(t *testing.T) *conformanceHarness {
 	buildBinary(t, "..", manager, "./cmd/teamup")
 	buildBinary(t, filepath.Join("fixture-connector"), fixture, ".")
 	home := filepath.Join(root, "home")
-	runtimeDir := shortTempDir(t, "teamup-r4-")
+	runtimeDir := shortTempDir(t, "teamup-ctl-")
 	if err := os.Mkdir(home, 0o700); err != nil {
 		t.Fatal(err)
 	}

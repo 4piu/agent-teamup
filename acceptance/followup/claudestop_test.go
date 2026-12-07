@@ -38,7 +38,7 @@ type csRoom struct {
 
 func newCsRoom(t *testing.T) *csRoom {
 	t.Helper()
-	return &csRoom{managedRealHost: newP6RealHost(t)}
+	return &csRoom{managedRealHost: newManagedRealHost(t)}
 }
 
 // worker is a running and idle managed worker with mail delivered quickly.

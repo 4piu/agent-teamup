@@ -56,7 +56,7 @@ func TestSeenstartCodex(t *testing.T) {
 			t.Logf("native thread %s: still present after cleanup", thread)
 		}
 	})
-	r = newP62Room(t)
+	r = newManagedCodexRoom(t)
 	model, effort := r.cheapModel()
 	m := r.createCodex("seen-on-start-codex", "auto")
 	thread = r.thread(m)
@@ -93,7 +93,7 @@ func TestSeenstartCodex(t *testing.T) {
 // OpenCode: the session's own user message carries the time OpenCode took
 // the message in.
 func TestSeenstartOpenCode(t *testing.T) {
-	r := newP63Room(t)
+	r := newManagedOpenCodeRoom(t)
 	_, withoutLevels := r.defaultEffortModels()
 	m, ses := r.createOCModel("seen-on-start-opencode", withoutLevels)
 	t.Logf("scratch model: opencode %s (free route); native session created: %s (removed by the room's session cleanup)", withoutLevels, ses)
@@ -155,7 +155,7 @@ func TestSeenstartCopilot(t *testing.T) {
 			t.Logf("native session %s: still present after cleanup", id)
 		}
 	})
-	r = newP62bRoom(t)
+	r = newManagedCopilotRoom(t)
 	m, sid := r.createCP("seen-on-start-copilot")
 	id = sid
 	t.Logf("scratch model: copilot auto; native session created: %s", id)

@@ -19,7 +19,7 @@ import (
 )
 
 func TestScalediskWorkerRemove(t *testing.T) {
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "scaled-disk-worker", "args": map[string]any{
 		"host": r.hostID, "template": "claude-worker", "folder": r.f.project, "model": "sonnet", "effort": "medium", "display_name": "scaled-disk-worker", "description": "", "autocompact": "auto"}})
 	if res.Status != http.StatusCreated {

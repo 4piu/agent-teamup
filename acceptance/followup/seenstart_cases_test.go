@@ -206,7 +206,7 @@ func newSSRoom(t *testing.T) *ssRoom {
 		}
 	}
 	defer func() { codexRoomHook = nil }()
-	s.codexRoom = newP62Room(t)
+	s.codexRoom = newManagedCodexRoom(t)
 	t.Cleanup(func() { provider.release() })
 	return s
 }

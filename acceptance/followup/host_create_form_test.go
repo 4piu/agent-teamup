@@ -168,7 +168,7 @@ func cf2Created(t *testing.T, out string) (member, command string) {
 
 // A room with only the owner reads Workers: 0.
 func TestHostCreateFormHeaderEmptyProject(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	if n := r.countAgents(); n != 0 {
 		t.Fatalf("fixture precondition: %d agents in the new room, want 0", n)
 	}
@@ -181,7 +181,7 @@ func TestHostCreateFormHeaderEmptyProject(t *testing.T) {
 // two agents read 2; after one is removed (dismissed) the header
 // Reads 1, and always equals the number of agent members agent list shows.
 func TestHostCreateFormHeaderFollowsAgents(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	a := r.create("compact-a")
 	b := r.create("compact-b")
 	r.reportRunning(r.host, a.MemberID)
@@ -215,7 +215,7 @@ func TestHostCreateFormHeaderFollowsAgents(t *testing.T) {
 // An omitted flag sends "auto"; 200000 sends the integer; once each runs the
 // Member's worker.autocompact is what was sent.
 func TestHostCreateFormCreateAutocompact(t *testing.T) {
-	h := newP6RealHost(t)
+	h := newManagedRealHost(t)
 	create := func(name string, extra ...string) string {
 		args := append([]string{"agent", "create", "--template", "claude-worker", "--folder", h.f.project,
 			"--model", "sonnet", "--effort", "medium", "--name", name, "--json"}, extra...)
@@ -246,7 +246,7 @@ func TestHostCreateFormCreateAutocompact(t *testing.T) {
 // The add flow on the fixture's fake host checks the command the host
 // Fetches carries args.autocompact "auto", and 150000 as a JSON integer.
 func TestHostCreateFormAddAutocompact(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	const convA = "123e4567-e89b-12d3-a456-4266141740a1"
 	const convB = "123e4567-e89b-12d3-a456-4266141740a2"
 	r.host.report(convA, convB)
@@ -283,7 +283,7 @@ func TestHostCreateFormAddAutocompact(t *testing.T) {
 // form half: a value that isn't auto or a whole number, a missing
 // Value and a repeated flag are usage errors (exit 2) and nothing is sent.
 func TestHostCreateFormUsage(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	base := []string{"agent", "create", "--template", "claude-worker", "--folder", r.f.project, "--model", managedModel, "--effort", "medium", "--name", "compact-usage"}
 	for _, tc := range []struct {
 		name  string
@@ -314,7 +314,7 @@ func TestHostCreateFormUsage(t *testing.T) {
 // (exit 0, "Creating <name>…"); it then ends with the host's range text as its
 // Result, which `agent history` shows.
 func TestHostCreateFormHostRangeRefusal(t *testing.T) {
-	h := newP6RealHost(t)
+	h := newManagedRealHost(t)
 	out, errOut, code := h.f.run("agent", "create", "--template", "claude-worker", "--folder", h.f.project,
 		"--model", "sonnet", "--effort", "medium", "--autocompact", "50000", "--name", "compact-range")
 	if code != 0 || !strings.Contains(out+errOut, "Creating compact-range") {

@@ -17,7 +17,7 @@ import (
 // crosses the actual native app, host, authenticated route and shipping
 // Page. The browser uses a new context and is paired only to this scratch room.
 func TestActualCodexConversationAppearsInOpenDialog(t *testing.T) {
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	f := r.f
 	bundle := filepath.Join(f.root, "web-bundle")
 	os.MkdirAll(bundle, 0700)

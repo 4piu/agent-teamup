@@ -42,7 +42,7 @@ func (f *fixture) liveRequest(method, path, handle string, body []byte, revision
 	if revision != "" {
 		req.Header.Set("Teamup-Revision", revision)
 	}
-	req.Header.Set("Idempotency-Key", fmt.Sprintf("p4a-%d", time.Now().UnixNano()))
+	req.Header.Set("Idempotency-Key", fmt.Sprintf("state-%d", time.Now().UnixNano()))
 	resp, err := (&http.Client{Transport: tr, Timeout: 5 * time.Second}).Do(req)
 	if err != nil {
 		return liveReply{status: 0, body: []byte(err.Error())}

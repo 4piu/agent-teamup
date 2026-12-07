@@ -390,7 +390,7 @@ func protocolField(body map[string]any) map[string]any {
 func agentBody(subject, name string) map[string]any {
 	return map[string]any{
 		"adapter_id": "fu-scripted", "adapter_version": "1",
-		"subject_namespace": "p3", "subject_value": subject, "display_name": name,
+		"subject_namespace": "fixture", "subject_value": subject, "display_name": name,
 	}
 }
 

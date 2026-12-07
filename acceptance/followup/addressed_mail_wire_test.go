@@ -20,10 +20,10 @@ func TestAddressedMailAddressedFieldOnMemberStream(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.operator()
-	a := f.enroll("p4a2-wire-a", "Wire A")
-	b := f.enroll("p4a2-wire-b", "Wire B")
-	ca := f.connect("p4a2-wire-a", "Wire A", nil)
-	cb := f.connect("p4a2-wire-b", "Wire B", nil)
+	a := f.enroll("mail-wire-a", "Wire A")
+	b := f.enroll("mail-wire-b", "Wire B")
+	ca := f.connect("mail-wire-a", "Wire A", nil)
+	cb := f.connect("mail-wire-b", "Wire B", nil)
 	if ca.Handle == "" || cb.Handle == "" {
 		t.Fatalf("fixture precondition: agents cannot connect: %d %d", ca.Result.Status, cb.Result.Status)
 	}
@@ -31,7 +31,7 @@ func TestAddressedMailAddressedFieldOnMemberStream(t *testing.T) {
 	channel := f.channelID(op)
 	la := f.openLedger(ca.Handle, f.through(ca.Handle))
 	lb := f.openLedger(cb.Handle, f.through(cb.Handle))
-	m := f.post(person, channel, b, "p4a2-wire: to B only", nil) // visible to A in the global channel, not addressed to A
+	m := f.post(person, channel, b, "mail-wire: to B only", nil) // visible to A in the global channel, not addressed to A
 	f.waitFor(10*time.Second, func() bool {
 		return strings.Contains(la.text(), m.ID) && strings.Contains(lb.text(), m.ID)
 	}, "the message event on both agents' streams")
@@ -71,7 +71,7 @@ func TestAddressedMailAddressedNeverOnServiceStream(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	op := f.operator()
-	to := f.enroll("p4a2-svc-a", "Svc A")
+	to := f.enroll("mail-svc-a", "Svc A")
 	person := f.sender()
 	channel := f.channelID(op)
 	cs := f.installChangeServiceWith("manifest-bridge.json")
@@ -85,7 +85,7 @@ func TestAddressedMailAddressedNeverOnServiceStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(1500 * time.Millisecond) // let the service open its stream
-	m := f.post(person, channel, to, "p4a2-service-stream", nil)
+	m := f.post(person, channel, to, "mail-service-stream", nil)
 	var raw []byte
 	f.waitFor(20*time.Second, func() bool {
 		var err error

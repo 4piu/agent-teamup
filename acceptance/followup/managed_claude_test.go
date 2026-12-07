@@ -26,12 +26,12 @@ type managedRealHost struct {
 	records string
 }
 
-func newP6RealHost(t *testing.T) *managedRealHost {
+func newManagedRealHost(t *testing.T) *managedRealHost {
 	t.Helper()
-	return newP6RealHostConfigured(t, nil)
+	return newConfiguredManagedRealHost(t, nil)
 }
 
-func newP6RealHostConfigured(t *testing.T, sectionValues map[string]any) *managedRealHost {
+func newConfiguredManagedRealHost(t *testing.T, sectionValues map[string]any) *managedRealHost {
 	t.Helper()
 	f := newFixture(t)
 	f.installSessionManager()
@@ -129,7 +129,7 @@ func argValue(args []string, name string) (string, bool) {
 
 func (h *managedRealHost) create(name, model string, effort any) managedCreated {
 	h.f.t.Helper()
-	body := map[string]any{"kind": "create", "idempotency_key": "p6h-" + name, "args": map[string]any{
+	body := map[string]any{"kind": "create", "idempotency_key": "run-" + name, "args": map[string]any{
 		"host": h.hostID, "template": "claude-worker", "folder": h.f.project, "model": model, "effort": effort, "display_name": name, "description": "", "autocompact": "auto"}}
 	res := h.f.do(http.MethodPost, "/v1/workers", h.owner, body)
 	if res.Status != http.StatusCreated {
@@ -144,7 +144,7 @@ func (h *managedRealHost) create(name, model string, effort any) managedCreated 
 // real host starts Claude Code with §9's exact argv and §8's environment; its
 // Managed connector attaches (the member is online) and the worker runs.
 func TestWorkerHostHostCreateStartsManagedClaude(t *testing.T) {
-	h := newP6RealHost(t)
+	h := newManagedRealHost(t)
 	c := h.create("hc-worker", "sonnet", "medium")
 	if cmd := h.waitCommand(c.MemberID, c.Command.CommandID, 40*time.Second); cmd.State != "done" {
 		t.Fatalf("the create ends done: %+v", cmd)
@@ -202,14 +202,14 @@ func TestWorkerHostHostCreateStartsManagedClaude(t *testing.T) {
 // Stop ends the app and the worker is stopped; Start
 // Launches again and resumes the same conversation.
 func TestWorkerHostHostStopStartResumes(t *testing.T) {
-	h := newP6RealHost(t)
+	h := newManagedRealHost(t)
 	c := h.create("hs-worker", "sonnet", "medium")
 	h.waitCommand(c.MemberID, c.Command.CommandID, 40*time.Second)
 	h.waitState(c.MemberID, "running", 30*time.Second)
 	first := h.launches()[0]
 	session, _ := argValue(first.Args, "--session-id")
 	cmd := func(kind string) managedCommand {
-		res := h.f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", h.owner, map[string]any{"kind": kind, "args": map[string]any{}, "idempotency_key": "p6h-" + kind})
+		res := h.f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", h.owner, map[string]any{"kind": kind, "args": map[string]any{}, "idempotency_key": "run-" + kind})
 		var admitted managedCommand
 		res.decode(t, &admitted)
 		return h.waitCommand(c.MemberID, admitted.CommandID, 40*time.Second)
@@ -239,7 +239,7 @@ func TestWorkerHostHostStopStartResumes(t *testing.T) {
 // Seen; after Start it lands: the member's read_state gets seen_at after the
 // Start, not before.
 func TestWorkerHostHostMailLandsAfterStart(t *testing.T) {
-	h := newP6RealHost(t)
+	h := newManagedRealHost(t)
 	h.f.writeCfg("settings.json", settingsJSON("normal_delay_ms", "1000", "fetch_interval_ms", "2000"))
 	if out, code := h.f.reload(); code != 0 {
 		t.Fatalf("fixture precondition: reload settings.json: %d\n%s", code, out)
@@ -248,7 +248,7 @@ func TestWorkerHostHostMailLandsAfterStart(t *testing.T) {
 	h.waitCommand(c.MemberID, c.Command.CommandID, 40*time.Second)
 	h.waitState(c.MemberID, "running", 30*time.Second)
 	cmd := func(kind string) managedCommand {
-		res := h.f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", h.owner, map[string]any{"kind": kind, "args": map[string]any{}, "idempotency_key": "p6hm-" + kind})
+		res := h.f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", h.owner, map[string]any{"kind": kind, "args": map[string]any{}, "idempotency_key": "wake-" + kind})
 		var admitted managedCommand
 		res.decode(t, &admitted)
 		return h.waitCommand(c.MemberID, admitted.CommandID, 40*time.Second)
@@ -258,7 +258,7 @@ func TestWorkerHostHostMailLandsAfterStart(t *testing.T) {
 	}
 	h.waitState(c.MemberID, "stopped", 30*time.Second)
 	person := h.f.sender()
-	mail := h.f.post(person, h.f.channelID(person), c.MemberID, "p6hm-mail", nil)
+	mail := h.f.post(person, h.f.channelID(person), c.MemberID, "wake-mail", nil)
 	seenAt := func() (time.Time, bool) {
 		var doc struct {
 			ReadState []struct {
@@ -305,7 +305,7 @@ func TestWorkerHostHostMailLandsAfterStart(t *testing.T) {
 // choices; a change to another offered model is done and read back; a model
 // Not offered is refused with its text.
 func TestWorkerHostHostModelChoices(t *testing.T) {
-	h := newP6RealHost(t)
+	h := newManagedRealHost(t)
 	// 2a: the host's first report can list no adapters while Codex's model
 	// list is still being read; the case reads the report once it lists the
 	// adapters.

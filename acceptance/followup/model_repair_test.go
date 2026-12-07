@@ -15,7 +15,7 @@ import (
 // runs the real room and host against the shared fake app.
 // Only app-version and startfail control records change; no product is patched.
 func TestModelRepairAppUpdate(t *testing.T) {
-	h := newP6RealHostConfigured(t, map[string]any{"recovery_warning_ms": 5000})
+	h := newConfiguredManagedRealHost(t, map[string]any{"recovery_warning_ms": 5000})
 	if err := os.WriteFile(filepath.Join(h.records, "app-version"), []byte("1.0"), 0600); err != nil {
 		t.Fatal(err)
 	}

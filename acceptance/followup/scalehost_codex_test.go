@@ -14,7 +14,7 @@ import (
 // created by this fixture. Keep the specified 3 x 5 workload; an assertion failure
 // Stops at its first decisive violation rather than attempting a green retry.
 func TestThreeCodexWorkersFiveClears(t *testing.T) {
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	native := r.native(r.work)
 	var own struct {
 		Thread struct {

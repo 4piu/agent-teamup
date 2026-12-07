@@ -49,7 +49,7 @@ export async function workerFixture(page: Page) {
   await page.route(url => url.pathname.includes("/api/v1/"), async route => {
     const request = route.request(), path = new URL(request.url()).pathname.replace(/^.*\/api\/v1/, "");
     if (request.method() === "GET" && path === "/hosts") return route.fulfill({json:{hosts:fixture.hosts}});
-    if (request.method() === "GET" && path === "/config") return route.fulfill({json:{revision:"browser-p6", entries:[], templates:fixture.templates, plugins:{}}});
+    if (request.method() === "GET" && path === "/config") return route.fulfill({json:{revision:"browser-worker", entries:[], templates:fixture.templates, plugins:{}}});
     if (request.method() === "POST" && path === "/workers") {
       const sent = request.postDataJSON(); fixture.posts.push(sent);
       let command = [...fixture.commands.values()].find(item => (item as any).key === sent.idempotency_key);

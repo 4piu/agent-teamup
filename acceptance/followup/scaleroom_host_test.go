@@ -55,7 +55,7 @@ func TestScaleroomWorkerReports(t *testing.T) {
 	if v, err := strconv.Atoi(os.Getenv("SR_STREAM_ROUNDS")); err == nil && v > 0 {
 		rounds = v
 	}
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	before := r.eventCount("worker.state")
 	members := make([]string, 30)
 	for i := range members {
@@ -116,7 +116,7 @@ func TestScaleroomWorkerReports(t *testing.T) {
 // the same capability report in another candidate order appends nothing;
 // A new candidate appends one host.updated.
 func TestScaleroomHostReports(t *testing.T) {
-	r := newP6Room(t) // sends the first report
+	r := newManagedHostFixture(t) // sends the first report
 	const (
 		c1 = "11111111-1111-4111-8111-111111111111"
 		c2 = "22222222-2222-4222-8222-222222222222"

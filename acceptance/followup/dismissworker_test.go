@@ -61,7 +61,7 @@ func (h *managedRealHost) dwCreate(t *testing.T, name string) (string, int) {
 // Nov 4's shape. `remove {conversation: delete}` on a Claude Code
 // Worker is carried out as keep: done, with the kept text, nothing left behind.
 func TestDismissworkerRemoveDeleteOnClaudeCode(t *testing.T) {
-	h := newP6RealHost(t)
+	h := newManagedRealHost(t)
 	db := h.dwStore(t)
 	member, pid := h.dwCreate(t, "dw-a4")
 	if dwRows(t, db, member) != 1 || !dwAlive(pid) {
@@ -156,7 +156,7 @@ func (h *managedRealHost) dwSelectHost(t *testing.T, bundle string) {
 // Nov 4's orphan (remove {delete} refused, member dismissed, row stays); the
 // Candidate host, started afterwards, must remove it and say so once.
 func TestDismissworkerOrphanCarriedAcrossInstall(t *testing.T) {
-	h := newP6RealHost(t)
+	h := newManagedRealHost(t)
 	candidate := filepath.Join(h.f.root, "manager-bundle")
 	base := h.dwBaseBundle(t)
 	h.dwSelectHost(t, base)

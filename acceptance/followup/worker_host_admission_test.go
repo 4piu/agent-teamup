@@ -129,7 +129,7 @@ func (r hostReply) code() string {
 func (h *fakeHost) call(method, path string, body any) hostReply {
 	h.f.t.Helper()
 	h.n++
-	name := fmt.Sprintf("p6-%d-%d", time.Now().UnixNano(), h.n)
+	name := fmt.Sprintf("worker-%d-%d", time.Now().UnixNano(), h.n)
 	cmd := map[string]any{"name": name, "kind": "http", "method": method, "path": path}
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -212,7 +212,7 @@ type managedRoom struct {
 	host  *fakeHost
 }
 
-func newP6Room(t *testing.T) *managedRoom {
+func newManagedHostFixture(t *testing.T) *managedRoom {
 	t.Helper()
 	f := newFixture(t)
 	f.up()
@@ -235,7 +235,7 @@ func (r *managedRoom) templates(doc map[string]any) {
 }
 
 func createBody(host, template, name string) map[string]any {
-	return map[string]any{"kind": "create", "idempotency_key": "p6-" + name + "-" + randomHex32()[:8], "args": map[string]any{
+	return map[string]any{"kind": "create", "idempotency_key": "worker-create-" + name + "-" + randomHex32()[:8], "args": map[string]any{
 		"host": host, "template": template, "folder": "/tmp", "model": managedModel, "effort": "medium",
 		"display_name": name, "description": "", "autocompact": "auto",
 	}}
@@ -293,7 +293,7 @@ func (r *managedRoom) countAgents() int {
 // a service whose running manifest declares no managed_adapters is refused
 // 403 not_a_host on every /v1/hosts/self* route.
 func TestWorkerHostHostListedAndNotAHost(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	var hosts struct {
 		Hosts []struct {
 			HostID      string `json:"host_id"`
@@ -374,7 +374,7 @@ func TestWorkerHostNoEligibleHost(t *testing.T) {
 // and a pending command; a replay returns the same 201 body; the host fetches
 // the command; its result is recorded and the exact command read shows it.
 func TestWorkerHostCreateAdmittedAndDone(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	body := createBody(r.host.serviceID, "claude-worker", "new-agent-worker")
 	first := r.f.do(http.MethodPost, "/v1/workers", r.owner, body)
 	if first.Status != http.StatusCreated {
@@ -423,7 +423,7 @@ func TestWorkerHostCreateAdmittedAndDone(t *testing.T) {
 // Duplicate names, empty names, 65-character names and control characters
 // get their specific refusal text and create no worker.
 func TestWorkerHostNameRules(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	r.create("duplicate-taken")
 	before := r.countAgents()
 	expectRefusal(t, "duplicate name", r.f.do(http.MethodPost, "/v1/workers", r.owner, createBody(r.host.serviceID, "claude-worker", "duplicate-taken")),
@@ -443,7 +443,7 @@ func TestWorkerHostNameRules(t *testing.T) {
 // adding a conversation already in the room is
 // Refused at admission, 409 conversation_in_room, with no member or command.
 func TestWorkerHostDuplicateAddExisting(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	const conv = "123e4567-e89b-12d3-a456-4266141740d5"
 	r.host.report(conv)
 	add := func(name string) apiResult {
@@ -468,7 +468,7 @@ func TestWorkerHostDuplicateAddExisting(t *testing.T) {
 // adapter_unavailable, the
 // Template/adapter mismatch, and the body shape checked before value rules.
 func TestWorkerHostAdmissionRefusals(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	r.templates(map[string]any{
 		"claude-worker": map[string]any{"adapter": "claude-stream-json", "model": managedModel, "reasoning_effort": "medium"},
 		"codex-worker":  map[string]any{"adapter": "codex-app-server", "model": "gpt-5.5"},
@@ -499,7 +499,7 @@ func TestWorkerHostAdmissionRefusals(t *testing.T) {
 // before any report, a command targets the host the create
 // Targeted, and only that host fetches it.
 func TestWorkerHostTargetHostBeforeFirstReport(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	other := r.f.installFakeHost("fu.host2", "Second Host", "claude-stream-json")
 	if rep := other.report(); rep.Status != http.StatusNoContent {
 		t.Fatalf("second host report = %d %s", rep.Status, rep.Body)
@@ -534,7 +534,7 @@ func TestWorkerHostTargetHostBeforeFirstReport(t *testing.T) {
 // on the removed worker is 409 member_removed; the Dismissal has exactly its
 // Fields, kind remove .
 func TestWorkerHostDismissManagedWorker(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	c := r.create("connection-worker")
 	var member struct {
 		Revision int `json:"revision"`
@@ -594,7 +594,7 @@ func TestWorkerHostDismissManagedWorker(t *testing.T) {
 // worker and remove without --yes exit 2 with their texts; the removed
 // Commands are gone.
 func TestWorkerHostWorkerCommandLine(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	out, _, code := r.f.run("agent", "hosts")
 	if code != 0 || !strings.Contains(out, "Fixture Host ("+r.host.serviceID+")\n") || !strings.Contains(out, "  claude-stream-json: "+managedModel) {
 		t.Errorf("`teamup agent hosts`: want `Fixture Host (%s)` then `  claude-stream-json: %s`, exit 0; got %d:\n%s", r.host.serviceID, managedModel, code, out)
@@ -624,7 +624,7 @@ func TestWorkerHostWorkerCommandLine(t *testing.T) {
 // A worker report's adapter reaches the member's worker
 // Object with the reporting host's ID.
 func TestWorkerHostWorkerAdapterField(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	c := r.create("handoff-worker")
 	rep := r.host.call(http.MethodPut, "/v1/hosts/self/workers/"+c.MemberID, map[string]any{
 		"adapter": "claude-stream-json", "state": "running", "sub_state": "idle", "reason": nil, "model": managedModel, "effort": "medium",

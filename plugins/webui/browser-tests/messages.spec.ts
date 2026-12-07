@@ -103,7 +103,7 @@ test("tabbing to a link below the fold expands the message and shows the link", 
 
 test("markdown is rendered for markdown messages", async ({page}) => {
   const message = await loadFormattingMessage(page);
-  await expect(message.locator(".markdown strong").first()).toHaveText("Plan r2 ready for review.");
+  await expect(message.locator(".markdown strong").first()).toHaveText("Plan v2 ready for review.");
   await expect(message.locator(".markdown li code").first()).toHaveText("code_1()");
   await expect(message.locator(".markdown pre code")).toContainText("func example() error {");
 });

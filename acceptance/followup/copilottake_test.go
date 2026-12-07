@@ -70,7 +70,7 @@ func (r *copilotRoom) traceHas(member string, re *regexp.Regexp) bool {
 // cancelled with no session/update before the result; the case is inconclusive
 // (a set-up failure, not a product result) if none does.
 func TestCopilottakeStopBeforeOutput(t *testing.T) {
-	r := newP62bRoom(t)
+	r := newManagedCopilotRoom(t)
 	if keep := os.Getenv("COPILOTTAKE_KEEP"); keep != "" {
 		t.Cleanup(func() {
 			if raw, err := os.ReadFile(r.teeLog); err == nil {
@@ -115,7 +115,7 @@ var ctBatchRE = regexp.MustCompile(`batch (bat_[0-9a-z]+)`)
 // managed Copilot worker created against it.
 func newCopilotFakeRoom(t *testing.T, name string) (*copilotRoom, string, string) {
 	t.Helper()
-	r := newP62bRoom(t)
+	r := newManagedCopilotRoom(t)
 	fake := filepath.Join(r.wrapDir, "fake-copilot-acp")
 	r.f.goBuildTagged(".", fake, "./acceptance/followup/fake-copilot-acp", "acceptance")
 	if err := os.WriteFile(filepath.Join(r.wrapDir, "tee.real"), []byte(fake), 0o600); err != nil {

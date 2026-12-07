@@ -113,11 +113,11 @@ func (r *privateMailRoom) copyDB() *sql.DB {
 	return db
 }
 
-// newP5Room builds a room with one person, two agents and a fake host (a
+// newPrivateMailRoom builds a room with one person, two agents and a fake host (a
 // service session), and seeds one private mail for an agent and one for the
 // person. A room whose migration has no system member keeps seedErr and the
 // cases fail with it.
-func newP5Room(t *testing.T) *privateMailRoom {
+func newPrivateMailRoom(t *testing.T) *privateMailRoom {
 	t.Helper()
 	f := newFixture(t)
 	f.up()
@@ -385,7 +385,7 @@ func (r *privateMailRoom) hiddenFrom(v privateMailViewer, m privateMailMail) {
 	write("add a reaction", http.MethodPost, "/v1/messages/"+m.messageID+"/reactions", map[string]any{"emoji": "👍"})
 	write("post into the channel", http.MethodPost, "/v1/messages", map[string]any{
 		"channel_id": m.channelID, "recipient_member_ids": []string{m.ownerID}, "priority": "normal",
-		"content": map[string]any{"format": "text/plain", "text": "p5 intruder"}})
+		"content": map[string]any{"format": "text/plain", "text": "intruder"}})
 }
 
 // marker sends a message every agent and the person can see and returns its ID,
@@ -394,7 +394,7 @@ func (r *privateMailRoom) hiddenFrom(v privateMailViewer, m privateMailMail) {
 func (r *privateMailRoom) marker() string {
 	r.t.Helper()
 	ch := r.f.channelID(r.human)
-	return r.f.liveSend(r.human, ch, []string{r.a.id, r.b.id}, "p5 marker", "normal")
+	return r.f.liveSend(r.human, ch, []string{r.a.id, r.b.id}, "marker", "normal")
 }
 
 // --- cases -------------------------------------------------------------------
@@ -402,7 +402,7 @@ func (r *privateMailRoom) marker() string {
 // table, every viewer class but services: for each read path the owner
 // Sees the private mail and nobody else does..
 func TestPrivateMailIsolation(t *testing.T) {
-	r := newP5Room(t)
+	r := newPrivateMailRoom(t)
 	r.require()
 	agentMail, humanMail := r.mails["agent"], r.mails["human"]
 	agentOwner := r.session("agent member", r.a.handle, r.a.id)
@@ -471,7 +471,7 @@ func TestPrivateMailIsolation(t *testing.T) {
 // a service holding room.read reads no private mail through any read
 // Path, nor its event stream.
 func TestServicesCannotSeePrivateMail(t *testing.T) {
-	r := newP5Room(t)
+	r := newPrivateMailRoom(t)
 	r.require()
 	svc := r.serviceViewer()
 	for _, m := range []privateMailMail{r.mails["agent"], r.mails["human"]} {
@@ -492,14 +492,14 @@ func TestServicesCannotSeePrivateMail(t *testing.T) {
 // a private channel can't be changed, joined or written to by anyone
 // Else; the owner's own post is refused too (the only content is Teamup mail).
 func TestPrivateMailPrivateChannelCannotBeChangedOrPostedTo(t *testing.T) {
-	r := newP5Room(t)
+	r := newPrivateMailRoom(t)
 	r.require()
 	m := r.mails["agent"]
 	agentOwner := r.session("agent member", r.a.handle, r.a.id)
 	// The owner posting into its own private channel: 409 teamup_mail.
 	status, body := agentOwner.get(http.MethodPost, "/v1/messages", map[string]any{
 		"channel_id": m.channelID, "recipient_member_ids": []string{r.a.id}, "priority": "normal",
-		"content": map[string]any{"format": "text/plain", "text": "p5 owner post"}})
+		"content": map[string]any{"format": "text/plain", "text": "owner post"}})
 	code, message := errCode(body)
 	if status != http.StatusConflict || code != "teamup_mail" || message != "Messages from Teamup can't be answered." {
 		t.Errorf("the owner posts into its private channel: want 409 teamup_mail `Messages from Teamup can't be answered.`, got %d %s", status, body)
@@ -513,7 +513,7 @@ func TestPrivateMailPrivateChannelCannotBeChangedOrPostedTo(t *testing.T) {
 			{"rename", http.MethodPatch, "/v1/channels/" + m.channelID, map[string]any{"expected_revision": 1, "name": "renamed-private-channel"}},
 			{"archive", http.MethodPost, "/v1/channels/" + m.channelID + ":archive", map[string]any{"expected_revision": 1}},
 			{"set the cohort", http.MethodPut, "/v1/channels/" + m.channelID + "/cohort", map[string]any{"expected_revision": 1, "member_ids": []string{r.b.id}}},
-			{"set instructions", http.MethodPut, "/v1/channels/" + m.channelID + "/instructions", map[string]any{"expected_revision": 0, "text": "p5"}},
+			{"set instructions", http.MethodPut, "/v1/channels/" + m.channelID + "/instructions", map[string]any{"expected_revision": 0, "text": "rule"}},
 		} {
 			status, body := v.get(c.method, c.path, c.body)
 			code, message := errCode(body)
@@ -559,7 +559,7 @@ func TestPrivateMailPrivateChannelCannotBeChangedOrPostedTo(t *testing.T) {
 // and the migration shape: Teamup exists once, as kind system, and no
 // Reader, picker, mention, cohort or recipient list shows it.
 func TestPrivateMailTeamupIsHidden(t *testing.T) {
-	r := newP5Room(t)
+	r := newPrivateMailRoom(t)
 	r.require()
 	db := r.copyDB()
 	var n int
@@ -616,12 +616,12 @@ func TestPrivateMailTeamupIsHidden(t *testing.T) {
 	human := r.session("person", r.human, r.humanID)
 	if status, body := human.get(http.MethodPost, "/v1/messages", map[string]any{
 		"channel_id": global, "recipient_member_ids": []string{r.teamup}, "priority": "normal",
-		"content": map[string]any{"format": "text/plain", "text": "p5 to Teamup"}}); status < 400 || status >= 500 {
+		"content": map[string]any{"format": "text/plain", "text": "to Teamup"}}); status < 400 || status >= 500 {
 		t.Errorf("a message to Teamup is refused (4xx), got %d %s", status, body)
 	}
 	if status, body := human.get(http.MethodPost, "/v1/messages", map[string]any{
 		"channel_id": global, "recipient_member_ids": []string{r.a.id}, "priority": "normal",
-		"content":  map[string]any{"format": "text/plain", "text": "p5 mentions Teamup"},
+		"content":  map[string]any{"format": "text/plain", "text": "mentions Teamup"},
 		"mentions": []any{map[string]any{"member_id": r.teamup}}}); status < 400 || status >= 500 {
 		t.Errorf("a mention of Teamup is refused (4xx), got %d %s", status, body)
 	}

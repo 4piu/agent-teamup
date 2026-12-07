@@ -15,7 +15,7 @@ import (
 // Stop and Start resume the same thread under a new nonce; the old
 // Nonce's hello is refused.
 func TestManagedCodexStopStartResumes(t *testing.T) {
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	m := r.createCodex("model-switch-worker", "auto")
 	thread := r.thread(m)
 	_, before := r.mcpChild(m)

@@ -49,7 +49,7 @@ func TestClearKeepsOtherAppsConversations(t *testing.T) {
 			section["opencode_binary"] = "/nonexistent/scale-opencode"
 		}
 		defer func() { codexRoomHook = nil }()
-		r := newP62Room(t)
+		r := newManagedCodexRoom(t)
 		db := integrationS4DB(t, r.f)
 		subject := func(member string) string {
 			var value string
@@ -150,7 +150,7 @@ func TestClearKeepsOtherAppsConversations(t *testing.T) {
 		t.Logf("old native Claude opens without a model turn: %s", output)
 	})
 	t.Run("Copilot", func(t *testing.T) {
-		r := newP62bRoom(t)
+		r := newManagedCopilotRoom(t)
 		m, old := r.createCP("scale-keep-copilot")
 		if c := r.run(m, "clear", nil, 200*time.Second); c.State != "done" {
 			t.Fatal(c)
@@ -167,7 +167,7 @@ func TestClearKeepsOtherAppsConversations(t *testing.T) {
 		}
 	})
 	t.Run("OpenCode", func(t *testing.T) {
-		r := newP63Room(t)
+		r := newManagedOpenCodeRoom(t)
 		_, model := r.defaultEffortModels()
 		m, old := r.createOCModel("scale-keep-opencode", model)
 		if c := r.run(m, "clear", nil, 180*time.Second); c.State != "done" {

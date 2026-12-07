@@ -63,9 +63,9 @@ type timelineRoom struct {
 	ag       map[string]liveActor
 }
 
-// newP52 builds a room with the person and the named agents. spec maps an agent
+// newTimelineRoom builds a room with the person and the named agents. spec maps an agent
 // name to "online", "offline" or "paused".
-func newP52(t *testing.T, spec map[string]string) *timelineRoom {
+func newTimelineRoom(t *testing.T, spec map[string]string) *timelineRoom {
 	t.Helper()
 	f := newFixture(t)
 	f.up()
@@ -74,7 +74,7 @@ func newP52(t *testing.T, spec map[string]string) *timelineRoom {
 	ids := map[string]string{}
 	paused := []string{}
 	for name, mode := range spec {
-		ids[name] = f.enroll("p52-"+name, "p52-"+name)
+		ids[name] = f.enroll("due-"+name, "due-"+name)
 		if mode == "paused" {
 			paused = append(paused, ids[name])
 		}
@@ -94,9 +94,9 @@ func newP52(t *testing.T, spec map[string]string) *timelineRoom {
 	r.operator = f.operator()
 	r.ch = f.channelID(r.human)
 	for name, mode := range spec {
-		a := liveActor{id: ids[name], subject: "p52-" + name}
+		a := liveActor{id: ids[name], subject: "due-" + name}
 		if mode != "offline" {
-			c := f.connect("p52-"+name, "p52-"+name, nil)
+			c := f.connect("due-"+name, "due-"+name, nil)
 			if c.Handle == "" {
 				t.Fatalf("SETUP_FAILURE: connect %s: %d %s", name, c.Result.Status, c.Result.Body)
 			}
@@ -222,12 +222,12 @@ func (r *timelineRoom) wantExact(what string, got timelineMsg, want string) {
 // No acknowledgment anywhere in the room's surface.
 func TestReplyReceiptNoAcknowledgment(t *testing.T) {
 	t.Parallel()
-	r := newP52(t, map[string]string{"a": "online"})
+	r := newTimelineRoom(t, map[string]string{"a": "online"})
 	a := r.ag["a"]
-	m := r.send(r.human, []string{a.id}, "p52 c1 hello", 0, nil)
+	m := r.send(r.human, []string{a.id}, "hello", 0, nil)
 	// acknowledge_ids is refused as an unknown field.
 	res := r.f.liveJSON("POST", "/v1/messages", a.handle, map[string]any{"channel_id": r.ch, "recipient_member_ids": []string{r.humanID}, "priority": "normal",
-		"content": map[string]any{"format": "text/plain", "text": "p52 c1"}, "acknowledge_ids": []string{m.ID}})
+		"content": map[string]any{"format": "text/plain", "text": "acknowledged"}, "acknowledge_ids": []string{m.ID}})
 	if code, _ := errCode(string(res.body)); res.status != http.StatusBadRequest || code != "invalid_request" {
 		t.Errorf("acknowledge_ids on send: want 400 invalid_request, got %d %s", res.status, res.body)
 	}
@@ -249,7 +249,7 @@ func TestReplyReceiptNoAcknowledgment(t *testing.T) {
 	// A send response has no `acknowledgments` and read states carry no
 	// acknowledgment fields.
 	sent := r.f.liveJSON("POST", "/v1/messages", a.handle, map[string]any{"channel_id": r.ch, "recipient_member_ids": []string{r.humanID}, "priority": "normal",
-		"content": map[string]any{"format": "text/plain", "text": "p52 c1 receipt"}})
+		"content": map[string]any{"format": "text/plain", "text": "receipt"}})
 	if strings.Contains(string(sent.body), "acknowledgments") {
 		t.Errorf("the send response has no acknowledgments: %s", sent.body)
 	}
@@ -272,11 +272,11 @@ func TestReplyReceiptNoAcknowledgment(t *testing.T) {
 // A reply before the deadline is Replied and nothing is sent at the deadline.
 func TestReplyReceiptReplyBeforeDeadline(t *testing.T) {
 	t.Parallel()
-	r := newP52(t, map[string]string{"a": "online"})
+	r := newTimelineRoom(t, map[string]string{"a": "online"})
 	a := r.ag["a"]
-	m := r.send(r.human, []string{a.id}, "p52 c2 request", 10*time.Second, nil)
+	m := r.send(r.human, []string{a.id}, "request", 10*time.Second, nil)
 	time.Sleep(3 * time.Second)
-	r.reply(a.handle, []string{r.humanID}, m, "p52 c2 answer")
+	r.reply(a.handle, []string{r.humanID}, m, "answer")
 	got := r.get(r.human, m.ID)
 	if rs, _ := got.state(a.id); rs != "replied" {
 		t.Fatalf("after the reply the recipient's state is replied, got %q: %+v", rs, got.ReadState)
@@ -298,9 +298,9 @@ func TestReplyReceiptReplyBeforeDeadline(t *testing.T) {
 // A recipient that can act and doesn't reply gets one reminder.
 func TestReplyReceiptReminderToRecipientThatCanAct(t *testing.T) {
 	t.Parallel()
-	r := newP52(t, map[string]string{"a": "online"})
+	r := newTimelineRoom(t, map[string]string{"a": "online"})
 	a := r.ag["a"]
-	const text = "p52 c3 please answer"
+	const text = "please answer"
 	m := r.send(r.human, []string{a.id}, text, 5*time.Second, nil)
 	got := r.waitState(r.human, m.ID, a.id, "reminded", 5*time.Second+timelineGap)
 	mail := r.teamupMail(a.handle)
@@ -323,10 +323,10 @@ func TestReplyReceiptReminderToRecipientThatCanAct(t *testing.T) {
 // The sender is told when the recipient can't act (offline; messages paused).
 func TestReplyReceiptSenderToldWhenRecipientCannotAct(t *testing.T) {
 	t.Parallel()
-	r := newP52(t, map[string]string{"off": "offline", "pau": "paused"})
+	r := newTimelineRoom(t, map[string]string{"off": "offline", "pau": "paused"})
 	for _, c := range []struct{ name, reason string }{{"off", "offline"}, {"pau", "messages paused"}} {
 		a := r.ag[c.name]
-		text := "p52 c4 " + c.name
+		text := "recipient " + c.name
 		m := r.send(r.human, []string{a.id}, text, 5*time.Second, nil)
 		got := r.waitState(r.human, m.ID, a.id, "notified", 5*time.Second+timelineGap)
 		var mine []timelineMsg
@@ -351,9 +351,9 @@ func TestReplyReceiptSenderToldWhenRecipientCannotAct(t *testing.T) {
 // Answering a question set counts as the reply.
 func TestReplyReceiptQuestionSetAnswerIsTheReply(t *testing.T) {
 	t.Parallel()
-	r := newP52(t, map[string]string{"a": "online"})
+	r := newTimelineRoom(t, map[string]string{"a": "online"})
 	a := r.ag["a"]
-	m := r.send(r.human, []string{a.id}, "p52 c5 question", 10*time.Second, map[string]any{"question_batch": map[string]any{
+	m := r.send(r.human, []string{a.id}, "question", 10*time.Second, map[string]any{"question_batch": map[string]any{
 		"answerer_member_id": a.id, "questions": []map[string]any{{"id": "q", "prompt": "ok?"}}}})
 	res := r.f.liveJSON("POST", "/v1/messages/"+m.ID+"/question-batch:submit", a.handle, map[string]any{"answers": []map[string]any{{"question_id": "q", "choice_ids": []string{}, "text": "yes"}}})
 	liveSetupCheck(t, res, http.StatusOK, "")
@@ -369,7 +369,7 @@ func TestReplyReceiptQuestionSetAnswerIsTheReply(t *testing.T) {
 // The notice store is gone; a removed recipient is worked out from membership.
 func TestReplyReceiptNoticeStoreGoneRemovedFromMembership(t *testing.T) {
 	t.Parallel()
-	r := newP52(t, map[string]string{"a": "online", "b": "online"})
+	r := newTimelineRoom(t, map[string]string{"a": "online", "b": "online"})
 	a, b := r.ag["a"], r.ag["b"]
 	for _, c := range []struct{ method, path string }{
 		{"GET", "/v1/members/" + a.id + "/notices"},
@@ -380,7 +380,7 @@ func TestReplyReceiptNoticeStoreGoneRemovedFromMembership(t *testing.T) {
 			t.Errorf("%s %s: want 404, got %d %s", c.method, c.path, got.Status, got.Body)
 		}
 	}
-	m := r.send(r.human, []string{a.id, b.id}, "p52 c7 request", 0, nil)
+	m := r.send(r.human, []string{a.id, b.id}, "request", 0, nil)
 	mem := r.f.member(r.human, b.id)
 	res := r.f.liveJSON("POST", "/v1/members/"+b.id+":dismiss", r.operator, map[string]any{"expected_revision": mem.Revision, "confirm": true, "options": map[string]any{"delete_native_session": false}, "idempotency_key": "dismiss-recipient"})
 	if res.status != 200 && res.status != 202 {
@@ -401,12 +401,12 @@ func TestReplyReceiptNoticeStoreGoneRemovedFromMembership(t *testing.T) {
 // Several recipients, one action each; a person recipient has no deadline mechanism.
 func TestReplyReceiptSeveralRecipients(t *testing.T) {
 	t.Parallel()
-	r := newP52(t, map[string]string{"s": "online", "x": "online", "y": "online", "z": "offline"})
+	r := newTimelineRoom(t, map[string]string{"s": "online", "x": "online", "y": "online", "z": "offline"})
 	s, x, y, z := r.ag["s"], r.ag["x"], r.ag["y"], r.ag["z"]
-	const text = "p52 c8 three agents and a person"
+	const text = "three agents and a person"
 	m := r.send(s.handle, []string{x.id, y.id, z.id, r.humanID}, text, 6*time.Second, map[string]any{"reply_from_member_ids": []string{x.id, y.id, z.id, r.humanID}})
-	r.reply(x.handle, []string{s.id}, m, "p52 c8 x answers")
-	r.reply(r.human, []string{s.id}, m, "p52 c8 the person answers")
+	r.reply(x.handle, []string{s.id}, m, "x answers")
+	r.reply(r.human, []string{s.id}, m, "the person answers")
 	got := r.waitState(s.handle, m.ID, y.id, "reminded", 6*time.Second+timelineGap)
 	got = r.waitState(s.handle, m.ID, z.id, "notified", timelineGap)
 	for who, id := range map[string]string{"x": x.id, "the person": r.humanID} {
@@ -436,9 +436,9 @@ func TestReplyReceiptSeveralRecipients(t *testing.T) {
 // A recipient removed before the deadline: the sender gets the removed text.
 func TestReplyReceiptRecipientRemovedBeforeDeadline(t *testing.T) {
 	t.Parallel()
-	r := newP52(t, map[string]string{"b": "online"})
+	r := newTimelineRoom(t, map[string]string{"b": "online"})
 	b := r.ag["b"]
-	const text = "p52 c10 request"
+	const text = "request"
 	m := r.send(r.human, []string{b.id}, text, 8*time.Second, nil)
 	who := r.label(b.id) // the display name, read before the member leaves the list
 	mem := r.f.member(r.human, b.id)
@@ -457,16 +457,16 @@ func TestReplyReceiptRecipientRemovedBeforeDeadline(t *testing.T) {
 // A reply after notified is Replied, and the earlier Teamup mail stays.
 func TestReplyReceiptReplyAfterNotified(t *testing.T) {
 	t.Parallel()
-	r := newP52(t, map[string]string{"off": "offline"})
+	r := newTimelineRoom(t, map[string]string{"off": "offline"})
 	a := r.ag["off"]
-	m := r.send(r.human, []string{a.id}, "p52 c12 request", 4*time.Second, nil)
+	m := r.send(r.human, []string{a.id}, "request", 4*time.Second, nil)
 	r.waitState(r.human, m.ID, a.id, "notified", 4*time.Second+timelineGap)
 	before := r.teamupMail(r.human)
 	c := r.f.connect("disabled-reminder", "disabled-reminder", nil)
 	if c.Handle == "" {
 		t.Fatalf("SETUP_FAILURE: connect: %d %s", c.Result.Status, c.Result.Body)
 	}
-	r.reply(c.Handle, []string{r.humanID}, m, "p52 c12 late answer")
+	r.reply(c.Handle, []string{r.humanID}, m, "late answer")
 	got := r.get(r.human, m.ID)
 	if rs, _ := got.state(a.id); rs != "replied" || got.ReadState[0].RepliedAt == nil {
 		t.Errorf("a late reply is replied: %+v", got.ReadState)
@@ -480,9 +480,9 @@ func TestReplyReceiptReplyAfterNotified(t *testing.T) {
 // (room half): the person finds the Teamup mail in their inbox; replying is refused; Seen sets seen_at.
 func TestReplyReceiptPersonSenderTeamupMail(t *testing.T) {
 	t.Parallel()
-	r := newP52(t, map[string]string{"off": "offline"})
+	r := newTimelineRoom(t, map[string]string{"off": "offline"})
 	a := r.ag["off"]
-	m := r.send(r.human, []string{a.id}, "p52 c14 request", 4*time.Second, nil)
+	m := r.send(r.human, []string{a.id}, "request", 4*time.Second, nil)
 	r.waitState(r.human, m.ID, a.id, "notified", 4*time.Second+timelineGap)
 	mail := r.teamupMail(r.human)
 	if len(mail) != 1 {
@@ -493,7 +493,7 @@ func TestReplyReceiptPersonSenderTeamupMail(t *testing.T) {
 		t.Errorf("the person finds the Teamup mail in their inbox with unseen_total 1: %d %s", inbox.total, inbox.raw)
 	}
 	res := r.f.liveJSON("POST", "/v1/messages", r.human, map[string]any{"channel_id": mail[0].ChannelID, "recipient_member_ids": []string{r.humanID}, "priority": "normal",
-		"reply_to_message_id": mail[0].ID, "content": map[string]any{"format": "text/plain", "text": "p52 c14 reply"}})
+		"reply_to_message_id": mail[0].ID, "content": map[string]any{"format": "text/plain", "text": "reply"}})
 	code, message := errCode(string(res.body))
 	if res.status != http.StatusConflict || code != "teamup_mail" || message != "Messages from Teamup can't be answered." {
 		t.Errorf("replying to Teamup mail: want 409 teamup_mail `Messages from Teamup can't be answered.`, got %d %s", res.status, res.body)
@@ -554,11 +554,11 @@ func (r *timelineRoom) seen(handle, member string, ids ...string) []timelineSeen
 // The inbox follows Seen.
 func TestReplyReceiptInboxFollowsSeen(t *testing.T) {
 	t.Parallel()
-	r := newP52(t, map[string]string{"a": "online", "b": "online"})
+	r := newTimelineRoom(t, map[string]string{"a": "online", "b": "online"})
 	a, b := r.ag["a"], r.ag["b"]
 	var ids []string
 	for i := 0; i < 3; i++ {
-		ids = append(ids, r.send(r.human, []string{a.id}, fmt.Sprintf("p52 c18 message %d", i), 0, nil).ID)
+		ids = append(ids, r.send(r.human, []string{a.id}, fmt.Sprintf("inbox message %d", i), 0, nil).ID)
 	}
 	if in := r.inbox(a.handle, a.id, ""); len(in.ids) != 3 || in.total != 3 {
 		t.Fatalf("the inbox lists 3 with unseen_total 3, got %d / %d: %s", len(in.ids), in.total, in.raw)
@@ -575,7 +575,7 @@ func TestReplyReceiptInboxFollowsSeen(t *testing.T) {
 		t.Errorf("a repeat returns the first seen_at %q, got %+v", first[0].SeenAt, again)
 	}
 	// Another member's message, and someone else's Teamup mail, are not_found for a.
-	other := r.send(r.human, []string{b.id}, "p52 c18 for b", 3*time.Second, nil)
+	other := r.send(r.human, []string{b.id}, "inbox for b", 3*time.Second, nil)
 	r.waitState(r.human, other.ID, b.id, "reminded", 3*time.Second+timelineGap)
 	bmail := r.teamupMail(b.handle)
 	if len(bmail) != 1 {
@@ -616,9 +616,9 @@ func TestReplyReceiptCrashAroundTheDeadline(t *testing.T) {
 		off := off
 		t.Run(fmt.Sprintf("kill%+dms", off.Milliseconds()), func(t *testing.T) {
 			t.Parallel()
-			r := newP52(t, map[string]string{"a": "online"})
+			r := newTimelineRoom(t, map[string]string{"a": "online"})
 			a := r.ag["a"]
-			m := r.send(r.human, []string{a.id}, "p52 c11 request", 6*time.Second, nil)
+			m := r.send(r.human, []string{a.id}, "request", 6*time.Second, nil)
 			time.Sleep(time.Until(r.deadline(m).Add(off)))
 			if r.f.killServer() == 0 {
 				t.Fatalf("SETUP_FAILURE: no room process to kill")
@@ -654,15 +654,15 @@ func TestReplyReceiptCrashAroundTheDeadline(t *testing.T) {
 // One recipient's failure doesn't stop the others, and it retries.
 func TestReplyReceiptOneRecipientFailureIsIsolated(t *testing.T) {
 	t.Parallel()
-	r := newP52(t, map[string]string{"y": "online", "z": "online"})
+	r := newTimelineRoom(t, map[string]string{"y": "online", "z": "online"})
 	y, z := r.ag["y"], r.ag["z"]
-	my := r.send(r.human, []string{y.id}, "p52 c17 for y", 8*time.Second, nil)
-	mz := r.send(r.human, []string{z.id}, "p52 c17 for z", 8*time.Second, nil)
+	my := r.send(r.human, []string{y.id}, "for y", 8*time.Second, nil)
+	mz := r.send(r.human, []string{z.id}, "for z", 8*time.Second, nil)
 	db := (&privateMailRoom{t: t, f: r.f}).db(false)
 	defer db.Close()
 	trigger := `CREATE TRIGGER inject_notice_failure BEFORE INSERT ON messages
 		WHEN NEW.content_text LIKE '%` + my.ID + `%' AND NEW.sender_member_id = (SELECT member_id FROM members WHERE kind = 'system')
-		BEGIN SELECT RAISE(ABORT, 'p52 injected failure'); END`
+		BEGIN SELECT RAISE(ABORT, 'injected notice failure'); END`
 	execRetry(t, db, trigger)
 	r.waitState(r.human, mz.ID, z.id, "reminded", 8*time.Second+timelineGap)
 	if rs, _ := r.get(r.human, my.ID).state(y.id); rs != "none" {
@@ -790,7 +790,7 @@ func TestReplyReceiptPopulatedOlderStoreIsRefusedUntouched(t *testing.T) {
 // An agent's connector hear it live.
 func TestReplyReceiptChannelAnnouncedBeforeTheFirstMail(t *testing.T) {
 	t.Parallel()
-	r := newP52(t, map[string]string{"off": "offline", "x": "online"})
+	r := newTimelineRoom(t, map[string]string{"off": "offline", "x": "online"})
 	off, x := r.ag["off"], r.ag["x"]
 	person := r.f.openLedger(r.human, 0)
 	other := r.f.openLedger(x.handle, 0)
@@ -814,7 +814,7 @@ func TestReplyReceiptChannelAnnouncedBeforeTheFirstMail(t *testing.T) {
 			n, from = n+1, i+1
 		}
 	}
-	m := r.send(r.human, []string{off.id}, "p52 r19 request", 4*time.Second, nil)
+	m := r.send(r.human, []string{off.id}, "request", 4*time.Second, nil)
 	r.waitState(r.human, m.ID, off.id, "notified", 4*time.Second+timelineGap)
 	mail := r.teamupMail(r.human)
 	if len(mail) != 1 {
@@ -830,7 +830,7 @@ func TestReplyReceiptChannelAnnouncedBeforeTheFirstMail(t *testing.T) {
 	if index(other, "channel.created", channel, 0) >= 0 || index(other, "message.accepted", mail[0].ID, 0) >= 0 {
 		t.Errorf("another member's stream sees neither the channel nor the mail")
 	}
-	r.send(r.human, []string{off.id}, "p52 r19 request two", 3*time.Second, nil)
+	r.send(r.human, []string{off.id}, "request two", 3*time.Second, nil)
 	r.f.waitFor(3*time.Second+timelineGap, func() bool { return len(r.teamupMail(r.human)) >= 2 }, "the second Teamup mail")
 	time.Sleep(time.Second)
 	if n := count(person, "channel.created", channel); n != 1 {

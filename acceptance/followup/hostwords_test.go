@@ -20,7 +20,7 @@ func hwHistory(t *testing.T, h *managedRealHost, member string) string {
 }
 
 func TestHostwordsCreateIntoMissingFolder(t *testing.T) {
-	h := newP6RealHost(t)
+	h := newManagedRealHost(t)
 	missing := filepath.Join(h.f.root, "no-such-folder")
 	out, errOut, code := h.f.run("agent", "create", "--template", "claude-worker", "--folder", missing,
 		"--model", "sonnet", "--effort", "medium", "--name", "hw-missing")

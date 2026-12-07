@@ -152,7 +152,7 @@ test("an installed plugin's row and Disable dialog use its package's display nam
   await expect(plugin).toHaveCount(1);
   const name = plugin.getByText(serviceName, {exact: true});
   await expect(name).toBeVisible();
-  await expect(plugin.locator(".hint").filter({hasText: /^\s*p2\.fixture\s*$/})).toBeVisible();
+  await expect(plugin.locator(".hint").filter({hasText: /^\s*fixture\.configuration\s*$/})).toBeVisible();
   const [nameBox, idBox] = await Promise.all([name.boundingBox(), plugin.getByText("fixture.configuration", {exact: true}).boundingBox()]);
   expect(idBox!.y, "the plugin ID is beneath the name").toBeGreaterThan(nameBox!.y);
   // the Disable dialog names the plugin by the same name.

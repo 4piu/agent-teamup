@@ -42,7 +42,7 @@ func expectHostRefusal(t *testing.T, what string, rep hostReply, status int, cod
 // member_removed whatever the body carries. The rebind is checked last:
 // an undeclared subject namespace gets 409 rebind_invalid.
 func TestWorkerHostReportRefusalOrder(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	live := r.create("removed-live")
 	r.completeCreate(live)
 	gone := r.create("removed-gone")
@@ -55,7 +55,7 @@ func TestWorkerHostReportRefusalOrder(t *testing.T) {
 	}
 	badSubState := managedReport("stopped", "idle", nil)  // sub_state must be null unless running
 	missingSubState := managedReport("running", nil, nil) // running carries idle or busy
-	undeclared := map[string]any{"command_id": live.Command.CommandID, "subject": map[string]any{"namespace": "undeclared-subject-namespace", "value": "r14"}}
+	undeclared := map[string]any{"command_id": live.Command.CommandID, "subject": map[string]any{"namespace": "undeclared-subject-namespace", "value": "unknown"}}
 
 	expectHostRefusal(t, "schema-refused sub_state for an unknown member (400 before 404)", put(managedUnknownMember, badSubState), http.StatusBadRequest, "invalid_request")
 	expectHostRefusal(t, "schema-refused sub_state for a dismissed member (400 before 409)", put(gone.MemberID, badSubState), http.StatusBadRequest, "invalid_request")
@@ -74,7 +74,7 @@ func TestWorkerHostReportRefusalOrder(t *testing.T) {
 // and open-commands 200 {items: [], has_more: false}, even with an invalid
 // limit or before.
 func TestWorkerHostCallerBeforeValidation(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	c := r.create("incompatible-worker")
 	_, conn := r.f.connectOrFatal("template-refusal-agent", "template-refusal-agent")
 	agent := conn.Handle
@@ -95,7 +95,7 @@ func TestWorkerHostCallerBeforeValidation(t *testing.T) {
 // member, or one with no dismissal, is the NotFound body exactly:
 // {"error":{"code":"not_found","message":"No such worker."}}, no details.
 func TestWorkerHostDismissalNotFoundBody(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	live := r.create("dn-live")
 	const want = `{"error":{"code":"not_found","message":"No such worker."}}`
 	for what, member := range map[string]string{"a member with no dismissal": live.MemberID, "an unknown member": managedUnknownMember} {

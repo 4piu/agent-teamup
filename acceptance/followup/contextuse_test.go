@@ -177,7 +177,7 @@ func ptr(n int64) *int64 { return &n }
 // Claude Code: used 2 + 9034 + 10836 = 19872 of 1000000 after
 // The turn; no value after a restart until the next turn.
 func TestContextuseClaudeCode(t *testing.T) {
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	m := r.createFake("ctx-claude", "claude-worker", "sonnet", "medium")
 	if v, ok := r.contextOf(m); ok {
 		t.Fatalf("fixture precondition: no context before the first turn, got %s", v)
@@ -237,7 +237,7 @@ func TestContextuseCodex(t *testing.T) {
 		}
 	}
 	defer func() { codexRoomHook = nil }()
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	m := r.createCodex("ctx-codex", "auto")
 	want, ok := gateUsage(r.wrapper)
 	if !ok {

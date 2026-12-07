@@ -63,9 +63,9 @@ type copilotRoom struct {
 	owned   map[string]bool // conversations this run created, removed at cleanup
 }
 
-// newP62bRoom builds the room: the recording wrapper (the host's copilot_binary)
+// newManagedCopilotRoom builds the room: the recording wrapper (the host's copilot_binary)
 // and a copilot-worker template are added to the managed-worker room.
-func newP62bRoom(t *testing.T) *copilotRoom {
+func newManagedCopilotRoom(t *testing.T) *copilotRoom {
 	t.Helper()
 	copilot, err := exec.LookPath("copilot")
 	if err != nil {
@@ -113,7 +113,7 @@ func newP62bRoom(t *testing.T) *copilotRoom {
 		r = &copilotRoom{copilot: copilot, wrapDir: wrap, teeLog: filepath.Join(wrap, "acp.jsonl"), owned: map[string]bool{}}
 	}
 	defer func() { codexRoomHook = nil }()
-	base := newP62Room(t)
+	base := newManagedCodexRoom(t)
 	r.codexRoom = base
 	t.Cleanup(r.removeOwned)
 	return r
@@ -718,7 +718,7 @@ func parsePIDs(lines []string) []int {
 // ---- the capability report -------------------------------------------
 
 func TestManagedCopilotCapabilityReport(t *testing.T) {
-	r := newP62bRoom(t)
+	r := newManagedCopilotRoom(t)
 	r.f.waitFor(46*time.Second, func() bool { _, ok := r.adapters()["copilot-acp"]; return ok }, "the copilot-acp adapter in the report")
 	a := r.adapters()["copilot-acp"]
 	if a.Capabilities == nil || a.Capabilities.Compact || !a.Capabilities.StopTask || a.Capabilities.ChangeModel {
@@ -759,7 +759,7 @@ func TestManagedCopilotCapabilityReport(t *testing.T) {
 // ---- create, listed natively, survives a host restart -----------------
 
 func TestManagedCopilotCreateAndRestart(t *testing.T) {
-	r := newP62bRoom(t)
+	r := newManagedCopilotRoom(t)
 	m, id := r.createCP("restart-copilot-worker")
 	probe := r.acpStart(r.work)
 	if !probe.has(r.work, id) {
@@ -778,7 +778,7 @@ func TestManagedCopilotCreateAndRestart(t *testing.T) {
 // ---- add existing ----------------------------------------------------
 
 func TestManagedCopilotAddExisting(t *testing.T) {
-	r := newP62bRoom(t)
+	r := newManagedCopilotRoom(t)
 	r.f.waitFor(46*time.Second, func() bool { _, ok := r.adapters()["copilot-acp"]; return ok }, "the copilot-acp adapter in the report")
 	id := r.nativeConversation(r.f.project)
 	r.f.waitFor(46*time.Second, func() bool {
@@ -811,7 +811,7 @@ func TestManagedCopilotAddExisting(t *testing.T) {
 // ---- one landing, Seen, a turn that is not cancelled -----------------
 
 func TestManagedCopilotMailLands(t *testing.T) {
-	r := newP62bRoom(t)
+	r := newManagedCopilotRoom(t)
 	m, id := r.createCP("mail-copilot-worker")
 	msg := r.post(m, "(DELIVER-MAIL) Do nothing and end your turn.")
 	r.waitSeen(msg, m, 120*time.Second)
@@ -830,7 +830,7 @@ func TestManagedCopilotMailLands(t *testing.T) {
 // ---- mail during a turn lands only after it --------------------------
 
 func TestManagedCopilotMailWaitsForTheTurn(t *testing.T) {
-	r := newP62bRoom(t)
+	r := newManagedCopilotRoom(t)
 	m, id := r.createCP("busy-copilot-worker")
 	r.post(m, "(BUSY-TURN-FIRST) Run the shell command `sleep 25`, then end your turn.")
 	r.waitSub(m, "running", "busy", 90*time.Second)
@@ -852,7 +852,7 @@ func TestManagedCopilotMailWaitsForTheTurn(t *testing.T) {
 // ---- stop current task -----------------------------------------------
 
 func TestManagedCopilotStopTask(t *testing.T) {
-	r := newP62bRoom(t)
+	r := newManagedCopilotRoom(t)
 	m, id := r.createCP("stop-copilot-worker")
 	r.post(m, "(STOP-LONG-TURN) Run the shell command `sleep 90`, then end your turn.")
 	r.waitSub(m, "running", "busy", 90*time.Second)
@@ -875,7 +875,7 @@ func TestManagedCopilotStopTask(t *testing.T) {
 // ---- compact, change model and an auto-compact number are refused ----
 
 func TestManagedCopilotRefusals(t *testing.T) {
-	r := newP62bRoom(t)
+	r := newManagedCopilotRoom(t)
 	r.f.waitFor(46*time.Second, func() bool { _, ok := r.adapters()["copilot-acp"]; return ok }, "the copilot-acp adapter in the report")
 	res := r.f.do(http.MethodPost, "/v1/workers", r.owner, map[string]any{"kind": "create", "idempotency_key": "copilot-model-create", "args": map[string]any{
 		"host": r.hostID, "template": "copilot-worker", "folder": r.work, "model": "auto", "effort": nil, "display_name": "refused-copilot-worker", "description": "", "autocompact": 150000}})
@@ -910,7 +910,7 @@ func TestManagedCopilotRefusals(t *testing.T) {
 // ---- remove keeps only -----------------------------------------------
 
 func TestManagedCopilotRemove(t *testing.T) {
-	r := newP62bRoom(t)
+	r := newManagedCopilotRoom(t)
 	m, id := r.createCP("preserve-keep")
 	if c := r.run(m, "remove", map[string]any{"conversation": "keep"}, 120*time.Second); c.State != "done" {
 		t.Fatalf("remove keep: %+v", c)
@@ -936,7 +936,7 @@ func TestManagedCopilotRemove(t *testing.T) {
 // ---- the tool server answers only with the bearer token ---------------
 
 func TestManagedCopilotToolServerNeedsToken(t *testing.T) {
-	r := newP62bRoom(t)
+	r := newManagedCopilotRoom(t)
 	m, _ := r.createCP("remove-worker")
 	var pid string
 	r.f.waitFor(30*time.Second, func() bool {
@@ -996,7 +996,7 @@ func TestManagedCopilotToolServerNeedsToken(t *testing.T) {
 // ---- recovery after a kill ------------------------------------
 
 func copilotRecover(t *testing.T, target string) {
-	r := newP62bRoom(t)
+	r := newManagedCopilotRoom(t)
 	m, id := r.createCP("cp-" + target)
 	before := r.workerStarts()
 	switch target {
@@ -1044,7 +1044,7 @@ func TestManagedCopilotChildKillRecovers(t *testing.T)   { copilotRecover(t, "ch
 // ---- a deleted conversation needs you --------------------------------
 
 func TestManagedCopilotConversationLost(t *testing.T) {
-	r := newP62bRoom(t)
+	r := newManagedCopilotRoom(t)
 	m, id := r.createCP("reconnect-worker")
 	r.run(m, "stop", nil, 60*time.Second)
 	r.f.waitFor(30*time.Second, func() bool { s, _, _ := r.worker(m); return s == "stopped" }, "worker stopped")
@@ -1061,7 +1061,7 @@ func TestManagedCopilotConversationLost(t *testing.T) {
 // ---- no sign-in ------------------------------------------------------
 
 func TestManagedCopilotNoSignIn(t *testing.T) {
-	r := newP62bRoom(t)
+	r := newManagedCopilotRoom(t)
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Fatalf("fixture precondition: bubblewrap for the credential-free home: %v", err)
 	}
@@ -1117,7 +1117,7 @@ func TestManagedCopilotNoSignIn(t *testing.T) {
 // ---- template rules --------------------------------------------------
 
 func TestManagedCopilotTemplateRules(t *testing.T) {
-	r := newP62bRoom(t)
+	r := newManagedCopilotRoom(t)
 	config := func() (revision string, templates []byte) {
 		var doc map[string]any
 		r.f.do(http.MethodGet, "/v1/config", r.owner, nil).decode(t, &doc)
@@ -1185,7 +1185,7 @@ func copilotFind(v any, key string) (any, bool) {
 // ---- a conversation made after the host started is a candidate -------
 
 func TestManagedCopilotCandidateAppears(t *testing.T) {
-	r := newP62bRoom(t)
+	r := newManagedCopilotRoom(t)
 	r.f.waitFor(46*time.Second, func() bool { _, ok := r.adapters()["copilot-acp"]; return ok }, "the copilot-acp adapter in the report")
 	id := r.nativeConversation(r.f.project)
 	// Within one heartbeat interval (30 s) plus 16 s; throughout the window the
@@ -1233,7 +1233,7 @@ func TestManagedCopilotCandidateAppears(t *testing.T) {
 // cleanup and the credential-free sandbox. It passes at the base and
 // Stays as a guard. One short model turn, deleted at the end.
 func TestManagedCopilotHarnessSelfCheck(t *testing.T) {
-	r := newP62bRoom(t)
+	r := newManagedCopilotRoom(t)
 	id := r.nativeConversation(r.work)
 	probe := r.acpStart(r.work)
 	if !probe.has(r.work, id) {

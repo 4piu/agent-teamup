@@ -262,7 +262,7 @@ func otWithServer(t *testing.T, args []string, name, command string) []string {
 // the managed Claude line carries no --strict-mcp-config, names
 // Its one connector exactly teamup, and the person's own servers load beside it.
 func TestOwnertoolsClaudeLoadsPersonTools(t *testing.T) {
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	folder := r.f.project // the person's project folder: where a managed worker runs
 	member := r.createClaudeIn("ot-a1", folder)
 	args := r.claudeLaunchFor(member)
@@ -307,7 +307,7 @@ func TestOwnertoolsClaudeLoadsPersonTools(t *testing.T) {
 // the managed server otherwise: then the person-side one runs, which shows the
 // Folder is live.
 func TestOwnertoolsClaudeShadowsProjectConnector(t *testing.T) {
-	r := newP62Room(t)
+	r := newManagedCodexRoom(t)
 	dir := filepath.Join(r.f.root, "a2")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -349,7 +349,7 @@ func TestOwnertoolsCodexShadowsProjectConnector(t *testing.T) {
 		}
 	}
 	defer func() { codexRoomHook = nil }()
-	r = newP62Room(t)
+	r = newManagedCodexRoom(t)
 	r.createCodex("owner-tools-codex", "auto")
 	data, _ := os.ReadFile(filepath.Join(r.wrapper, "gate-record.jsonl"))
 	var override map[string]any
@@ -437,7 +437,7 @@ func TestOwnertoolsCodexShadowsProjectConnector(t *testing.T) {
 // a managed Copilot worker is created without --disable-builtin-mcps,
 // Joins, and one message lands.
 func TestOwnertoolsCopilotCreateAndMessage(t *testing.T) {
-	r := newP62bRoom(t)
+	r := newManagedCopilotRoom(t)
 	m, id := r.createCP("ot-a3")
 	var started []string
 	for _, line := range codexProcesses(r.f.root, "--acp") {

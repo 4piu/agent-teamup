@@ -46,7 +46,7 @@ func managedAttachBody(value string) map[string]any {
 // dismissed worker is 403 `This agent was removed from the room.`; an older
 // Client is teamup_updated; a body still carrying managed_owner is 400.
 func TestWorkerHostManagedAttachBySubject(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	c := r.create("run-link-worker")
 	const value = "123e4567-e89b-12d3-a456-4266141740e6"
 	r.rebindWorker(c, value)
@@ -191,7 +191,7 @@ func (l *fakeLink) next(t *testing.T, within time.Duration) map[string]any {
 // call the connector sends hello, attaches with TEAMUP_MANAGED_SUBJECT, then
 // sends joined; it offers no join tool.
 func TestWorkerHostManagedStartAttachesBeforeAnyToolCall(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	c := r.create("attach-worker")
 	const value = "123e4567-e89b-12d3-a456-4266141740e8"
 	r.rebindWorker(c, value)
@@ -238,7 +238,7 @@ func TestWorkerHostManagedStartAttachesBeforeAnyToolCall(t *testing.T) {
 
 // A refused hello makes the connector exit without attaching.
 func TestWorkerHostManagedStartRefusedExits(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	c := r.create("takeover-worker")
 	const value = "123e4567-e89b-12d3-a456-4266141740e9"
 	r.rebindWorker(c, value)
@@ -275,7 +275,7 @@ func TestWorkerHostManagedStartRefusedExits(t *testing.T) {
 // its subject (hello, joined again); the room still has one member for that
 // conversation.
 func TestWorkerHostManagedRestartKeepsOneMember(t *testing.T) {
-	r := newP6Room(t)
+	r := newManagedHostFixture(t)
 	c := r.create("launch-failure-worker")
 	const value = "123e4567-e89b-12d3-a456-4266141740ea"
 	r.rebindWorker(c, value)

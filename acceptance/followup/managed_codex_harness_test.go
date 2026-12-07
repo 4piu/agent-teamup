@@ -64,7 +64,7 @@ func codexEnv(base []string, codexHome string) []string {
 // templates before the room starts (the OpenCode cases add their own binary and template).
 var codexRoomHook func(f *fixture, r *codexRoom, section, templates map[string]any)
 
-func newP62Room(t *testing.T) *codexRoom {
+func newManagedCodexRoom(t *testing.T) *codexRoom {
 	t.Helper()
 	realCodex, err := exec.LookPath("codex")
 	if err != nil {
@@ -250,7 +250,7 @@ func (r *codexRoom) run(member, kind string, args map[string]any, within time.Du
 	if args == nil {
 		args = map[string]any{}
 	}
-	res := r.f.do(http.MethodPost, "/v1/workers/"+member+"/commands", r.owner, map[string]any{"kind": kind, "args": args, "idempotency_key": "p62-" + kind + "-" + randomHex32()[:10]})
+	res := r.f.do(http.MethodPost, "/v1/workers/"+member+"/commands", r.owner, map[string]any{"kind": kind, "args": args, "idempotency_key": "run-" + kind + "-" + randomHex32()[:10]})
 	var cmd codexCmd
 	res.decode(r.f.t, &cmd)
 	if res.Status != http.StatusCreated {

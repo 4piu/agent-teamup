@@ -292,7 +292,7 @@ func (f *fixture) do(method, path, handle string, body any) apiResult {
 		req.Header.Set("Authorization", "TeamupSession "+handle)
 	}
 	if method != http.MethodGet {
-		req.Header.Set("Idempotency-Key", fmt.Sprintf("p3-%d-%d", time.Now().UnixNano(), atomic.AddUint64(&requestCounter, 1)))
+		req.Header.Set("Idempotency-Key", fmt.Sprintf("storage-%d-%d", time.Now().UnixNano(), atomic.AddUint64(&requestCounter, 1)))
 	}
 	response, err := (&http.Client{Transport: transport, Timeout: actionTimeout}).Do(req)
 	if err != nil {
@@ -379,7 +379,7 @@ func protocolField(body map[string]any) map[string]any {
 func agentBody(subject, name string) map[string]any {
 	return map[string]any{
 		"adapter_id": "scripted-log-writer", "adapter_version": "1",
-		"subject_namespace": "p3", "subject_value": subject, "display_name": name,
+		"subject_namespace": "fixture", "subject_value": subject, "display_name": name,
 	}
 }
 

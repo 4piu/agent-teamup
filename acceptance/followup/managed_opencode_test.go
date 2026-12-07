@@ -42,9 +42,9 @@ type openCodeRoom struct {
 	sessions map[string]bool // sessions this run created, deleted at cleanup
 }
 
-// newP63Room builds the room with OpenCode (or the gate
+// newManagedOpenCodeRoom builds the room with OpenCode (or the gate
 // stand-in) and an opencode-worker template are added to the managed-worker room.
-func newP63Room(t *testing.T) *openCodeRoom {
+func newManagedOpenCodeRoom(t *testing.T) *openCodeRoom {
 	t.Helper()
 	if _, err := os.Stat(openCodeOpencode); err != nil {
 		t.Fatalf("fixture precondition: the owner's installed opencode: %v", err)
@@ -70,7 +70,7 @@ func newP63Room(t *testing.T) *openCodeRoom {
 		templates["opencode-worker"] = map[string]any{"adapter": "opencode-service", "sandbox": "danger-full-access"}
 	}
 	defer func() { codexRoomHook = nil }()
-	base := newP62Room(t)
+	base := newManagedCodexRoom(t)
 	r := &openCodeRoom{codexRoom: base, sessions: map[string]bool{}}
 	// The project's own BYOC plugin: installed before any worker starts.
 	base.f.must("connector", "opencode", "install")
@@ -464,7 +464,7 @@ func readlink(pid, name string) string {
 func TestManagedOpenCodeCreateOpenCodeWorker(t *testing.T) {
 	for _, name := range []string{"with-levels", "without-levels"} {
 		t.Run(name, func(t *testing.T) {
-			r := newP63Room(t)
+			r := newManagedOpenCodeRoom(t)
 			withLevels, withoutLevels := r.defaultEffortModels()
 			model := withLevels
 			if name == "without-levels" {
@@ -497,7 +497,7 @@ func TestManagedOpenCodeCreateOpenCodeWorker(t *testing.T) {
 
 // Teamup's tools work without asking; the MCP child runs in the project.
 func TestManagedOpenCodeToolsWorkWithoutAsking(t *testing.T) {
-	r := newP63Room(t)
+	r := newManagedOpenCodeRoom(t)
 	m, ses := r.createOC("start-worker")
 	s := r.mustWorkerServer(ses)
 	events, stop := s.events()
@@ -524,7 +524,7 @@ func TestManagedOpenCodeToolsWorkWithoutAsking(t *testing.T) {
 
 // The project's BYOC plugin stays out of a managed worker.
 func TestManagedOpenCodeProjectPluginStaysOut(t *testing.T) {
-	r := newP63Room(t)
+	r := newManagedOpenCodeRoom(t)
 	plugin := filepath.Join(r.f.project, ".opencode", "plugins", "teamup.js")
 	if _, err := os.Stat(plugin); err != nil {
 		t.Fatalf("fixture precondition: the project has its BYOC plugin: %v", err)
@@ -550,7 +550,7 @@ func TestManagedOpenCodeProjectPluginStaysOut(t *testing.T) {
 
 // Mail lands only when OpenCode is idle.
 func TestManagedOpenCodeMailLandsOnlyWhenIdle(t *testing.T) {
-	r := newP63Room(t)
+	r := newManagedOpenCodeRoom(t)
 	m, ses := r.createOC("reattach-worker")
 	r.ocTurn(m, ses, "(SERIAL-IDLE) Do nothing and end your turn.", "SERIAL-IDLE", false, 240*time.Second)
 	s := r.mustWorkerServer(ses)
@@ -571,7 +571,7 @@ func TestManagedOpenCodeMailLandsOnlyWhenIdle(t *testing.T) {
 func TestManagedOpenCodeHostRestartRecovers(t *testing.T) {
 	for _, kind := range []string{"host", "room"} {
 		t.Run(kind, func(t *testing.T) {
-			r := newP63Room(t)
+			r := newManagedOpenCodeRoom(t)
 			m, ses := r.createOC("o6-" + kind)
 			if kind == "host" {
 				hosts := codexProcesses(r.f.root, "teamup-session-manager")
@@ -806,7 +806,7 @@ func TestManagedOpenCodeChangeModel(t *testing.T) {
 			name = "default-without-levels"
 		}
 		t.Run(name, func(t *testing.T) {
-			r := newP63Room(t)
+			r := newManagedOpenCodeRoom(t)
 			var m, ses, next string
 			var effort any
 			if defaultWithoutLevels {
@@ -882,7 +882,7 @@ func TestManagedOpenCodeChangeModel(t *testing.T) {
 
 // Stop task interrupts a running turn.
 func TestManagedOpenCodeStopTask(t *testing.T) {
-	r := newP63Room(t)
+	r := newManagedOpenCodeRoom(t)
 	m, ses := r.createOC("limits-worker")
 	s := r.mustWorkerServer(ses)
 	events, stop := s.events()
@@ -904,7 +904,7 @@ func TestManagedOpenCodeStopTask(t *testing.T) {
 
 // Compact on an idle worker.
 func TestManagedOpenCodeCompact(t *testing.T) {
-	r := newP63Room(t)
+	r := newManagedOpenCodeRoom(t)
 	m, ses := r.createOC("compact-worker")
 	r.ocTurn(m, ses, "(ARCHIVE-READY) Do nothing and end your turn.", "ARCHIVE-READY", false, 240*time.Second)
 	r.waitIdle(m, 60*time.Second)
@@ -935,7 +935,7 @@ func TestManagedOpenCodeCompact(t *testing.T) {
 
 // Clear starts a new session through Create; the old one stays.
 func TestManagedOpenCodeClear(t *testing.T) {
-	r := newP63Room(t)
+	r := newManagedOpenCodeRoom(t)
 	m, old := r.createOC("clear-worker")
 	if c := r.run(m, "clear", nil, 180*time.Second); c.State != "done" {
 		t.Fatalf("clear: %+v", c)
@@ -956,7 +956,7 @@ func TestManagedOpenCodeClear(t *testing.T) {
 
 // Remove with keep and delete; archive is refused.
 func TestManagedOpenCodeRemove(t *testing.T) {
-	r := newP63Room(t)
+	r := newManagedOpenCodeRoom(t)
 	for _, option := range []string{"keep", "delete"} {
 		m, ses := r.createOC("archive-" + option)
 		if c := r.run(m, "remove", map[string]any{"conversation": option}, 120*time.Second); c.State != "done" {
@@ -985,7 +985,7 @@ func TestManagedOpenCodeRemove(t *testing.T) {
 
 // Add existing; the candidate appears within one heartbeat plus 1 s.
 func TestManagedOpenCodeAddExisting(t *testing.T) {
-	r := newP63Room(t)
+	r := newManagedOpenCodeRoom(t)
 	model := r.freeModels()[0]
 	r.f.waitFor(30*time.Second, func() bool { _, ok := r.adapters()["opencode-service"]; return ok }, "the OpenCode adapter in the report")
 	s := r.ocStart(r.f.project)
@@ -1063,7 +1063,7 @@ func TestManagedOpenCodeAddExisting(t *testing.T) {
 
 // OpenCode has no auto-compact limit.
 func TestManagedOpenCodeNoAutocompactLimit(t *testing.T) {
-	r := newP63Room(t)
+	r := newManagedOpenCodeRoom(t)
 	a := r.adapters()["opencode-service"]
 	if a.Adapter == "" {
 		t.Fatalf("PRODUCT_FAILURE: no opencode-service adapter in the report")
@@ -1097,7 +1097,7 @@ func TestManagedOpenCodeNoAutocompactLimit(t *testing.T) {
 
 // The capability report lists the registered adapters with their interface values.
 func TestManagedOpenCodeCapabilityReport(t *testing.T) {
-	r := newP63Room(t)
+	r := newManagedOpenCodeRoom(t)
 	got := r.adapters()
 	type want struct {
 		compact, stop, model bool
@@ -1145,7 +1145,7 @@ func TestManagedOpenCodeCapabilityReport(t *testing.T) {
 
 // A session deleted natively while stopped needs you.
 func TestManagedOpenCodeConversationLost(t *testing.T) {
-	r := newP63Room(t)
+	r := newManagedOpenCodeRoom(t)
 	m, ses := r.createOC("delivery-worker")
 	r.run(m, "stop", nil, 60*time.Second)
 	r.f.waitFor(30*time.Second, func() bool { s, _, _ := r.worker(m); return s == "stopped" }, "worker stopped")
@@ -1180,7 +1180,7 @@ func envOf(env []string, key string) string {
 // OpenCode's own DELETE /api/credential/{id}. The owner's real store is never
 // Written. Oracle: Start ends needs_you with the sign-in text.
 func TestManagedOpenCodeNoSignIn(t *testing.T) {
-	r := newP63Room(t)
+	r := newManagedOpenCodeRoom(t)
 	var model string
 	for _, m := range r.freeModels() {
 		if strings.HasPrefix(m, "opencode-go/") {
@@ -1303,7 +1303,7 @@ func TestManagedOpenCodeNoSignIn(t *testing.T) {
 // before the tools were ready). Read from Teamup's side, not from the model's
 // Choice to call a tool (Alice, 2026-11-05 19:07).
 func TestManagedOpenCodeToolsReadyOnTheFirstMessage(t *testing.T) {
-	r := newP63Room(t)
+	r := newManagedOpenCodeRoom(t)
 	began := time.Now()
 	m, ses := r.createOC("restart-worker")
 	// The first message lands, its turn ends, and the room shows it Seen.
@@ -1329,7 +1329,7 @@ func TestManagedOpenCodeToolsReadyOnTheFirstMessage(t *testing.T) {
 // and writes nothing; the host never sees them. The host-log arm and the arm where
 // A host started with such a config exits are retired.
 func TestManagedOpenCodeTemplateRules(t *testing.T) {
-	r := newP63Room(t)
+	r := newManagedOpenCodeRoom(t)
 	for _, c := range []struct {
 		name        string
 		template    map[string]any

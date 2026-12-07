@@ -202,7 +202,7 @@ func TestUpgradedRoomRefusesRunningConnector(t *testing.T) {
 	}
 	// The room must now expect protocol 2: a protocol-1 bootstrap is refused.
 	probe := f.do(http.MethodPost, "/v1/sessions/agent", "", map[string]any{
-		"adapter_id": "scripted-log-writer", "adapter_version": "1", "subject_namespace": "p3", "subject_value": "post-upgrade-probe",
+		"adapter_id": "scripted-log-writer", "adapter_version": "1", "subject_namespace": "fixture", "subject_value": "post-upgrade-probe",
 		"display_name": "Upgrade probe", "connector_protocol": 1,
 	})
 	if probe.errorCode() != "teamup_updated" {

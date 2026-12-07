@@ -65,7 +65,7 @@ func hostfixCodexRoom(t *testing.T) *codexRoom {
 		}
 	}
 	defer func() { codexRoomHook = nil }()
-	return newP62Room(t)
+	return newManagedCodexRoom(t)
 }
 
 // otherPair is a listed model and effort other than the current pair, the same
@@ -385,7 +385,7 @@ func hostfixOpenCodeRoom(t *testing.T) *hostfixOC {
 		templates["opencode-worker"] = map[string]any{"adapter": "opencode-service", "sandbox": "danger-full-access"}
 	}
 	defer func() { codexRoomHook = nil }()
-	base := newP62Room(t)
+	base := newManagedCodexRoom(t)
 	return &hostfixOC{codexRoom: base, wrapper: wrapper}
 }
 

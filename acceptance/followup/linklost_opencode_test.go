@@ -17,7 +17,7 @@ import (
 //
 // Run: go test -tags 'acceptance managedagents' -count=1 -timeout 30m -v -run '^TestLinklostOpenCodeConnectorLost$' ./acceptance/followup
 func TestLinklostOpenCodeConnectorLost(t *testing.T) {
-	r := newP63Room(t)
+	r := newManagedOpenCodeRoom(t)
 	m, ses := r.createOC("ll-a7")
 	pid, env := r.mcpChildOf(ses)
 	if pid == "" {
