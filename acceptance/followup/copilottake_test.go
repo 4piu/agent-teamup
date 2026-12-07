@@ -96,7 +96,7 @@ func TestCopilottakeStopBeforeOutput(t *testing.T) {
 		r.waitSeen(msg, m, 30*time.Second)
 		r.waitIdle(m, 60*time.Second)
 		if p.Stop != "cancelled" || len(updates) > 0 {
-			continue // Copilot answered first: B-1 holds by the update; try again for the quiet case
+			continue // Copilot answered before the update. Try again to exercise the quiet case.
 		}
 		if !r.traceHas(m, ctLandStarted) {
 			t.Errorf("COPILOTTAKE_PRODUCT_FAILURE: the quiet cancelled turn left no land_started in the delivery trace")

@@ -93,7 +93,7 @@ func TestUpgradeFromBrokenBuild(t *testing.T) {
 
 	r.upgrade(builds.candidate)
 
-	t.Run("C-6 leftovers clear in one step each", func(t *testing.T) {
+	t.Run("leftovers clear in one step each", func(t *testing.T) {
 		defer r.use(t)()
 		for _, binding := range leftoverBindings {
 			id, _ := binding["binding_id"].(string)
@@ -115,13 +115,13 @@ func TestUpgradeFromBrokenBuild(t *testing.T) {
 			t.Errorf("member %s from the failed attempt is still in the room: %s", id, compact(r.member(id), "name", "kind", "presence", "state"))
 		}
 	})
-	t.Run("C-7 the install replaced the old plugin and a worker starts", func(t *testing.T) {
+	t.Run("the install replaced the old plugin and a worker starts", func(t *testing.T) {
 		defer r.use(t)()
 		t.Logf("the install changed the plugin file: %v", !bytes.Equal(r.pluginFile(), oldPlugin))
 		w := r.mustSpawn(variantModel)
 		r.expectManagedOnline(w, "C-7")
 	})
-	t.Run("C-7 a stale plugin at start is refused with K7", func(t *testing.T) {
+	t.Run("a stale plugin at start is refused with K7", func(t *testing.T) {
 		defer r.use(t)()
 		path := filepath.Join(r.path, ".opencode", "plugins", "teamup.js")
 		current := r.pluginFile()
