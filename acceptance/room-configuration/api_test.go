@@ -19,6 +19,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectorprotocol"
 )
 
 // This file is the host-side half of the room-configuration fixture: an operator HTTP client
@@ -123,7 +125,10 @@ func (f *fixture) do(method, path, handle string, body any) apiResult {
 
 func (f *fixture) operator() string {
 	f.t.Helper()
-	result := f.do(http.MethodPost, "/v1/sessions/operator", "", map[string]any{"attach_human": false})
+	result := f.do(http.MethodPost, "/v1/sessions/operator", "", map[string]any{
+		"attach_human":       false,
+		"connector_protocol": connectorprotocol.Current(),
+	})
 	var session struct {
 		Handle string `json:"session_handle"`
 	}

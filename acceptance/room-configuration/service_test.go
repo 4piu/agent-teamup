@@ -66,13 +66,37 @@ func (f *fixture) installService(pluginID string) *serviceFixture {
 	}
 	const fixturePackage = "./acceptance/room-configuration/fixture-service"
 	f.goBuild(filepath.Join(bundle, "teamup-config-fixture-service"), fixturePackage, "acceptance")
-	manifest, err := os.ReadFile(filepath.Join(f.repoRoot(), fixturePackage, "manifest.json"))
+	repo := f.repoRoot()
+	manifestBytes, err := os.ReadFile(filepath.Join(repo, fixturePackage, "manifest.json"))
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	manifest = []byte(strings.Replace(string(manifest), `"plugin_id": "fixture.configuration"`, `"plugin_id": "`+pluginID+`"`, 1))
+	var manifest map[string]any
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
+		f.t.Fatal(err)
+	}
+	manifest["plugin_id"] = pluginID
+	if pluginID == sessionManagerID {
+		const templatesSchema = "schemas/templates.schema.json"
+		schema, err := os.ReadFile(filepath.Join(repo, "plugins/session-manager", templatesSchema))
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		schemaPath := filepath.Join(bundle, templatesSchema)
+		if err := os.MkdirAll(filepath.Dir(schemaPath), 0o700); err != nil {
+			f.t.Fatal(err)
+		}
+		if err := os.WriteFile(schemaPath, schema, 0o600); err != nil {
+			f.t.Fatal(err)
+		}
+		manifest["config_schemas"] = map[string]string{"templates.json": templatesSchema}
+	}
+	manifestBytes, err = json.Marshal(manifest)
+	if err != nil {
+		f.t.Fatal(err)
+	}
 	defaults, _ := json.Marshal(map[string]any{"state_dir": state})
-	for name, data := range map[string][]byte{"manifest.json": manifest, "THIRD_PARTY_NOTICES.txt": []byte("Test fixture has no third-party dependencies.\n"), "config-defaults/settings.json": defaults} {
+	for name, data := range map[string][]byte{"manifest.json": manifestBytes, "THIRD_PARTY_NOTICES.txt": []byte("Test fixture has no third-party dependencies.\n"), "config-defaults/settings.json": defaults} {
 		if err := os.WriteFile(filepath.Join(bundle, name), data, 0o600); err != nil {
 			f.t.Fatal(err)
 		}
