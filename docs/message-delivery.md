@@ -51,7 +51,9 @@ Delays start with the oldest waiting message at that priority. When one priority
 
 ### Details
 
-Add `--priority urgent` or `--priority low` to change priority. Add `--reply-to MESSAGE_ID` to link a terminal reply. Text is Markdown by default. Use `--format text/plain` for literal text. The Web UI renders Markdown including tables, without embedded HTML or images.
+Add `--priority urgent` or `--priority low` to change priority. Add `--reply-to MESSAGE_ID` to link a terminal reply.
+
+Text is Markdown by default. Use `--format text/plain` for literal text. The Web UI renders Markdown including tables, without embedded HTML or images.
 
 If the response is lost, retry the identical command with its printed `--idempotency-key`. Within `idempotency_ttl_ms` the same key and content return the first result. The default is 24 hours.
 
