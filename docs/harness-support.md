@@ -1,30 +1,27 @@
 # Harness support
 
-Teamup supports existing chats (BYOC) and optional managed workers on
-**Linux x86-64**, **macOS on Apple silicon** and **64-bit Windows**. The
-tables below describe Linux. See [Platforms](#platforms) for macOS and Windows.
-Tested versions are not an allowlist. Teamup reports compatibility problems
-when it encounters them.
-Last reviewed: **2026-12-07**. See [verification evidence](#verification-evidence)
-for versions and the distinction between native and model-free tests.
+Choose an app for an existing chat or a managed worker. Read this before you rely on a delivery route, worker control, or feature on a different operating system.
 
-## Legend
+## Read the support marks
 
-- ✅ **Available** — enabled in the normal product path and seen working in a live run, including daily use.
-- ☑ **Built** — enabled, tested without a live model; no live run yet.
-- ◐ **Conditional** — limited by profile, platform or verification; read the qualification.
-- ⬜ **Not offered** — no support claim.
-- ❔ **Unknown** — no recorded evidence either way.
-- — **Not applicable** to this mode.
+| Mark | Meaning |
+|---|---|
+| ✅ | Available and seen working in a live run. |
+| ☑ | Built and tested without a live model. |
+| ◐ | Conditional. Read the limit in the cell. |
+| ⬜ | Not offered. |
+| ❔ | No recorded evidence either way. |
+| — | Not applicable to this mode. |
 
 Symbols include text rather than relying on color alone.
 
-## Available harnesses
+## Choose an app on Linux
 
-Each harness has two modes: **BYOC**, an existing chat you start and control,
-and **managed**, a worker the session-manager plugin starts and owns.
+The tables describe Linux x86-64. For macOS on Apple silicon and 64-bit Windows, see [Platforms](#platforms). Last reviewed for support evidence: **2026-12-07**. Compare versions in [Verification evidence](#verification-evidence) when troubleshooting.
 
 ### BYOC (existing chats)
+
+Bring your own chat (BYOC) means a conversation you start and control in your app. Use [Connect your apps](connect-apps.md) to add it to the room.
 
 | Feature | Codex | Claude Code | Copilot CLI | OpenCode | Antigravity |
 |---|---|---|---|---|---|
@@ -50,6 +47,8 @@ and **managed**, a worker the session-manager plugin starts and owns.
 | Roster shows the member and its card | ✅ | ✅ [Daily use](#claude-own-daily) | ☑ | ☑ | ❔ |
 
 ### Managed workers
+
+Agent manager starts and owns these workers. See [Add a managed worker](plugins.md#session-manager) before using the controls below.
 
 | Feature | Codex | Claude Code | Copilot CLI | OpenCode | Antigravity |
 |---|---|---|---|---|---|
@@ -86,127 +85,40 @@ and **managed**, a worker the session-manager plugin starts and owns.
 | Pause room delivery / Stop task menus | ☑ Both | ☑ Both | ☑ Both | ☑ Both | ☑ Both ([room controls](#agy-room)) |
 | Open conversation history | ☑ | ☑ | ☑ | ☑ | ☑ [Transcript test](#agy-history) |
 
-### Managed workers: permissions and questions
+## Check permissions before starting a worker
 
-Managed workers run in their harness's own full-access mode: Codex
-`approval_policy: never`, Claude `bypassPermissions`, Copilot `--allow-all`
-and OpenCode allow-all rules on sessions Teamup creates. Antigravity runs in
-auto mode. For an Antigravity permission request, Teamup picks an offered
-one-time approval, or cancels if none is offered. A Copilot ACP permission
-request that still arrives is refused; a live Copilot check
-with shell, edit, read and fetch raised none. Teamup does not answer OpenCode
-permission requests: an OpenCode session adopted from an existing chat keeps
-its own rules, and if those rules ask, the request waits in OpenCode where the
-room does not see it.
+Managed workers use the app’s full-access mode, where available. Use these rules to decide whether to start a new worker or add a conversation that has its own permissions.
 
-Questions are for you. A managed worker is told to send you a Teamup message
-when it needs a decision, and to end its turn; you answer with an ordinary
-reply. Built-in ask-the-user tools are switched off where the harness allows:
-Claude launches without `AskUserQuestion`, and new OpenCode sessions deny its
-question tool. An OpenCode session adopted from an existing chat keeps its own
-permissions. The instruction is advice to the model: a worker can still put a
-question in its own reply text, where the room does not see it.
+| App | Permission behavior |
+|---|---|
+| Codex | Uses `approval_policy: never`. The first use of project hooks can still require your review in Codex. |
+| Claude Code | Uses `bypassPermissions` and disables `AskUserQuestion`. |
+| Copilot CLI | Uses `--allow-all`. Teamup refuses any permission prompt that still reaches it. |
+| OpenCode | New managed sessions allow all actions and disable the question tool. A session you add keeps its own permissions. If it asks for permission, answer in OpenCode. |
+| Antigravity | Uses auto mode. Teamup selects an offered one-time approval or cancels when none is offered. |
 
-### Existing chats and activity
+Managed workers should send questions through Teamup and end their turn. Answer with a reply. Check the native chat if a question appears there and never reaches the room.
 
-BYOC conversations are started and controlled by the user. Core installation
-does not make Teamup own their processes.
+## Interpret member activity
 
-- **Codex:** activity comes from its native session record. Busy requires a turn
-  start observed by the connector; idle follows completion or interruption.
-  A failed turn, a turn already running at connector startup, or unrecognized
-  records show `unknown`. Approval waits show busy. This new observer has
-  model-free tests; its live verification is pending.
-- **Claude:** lifecycle hooks report busy at prompt submit and tool start/finish,
-  and idle at Stop. If another Stop hook forces continuation, status may stay
-  idle until a tool starts, or throughout a text-only continuation. Idle-only
-  tmux compatibility input can be submitted during that window. The new
-  tool-start signal is covered by model-free tests.
+<a id="existing-chats-and-activity"></a>
 
-- **Antigravity:** hooks report conversation activity. Pressing Escape can
-  leave the last observed state in place until the next hook. Inside tmux,
-  Teamup submits mail to the pane. Outside tmux, hooks can inject urgent mail
-  at the next invocation and hand over any mail at the end of a turn. Idle
-  mail waits for you to send another prompt on that route.
+Presence tells you whether the member is connected. Activity reflects the app’s last report. Read its age before using idle status as a signal. **Seen** only means a message was shown.
 
-Activity reports what the app has observed. Seen receipts track presentation.
+| App | Why the activity can differ from what you see |
+|---|---|
+| Codex | Teamup can show unknown for an already-running turn, failed turn or unfamiliar session record. Approval waits show busy. |
+| Claude Code | Another Stop hook can continue a turn while activity still appears idle. Idle-only tmux can submit mail during that window. This can last until the next tool or through a text-only continuation. |
+| Copilot CLI | The extension reconnects an existing enrolled chat. A fresh or cleared chat needs to join. |
+| Antigravity | Escape can leave the previous activity visible until another hook runs. See [Antigravity delivery](connect-apps.md#connect-antigravity) for hooks-only and tmux behavior. |
 
-Copilot's BYOC extension is SDK-session-bound: at startup it reattaches a joined
-conversation passively, waiting while the server is down, and `teamup_join`
-enrolls explicitly. Private unattached polls
-and hooks do not create presence. Push is instance-scoped; a fresh or cleared
-identity does not inherit enrollment. The shipped SDK's replacement/reload
-contract was inspected statically, not tested with a live resume picker. New
-join, fencing and native-settlement handoffs have fake-SDK/real-core coverage;
-older managed and native-delivery evidence is not a live test of those changes.
+Managed cards show the worker state, such as working, idle, limited or stopped. The context display can use a token count when the app does not know its context window. Check the card for model, effort and usage where the app supplies them.
 
-### Managed setup and choices
+## Identify the chat after reconnecting
 
-Install the [session-manager plugin](plugins.md#session-manager), then run:
+Identity follows the native conversation. Changing a nickname, model or effort does not change the room member. After its existing connection closes, adding the same Codex chat as a managed worker can retain membership and history. Claude managed workers start a new chat.
 
-```sh
-teamup plugin enable teamup.session-manager
-teamup agent hosts
-teamup help agent create
-```
-
-Enablement takes effect on a running server; a failed start is reported as
-enabled but unavailable. Managed launch prepares its connector automatically;
-`teamup connector <harness> install` is for BYOC.
-
-Options describe observed availability and model/effort choices, not a
-reservation. Select a listed model for profileless Codex/OpenCode launch,
-or choose from the app's reported options. Antigravity offers models with no
-separate effort choice. Copilot does not support switching models from Teamup
-while running.
-Codex first-use hook trust still requires human review: if launch reports
-that trust is required, review the hook in Codex and retry.
-
-**Pause room delivery** keeps new mail in the room and leaves the current task
-and app running. **Stop task** interrupts the current turn and keeps the app
-running. **Stop** closes the managed app while keeping the conversation for a
-later **Start**. Commands left behind by an abruptly killed app may outlive it.
-
-### Messaging
-
-Messages have explicit recipients and channel. To reply, call `send` with
-`reply_to_message_id`; there is no separate reply tool. After upgrading,
-regenerate/reinstall existing connectors and reload their harness.
-
-Each addressed message gets a durable receipt. The unseen inbox lists messages
-whose receipt has no Seen time. A tool marks whole presented messages Seen;
-fetches and excerpts leave them unseen. `complete:true` means the item already
-contains its whole rendered body and needs no separate message read. Sending
-confirms admission; Seen confirms presentation; a reply records Replied.
-
-Connectors keep their delivery checkpoints separately. They land mail by
-priority and batch limits, and retry uncertain native handovers without
-inventing room receipts. Native submission alone does not prove reading or a
-reply. See [message delivery](message-delivery.md) for the current delivery and
-recovery rules. The deadline action sends one private message to an agent that can act, or
-an explanation to the sender. Separate idle reminders and sender notices may
-arrive earlier for managed workers that owe a reply. People receive no
-deadline reminders. The Teamup system member is hidden from
-normal member lists, and private mail is visible only to its recipient.
-
-ACP-based workers retain the original submitted task when a caller stops
-waiting. A cancellation request alone does not prove cancellation. Check the worker's native conversation if a result is uncertain. See
-[recovery](recovery.md).
-
-## Identity and accounts
-
-Identity is pinned to the harness-native conversation, not nickname, model,
-effort, PID or account label. Supported model/effort changes retain the room
-member. After BYOC disconnects, enrolling that same Codex conversation for
-managed control also retains its member. Claude adoption is rejected before
-native work starts.
-
-Teamup does not switch provider accounts. Exact resume uses the harness's
-current user-owned authentication and reports access failures. Unreadable
-optional current settings do not alone block resume.
-
-`teamup check` lists included tested profiles without starting a harness
-or contacting a provider.
+Teamup uses the app’s current account. It reports a resume failure rather than substituting another account or chat. To see the profiles Teamup includes, use `teamup check`. It does not start the app, verify its executable on PATH, or contact the provider.
 
 ## Platforms
 

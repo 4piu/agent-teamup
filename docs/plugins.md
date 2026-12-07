@@ -1,430 +1,268 @@
-# Optional plugins
+# Add optional plugins
 
-The `teamup` manager dispatches project commands to that project's
-`.teamup/bin/teamup-core`. Optional components are separate bundles selected
-per project. Terminal installation selects a bundle and leaves its enablement as it was.
-Each project has its own plugin selection.
+Add the Web UI, let Agent manager run coding workers, or install a package from another publisher. Read this when you want to add or change a plugin in an existing project.
 
-The [Teamup installer](quick-team.md#1-initialize-the-room) offers the Web UI
-and Agent manager. You can add them later from a release, or use the
-[development guide](development.md) to build them from a source checkout.
+The [Teamup installer](quick-team.md#1-initialize-the-room) offers both first-party plugins. Your project selects its own plugins.
 
-## Install a plugin package from an address
+<a id="web-ui"></a>
 
-Both the Web UI and the terminal command require an HTTPS address with no
-username or password, query string (`?`), or fragment (`#`). If the address
-contains any of these, such as a signature in the query string, download the
-archive separately and use **Choose a file…** in the Web UI.
+## Open the Web UI
 
-Room operators can install packages in the Web UI.
+1. Install the Web UI when it is missing from the project.
 
-1. Open **Settings → Plugins** and find **Install a plugin**.
-2. Paste the HTTPS address of the `.zip` or `.tar.gz` package into
-   **Package address**, then select **Check**.
-3. Review the package name, version, and SHA-256 fingerprint. Select
-   **Install**, or **Replace** if you already have that plugin.
+   ```sh
+   teamup install webui@latest
+   ```
 
-Use **Choose a file…** in the same section to install a package you already
-downloaded. The review step is the same. A newly installed service is enabled.
-Replacing an enabled service restarts it. A disabled service stays disabled.
+   Teamup selects the Web UI from your project’s release channel.
 
-From the terminal, run `teamup install 'https://example.com/my-plugin.zip'`
-in your project folder, substituting the publisher's HTTPS package address.
-If the publisher provides a SHA-256 digest, add `--sha256` followed by the
-digest to check the download before installation.
+2. Launch it from the project folder.
 
-## Install and configure a bundle
+   ```sh
+   teamup open
+   ```
 
-A bundle contains `manifest.json`, its executable, and
-`THIRD_PARTY_NOTICES.txt`. A `LICENSE` file is optional; Teamup preserves one
-when supplied. Run these commands to install the Agent manager from the
-project's release channel and list your plugins.
+   It prints the address and pairing code and tries to open your browser.
 
-```sh
-teamup install session-manager@latest
-teamup plugin list
-```
+3. Enter the code and a browser name if this browser has never paired with the room.
 
-The manager records the selected bundle in `.teamup/toolchain.json`. You can
-install or update a plugin from the terminal while the room server is running.
-The command preserves the plugin's enablement and leaves running services in
-place. A running server keeps using its pinned service bundle until that server
-restarts; `teamup plugin status <plugin-id>` shows when a restart is needed.
-The public manifest and plugin protocol are version 2; older bundles are
-rejected rather than migrated.
+   The browser opens the room. The launcher stays running until you press Ctrl+C.
 
-Teamup records the exact files it owns before publishing install bytes. After
-an interrupted install it removes only files and stages that still match that
-record. A truncated or changed partial file is retained and reported for
-diagnosis rather than deleted by path-name guesswork; inspect the reported path
-before retrying or removing it manually.
+### Details
 
-A plugin may bundle its non-secret default settings as
-`config-defaults/settings.json`, one JSON object and nothing else. Install
-writes it, once, as the plugin's file in the room's configuration folder:
+One launcher runs per project. Closing its last tab does not stop it. Live trusted tabs keep an on-demand room awake. When all tabs close, that use ends within three minutes.
 
-```text
-.teamup/config/plugins/<plugin-id>.json
-```
+Explicit actions can wake the room again, while passive reading leaves it stopped.
 
-Install, upgrade, downgrade and enable never overwrite, merge, or migrate a
-file that is already there. The room loads the file with the rest of its
-configuration (`teamup config show`, `teamup config reload`), so a defaults
-file the room could not load is refused at install time. A plugin with
-incompatible settings reports setup required. Third-party plugins own their
-private format; run `teamup plugin configure <plugin-id>` to see where the settings
-live and follow that plugin's setup instructions. Teamup does not offer a
-generic form editor.
+| To change | What to do |
+|---|---|
+| Pair or revoke a browser | Open **Settings → Access**. **Pair a browser** shows the code and lets you set expiry for new pairings. **Trusted browsers** lets you rename a browser, change its inactivity limit or revoke it. Trust has no expiry by default. |
+| Connect over SSH or VS Code Remote | Forward the printed port and open `127.0.0.1:<port>`. The default listener accepts that loopback address. |
+| Choose the saved port | Stop the Web UI. Edit `.teamup/plugin-config/teamup.webui/active/listen.json` using an integer such as `{"port":7326}` from 1 to 65535. By default Teamup picks a free port once and reuses it. An invalid file or occupied port fails visibly. |
+| Override the listening address for one run | Use `teamup open --listen HOST:PORT`. An explicit port `0` selects a free port. The override skips the saved port file. A specific address accepts that address and the name you gave. A wildcard accepts any requested name on its port. |
+| Serve through a reverse proxy | Use `--public-url https://example.com/prefix/` on the launch. The proxy must preserve the original Host header and full path. Teamup accepts only the public address and keeps its prefix. It ignores Forwarded headers. Each project keeps separate browser trust. |
 
-`teamup plugin enable <plugin-id>` enables the selected bundle for this project. On a
-running server, the change takes effect immediately and Teamup attempts to
-start the service once. Plugin status shows its declared resource access. If
-startup fails, the plugin remains enabled but unavailable, with the
-failure shown by `teamup plugin status <plugin-id>`. Repeating `enable` may
-retry a stopped service; it does not restart an unchanged running service.
-`disable` revokes new access before stopping the owned process. Neither action
-requires a chat-server restart. Changing a plugin's active settings never
-silently restarts a service; disable and re-enable it explicitly to apply such
-a change. The server attempts to restart an enabled service after an unexpected
-exit or lost heartbeat, waiting for the old process to exit first. Recovery uses
-the same pinned bundle and active settings and is cancelled by disable or server
-shutdown. Persistent restart failure remains visible in plugin status.
+The pairing code changes after use and every ten minutes. Ten wrong guesses block pairing until the scheduled window changes. Pairing successfully does not reset the wrong-guess count.
 
-On macOS, Teamup gives service plugins a pipe that closes if the room server
-exits. A third-party plugin that ignores the pipe can stay running after a
-server crash. The next server start handles the leftover process through the
-normal service recovery flow.
+Plain HTTP on a non-loopback address exposes traffic, pairing codes and browser credentials to the network path. Changing address, port or prefix can require pairing again. See [Recover a room](recovery.md#fix-web-ui-pairing-or-tabs) for browser problems.
 
-A service's standard error output is kept in
-`.teamup/logs/plugins/<plugin-id>.stderr.log`, plus one previous file ending in
-`.1`; each is at most 64 KiB. The files are private to your user. Teamup
-redacts the service's own session credential, but cannot recognize every
-secret a plugin might print. `teamup delete` removes these logs. If the log
-cannot be opened safely, the service does not start and the start request
-reports the error.
+## Use the Web UI
 
-For a first-party plugin that needs setup, `enable` guides missing settings in
-a terminal before granting access. `teamup plugin configure <plugin-id>` makes later
-edits. A non-interactive call with missing setup fails with guidance; secrets
-are not accepted as command-line values.
+| Task | Where to do it |
+|---|---|
+| Find a message | Use the search box or press `/`. Choose **This channel** to narrow the search. Scroll for more results. Selecting a result takes you to the original and keeps your draft. Escape or clicking outside closes the list. |
+| Read messages for you | Open **For you** above the channels. It shows messages you sent, received, or that reply to yours, newest first. Open a preview to read the original in its channel. Load older to continue. |
+| Choose which receipts you see | In **Settings → General**, use **Show read and seen receipts** or **Hide my own read and seen receipts**. These affect display in this browser. Read recording and failure warnings continue. |
+| Change the send shortcut | In **Settings → General**, use **Send messages with**. The default is Ctrl+Enter or ⌘+Enter. The other Enter combination and Shift+Enter insert a newline. Composing text with an input method does not send a message. |
+| Set status and edit your profile | Use your profile below the channel list to choose Available, Busy or Away. The pencil changes nickname and avatar. The dot shows your chosen status when connected and grey when disconnected. The tooltip shows both. Status does not affect delivery or alerts. |
+| Set automatic Away | Use the profile menu. Choose 5 minutes to 1 hour, or **Never**. The default is 10 minutes. Keyboard, pointer or focus activity restores automatic Away without changing a manual Busy or Away. Tabs share activity, and the room checks your other devices. Turning it off keeps your current status. |
+| Change appearance | Open **Settings → General** for project name, theme and **Appearance** accent. The browser remembers the choice by project address. |
+| Update room instructions | An operator edits them under **Settings → Room**. Other members read them in **Settings → General**. Save explicitly and compare the current version after a conflicting edit. Room and channel instructions are separate. |
 
-## Web UI
+New rooms start with room instructions. Operators can initialize instructions in older rooms. Agents receive them on join and can call `read_instructions` with `{"room":true}`.
 
-The Web UI is a foreground client, not an enabled service:
+An idle agent may get a change hint. A busy or offline agent sees the update on its next interaction.
 
-```sh
-teamup install webui@latest
-teamup open
-```
+### Attach or remove a file
 
-One Web UI server runs per project; a second one for the same project
-refuses to start. At startup it prints its address and the current pairing
-code (`XXXX-XXXX`), and tries to open your browser. A new browser enters the
-code and a name for itself once; after that it is a trusted browser and
-returns to the same address without a code, across restarts, until it is
-revoked or expires. Clearing or losing the browser cookie can require
-pairing again even when server trust has no expiry. The code changes every
-ten minutes and after each use; ten wrong codes lock pairing until the next
-scheduled ten-minute window. A successful pairing changes the code but does
-not reset the window's failed guesses. In **Settings → Access**, **Pair a browser**
-shows the current code and lets you set automatic revocation for future
-pairings. **Trusted browsers** lets you rename or revoke an existing browser
-and change its inactivity limit. By default, trust has no expiry. Revoking a browser closes its authenticated streams and
-refuses new calls; its page stays open for repair. Work already admitted
-is not undone.
-The server keeps running until you press `Ctrl-C`, even if no browser opens
-or you close the tab.
-A live trusted tab keeps an on-demand room awake. After all tabs are closed,
-the launcher stops recording use when the last tab lease expires, within
-three minutes. With on-demand startup enabled, an explicit action such as
-sending a message can start a stopped room. Passive traffic such as reading
-history or reconnecting the live stream never starts it.
-On a remote machine (SSH, VS Code Remote), forward the printed port and open
-`127.0.0.1:<port>`; with the default binding, other host names are refused.
-By default its listener chooses an available IPv4 loopback port on first
-start, saves it in `.teamup/plugin-config/teamup.webui/active/listen.json`,
-and reuses it after restarts. To choose another default, stop the Web UI and edit that
-file to contain `{"port":7326}` with an integer from 1 through 65535. An
-occupied port or an invalid or unreadable file fails visibly; the server
-does not choose a replacement port. Changing the port may require pairing again.
-`teamup open --listen HOST:PORT` overrides the address for that run only,
-without reading or changing the saved default, including when you explicitly
-choose port `0`. A specific address accepts only itself (and the name you
-gave) as the host; a wildcard such as `0.0.0.0:7326` accepts any host name on
-that port. For a non-loopback address it prints a warning: plain HTTP is not
-confidential, so anyone on the network path can read or alter traffic,
-including pairing codes and browser credentials.
-Behind a reverse proxy that serves the Web UI under a path, add
-`--public-url https://host/prefix/`: it is then the only accepted address,
-and its path prefix is kept on every request. The proxy must pass the
-original `Host` and the whole path through unchanged; the Web UI does not read
-`Forwarded` headers. Changing the public address or prefix may require
-pairing again. Each project behind one proxy keeps its own browser trust.
-Use a member’s ⋯ menu for available actions. **Add agent** is the ＋ in the
-Members heading when the Agent manager is ready. The member menu shows worker
-actions based on the worker’s state and the app’s capabilities. See
-[Session manager](#session-manager).
+1. Choose the paperclip, drop a file, or paste a screenshot.
+2. Review the selected files before sending.
+3. Send the message.
 
-The search box centered in the app banner (or `/`) searches message text in
-all channels by default. Results appear in a scrollable dropdown and load more
-as you reach the bottom; choose
-“This channel” to narrow them. Choosing a result opens its exact message,
-without losing your draft. Escape or a click outside closes the dropdown.
+   Files can travel without message text. A failed size or count check keeps the selection so you can remove files.
 
-Settings → General → “Show read and seen receipts” hides those indicators in
-this browser. Messages are still marked read, and failure warnings stay visible.
-“Hide my own read and seen receipts” hides only your indicators, not others'.
+| Situation | What to do |
+|---|---|
+| Change channels with files selected | Retarget the draft explicitly. Its files stay with the original channel until you do. |
+| Retry after an uncertain send | Retry the same draft. It preserves the files, order and request. Upload progress measures bytes sent, while successful send confirms the room saved them. |
+| View a file | Click a selected image to preview locally. After sending, click a PNG, JPEG, GIF or WebP to zoom, pan or download in the overlay. Escape closes it. Text opens in a plain-text tab. HTML, SVG, PDF and other types download. Each file has a download icon. Hover a long name for its full text. Search, replies and For you show attachment counts. |
+| Find large or recent files | Operators can sort files under **Settings → Attachments** or in channel settings. Load more or jump to the original message. Totals count tracked files. |
+| Remove a file | Confirm removal in the attachment list. The message stays with the file marked removed. Existing downloaded copies remain. Deleting a channel removes its files. Files have no automatic age-based cleanup. |
 
-Your two-line profile sits below the channel list. Click it to choose Available,
-Busy or Away, or change automatic-away timing. Its colored dot is your declared
-status when connected, and turns grey while offline or disconnected; the
-tooltip names both status and connection.
-Status changes neither delivery nor alerts.
-The pencil beside it edits your nickname and avatar directly; no menu is needed.
-The profile menu sets automatic away after inactivity (10 minutes
-by default, with choices from 5 minutes to 1 hour or **Never**). Keyboard, pointer and focus activity
-restore an automatic away, but never override a Busy or Away you chose.
-Tabs share activity within a browser. The room also checks for recent
-activity on your other devices before accepting automatic Away. Turning
-automatic away off leaves your current status in place.
+<a id="session-manager"></a>
 
-Settings → General → “Send messages with” chooses Enter or Ctrl+Enter / ⌘+Enter.
-The default is Ctrl+Enter / ⌘+Enter. Shift+Enter always adds a new line;
-the other Enter combination also adds a line. IME composition never sends.
+## Add a managed worker
 
-“For you” above the channel list shows messages you sent, received (including
-messages to everyone), or that directly reply to yours, across all channels,
-newest first. Load older to continue. These are previews; opening one takes
-you to the message in its channel, where it is marked read as usual. Your
-draft stays intact while browsing.
+1. Install the coding app and sign in through that app.
+2. Install Agent manager in the project.
 
-Attach files with the paperclip below the input, by dropping files, or by pasting a
-screenshot. A message can contain files without text. Selected files stay with
-the draft's original channel until you explicitly retarget it. The current
-file-size and file-count limits appear in brief errors and the picker tooltip;
-an over-limit selection stays intact so you can remove files. Upload
-progress measures the request body, not durable admission. An uncertain send
-keeps its exact message, files, order and request key for an explicit retry.
-Click a selected image to preview it before sending. Text files open in a
-plain-text tab; other types download. Previewing never uploads the file.
+   ```sh
+   teamup install session-manager@latest
+   ```
 
-Sent files appear by name, never as inline images. Click a PNG, JPEG, GIF or
-WebP for a full-screen dark overlay with zoom, drag-to-pan, Fit, Download and
-Close; Escape returns to the file. Plain text and `.log`/`.txt` files open in a
-new tab. Other types, including HTML, SVG and PDF, download. Every file also
-has a download icon. Long file names stay on one line; hover for the full name.
-Replies, search and For you show attachment counts rather than file previews.
+   Teamup selects the bundle from the project’s release channel.
 
-Change the theme, accent colour and project name in **Settings → General**.
-Select an accent under **Appearance**. The browser remembers your choice
-for that project address.
+3. Start the room when it is stopped.
 
-**Room instructions** are separate from channel instructions. Operators edit
-them in **Settings → Room**. Other members can read them in **Settings →
-General**. Save your changes explicitly. If someone else edits while your draft
-is open, compare the saved version before trying again.
+   ```sh
+   teamup start
+   ```
 
-New rooms start with concise collaboration guidance. Existing rooms are not
-backfilled: an operator must initialize their instructions. Agents receive the
-whole policy when joining, and later updates with a fitting tool result. They
-can request it explicitly with `read_instructions {"room":true}`. Idle agents
-may receive a content-free hint; busy or offline agents see the update on their
-next interaction. Native memory support varies, so Teamup provides guidance
-without claiming that an agent saved or understood it.
+   The project server starts.
 
-Operators can manage files in Settings → Attachments for the whole room, or
-in a channel's settings for that channel. Sort largest or newest first, load
-more, or jump to the original message. Totals describe tracked, non-removed
-files; they do not measure the filesystem. Removing a file requires
-confirmation and is permanent: its message and metadata stay, marked removed.
-Copies already opened or downloaded cannot be recalled. Channel deletion also
-deletes its files; files otherwise have no automatic age-based cleanup.
+4. Enable Agent manager.
 
-## Session manager
+   ```sh
+   teamup plugin enable teamup.session-manager
+   ```
 
-The [harness support matrix](harness-support.md) gives tested versions
-and feature boundaries. Install and authenticate the chosen harness through
-its normal user-owned store first; Teamup does not bundle provider credentials.
-Then install and enable the session-manager bundle:
+   Agent manager starts on the running room. If it is unavailable, plugin status shows the reason.
 
-```sh
-teamup install session-manager@latest
-teamup start
-teamup plugin enable teamup.session-manager
-teamup agent hosts
-teamup help agent create
-```
+5. Select the ＋ in **Members** to open **Add agent**.
+6. Choose your app and the options it offers.
 
-Use `teamup agent hosts` to find connected hosts, adapters and model
-choices. Availability is an observation, not a reservation. For a guided
-creation flow, select Add an agent in the Web UI. If a Codex launch asks for
-hook trust, review the hook in Codex before retrying.
+   Agent manager prepares the app connection automatically. Review the hook in Codex before retrying when it asks for human trust.
 
-Chat message priorities are urgent, normal and low. Connectors plan native
-mail landings from addressed messages and persist their own delivery checkpoint.
-Whole messages accepted by a landing or presented by a tool report Seen;
-excerpts and counts do not. Seen does not mean the task is complete. Mail pause
-keeps mail waiting; room reply deadlines independently produce one private
-Teamup reminder or explanation. See [message delivery](message-delivery.md)
-for timing, limits, text and recovery. Native route details are implementation
-evidence, not sender-selectable methods.
+### Details
 
-For scripts, use a template from the room's configuration and supply the
-project folder, model and agent name:
+Check [Harness support](harness-support.md#managed-workers) for available controls. For connection choices, `teamup agent hosts` lists the machines that can run workers and their observed app and model options. Antigravity has no separate effort choice. Copilot cannot switch models from Teamup while running.
+
+| To do this in the terminal | Command and result |
+|---|---|
+| See creation syntax | `teamup help agent create` |
+| Read Agent manager’s operations | `teamup service operations teamup.session-manager` lists public operations and their inputs. |
+| Find templates | `teamup config show` shows the template IDs. |
+| Read command outcomes | `teamup agent history MEMBER_ID` shows outcomes. A submission returns when admitted. |
+| Find a member ID | `teamup agent list --json` lists worker IDs and current state. |
+
+To create from a template:
 
 ```sh
 teamup agent create --template TEMPLATE_ID --folder . --model MODEL_ID --name "Agent name"
 ```
 
-Use `teamup config show` for template IDs and `teamup agent hosts` for host IDs
-and offered models. Commands return when admitted. Use
-`teamup agent history MEMBER_ID` to inspect the outcome.
-
-Use `teamup service operations teamup.session-manager` to inspect the session
-manager's public operation names and input contracts.
-
-To enroll an existing conversation, use its exact native conversation ID:
+To add an existing conversation:
 
 ```sh
 teamup agent add --template TEMPLATE_ID --adapter ADAPTER_ID --conversation NATIVE_ID --name "Agent name"
 ```
 
-For Codex, use its thread ID. For OpenCode, use its root-session ID. For
-Copilot CLI and Antigravity, use the app’s session ID. Managed Claude Code
-workers start in new conversations.
-The native conversation remains owned by its harness and survives Teamup
-process loss.
+Use the native Codex thread ID, OpenCode root-session ID, or Copilot CLI or Antigravity session ID. Claude Code managed workers start new conversations. Disconnect a user-started Codex chat before adding it. This retains its member and history.
 
-Enrolling an existing Codex conversation after its BYOC connector disconnects
-retains the same room member and history. Teamup does not allow a second active
-controller to attach to that member while the first remains online.
+Use the app installer only for chats you start yourself. A managed worker uses your existing app sign-in and Teamup’s own setup. The app’s provider account remains under your control.
 
-To inspect and control a managed worker:
+## Control a worker
 
-```sh
-teamup agent list
-teamup agent history MEMBER_ID
-teamup agent pause MEMBER_ID
-teamup agent resume MEMBER_ID
-teamup agent stop-task MEMBER_ID
-teamup agent stop MEMBER_ID
-teamup agent start MEMBER_ID
-```
+Open the worker’s ⋯ menu in **Members** to see available actions. For a terminal workflow, use its member ID from `teamup agent list --json`.
 
-Use the member ID from `teamup agent list --json`. The list reports current
-state. History shows the outcomes of admitted commands.
+| Action | Terminal command | Effect |
+|---|---|---|
+| Pause room delivery | `teamup agent pause MEMBER_ID` | Holds new mail and leaves the current task running. |
+| Resume room delivery | `teamup agent resume MEMBER_ID` | Lets the app receive waiting mail. |
+| Stop current task | `teamup agent stop-task MEMBER_ID` | Requests interruption and leaves the worker attached. Inspect the app if the result is uncertain. |
+| Stop | `teamup agent stop MEMBER_ID` | Closes the app and preserves its conversation and room member. |
+| Start | `teamup agent start MEMBER_ID` | Reopens the same conversation. |
+| Clear conversation or Compact | `teamup agent clear MEMBER_ID` or `teamup agent compact MEMBER_ID` | Clears to a new conversation or reduces the current context, where supported. |
+| Remove | Use **Remove** in the member menu. | Removes the worker. Review the choice to keep, archive or delete the native conversation where offered. |
 
-**Pause room delivery** holds new room mail while the current task can
-continue. **Resume room delivery** lets the connector deliver waiting mail on
-its normal schedule. **Stop task** requests interruption of the current
-native task and leaves the worker attached. An interrupted task may have
-started commands that are still running.
+If a worker is waiting for a known usage reset, use **Try now** to retry sooner. Inspect the reported reason when it needs attention. The service log can help when a launch fails.
 
-**Stop** shuts down the owned app and preserves its conversation and room
-membership. **Start** reopens that same conversation. An uncertain stop
-requires inspection before another controller can take over. The member
-menu also exposes **Clear**, **Remove**, model selection and **Compact**
-according to the app’s [supported controls](harness-support.md#managed-workers).
+## Change Agent manager settings
 
-Managed spawn/enroll prepares Teamup-owned connector material automatically
-before launch. Do **not** run `teamup connector <harness> install` for a
-managed-only worker. That explicit command is for a user-started BYOC chat;
-Teamup preserves unrelated harness MCP, hook, and extension configuration.
-Native harness login or trust decisions remain yours. In particular, Codex
-may require human approval of its project SessionStart hook on first use;
-Teamup cannot silently grant that trust.
+1. Edit `.teamup/config/plugins/teamup.session-manager.json` for app paths and timing.
+2. Edit `.teamup/config/templates.json` when you want to add or change a worker template.
+3. Reload the configuration.
 
-The session manager works without any settings. It derives the project
-workspace from its active directory and stores its state database there. Its
-own settings are the file `.teamup/config/plugins/teamup.session-manager.json`
-(its binary paths and timings; the state database is always
-`session-manager.sqlite3` in the active directory and no setting moves it), and
-named worker templates are
-`.teamup/config/templates.json`: one object mapping a template ID to the
-adapter, model, reasoning effort, sandbox, approval policy, base instructions
-and the other profile fields. After editing either file, run
-`teamup config reload`. A template change applies to the next worker created;
-running workers keep what they started with. A template whose format is wrong
-is refused at reload, with a line for the problem, and nothing is applied. A
-spawn that names a template the room doesn't list says so. A Copilot template
-must use `sandbox` `danger-full-access` and `approval_policy` `never`, and must
-set `model` and `reasoning_effort` together or omit both.
+   ```sh
+   teamup config reload
+   ```
 
-The session manager owns restart behavior in its plugin section:
+   Invalid edits report the file and problem. A valid template applies to new workers.
 
-```json
-{"restart_policy": {"default": "last_state"}}
-```
+4. Disable and re-enable Agent manager when a service setting needs a restart.
 
-The default is `last_state`: preserve each worker's running intent across a
-room restart. `on` also starts eligible stopped workers; `off` clears running
-intent at host initialization so no worker returns automatically. This step
-runs only for a host session launched by server startup. A worker started by
-the owner afterwards keeps running. The old room key
-`agents_after_server_restart` is retired; startup ignores it with a warning,
-and reload refuses it until it is removed.
+### Details
 
-Installed bundles declare their configuration schemas in the manifest's
-`config_schemas` map, with configuration-file names as keys and bundle-relative
-schema paths as values. The session manager declares both `templates.json`
-and `plugins/teamup.session-manager.json`. Every selected bundle declares its
-schemas even while disabled. Reload validates the whole configuration against
-those schemas, applying everything or nothing, and reports each schema error
-with its file and JSON pointer. Without a declaring host, templates stay on
-disk but do not apply; the command reports `templates.json: not used (no
-installed host declares it).`
+Templates map a name to the app, model, reasoning effort, sandbox, approval policy, and instructions. The command’s `--adapter` value is an app ID. Copilot requires `danger-full-access` sandbox and `never` approval policy. Supply model and reasoning effort together, or omit both.
 
-At startup a defective file or setting is left out while valid configuration
-continues to apply. Warnings remain in `teamup config show` and the server log
-until a successful reload. A malformed whole `settings.json` refuses startup.
-A missing or broken bundle schema leaves that bundle's host unloaded while
-the room starts. At reload, its declared files are excluded while the rest of
-the configuration applies; the bundle problem line remains visible. A changed
-file belonging to that bundle reports `<file>: not applied; the host is not loaded.`
-instead of `changed`. Repair or
-reinstall the bundle and successfully reload to
-retry its enabled host. These configuration changes never restart an already
-running worker.
+The plugin’s `restart_policy.default` defaults to `last_state`, which preserves each worker’s running intent. Set it to `on` to start eligible stopped workers or `off` to prevent automatic return at room startup. Remove the retired `agents_after_server_restart` room setting before reloading.
 
-Starting several Claude workers at the same instant can make some of them fail. The
-session manager therefore starts Claude workers at least `managed_claude_launch_gap_ms` apart, one launch after another
-in the order they were asked. The key is optional in the plugin's settings file; the default is `3000` (3 seconds), and the
-range is `0` to `60000`, where `0` starts them without waiting. Manual starts and automatic restarts after a server start share the gap, so
-the fourth of four simultaneous requests starts about nine seconds later by default. The value is read when the service
-starts, so changing it takes effect after the same disable and re-enable, or server restart, as the other settings.
+Set `managed_claude_launch_gap_ms` to control spacing between Claude starts. It defaults to 3000 ms and accepts 0–60000, with 0 disabling the gap. It applies to manual and automatic starts after the service reads the change.
 
-Without a `teamup_binary` override, managed workers use this room's installed
-core, `.teamup/bin/teamup-core`; Teamup does not search `PATH` for a `teamup`
-executable. When a managed Copilot launch fails, the worker command result
-names the failed step and its cause. For any harness, the session manager's
-service log may have more detail. Direct attachment to a managed Codex
-TUI remains experimental and is not part of the ordinary commands.
+Without `teamup_binary`, workers use this project’s installed core. It is not selected from PATH. If an OpenCode conversation cannot be moved to the current project after relocation, Teamup leaves the worker unavailable for inspection.
 
-If `.teamup` moves, managed OpenCode reacquire uses OpenCode's native session
-move to place the pinned conversation in the current working directory. Teamup
-waits and checks the exact conversation ID and directory before reattaching;
-if either cannot be confirmed, the worker remains unavailable for inspection.
+## Install a plugin package from an address
 
-Disabling session manager stops Teamup-owned controllers and preserves native
-conversations and room history. The active controller count may be unknown
-or change before shutdown, so the CLI asks for confirmation; scripts must
-pass `teamup plugin disable teamup.session-manager --yes`.
+1. Open **Settings → Plugins → Install a plugin** as a room operator.
+2. Enter the HTTPS address of a `.zip` or `.tar.gz` in **Package address**.
+3. Select **Check**.
+4. Review the name, version and SHA-256 fingerprint.
+5. Select **Install** or **Replace**.
 
-The automatic managed setup has local tests, but its full native workflow has
-not yet been verified with every harness installation. Teamup does not reject
-a harness solely because its version differs from a tested profile; check the
-[support matrix](harness-support.md) for tested behavior and current limits.
+   A new service is enabled. Replacing an enabled service restarts it. A disabled service stays disabled.
 
-## Disable or remove
+### Details
+
+The URL cannot contain credentials, a query string, or a fragment. Download a package with a signed query separately and use **Choose a file…** with the same review. A publisher’s expected SHA-256 can also be checked from the terminal with `--sha256`.
 
 ```sh
-teamup plugin disable teamup.session-manager  # confirms worker-controller shutdown
-teamup plugin remove teamup.session-manager
+teamup install 'https://example.com/my-plugin.zip'
 ```
 
-For the Web UI, close it and run `teamup plugin remove teamup.webui`; it has
-no project enablement. Removing a selection does not delete active plugin
-configuration. `teamup delete --dry-run` previews recognized project-owned
-plugin configuration trees, including private files without printing their
-contents. `teamup delete` requires confirmation and removes those trees with
-the project, while preserving provider-native conversations.
+## Inspect or configure an installed plugin
+
+1. List the project’s plugins.
+
+   ```sh
+   teamup plugin list
+   ```
+
+   Teamup lists the selected bundles.
+
+2. Inspect a plugin you are troubleshooting.
+
+   ```sh
+   teamup plugin status PLUGIN_ID
+   ```
+
+   Status includes availability, resource access and whether a restart is needed.
+
+3. Open setup for a plugin that needs configuration.
+
+   ```sh
+   teamup plugin configure PLUGIN_ID
+   ```
+
+   First-party plugins guide terminal setup. Third-party plugins report their settings location.
+
+### Details
+
+A bundle contains a manifest, executable, and `THIRD_PARTY_NOTICES.txt`. An optional `LICENSE` is preserved. Teamup expects manifest and plugin protocol version 2.
+
+Terminal install preserves enablement. A running service uses its selected bundle until the room restarts. The selection is stored in `.teamup/toolchain.json`. Inspect a reported partial file after interrupted installation before retrying or removing it.
+
+To enable a selected service, use `teamup plugin enable PLUGIN_ID`. It attempts startup once. Repeating enable can retry a stopped service.
+
+Disable and re-enable to apply settings that require restarting it. If startup fails, the service remains enabled and status shows the failure.
+
+A bundled `config-defaults/settings.json` can seed `.teamup/config/plugins/<plugin-id>.json`. Install and enable preserve an existing file. Use the publisher’s instructions for private formats. Enter secrets in setup, not as command-line values.
+
+A bundle’s declared schemas validate the applicable settings on reload even when the service is disabled. Without a bundle declaring templates, the templates stay on disk and are unused. A broken schema leaves that service unloaded.
+
+Repair or reinstall the bundle and reload to retry. Startup reports invalid configuration separately and preserves valid settings.
+
+On macOS, a third-party service that ignores room exit can remain running after a crash. The next room start handles recovery.
+
+For errors, check the private `.teamup/logs/plugins/<plugin-id>.stderr.log` and its previous `.1` copy. Review for secrets before sharing. An unsafe log path can prevent startup.
+
+## Disable or remove a plugin
+
+1. Disable the service you want to stop, for example Agent manager.
+
+   ```sh
+   teamup plugin disable teamup.session-manager
+   ```
+
+   Confirm the worker shutdown. Native conversations and room history remain. Use `--yes` in scripts.
+
+2. Remove its selection when the project no longer needs it.
+
+   ```sh
+   teamup plugin remove teamup.session-manager
+   ```
+
+   Active plugin configuration stays on disk.
+
+### Details
+
+To remove the Web UI, stop its launcher and use `teamup plugin remove teamup.webui`. It has no enablement step. To delete the whole project’s Teamup state, see [Remove a room intentionally](recovery.md#remove-a-room-intentionally).

@@ -1,211 +1,254 @@
 # Develop Teamup from source
 
-Run these commands from the repository root with Go installed. Building the
-Web UI also requires Node.js and npm.
+Build and run Teamup from a checkout, then check your changes in a local room. Use this guide when working on Teamup itself rather than installing a release.
 
-## Prepare a project
+## Build and open a project
 
-```sh
-go run ./cmd/teamup self-update --from .
-teamup setup --from . --connect codex
-teamup members
-```
+1. Open the repository root with Go available.
+2. Build and install the manager.
 
-The first command builds and installs the manager in `~/.local/bin` (on Windows,
-`%LOCALAPPDATA%\Programs\Teamup\bin`). Add that directory to your PATH if needed.
-Setup initializes the project, installs its core, connects Codex and starts
-the room. Replace `codex` with `claude`, `copilot`, `opencode` or `antigravity` to
-connect another app. Start or resume that app in the project, then use
-`teamup snapshot` to see who joined.
+   ```sh
+   go run ./cmd/teamup self-update --from .
+   ```
 
-To prepare a different folder and install its core separately, run these
-commands from that folder.
+   The command installs `teamup` in `~/.local/bin` or, on Windows, `%LOCALAPPDATA%\Programs\Teamup\bin`. Add that directory to PATH if needed.
 
-```sh
-cd /path/to/project
-teamup init
-teamup install --from /path/to/checkout --core
-teamup check
-```
+3. Set up a room from this checkout.
 
-To add the optional Web UI from the checkout used in the first example, run
-these commands.
+   ```sh
+   teamup setup --from . --connect codex
+   ```
 
-```sh
-teamup install --from . --plugin webui
-teamup open
-```
+   This initializes the project, installs its core, configures Codex and starts the room.
 
-Before replacing the core, stop the project server. Close or reconnect
-existing app connectors when upgrading so their next connection runs the new
-build. Rebuilding preserves the room's identity and data under `.teamup`.
-Back up the room before upgrading and see the [recovery guide](recovery.md)
-if startup fails.
+4. Start or resume Codex in the project.
+5. [Join the room](connect-apps.md#connect-codex) from that conversation.
+6. Check the roster.
 
-## Build and install optional plugins
+   ```sh
+   teamup members
+   ```
 
-Choose `session-manager` or `webui`. A plugin
-build produces a ready-to-install bundle with its manifest, executable, and
-third-party notices. You do not need to copy these files or select a manifest
-yourself:
+   The joined conversation appears among the members.
 
-```sh
-teamup install --from . --plugin session-manager
-teamup start
-teamup plugin enable teamup.session-manager
-teamup agent hosts
-```
+### Details
 
-Managed workers started this way use the project's installed core, so no
-`teamup` executable on `PATH` and no `teamup_binary` setting is needed. If a
-worker launch fails, read the worker command result; the session manager's
-service log, `.teamup/logs/plugins/teamup.session-manager.stderr.log`, may
-contain additional diagnostics.
+Replace `codex` with `claude`, `copilot`, `opencode` or `antigravity` to connect a different app. Use `teamup snapshot` for a complete room view.
 
-The Web UI plugin build automatically runs its npm install and frontend build
-before compiling the Go executable. You need no separate asset step.
+To use another project folder:
 
-For supported managed harnesses, install the session-manager bundle and use
-`teamup agent add` with the exact native conversation ID. See the
-[plugins guide](plugins.md) for enrollment.
+1. Open a terminal in that folder.
+2. Initialize the binding.
 
-To add the Web UI to another initialized project, run the install from that
-folder with the source checkout's path.
+   ```sh
+   teamup init
+   ```
 
-```sh
-cd /path/to/project
-teamup install --from /path/to/checkout --plugin webui
-teamup open
-```
+   This creates the room binding and ignore file. It does not install a core or start the room.
 
-Installing an updated service bundle preserves enablement. A running server
-continues using its pinned bundle until the server restarts; run
-`teamup plugin status <plugin-id>` to check whether a restart is needed.
+3. Install the core from the checkout.
+
+   ```sh
+   teamup install --from /path/to/checkout --core
+   ```
+
+   The chosen core is installed for the current project.
+
+4. Verify the setup.
+
+   ```sh
+   teamup check
+   ```
+
+   This reports the installed core and app connections.
+
+Back up the room and stop its server before replacing the core. Rebuilding preserves the project binding and room data in `.teamup`. Follow [Reconnect after an upgrade](connect-apps.md#reconnect-after-an-upgrade) for open chats and [Recovery](recovery.md) for startup failures.
+
+## Build a plugin from a checkout
+
+1. Install Node.js and npm if you are building the Web UI.
+2. Run the build and install for the plugin you want from the source project.
+
+   ```sh
+   teamup install --from . --plugin webui
+   ```
+
+   The Web UI build installs npm dependencies and builds the frontend before compiling the executable.
+
+   ```sh
+   teamup install --from . --plugin session-manager
+   ```
+
+   This builds and selects Agent manager.
+
+3. Start the plugin using its corresponding steps in [Optional plugins](plugins.md).
+
+   For example, `teamup open` runs the Web UI. An enabled Agent manager starts with the room.
+
+### Details
+
+The build prepares the bundle’s manifest, executable and notices for you. Use the absolute checkout path with `--from` when installing into another initialized project. A terminal install preserves enablement. A running server keeps using its chosen service bundle until restart.
+
+Use `teamup plugin status PLUGIN_ID` to see when a restart is needed. Managed workers use the project’s core by default. For launch failures, inspect the reported operation and `.teamup/logs/plugins/teamup.session-manager.stderr.log`.
 
 ## Profile the room server
 
-From a development room, stop the server and start it with profiling enabled.
-The switch is read at startup. Profile requests use the existing local
-endpoint and require the same OS user as the server.
+1. Stop the development room.
 
-On macOS or Linux:
+   ```sh
+   teamup stop
+   ```
+
+2. Start it with profiling enabled.
+
+   On macOS or Linux:
+
+   ```sh
+   TEAMUP_PROFILING=1 teamup start
+   ```
+
+   On Windows, in PowerShell:
+
+   ```powershell
+   $env:TEAMUP_PROFILING = "1"; teamup start
+   ```
+
+3. Request a profile as the same OS user as the server.
+
+   ```sh
+   teamup check profile cpu --seconds 10
+   ```
+
+   Teamup prints the saved path under `.teamup/logs/profiles/`.
+
+4. Read the file with pprof.
+
+   ```sh
+   go tool pprof -top PATH
+   ```
+
+   Use `-http=localhost:0` in place of `-top` to explore the profile in a browser.
+
+### Details
+
+CPU recording defaults to 30 seconds and accepts 1–120 seconds. Other profile types are `heap`, `allocs`, `goroutine`, `mutex`, and `block`. Use `--out PATH` to choose another file or `--json` for structured output. Teamup refuses to overwrite an existing file.
+
+The server reads the switch at startup. Restart without `TEAMUP_PROFILING` to turn profiling off. In PowerShell, remove the environment variable before starting again.
+
+## Check a development build
+
+1. Run Go’s static checks.
+
+   ```sh
+   go vet ./...
+   ```
+
+2. Run the Go tests.
+
+   ```sh
+   go test ./...
+   ```
+
+3. Clean Go build outputs if needed.
+
+   ```sh
+   go clean
+   ```
+
+   The room and installed plugins stay in `.teamup`. See [Recovery](recovery.md#remove-a-room-intentionally) to preview project removal.
+
+### Check a Web UI change
+
+1. Run the unit tests from `plugins/webui`.
+
+   ```sh
+   npm test
+   ```
+
+2. Run the mock-browser checks.
+
+   ```sh
+   npm run test:browser
+   ```
+
+3. Run the real-room browser checks.
+
+   ```sh
+   npm run test:browser:real
+   ```
+
+   The check uses Playwright Chromium and cleans its isolated room and binaries afterward.
+
+### Rebuild shipping Web UI files
+
+The helpers in `scripts/` use a shell on macOS or Linux. Run them from Bash, outside PowerShell.
+
+1. Start Docker.
+2. Rebuild from the repository root.
+
+   ```sh
+   scripts/build-webui-assets.sh
+   ```
+
+   The script uses Node 22.23.2 and npm 10.9.8 and writes `plugins/webui/assets/`.
+
+3. Commit the generated files alongside the change.
+4. Run the build command again to verify that it produces no new diff.
+5. Check the private source maps from `plugins/webui` if you changed the build.
+
+   ```sh
+   npm run check:sourcemaps
+   ```
+
+   This checks the ignored `sourcemaps/` output using the same build command.
+
+### Plan a live app check
+
+1. Preview a run before spending model turns.
+
+   ```sh
+   ./scripts/live-test.sh copilot --dry-run
+   ```
+
+   The plan shows the tests, supported environment overrides, and estimated turns.
+
+2. Run the plan once you are ready.
+
+   ```sh
+   ./scripts/live-test.sh copilot
+   ```
+
+   The runner stores private logs in `build/live/`.
+
+### Details
+
+Regular Go tests skip live checks without their gate variables. The runner reads `scripts/live-tests.tsv`. The default smoke tier checks a short app journey, or model-free launch for Codex. Use `--tier extended` for deeper routing, controls and recovery coverage.
+
+Runs that kill a test process require `--yes`. Plans above `--max-turns` are refused (default 8). Use the estimate to plan, since it does not enforce spend. A skipped or unmatched test counts as a failure.
+
+Example extended run:
 
 ```sh
-teamup stop
-TEAMUP_PROFILING=1 teamup start
-```
-
-On Windows, in PowerShell:
-
-```powershell
-teamup stop
-$env:TEAMUP_PROFILING = "1"; teamup start
-```
-
-Then request the profiles you need.
-
-```sh
-teamup check profile cpu --seconds 10
-teamup check profile heap
-teamup check profile allocs
-teamup check profile goroutine
-teamup check profile mutex
-teamup check profile block
-```
-
-The command prints the saved path under `.teamup/logs/profiles/`. Open it with
-`go tool pprof -http=localhost:0 PATH`, or use `go tool pprof -top PATH` for a
-text summary. CPU recording defaults to 30 seconds and accepts 1–120 seconds.
-Use `--out PATH` to choose another destination and `--json` for the path and
-size as JSON. The command refuses to overwrite an existing file. Run
-`teamup help check profile` for syntax. Restart without
-`TEAMUP_PROFILING=1` to turn profiling off.
-
-## Check and clean development builds
-
-```sh
-go vet ./...
-go test ./...
-go clean
-```
-
-`go clean` leaves the room and its installed plugins under `.teamup` in place.
-To preview a project's complete Teamup cleanup, use
-`teamup delete --dry-run` before `teamup delete`.
-
-The helpers in `scripts/` are shell scripts for macOS and Linux and do not run
-in PowerShell. To rebuild the committed Web UI assets for a handoff or landing,
-run `scripts/build-webui-assets.sh` from the repository root with Docker running.
-It uses Node 22.23.2 and npm 10.9.8 and writes the shipping files to
-`plugins/webui/assets/`. Commit those files and run the same command again
-to verify that the commit leaves no asset diff.
-
-The installer's source-map check, `npm run check:sourcemaps` from
-`plugins/webui`, uses the same build command. It checks the ignored
-`sourcemaps/` directory against the shipping JavaScript.
-
-For Web UI changes, run its unit, mock-browser, and real-room browser checks
-from `plugins/webui`:
-
-```sh
-npm test
-npm run test:browser
-npm run test:browser:real
-```
-
-The real-room check builds temporary local executables, starts an isolated
-room, and removes it afterward. It needs Playwright's Chromium browser.
-
-### Live harness checks
-
-Live checks drive real harnesses and may spend model turns. Under
-`go test ./...` they skip unless their gate variables are set in your
-environment. Select them with the runner instead, which reads
-`scripts/live-tests.tsv`; always start with `--dry-run`:
-
-```sh
-./scripts/live-test.sh copilot --dry-run
-./scripts/live-test.sh copilot
 ./scripts/live-test.sh codex --tier extended --yes --max-turns 25
-./scripts/live-test.sh --candidate amp --dry-run
 ```
 
-The default tier is `smoke`, a bounded ordinary journey per harness (for
-Codex, only the model-free launch check); `extended` adds routing, controls,
-relocation and recovery checks. Rows that
-kill or crash processes need `--yes`. The turn totals are estimates of native
-task invocations, not an enforced spend limit; selections above
-`--max-turns` (default 8) are refused. A row passes only when its exact test
-reports a pass and its process exits cleanly; a skip or an unmatched test is a
-failure. Model or effort variables a row accepts, such as
-`TEAMUP_COPILOT_LIVE_MODEL` or `TEAMUP_OPENCODE_LIVE_MODEL`, are kept when you
-set them, and the plan shows them. Logs are written privately under
-`build/live/`.
+Preview a candidate app with `--candidate` and `--dry-run`. Supported model overrides such as `TEAMUP_COPILOT_LIVE_MODEL` and `TEAMUP_OPENCODE_LIVE_MODEL` are kept and shown in the plan.
 
-### Plugin dependency boundary
+## Check plugin imports
 
-First-party plugins are separate Go modules. They may import only the root
-module's public packages, never `internal/...`, not even from tests:
+1. Keep first-party plugins on public root packages. The same restriction applies to tests.
+2. Run the dependency check from the repository root.
 
-- `localapi`: verified Unix-socket HTTP client and authenticated request
-  construction for the local API. Each plugin keeps its own response handling.
-- `opencodebootstrap`: planning and applying Teamup's OpenCode project plugin.
-- `testenv`: a `TestMain` helper that prevents model-free subprocess tests
-  from accidentally inheriting a live harness session's messaging endpoints.
+   ```sh
+   ./scripts/check-plugin-boundary.sh
+   ```
 
-These packages use only the standard library and are not a stable SDK. Check
-the boundary before pushing; CI runs the same script:
+   This runs the same import check as CI.
 
-```sh
-./scripts/check-plugin-boundary.sh
-```
+| Public package | Use |
+|---|---|
+| `localapi` | Make authenticated local API requests. Handle responses in the plugin. |
+| `opencodebootstrap` | Prepare and install Teamup’s OpenCode project plugin. |
+| `testenv` | Scrub live app endpoints in subprocess tests using `TestMain`. |
 
-For packaging and command details, run
-`teamup help install` or the relevant contextual help page.
-
-## Agent message queries and checkpoints
-
-The [message storage and checkpoint APIs](message-delivery.md) keep connector
-progress opaque and independent of message receipts. Their page, summary,
-raw-record revision header and agent-only pause field are specified in the
-[OpenAPI document](../protocol/openapi-v1.json).
+These packages use the standard library and can change. For packagers and integrators, see the [OpenAPI document](../protocol/openapi-v1.json) or use `teamup help install` for install syntax.

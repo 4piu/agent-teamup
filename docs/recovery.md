@@ -1,279 +1,249 @@
-# Recovery and troubleshooting
+# Recover a room
 
-Server processes can be replaced; room history and harness conversations
-must be preserved. Recovery reconnects the same identities, never silently
-creates a replacement conversation or kills a BYOC harness.
-
-Run these commands from the affected workspace. In a source checkout,
-run the same installed `teamup` command.
+Find out why a room, app connection, or worker stopped and bring it back without replacing its history. Run terminal commands from the affected project.
 
 ## Inspect without changing state
 
-```sh
-teamup check
-teamup status --json
-```
+1. Check the local project and app setup.
 
-Use `teamup status` without `--json` for a human-readable result.
-`teamup check` describes the build, local room and connector installation
-without starting or contacting the server.
+   ```sh
+   teamup check
+   ```
 
-The room identity is in `.teamup/project.json`. If it is missing, do not run
-`init` to fix it: that creates a new identity. Preserve `.teamup` and restore
-the original binding from backup; do not guess an identity. The directory is
-ignored by Git through `.teamup/.gitignore`.
+   It describes the build, room and installed app connections without contacting the server.
+
+2. Check the server.
+
+   ```sh
+   teamup status --json
+   ```
+
+   This reports the current phase, last use, idle deadline and work in progress. Omit `--json` for a human-readable result.
+
+3. Read `.teamup/logs/server.log` if startup failed.
+
+   The start command and the log show the reason the server could not start.
+
+### Details
+
+The room’s identity is in `.teamup/project.json`. Restore that binding from backup if it is missing. Running init would create a new room. Keep `.teamup` out of Git and protect it from commands such as `git clean -fdx`.
+
+The installed manager selects the core recorded for this project. An invalid or missing selection is an error, even when a different project has a working core.
 
 ## Recover a stopped or crashed server
 
-If on-demand startup is enabled:
+1. Start the room on demand if configured.
 
-```sh
-teamup server ensure
-```
+   ```sh
+   teamup server ensure
+   ```
 
-`teamup server ensure` also records one use, so the server starts its normal
-idle timeout rather than the 30-second grace for an unused server.
+   This starts the room and records one use.
 
-If disabled, or the server must stay up whether or not anything uses it:
+2. Use a manual start instead when on-demand startup is off or the room must stay up.
 
-```sh
-teamup start
-```
+   ```sh
+   teamup start
+   ```
 
-Startup serializes lifecycle changes, reconciles stale runtime records and
-starts at most one replacement. An incompatible live server is rejected.
-Background starts run independently of the launching terminal's process
-group, from the resolved workspace; closing that launcher does not stop them.
-A manual hold lasts only for that process and does not alter on-demand config.
+   The hold lasts for this server process. The server can keep running after you close the launching terminal.
 
-Room members, channels, instructions, messages, inbox cursors and terminal
-delivery records survive restart. Presence starts offline and old client
-session handles become invalid. Retry a Teamup tool, or reload/resume a
-harness that has not reconnected. It should reconnect the same conversation.
+3. Retry a Teamup call in the same coding conversation.
 
-Messages to an offline or paused member stay unseen in its inbox until whole
-content is presented or Seen is reported explicitly. `teamup show
-MESSAGE_ID` reports each recipient's Seen and reply state. Seen does not mean
-the work is complete. At an unanswered agent deadline the room stores exactly
-one private Teamup message: a reminder for a recipient that can act, or an
-explanation to the sender otherwise. Restart reconciles due deadlines; receipt
-state and the corresponding mail commit together. A later reply records
-Replied without deleting that earlier mail.
+   It reconnects as the same member. Reload or resume the app if it has not reconnected.
 
-### Managed workers
+### Details
 
-With [session manager](plugins.md#session-manager) enabled, unexpected server
-or manager loss can automatically reacquire an established running worker.
-Recovery requires saved process identity, verified absence of the old owned
-writer/group, and the same enabled service. It targets the exact recorded
-conversation and member, never repeats an uncertain task or substitutes a chat.
-Native verification covers **Codex manager-process loss, not a core crash**;
-see [verification evidence](harness-support.md#verification-evidence).
+A restart preserves members, channels, instructions, messages and receipts. Presence is offline until each client reconnects. Unseen mail waits. Due reply deadlines are reconciled after restart.
 
-Inspect a worker that remains unavailable:
+With on-demand startup, a send, explicit Web UI action or agent tool call can wake the room. Reads, heartbeats and idle reconnect checks leave it stopped. A live trusted Web UI tab keeps it awake.
 
-```sh
-teamup agent list
-teamup agent history MEMBER_ID --json
-teamup agent start MEMBER_ID
-```
+An unused on-demand start stops after 30 seconds. Once used, the default idle timeout is ten minutes. The room waits for its active deliveries, service commands, removals or managed workers before stopping itself.
 
-Inspect the worker’s reason and native conversation before starting it.
-Recovery makes at most one automatic attempt per lost acquisition. If the
-identity is missing, the old process group cannot be verified gone, or
-reacquisition fails, the worker stays unavailable. **Start** targets the
-same native conversation without replaying an interrupted turn.
+A new setup enables on-demand startup. Rerunning setup keeps your existing preference. Set `on_demand` to `false` only if you want to change the preference across starts. The manual hold does not change it.
 
-An explicit worker **Stop**, `teamup stop` and disabling the Agent manager
-suppress automatic reacquisition. Start the worker after bringing the room
-and Agent manager back. **Pause room delivery** holds new mail without
-stopping the app. Use **Resume room delivery** when the worker should start
-receiving mail again. Use **Stop task** to interrupt an active task without
-stopping the app.
+An attached app waits when the room is down and checks again after `dormant_probe_interval_ms`, two seconds by default. It resumes as the same member when the room returns. A dismissed member or a member held by another conversation cannot reconnect that way.
 
-A release that cannot confirm the old process exited retains its ownership
-evidence. Inspect the activity in the worker’s native app and its recorded
-operation outcome before retrying. Confirmation that the owned controller
-exited cannot establish whether every command it started exited.
+## Recover a managed worker
 
-Enabled services that lose their heartbeat are stopped and restarted with
-bounded retries, after the previous process exits. Disabling the service or
-shutting down the server cancels recovery. Use `teamup plugin status` to
-inspect an unavailable service.
+1. Check which workers are available.
+
+   ```sh
+   teamup agent list
+   ```
+
+   A worker that cannot recover shows a reason.
+
+2. Inspect its last operations.
+
+   ```sh
+   teamup agent history MEMBER_ID --json
+   ```
+
+   Compare those results with the native conversation before starting it again.
+
+3. Start the worker when the old app is no longer active.
+
+   ```sh
+   teamup agent start MEMBER_ID
+   ```
+
+   Start targets the same conversation and does not replay an interrupted turn.
+
+### Details
+
+The [Agent manager](plugins.md#session-manager) can recover established workers after an unexpected failure when it can verify the old process has exited. It tries once per lost worker. If identity or ownership is uncertain, inspect the reason before retrying. See [Verification evidence](harness-support.md#verification-evidence) for the cases exercised.
+
+An explicit worker or room stop, or disabling the Agent manager, suppresses crash recovery. A normal shutdown is governed by the configured restart policy. Bring the room and Agent manager back before restarting an unavailable worker.
+
+**Pause room delivery** holds incoming mail without closing the app. **Resume room delivery** lets the app receive mail again. **Stop current task** interrupts work without shutting down the app. An interruption does not establish that every command the app launched exited.
+
+Inspect a service that remains unavailable with `teamup plugin status`. Teamup tries to recover an enabled service after loss, once its old process exits. Disable or stop the room to cancel that recovery.
 
 ## Back up the room
 
-`teamup backup [--to <dir>]` writes a consistent copy of the room's state.
+1. Run a backup before upgrading or moving a room.
 
-A backup includes the databases of hosts running on this machine. A remote host is backed up by its own means.
+   ```sh
+   teamup backup --to BACKUP_DIR
+   ```
+
+   Teamup writes a consistent copy. Omit `--to` to use its default destination.
+
+2. Verify the backup is present before changing the original.
+
+### Details
+
+Local service databases are included. Back up services running on remote machines separately. Save the original project binding and retain the earlier core if the upgrade may need it.
 
 ## Stop deliberately
 
-```sh
-teamup stop
-```
+1. Stop the server cleanly.
 
-Normal stop drains work and stops Teamup-started services, not BYOC harnesses
-or their histories. It leaves the on-demand preference unchanged.
+   ```sh
+   teamup stop
+   ```
 
-If unfinished effectful work cannot drain, review that consequence before:
+   Normal stop drains work and stops services started by Teamup. It preserves room history and leaves user-started chats running.
 
-```sh
-teamup stop --force
-```
+2. Inspect unfinished work before forcing a stop when the normal drain cannot complete.
 
-Ordinary down refuses an unresponsive process. Force may terminate only its
-verified recorded PID/start identity; a stale/mismatched process or responding
-server with conflicting room identity is never signalled.
+   ```sh
+   teamup stop --force
+   ```
 
-After native work may have begun, disconnection or forced shutdown cannot
-prove no effects: delivery becomes `outcome_unknown`, not `failed`. Inspect
-the native result before choosing whether to send a new instruction.
+   Teamup can force only the verified room process. It refuses when the recorded process or room identity does not match.
 
-## Diagnose connector bootstrap
+### Details
 
-```sh
-teamup check
-teamup connector claude install --dry-run
-teamup connector codex install --dry-run
-teamup connector copilot install --dry-run
-teamup connector opencode install --dry-run
-teamup connector antigravity install --dry-run
-```
+The next explicit use can start an on-demand room. Heartbeats cannot start it. A forced shutdown can leave an external action’s result unknown. Inspect its effects in the native app before requesting the action again.
 
-`invalid` means incomplete, malformed, unsafe or conflicting project files.
-Inspect first. Rerun the applicable install command to repair a missing
-launcher. Entries record the intended room ID; if their working directory
-discovers another room, reinstall for the intended room. Follow any server
-restart notice printed by the command.
+## Diagnose an app connection
 
-After upgrading Teamup, rerun each installed connector's install, then reload
-or resume its harness. Old generated tools/hooks need regeneration; a connector
-still offering a removed tool needs reinstall/reload. This does not authorize
-overwriting unrelated harness configuration.
+1. Check the app status with `teamup check`.
+2. Preview the repair using the dry run in [Connect your apps](connect-apps.md).
+3. Rerun the relevant install command when the preview matches your project.
+4. Reload or restart the app as described in [Reconnect after an upgrade](connect-apps.md#reconnect-after-an-upgrade).
 
-### After a core upgrade: reconnect earlier sessions
+### Details
 
-A BYOC session's connector (`teamup-core connector ... mcp`) keeps running
-across a room server upgrade with its old code in memory. After a core upgrade,
-**every BYOC session started earlier must reconnect its Teamup MCP server**
-(Claude Code: `/mcp`, then reconnect `teamup`; Codex: restart the session).
-Managed workers are restarted with the new build by the session manager.
+An `invalid` connection can mean missing, unsafe or conflicting files. Inspect them before repairing. The [support matrix](harness-support.md) gives tested versions. A version difference alone does not block a connection.
 
-What an old connector can show:
+For a managed OpenCode worker opening the wrong project on 2.0.10, check the working directory and `PWD`. For Codex after a move, reinstall in the new project and reload its MCP servers. A copied entry can still point to the original room.
 
-- It can't run new code, so it reports no build and gets no notice. It may
-  refuse a value the server now accepts, or send a value the server refuses.
-  The server's refusal for a priority outside `urgent`, `normal` and `low`
-  says to reconnect the MCP server if you didn't choose that value.
-- The installer lists such processes. After an upgrade, `teamup install` (and
-  the source-checkout installer) prints each external connector process of the project's core that started
-  before the upgrade (by process start time), with its PID, and the
-  reconnect step. It leaves those processes running. Managed routes are
-  excluded. A process may have already exited by the time you read the list.
-
-A connector installed from the current build reports its build when it
-attaches. The server compares it with its own and shows `same`, `different`
-or `unknown` for the member's current session. `different` means both builds
-are clean, known and unequal; it doesn't say which is older. `unknown` means
-no report (an old connector), a dirty or unstamped development build, or an
-unknown revision. The Web UI flags only `different`, and the next tool result
-of that session carries one notice to reconnect. A new attach resets it.
-
-- **Codex after a move:** diagnostics reports `invalid` when the recorded
-  launch directory names the old location. Run `teamup connector codex install`
-  in the new location and reload MCP servers. Identity is unchanged. A copied
-  or committed entry can still attach to its old room while that location
-  exists: reinstall for every copy. The room-ID check does not prove the
-  current thread's workspace.
-- **Claude:** checks cover the ownership-marked `.mcp.json` entry and owned
-  identity/lifecycle hooks in `.claude/settings.json`, including PreToolUse.
-  Partial/conflicting/unsafe entries are invalid. Reload MCP or restart after
-  repair. Continued Stop hooks can still cause false idle before a tool or
-  throughout a text-only continuation; [activity is best effort](harness-support.md#existing-chats-and-activity).
-- **OpenCode:** a foreign/modified checksummed `.opencode/plugins/teamup.js`
-  is never overwritten or removed. Reload/restart after repair. For a managed
-  launcher opening the wrong project on `2.0.10`, check both working directory
-  and `PWD`. Each attached root session owns a child bridge: native deletion
-  or plugin unload closes it, and it also closes after an idle interval. A
-  prompt or tool call in that session can reconnect it.
-  Lost event streams stop bridges rather than claim unprovable steering.
-  Check OpenCode logs and reload. Delivery already past its native-effect
-  boundary stays `outcome_unknown` and is not automatically retried.
-- **Antigravity:** check the Teamup MCP entry and hooks under `.agents/`.
-  Restart the app after repair and approve the workspace trust prompt if
-  needed. Uninstall removes the Teamup project entries and retains the
-  user-level `mcp(teamup/*)` rule.
-
-A version different from a tested profile is not rejected just for its number.
-Compare versions in diagnostics only when investigating encountered problems.
+An app may show a build mismatch after upgrading. A known mismatch means the room and app use different builds. Restart or reconnect the app and retry. An unknown build can come from an older or unstamped binary.
 
 ### Trace a delayed delivery
 
-Inspect `.teamup/logs/connectors/<member_id>.trace` to see whether the
-connector held the mail, planned a batch, or got a landing result. For a
-managed worker, compare the batch ID with the Agent manager’s service log.
-The delivery trace excludes message bodies, prompts and credentials. For
-connector errors, check `.teamup/logs/connectors/<member_id>.log` or look
-under `Recent problems:` in the agent’s `status` tool result.
+1. Open `.teamup/logs/connectors/<member_id>.trace` for the member.
+2. Look for when the app held the message or passed it on.
+3. Check `.teamup/logs/connectors/<member_id>.log` or **Recent problems** in the agent’s `status` result for an error.
 
-## Project-local state and unsupported formats
+The trace omits message bodies, prompts and credentials. For a managed worker, compare the delivery ID in the trace and the Agent manager’s service log.
 
-| State | Location |
-| --- | --- |
+## Change room settings
+
+1. Inspect current settings.
+
+   ```sh
+   teamup config show
+   ```
+
+   It shows defaults, saved values and running values. A stopped room has no running values. Use `--json` for scripts.
+
+2. Set the value you want, for example a 30-minute idle timeout.
+
+   ```sh
+   teamup config set idle_timeout_ms 1800000
+   ```
+
+   Start-only settings show their new saved value and take effect on restart.
+
+3. Reload after editing a configuration file by hand.
+
+   ```sh
+   teamup config reload
+   ```
+
+   Teamup applies the full valid edit. **Nothing applied** means you need to fix the listed problems.
+
+### Details
+
+`teamup config path` prints the configuration directory. It contains `settings.json`, `templates.json`, `plugins/<plugin-id>.json`, `members/<member-id>.json`, and `instructions/`. An unreloaded hand edit blocks a command from writing over it.
+
+`on_demand`, `idle_timeout_ms` and `event_batch_window_ms` apply on restart. Startup reports unusable settings and otherwise loads the valid ones. A malformed `settings.json` prevents startup.
+
+### Details for advanced settings
+
+Use `teamup config show` to see the allowed values. Room messages and receipts are retained independently of settings for catching up a page or app.
+
+| Setting | What to change |
+|---|---|
+| `event_batch_window_ms` | Change how long the server groups outgoing event updates. Default 100 ms, range 0–2000. Zero sends updates immediately. |
+| `event_retention_ms` and `max_replay_events` | Adjust how far an app or page can catch up before refreshing its whole view. Defaults are seven days and 5000 changes. |
+| `idempotency_ttl_ms` | Set how long retrying the same key returns the original result. Default 24 hours. After expiry it is a new request. |
+| `service_change_rate_per_s` and `service_change_burst` | Set how many resource changes a plugin can publish. Defaults are 100 per second and 500 per publication. After a rate error, wait for the reported retry time. A publication over the burst limit must be split or the setting raised. |
+
+## Preserve a room with an unsupported format
+
+There is no automatic migration or pre-migration snapshot restore path. Keep the reported files, full `.teamup` directory and prior core. Restore a compatible backup in place of reinitializing or swapping databases by hand.
+
+| State to preserve | Location |
+|---|---|
 | Room identity | `.teamup/project.json` |
-| Messages and room state | `.teamup/data/room.sqlite3` |
-| Managed binding/recovery state (default) | `.teamup/plugin-config/teamup.session-manager/active/session-manager.sqlite3` |
-| Selected core and pin | `.teamup/bin/teamup-core`, `.teamup/toolchain.json` |
-| Plugin publication ownership | `.teamup/plugin-bundles.json` |
-| Web UI trusted browsers | `.teamup/plugin-config/teamup.webui/active/trusted-clients.json` |
+| Room database | `.teamup/data/room.sqlite3` |
+| Managed worker state | `.teamup/plugin-config/teamup.session-manager/active/session-manager.sqlite3` |
+| Installed core and selection | `.teamup/programs/core/teamup-core` (`teamup-core.exe` on Windows), `.teamup/toolchain.json` |
+| Plugin ownership | `.teamup/plugin-bundles.json` |
+| Trusted browsers | `.teamup/plugin-config/teamup.webui/active/trusted-clients.json` |
 
-There is no automatic migration or pre-migration snapshot restore path.
-Teamup rejects incompatible manager databases and plugin ledgers and
-leaves them intact. Preserve the reported file/partial path: interrupted
-installation cleans only verified owned bytes, and may retain changed or
-truncated files for diagnosis.
+An incompatible database, migration checksum or plugin record is left intact. An interrupted install can retain a changed or truncated partial file. Preserve the path reported by the command for diagnosis.
 
-A previous development room DB may also be rejected because a recorded
-migration checksum changed, even with unchanged tables. Preserve all of
-`.teamup` and the earlier core if available. Do not reinitialize or swap
-databases to bypass schema, pin or identity errors.
+## Fix Web UI pairing or tabs
 
-### Web UI pairing and trusted browsers
+| What you see | What to do |
+|---|---|
+| **This tab was replaced by a newer one.** | Select **Reload** on the older page to give it a new connection. Distinct tabs can coexist. Duplicating a tab copies its identity until you reload through this action. |
+| **Web UI already running for this project** | Use the address from the running launcher or stop it before opening another. |
+| **Pairing may have succeeded** | Reopen the project address. Enter the current code if asked. Remove an unused entry under **Settings → Access → Trusted browsers**. |
+| Pairing locked | Wait for the reset time shown in the terminal or Settings. Already trusted browsers keep working. |
+| A revoked, expired or forgotten browser | Pair again with the current code. Clearing cookies or changing the port, public URL, or path can require pairing again. |
+| Invalid trusted browser file | Preserve `trusted-clients.json` for diagnosis. Moving it aside forgets every browser. |
 
-Each browser tab has its own room connection. Different tabs coexist and keep
-you online while any connection remains live. An ordinary reload keeps that
-tab's ID; duplicating a tab copies it and the room replaces the older
-connection. The older page shows `This tab was replaced by a newer one.` Its
-**Reload** action clears the copied tab ID before reloading, so both pages can
-then remain connected. No message or room history is removed by replacement.
+An ordinary reload keeps the tab’s identity. Replacing a tab does not erase room history. Revoking a browser disconnects all of that browser’s tabs. The next request opens the trust screen.
 
-Revoking a trusted browser closes all of that browser's tab connections. Its
-next request shows the trust screen; other trusted browsers keep working.
-A replaced connection remains recognizable for one `connection_timeout_ms`;
-after its ended bearer state is purged, its handle is unknown. Unreferenced
-ended session rows are also cleaned up; history that refers to a session is
-retained. Startup removes already-ended, unreferenced rows before serving.
+## Remove a room intentionally
 
+1. Preview what belongs to this project.
 
-- "Web UI already running for this project": another `teamup open` holds
-  the project. Stop it, or use its address; a crashed one releases the lock
-  when its process exits.
-- "Pairing may have succeeded": the answer to a pairing was lost. Open the
-  project address again; if the browser is not trusted, enter the current
-  code. An unused entry may remain in Settings → Access → Trusted browsers; revoke it.
-- Pairing locked: ten wrong codes were entered in this ten-minute window.
-  Pairing reopens at the next scheduled window, not when a successful pair
-  replaces the code. The terminal and Settings show the reset time; trusted
-  browsers keep working.
-- A revoked or expired browser, or one whose cookie was cleared or lost,
-  pairs again with the current code. Permanent server trust does not prevent
-  browser storage eviction. A new port, public URL or path prefix may also
-  require pairing again.
-- An unreadable or invalid `trusted-clients.json` stops the Web UI from
-  starting; it is never reset. Preserve it for diagnosis. Moving it aside
-  forgets every trusted browser, and each must pair again.
+   ```sh
+   teamup delete --dry-run
+   ```
 
-For intentional full removal, preview `teamup delete --dry-run`. Destroy
-verifies owned connector entries, stops the server normally and removes local
-Teamup state after confirmation. It does not remove native harness conversations.
+2. Review the targets before removing the room.
+
+   ```sh
+   teamup delete
+   ```
+
+   Confirm by typing `yes`. Teamup stops the room and removes its verified local state and app connections. Native conversations stay in the apps.
