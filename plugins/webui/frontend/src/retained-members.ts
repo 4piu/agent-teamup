@@ -61,7 +61,7 @@ export class RetainedMembers {
       this.answers.set(id, await this.load(id));
     } catch (error) {
       if (error instanceof HTTPError && error.status === 404) {
-        // The contract explicitly defines a partial member stand-in for 404.
+        // A 404 uses a partial member record.
         this.answers.set(id, {id, display_name: t("retainedMembers.removed"), membership: "dismissed"} as Member);
       } else {
         console.error("Could not read retained member", error);

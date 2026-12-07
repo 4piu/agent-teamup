@@ -29,8 +29,7 @@ export interface RoomTransport {
 export type RoomRequestInit = RequestInit & {uploadProgress?: (loaded: number, total?: number) => void; decodeJSON?: (text: string) => unknown};
 /**
  * A refused request. Its message is core's own one-line reason when the
- * response carries one ({error: {message}}), so a failure names its cause
- * (owner, 2026-10-14: Pause failed with only "Teamup request failed (400)").
+ * response carries one ({error: {message}}), so a failure such as a refused Pause names its cause.
  */
 export class HTTPError extends Error {
   constructor(readonly status: number, readonly document?: unknown) { super(httpErrorMessage(status, document)); }

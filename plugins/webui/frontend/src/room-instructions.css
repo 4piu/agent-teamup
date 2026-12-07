@@ -1,5 +1,5 @@
 /* Decision: bounded scrollboxes retain every policy byte without widening the
-   drawer/dialog. Serves: long policy inspection at 320px (UI rules 6/12).
+   drawer/dialog. Serves: long policy inspection at 320px.
    Evidence: the API permits 64KiB; alternative: visual truncation hides policy.
    Cost: keyboard-scrollable text and a wrap-safe conflict action row. */
 .room-policy { min-width: 0; }

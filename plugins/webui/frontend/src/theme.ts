@@ -5,8 +5,8 @@ export type ThemeChoice = "system" | "light" | "dark";
 const order: ThemeChoice[] = ["system", "light", "dark"];
 
 /**
- * The viewer's theme (owner, 2026-10-13: "allow manual override of dark
- * mode"): the system's by default, or light or dark, remembered per browser.
+ * The theme defaults to the system setting. A light or dark override is
+ * remembered per browser.
  * The choice is data-theme on <html>, which the stylesheet reads.
  */
 export function useTheme(): {theme: ThemeChoice; next: () => void; set: (theme: ThemeChoice) => void} {

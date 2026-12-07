@@ -25,7 +25,7 @@ export const usePhone = () => useMedia(phoneQuery);
 export const useNarrow = () => useMedia("(max-width: 40rem)");
 
 /**
- * The touch rule (contract §0.4) for controls shown only on hover. On a hover device it renders `children`, the hover cluster.
+ * On a hover device it renders `children`, the hover cluster.
  * On a touch device it renders one ⋯ button (a 44 px target) that opens a Menu, or a Sheet below 640 px, listing the same
  * actions; every item calls `onSelect` with its id.
  */

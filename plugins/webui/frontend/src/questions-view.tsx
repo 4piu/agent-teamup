@@ -93,7 +93,7 @@ function excerpt(message: Message): string {
 }
 
 /**
- * The personal Questions view (spec09 §16, contract QA§3): open batches
+ * The personal Questions view shows open batches
  * waiting for this person's answer, oldest first, and the ones answered.
  * Server-filtered and paged; selecting one opens its full form in place.
  */

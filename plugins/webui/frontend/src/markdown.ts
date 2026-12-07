@@ -4,8 +4,7 @@ import {t} from "./i18n";
 /**
  * Message formatting. The supported syntax is an allowlist:
  * paragraphs and line breaks, emphasis and strong, inline and fenced code,
- * ordered and unordered lists, block quotes, headings, links and tables
- * (owner, 2026-10-13: agents send tables). Raw HTML, images, horizontal
+ * ordered and unordered lists, block quotes, headings, links and tables, including tables in agent messages. Raw HTML, images, horizontal
  * rules, strikethrough and automatic linking are off. A link is kept only for http, https and mailto URLs; any other target
  * renders as text. Links open in a new tab and say so.
  */
@@ -53,7 +52,7 @@ renderer.renderer.rules.table_open = () => '<div class="table-scroll" tabindex="
 renderer.renderer.rules.table_close = () => '</table></div>\n';
 
 // Decision: wrap the existing code renderer with a snippet Copy control.
-// Serves: copying one snippet (familiar chat/code-host pattern; UI rules 2/3/8).
+// Serves: copying one snippet with a familiar chat and code-host control.
 // Evidence: the renderer's escaped <code> text already isolates the payload.
 // Alternatives: copy the message (includes prose), reparse on click (extra work).
 // Cost: one wrapper/control/status per block; Markdown's allowlist stays unchanged.

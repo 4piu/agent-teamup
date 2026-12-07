@@ -226,7 +226,7 @@ function MessageBody({message, id, expanded, onFoldable, onExpand, mentionContex
   }, [message.content.text, onFoldable]);
 
   const folded = foldable && !expanded;
-  // Decision: reveal native focus in the expansion commit (UI rule 7).
+  // Decision: reveal native focus in the expansion commit.
   // Serves: a keyboard reader sees the focused control immediately. Evidence:
   // unclamping moved Copy outside the pane until the old animation frame.
   // Alternative: waiting a frame retains that gap. Cost: one pending ref/effect.

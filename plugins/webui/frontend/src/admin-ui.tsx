@@ -76,7 +76,7 @@ function DialogSection({title, className, children}: {title: string; className?:
 
 /**
  * A channel's details from the pencil in the conversation header or the
- * channel list (owner, 2026-10-13). A room administrator edits everything in
+ * channel list. A room administrator edits everything in
  * one form with one Save; anyone else reads the same facts. "Agents in this
  * channel" is the channel's cohort.
  */

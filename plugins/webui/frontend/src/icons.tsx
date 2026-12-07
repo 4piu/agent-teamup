@@ -112,8 +112,7 @@ function joinRefs<T>(...refs: Array<Ref<T> | undefined>): Ref<T> | undefined {
 }
 
 /**
- * A button that shows an icon instead of text (owner, 2026-10-13: "Prefer
- * icons than text (text can be tooltip)"). Its label is the accessible name
+ * A button that shows an icon, with text available in its tooltip. Its label is the accessible name
  * and a tooltip that appears on hover and on keyboard focus, not only as a
  * native title that keyboard users never see.
  */

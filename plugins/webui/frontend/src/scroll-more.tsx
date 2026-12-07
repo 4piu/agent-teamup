@@ -3,7 +3,7 @@ import {Button} from "./ui";
 import {useT} from "./i18n";
 
 // Decision: observe the end of the list in its actual scroll container.
-// Serves: automatic paging without another click (owner, 2026-10-14).
+// Serves: automatic paging without another click.
 // Evidence: search and files already expose exact continuation cursors.
 // Alternative: a Load more button interrupts browsing. Cost: one observer;
 // a failed page stops automatic attempts until an explicit retry succeeds.

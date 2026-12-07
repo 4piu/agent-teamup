@@ -2136,7 +2136,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       transport.responses=[snapshot(2),history(tracked("msg_1",1,[["mem_human","unseen"]]))]; // the reconnect's refresh
       const resumed=transport.sources.at(-1)!;resumed.onopen?.();await settle();
       expect(transport.requests.slice(before).filter(path=>path.endsWith("/unread"))).toHaveLength(1);
-      // Alice, 2026-11-04: every reconnect is one window refresh (snapshot, window, one unread read).
+      // Every reconnect is one window refresh (snapshot, window, one unread read).
       expect(transport.requests.slice(before).filter(path=>path==="/api/v1/snapshot")).toHaveLength(1);
       expect(controller.current().outOfDate).toBe(stillFails);
       const calls=transport.requests.length;resumed.onopen?.();await settle();expect(transport.requests).toHaveLength(calls);

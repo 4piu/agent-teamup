@@ -159,8 +159,7 @@ export class NotificationBell {
 
 /**
  * Browser notifications for messages to this member while the tab is not
- * visible (owner, 2026-10-13: "a bell icon allow me to enable/disable
- * notification"). Turning the bell on asks the browser's permission; the
+ * visible. Turning the bell on asks the browser's permission; the
  * choice is remembered per browser. A notification names the sender and the
  * start of the text for a message in the open channel, and the channel for
  * new unread messages elsewhere; clicking one brings the tab forward.
@@ -212,7 +211,7 @@ export function useNotifications(room: RoomView, memberByID: Map<string, Member>
   useEffect(() => { soundWatchers.add(setSoundBlocked); setSoundBlocked(soundRefused); return () => { soundWatchers.delete(setSoundBlocked); }; }, []);
 
   // Messages in the open channel: only live arrivals from others to me. The
-  // chime plays whether or not the tab is in front (owner, 2026-10-13);
+  // chime plays whether or not the tab is in front;
   // notifications only while it is not.
   useEffect(() => {
     const fresh = room.messages.filter((message) => !seen.current.has(message.id));

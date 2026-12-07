@@ -17,7 +17,7 @@ import {openModalSelector} from "./ui/modal";
 import {openFailureText} from "./open-failure";
 import {say, type Text} from "./words";
 
-/** Results update after typing pauses this long; Enter searches at once (owner, 2026-10-13). */
+/** Results update after typing pauses this long; Enter searches at once. */
 const typingPause = 250;
 /** The core's public limit on search text (8 KiB of UTF-8). */
 const maxQueryBytes = 8192;
@@ -35,7 +35,7 @@ type Scope = "channel" | "all";
 interface Results { query: string; scope: Scope; channelID?: string; messages: Message[]; next?: number; hasMore: boolean }
 
 /**
- * Message search (owner, 2026-10-13): live results from the core's full-text
+ * Message search returns live results from the core's full-text
  * search, newest first, each with its matched words highlighted. Choosing a
  * result opens its channel at that message. An answer to an older query or
  * scope never replaces the current one.

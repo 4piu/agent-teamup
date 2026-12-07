@@ -101,8 +101,8 @@ describe("failures", () => {
   });
 });
 
-describe("browser records (contract E7)", () => {
-  it("keeps one mutable draft and one immutable record per Submit, under the contract's keys", () => {
+describe("browser records for question drafts and submissions", () => {
+  it("keeps one mutable draft and one immutable record per Submit, under separate storage keys", () => {
     const storage = new MemoryStorage();
     const tab = store(storage);
     tab.setDraft("msg_q", {q3: {choice_ids: [], text: "draft"}});
@@ -249,7 +249,7 @@ describe("browser records (contract E7)", () => {
   });
 });
 
-describe("an uncertain Withdraw (contract E7, same rule as Submit)", () => {
+describe("persisting and retrying a withdrawal with an uncertain outcome", () => {
   it("keeps one key under its own record, across a reload in another page", () => {
     const storage = new MemoryStorage();
     const record = store(storage).addPendingWithdraw("msg_q");

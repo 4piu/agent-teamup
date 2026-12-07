@@ -27,7 +27,7 @@ export function settingsTabs(pluginAdministration: boolean, accessAvailable: boo
 
 /**
  * Settings, in tabs so this browser's choices, plugins and diagnostics do
- * not mix (owner, 2026-10-13). Web UI is for everyone; Plugins and
+ * not mix. Web UI is for everyone; Plugins and
  * Diagnostics appear for a plugin administrator.
  */
 /** the small round dot that says a plugin update is waiting; the text is on its owner's name. */

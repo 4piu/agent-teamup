@@ -47,7 +47,7 @@ describe("message reactions", () => {
     expect(markup.indexOf("REACTIONS")).toBeLessThan(markup.indexOf("RECEIPTS"));
   });
 
-  it("renders the direct header actions in contract order without a menu", () => {
+  it("renders the direct header actions in their expected order without a menu", () => {
     const markup = renderToStaticMarkup(<MessageRow message={message} senderName="A" recipientNames="B" continued={false}
       receipts={null} composeLocked={false} onReply={() => undefined} reactionController={{} as RoomController} />);
     const labels = ["Add reaction", "Reply", "Reply all", "Copy message"];

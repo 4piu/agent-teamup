@@ -61,7 +61,7 @@ function drawInitials(seed: string, text = ""): string {
     create(props) {
       const picture = initials.create(props);
       // The DiceBear formatter discards digit words. Its SVG supplies the style;
-      // the room's display name supplies the exact text under rule 1.
+      // the room's display name supplies the exact text.
       return {...picture, body: picture.body.replace(/(<text\b[^>]*>)[^<]*(<\/text>)/u,
         (_, opening, closing) => opening + escape.xml(text) + closing)};
     },

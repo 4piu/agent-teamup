@@ -22,7 +22,7 @@ interface Props {
   notifications?: {enabled: boolean; support: NotificationSupport; requestFailed: boolean; toggle: () => void; sound: boolean; toggleSound: () => void; soundBlocked: boolean};
 }
 
-/** Settings → Web UI: this browser's own choices, remembered here (owner, 2026-10-13). */
+/** Settings → Web UI: this browser's own choices, remembered here. */
 export function WebUISettings({language, theme, accent, motion, recipients, receipts, sendKey, historyScroll, markReadOnScroll, notifications, errorReports}: Props) {
   const t = useT();
   return <div className="webui-settings">

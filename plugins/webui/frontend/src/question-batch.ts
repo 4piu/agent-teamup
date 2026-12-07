@@ -133,7 +133,7 @@ function validPending(value: unknown, key: string): value is PendingSubmission {
  * record per Submit (`qa-pending:…:<key>`), written once before its request
  * is sent and deleted only by a definite outcome or terminal cleanup.
  * Serves: an ordinary draft write can never erase a frozen request, and
- * exact retry survives reloads in any tab (contract E7). Evidence: with one
+ * exact retry survives reloads in any tab. Evidence: with one
  * shared record, a second tab that loaded the draft earlier overwrote a
  * frozen submission. Alternatives: one shared record (loses the pending
  * operation); syncing tabs through the storage event (collaborative editing

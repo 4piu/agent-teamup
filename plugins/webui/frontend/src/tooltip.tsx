@@ -5,8 +5,8 @@ import {motionOn} from "./motion";
 interface Tip { text: string; rect: DOMRect }
 
 /**
- * One tooltip layer for every [data-tooltip] control (owner, 2026-10-13: a
- * member menu's tooltip was hidden behind the chat). It is drawn fixed above
+ * One tooltip layer for every [data-tooltip] control. To keep member-menu
+ * tooltips visible above the chat, it is drawn fixed above
  * the page, below the control (above it near the bottom edge) and kept
  * inside the window, so no panel's scrolling can clip it. It shows on hover
  * and on keyboard focus; the control's accessible name already carries the

@@ -28,18 +28,15 @@ export function sendKeyAction(event: {key: string; ctrlKey: boolean; metaKey: bo
 }
 
 /**
- * This browser's choice of default recipients (owner, 2026-10-13: "default
- * to everyone in the channel, or last used, configurable in settings"), and
+ * This browser's default recipient setting (everyone in the channel or the last recipients used), and
  * the last recipients sent to in each channel.
  */
 export function useRecipientDefault(): {choice: RecipientDefault; set: (choice: RecipientDefault) => void} {
   const [choice, set] = usePreference("recipient-default"); return {choice, set};
 }
 
-// Decision: one browser-local display flag, on by default. Serves: the
-// owner's UI-only receipts choice (2026-10-13). Evidence: read/seen indicators
-// are rendered separately from the Seen write. Alternative: server privacy
-// settings would change semantics. Cost: one stored boolean; no server write.
+// The browser displays receipts by default. Turning them off hides read
+// and seen indicators while the page continues to send Seen writes.
 export function useReadReceiptDisplay(): {show: boolean; set: (show: boolean) => void; hideOwn: boolean; setHideOwn: (hide: boolean) => void} {
   const [show, set] = usePreference("show-read-receipts");
   const [hideOwn, setHideOwn] = usePreference("hide-own-receipts");

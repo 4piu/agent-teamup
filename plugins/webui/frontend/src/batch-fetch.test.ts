@@ -671,7 +671,7 @@ describe("controller dispatch review", () => {
   });
 });
 
-describe("step 2 counts each kind on its own", () => {
+describe("the refresh threshold counts arrivals and changes separately", () => {
   it("21 arrivals and 20 changes make one read, not a refresh", async () => {
     const {room, controller} = await started({[channelA]: range(1, 200)});
     try {

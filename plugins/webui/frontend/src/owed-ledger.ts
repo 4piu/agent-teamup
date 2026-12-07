@@ -1,7 +1,7 @@
 /**
  * the one record of the message reads the page still owes, for announced arrivals and for changes to shown messages.
  * It does no reading: the controller sends the reads and tells the ledger what happened, and the ledger is the only place an owed ID lives.
- * Every call applies in the order it is made (one serialized state machine, AGENTS §9).
+ * The ledger serializes calls and applies them in the order they are made.
  */
 export type OwedKind = "arrival" | "change";
 export type OwedState = "queued" | "held" | "reading" | "failed";
@@ -45,7 +45,7 @@ export class OwedLedger {
   /** the entries the next read carries, up to the limit, in event order; undefined while a read is out or when nothing can be read. */
   startRead(): string[] | undefined {
     if (this.sent.size) return undefined;
-    // step 3: the queued entries first, in event order, up to the limit; failed entries take the room left. The request goes in event order.
+    // Select queued entries in event order, then fill any remaining slots with failed entries. Send the combined batch in event order.
     const readable = [...this.entries.values()].filter((entry) => (entry.kind === "arrival" || !this.hidden)).sort(byEvent);
     const queued = readable.filter((entry) => entry.state === "queued").slice(0, owedReadLimit);
     const failed = readable.filter((entry) => entry.state === "failed").slice(0, owedReadLimit - queued.length);

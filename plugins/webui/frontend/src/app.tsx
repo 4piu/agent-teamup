@@ -542,7 +542,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   // then moves focus to it and marks it briefly.
   // A reply's original may be in another channel than the one shown (for a
   // draft, which keeps its own target, or a posted reply): open that channel
-  // first, then the message (owner, 2026-10-13).
+  // first, then the message.
   const showReplyOriginal = async (messageID: string) => {
     const request = ++messageNavigation.current;
     await showMessage(messageID, request, replyPreviews.get(messageID)?.channelID);
@@ -961,8 +961,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
         <div className="composer-heading"><h2 id="composer-heading" className="visually-hidden">{t("app.compose", {name: selected.name})}</h2>
         </div>
         {/* The draft's reply target as the same quote a posted reply shows:
-            sender and start of the text, linking to the original (owner,
-            2026-10-13). */}
+            sender and start of the text, linking to the original. */}
         {replyTo && <div className="composer-reply"><ReplyQuote label={t("app.replyingTo")} reply={replyPreviews.get(replyTo) ?? {state: "loading"}} onShowOriginal={terminalComposer ? undefined : () => showReplyOriginal(replyTo)} mentionContext={{members:memberByID,channels:snapshot?.channels??[],selfID:snapshot?.caller.member_id,controller,onChannel:(id)=>{setView("channel");void openChannel(id);}}} />
           <IconButton icon="close" label={t("app.cancelReply")} disabled={composeLocked} onClick={() => {
             const outcome = cancelReply(draft.replyRestore, selected.id, hasDraftContent, defaultRecipients);
@@ -974,7 +973,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
         <fieldset key={recipientError} className="recipients-field" data-invalid={recipientError > 0 && recipients.length === 0}
           aria-describedby={recipientError > 0 && recipients.length === 0 ? "recipient-error" : undefined} disabled={composeLocked}><legend className="visually-hidden">{t("app.to")}</legend>
           {/* A legend cannot share a line in every browser (Safari), so the
-              visible "To" is a span on the chips' row (owner, 2026-10-13). */}
+              visible "To" is a span on the chips' row. */}
           <span className="to-label" aria-hidden="true">{t("app.to")}</span>
           {activeRecipientMembers.some(member => !recipients.includes(member.id)) && <IconButton buttonRef={recipientPickerRef} className="add-recipient" icon="plus" label={t("app.addRecipient")} disabled={composeLocked}
             aria-haspopup="dialog" aria-expanded={recipientPickerOpen} aria-controls={recipientPickerID}
@@ -1423,8 +1422,7 @@ function snippetOf(text: string): string {
 }
 
 /**
- * The composer grows with its text up to 40% of the window height (owner,
- * 2026-10-13) and can be resized by hand; a size the reader set by dragging
+ * The composer grows with its text up to 40% of the window height and can be resized by hand. A size the reader set by dragging
  * is kept until the draft is cleared.
  */
 /**

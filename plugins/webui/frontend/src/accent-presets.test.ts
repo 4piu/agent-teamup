@@ -42,7 +42,7 @@ describe("the accent presets", () => {
 const tokensCSS = stylesheets["tokens.css"];
 const neutrals: Record<ThemeName, Record<string, string>> = {light: tokenBlock(tokensCSS, ":root {"), dark: tokenBlock(tokensCSS, ':root[data-theme="dark"]')};
 
-/** Every pair a preset is used in, with its threshold (spec09 §3.1: 4.5:1 for text, 3:1 for borders and indicators). */
+/** Contrast thresholds for every preset: 4.5:1 for text and 3:1 for borders and indicators. */
 const pairs: Array<{name: string; foreground: string; background: string; minimum: number; theme?: ThemeName}> = [
   {name: "text on a filled button", foreground: "--primary-foreground", background: "--primary", minimum: 4.5},
   {name: "accent text on the page", foreground: "--primary-ink", background: "--background", minimum: 4.5},

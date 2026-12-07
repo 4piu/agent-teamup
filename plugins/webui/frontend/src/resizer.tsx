@@ -18,8 +18,8 @@ export function usePanelWidths(): {style: React.CSSProperties; widths: Record<Pa
 }
 
 /**
- * A handle between a side panel and the conversation (owner, 2026-10-13:
- * "allow panel be resized"): drag it, or focus it and use the arrow keys
+ * To resize a side panel, drag the handle between it and the conversation,
+ * or focus the handle and use the arrow keys
  * (Home and End for the narrowest and widest). Hidden on phones, where the
  * panels are drawers.
  */

@@ -791,7 +791,7 @@ export class RoomController {
 
   /**
    * Creates a channel and then, when given, sets its first instruction
-   * (owner, 2026-10-13: set the instruction while creating). The core creates
+   * in the same user action. The core creates
    * channels without instructions, so this is two requests; a failed second
    * one leaves the channel without an instruction and says so.
    */

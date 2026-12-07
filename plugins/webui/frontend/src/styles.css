@@ -156,8 +156,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 .message-row .read-state { margin: 0; }
 .day-separator { margin: var(--space-3_5) 0 var(--space-1); color: var(--muted-foreground); font-size: var(--text-xs); font-weight: 700; text-align: center; }
 /* Decision: quiet text continuation before attachments, like a chat fold.
-   Serves: UI rule 9; evidence: previous attachment-first order separated the
-   control from its text. Alternative: keep pill/order; cost: one lighter rule. */
+   This keeps the control beside the text it expands. */
 .fold-toggle { border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--primary-ink); padding: var(--space-0_5) 0; font-size: var(--text-sm); font-weight: 500; cursor: pointer; }
 .message-body { position: relative; }
 .fold-edge { position: absolute; inset-block: auto 0; inset-inline: 0; height: 4.5em; cursor: pointer; }
@@ -234,7 +233,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 .validation-error { color: var(--destructive); }
 .disabled-reason { display: inline-flex; }
 .compact-form input[aria-invalid="true"] { border-color: var(--destructive); box-shadow: var(--shadow-error-ring); }
-/* While typing, the focus outline would cover the red (Codex-Reviewer, 2026-10-14). */
+/* While typing, the focus outline would cover the red. */
 :root[data-input="keyboard"] .compact-form input[aria-invalid="true"]:focus-visible { outline-color: var(--destructive); }
 .notice.warning { border: 1px solid var(--notice-warning-border); background: var(--notice-warning-bg); color: var(--notice-warning-ink); }
 .send-button { justify-self: end; }
@@ -391,7 +390,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 .compact-form > button { justify-self: start; }
 .notice, .worker-card h4 { overflow-wrap: anywhere; }
 
-/* Owner notes, 2026-10-13: icons with tooltips, a floating connection
+/* Icons with tooltips, a floating connection
    notice, a plain composer, message headers and reply quotes. */
 .icon { width: 1.1rem; height: 1.1rem; flex: none; }
 .icon-button { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); min-width: 2rem; min-height: 2rem;
@@ -509,7 +508,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 .message-pane { container-type: size; container-name: message-pane; }
 @container message-pane (max-height: 7rem) { .icon-button.new-messages { display: none; } }
 @media (hover: none) { .actions-toggle { opacity: 1; } }
-/* Restructure (owner, 2026-10-13): Settings, Add agent and the person menu. */
+/* Shared controls for Settings, Add agent and the person menu. */
 /* the segmented switch is one control. One 1 px --input edge and --radius-md around both halves; the halves draw no border, radius, background or
    shadow of their own (the button part's own utilities sit above this sheet, hence !important); the pressed half fills edge to edge. A 1 px gap
    holds the divider (a browser's hit test reaches about a pixel past a box edge, so flush halves would capture each other's edge). */
@@ -532,8 +531,8 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 .plugin-actions { display: flex; flex-wrap: wrap; gap: var(--space-1_5); }
 .plugin-remove { color: var(--error-ink); }
 .ui-dialog .compact-form { margin: 0; }
-/* A long option never widens a dialog past the screen (owner, 2026-10-14). */
-/* Add agent keeps one width as its fields appear (rule 13). */
+/* A long option never widens a dialog past the screen. */
+/* Add agent keeps one width as its fields appear. */
 .ui-dialog.add-agent { width: min(28rem, calc(100vw - 2rem)); }
 /* header, result and actions stay pinned around the scrolling choices. */
 .ui-dialog.add-agent[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); max-height: calc(100dvh - var(--space-8)); overflow: hidden; }
@@ -554,7 +553,6 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 .ui-dialog details { margin-top: var(--space-1); }
 .ui-dialog details > summary { cursor: pointer; color: var(--muted-foreground); font-size: var(--text-sm); }
 
-/* Owner notes, 2026-10-13 (third round). */
 /* Thinner top bar and channel header. */
 .topbar { min-height: 0; padding: var(--space-1) var(--space-4); gap: var(--space-3); }
 .topbar h1 { margin: 0; font-size: var(--text-lg); }
@@ -966,7 +964,7 @@ button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; ba
 .attachment-list > ul > li { padding: 0; border: 0; }
 /* Adopt from a list: one line per conversation, the row is the choice. */
 /* One fixed height from the first frame, so rows arriving never move the
-   fields below (review of fa4153bb, rule 13). */
+   fields below. */
 .adopt-list { display: grid; align-content: start; height: min(12rem, 32vh); overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-md); }
 .adopt-list > [role="listbox"] { display: grid; }
 .adopt-row { display: flex; align-items: baseline; gap: var(--space-2_5); min-width: 0; padding: var(--space-2) var(--space-2_5); border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--foreground); font: inherit; text-align: start; cursor: pointer; }
@@ -991,13 +989,13 @@ button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; ba
 .markdown .code-snippet pre { margin: 0; }
 
 /* Decision: reset intrinsic minima only on the recipient row and fieldset.
-   Serves: readable/removable long-name pills at 320px (UI rules 6/12).
+   Serves: readable/removable long-name pills at 320px.
    Evidence: parent-only bounds the page but leaves the fieldset 1131px;
    both yield 296px with every pill/+ contained. Alternative: fieldset-only
    leaves the parent oversized; overflow hiding loses controls. Cost: two minima. */
 .composer-meta, .recipients-field { min-inline-size: 0; }
 
-/* Remembered-browser list: visible actions and compact rows (UI rules 2/3/6).
+/* Remembered-browser list: visible actions and compact rows.
    Decision: local flex rows, not a new table/menu. Serves narrow Settings;
    evidence: names/times/actions share a row. Alternative: cards add density.
    Cost: scoped wrapping at narrow widths, with full names in tooltips. */

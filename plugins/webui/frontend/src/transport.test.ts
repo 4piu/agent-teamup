@@ -14,7 +14,7 @@ describe("localAnswer", () => {
 });
 
 describe("HTTPError", () => {
-  it("names core's own reason when the response carries one (owner, 2026-10-14)", () => {
+  it("names core's own reason when the response carries one", () => {
     expect(new HTTPError(400, {error: {code: "invalid_request", message: "expected_revision is required"}}).message).toBe("expected_revision is required (400)");
   });
   it("falls back to the status when there is no reason", () => {
