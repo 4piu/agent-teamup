@@ -206,13 +206,17 @@ func assertDocumentedCommands(t *testing.T, repository string) {
 	t.Helper()
 	checks := map[string][]string{
 		"docs/quick-team.md": {
-			"teamup start",
+			"teamup members",
+		},
+		"docs/connect-apps.md": {
 			"teamup connector codex install --dry-run", "teamup connector copilot install --dry-run",
 			"teamup connector opencode install --dry-run",
-			"teamup members", "teamup channels", "teamup send", "teamup watch",
+		},
+		"docs/message-delivery.md": {
+			"teamup channels", "teamup send", "teamup watch",
 		},
 		"docs/recovery.md": {
-			"teamup check", "teamup status --json", "teamup server ensure",
+			"teamup start", "teamup check", "teamup status --json", "teamup server ensure",
 			"teamup stop --force", "There is no automatic migration",
 			".teamup/data/room.sqlite3",
 		},
