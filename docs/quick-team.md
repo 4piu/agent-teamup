@@ -5,41 +5,76 @@ one or more existing coding-agent conversations. The Web UI and Agent manager
 are optional plugins.
 
 Codex, Claude Code, GitHub Copilot CLI, OpenCode and Antigravity are supported
-on Linux x86-64, with different feature limits. See the [harness support matrix](harness-support.md)
-for those limits and tested versions. Tested
+on Linux x86-64, macOS on Apple silicon and 64-bit Windows, with different
+feature limits. See the [harness support matrix](harness-support.md) for those
+limits and tested versions. Tested
 versions are not an allowlist: Teamup reports encountered compatibility
 problems rather than rejecting a version number. `teamup check` lists
 included profiles; it does not check the harness executable in `PATH`.
 
 ## 1. Initialize the room
 
-Teamup is available for Linux x86-64.
+Teamup runs on Linux x86-64, macOS on Apple silicon and 64-bit Windows.
 
-Run the dev installer in the folder you want to use for your Teamup room.
+Run the installer in the folder you want to use for your Teamup room.
+These commands install the stable channel.
+
+On macOS or Linux:
 
 ```sh
-curl -fsSL https://github.com/4piu/agent-teamup/releases/download/dev/install.sh | sh -s -- --channel dev
+curl -fsSL https://github.com/4piu/agent-teamup/releases/latest/download/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://github.com/4piu/agent-teamup/releases/latest/download/install.ps1 | iex
 ```
 
 The installer sets up the current folder, installs Teamup, connects supported
 coding tools it finds on your PATH, and starts the room. In a terminal it asks
 whether to add the **Web UI** and **Agent manager**, with both selected by
 default. For a new project, it asks which channel to follow if you leave out
-`--channel`. The default is stable. Running the installer again in an existing
-project keeps its channel unless you override it with `--channel`.
+`--channel` (`-Channel` on Windows). The default is stable. Running the installer
+again in an existing project keeps its channel unless you override it.
 
-The installer puts the `teamup` command in `~/.local/bin`. If that folder
-is missing from your PATH, follow the instruction printed at the end. If
-you selected the Web UI, run `teamup open` from your project folder.
+Use `--channel dev` (`-Channel dev` on Windows) to follow the dev channel.
 
-This command installs the dev build with only the Web UI and skips the prompts.
+On macOS or Linux:
 
 ```sh
-curl -fsSL https://github.com/4piu/agent-teamup/releases/download/dev/install.sh | sh -s -- --channel dev --plugins webui --yes
+curl -fsSL https://github.com/4piu/agent-teamup/releases/download/dev/install.sh | sh -s -- --channel dev
 ```
 
-Pass `--plugins agents` for just the Agent manager, `--plugins webui,agents`
-for both, or `--plugins none` to skip both.
+On Windows, in PowerShell:
+
+```powershell
+& ([scriptblock]::Create((irm https://github.com/4piu/agent-teamup/releases/download/dev/install.ps1))) -Channel dev
+```
+
+On macOS and Linux, the installer puts the `teamup` command in `~/.local/bin`.
+If that folder is missing from your PATH, follow the instruction printed at
+the end. On Windows, the installer adds `%LOCALAPPDATA%\Programs\Teamup\bin`
+to your user PATH so `teamup` works in that PowerShell window and in new ones.
+If you selected the Web UI, run `teamup open` from your project folder.
+
+These commands install only the Web UI and skip the prompts.
+
+On macOS or Linux:
+
+```sh
+curl -fsSL https://github.com/4piu/agent-teamup/releases/latest/download/install.sh | sh -s -- --plugins webui --yes
+```
+
+On Windows, in PowerShell:
+
+```powershell
+& ([scriptblock]::Create((irm https://github.com/4piu/agent-teamup/releases/latest/download/install.ps1))) -Plugins webui -Yes
+```
+
+Pass `--plugins agents` (`-Plugins agents` on Windows) for just the Agent
+manager, `--plugins webui,agents` (`-Plugins webui,agents`) for both, or
+`--plugins none` (`-Plugins none`) to skip both.
 
 Run the rest of the examples from your project folder. For local builds, see
 the [development guide](development.md). For updates or to switch channels,
@@ -170,7 +205,9 @@ is in progress and the session title; re-run the install to add them. Review the
 with `/mcp`, `/hooks` and `/help` in Claude. The
 interactive Claude installer also offers an optional idle-only tmux
 compatibility submission setting for Claude sessions running in their own
-tmux pane. Chat sends still use normal or urgent routing automatically.
+tmux pane on macOS and Linux. Windows has no tmux, so an idle session's
+mail waits for its next prompt. Chat sends still use normal or urgent routing
+automatically.
 The Codex command updates Teamup-owned blocks in `.codex/config.toml` and
 `.codex/hooks.json`; review its SessionStart, PermissionRequest, PostToolUse and Stop hooks with `/hooks` in Codex. Its
 entry records this project's absolute path as the launch directory, so Codex
@@ -297,7 +334,9 @@ Ask Antigravity to call the Teamup `join` tool with a caller-chosen
 `idempotency_key`. Teamup uses the session ID reported by Antigravity. A
 previously enrolled conversation can reattach on its next Teamup tool call.
 See the [support matrix](harness-support.md#existing-chats-and-activity) for
-the differences between hooks-only and tmux delivery.
+the differences between hooks-only and tmux delivery. The tmux route is for
+macOS and Linux. Windows has no tmux, so an idle session's mail waits for its
+next prompt.
 
 An already-running harness may need to reload its project configuration or be
 resumed after connector installation. Teamup never replaces an unresumable

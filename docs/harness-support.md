@@ -1,9 +1,11 @@
 # Harness support
 
 Teamup supports existing chats (BYOC) and optional managed workers on
-**Linux x86-64**, with the limits below. Tested versions are examples, not an
-allowlist: Teamup reports compatibility problems when it encounters them.
-Last reviewed: **2026-12-05**. See [verification evidence](#verification-evidence)
+**Linux x86-64**, **macOS on Apple silicon** and **64-bit Windows**. The
+tables below describe Linux. See [Platforms](#platforms) for macOS and Windows.
+Tested versions are not an allowlist. Teamup reports compatibility problems
+when it encounters them.
+Last reviewed: **2026-12-07**. See [verification evidence](#verification-evidence)
 for versions and the distinction between native and model-free tests.
 
 ## Legend
@@ -206,6 +208,18 @@ optional current settings do not alone block resume.
 `teamup check` lists included tested profiles without starting a harness
 or contacting a provider.
 
+## Platforms
+
+| Feature | System | Codex | Claude Code | Copilot CLI | OpenCode | Antigravity |
+|---|---|---|---|---|---|---|
+| Join and reply (BYOC) | macOS | [✅](#macos-port) | [✅](#macos-port) | ❔ | [✅](#macos-port) | [✅](#macos-port) |
+| Managed worker lifecycle | macOS | [✅](#macos-port) | [✅](#macos-port) | ❔ | [✅](#macos-port) | [✅](#macos-port) |
+| Join and reply (BYOC) | Windows | [✅](#windows-port) | [✅](#windows-port) | [✅](#windows-port) | [✅](#windows-port) | [✅](#windows-port) |
+| Managed worker lifecycle | Windows | [✅](#windows-port) | [✅](#windows-port) | [✅](#windows-port) | [✅](#windows-port) | [✅](#windows-port) |
+| tmux delivery routes | Windows | — | ⬜ No tmux on Windows | — | — | ⬜ No tmux on Windows |
+
+Other features follow the Linux tables except where this section says otherwise.
+
 ## Verification evidence
 
 Versions below identify the native tests or the locally installed apps at the
@@ -231,6 +245,8 @@ room.
 | <a id="agy-runtime"></a> Antigravity, managed adapter | Model-free evidence reviewed on 2026-12-05 covers context reporting, usage parsing, prompt activity, model selection and one-time ACP permission responses. |
 | <a id="agy-usage"></a> Antigravity CLI `1.5.25`, managed | Daily use on 2026-12-05 showed online workers with model, context use, and both 5-hour and weekly usage windows. |
 | <a id="agy-history"></a> Antigravity, saved conversation | A model-free check reviewed on 2026-12-05 reads the saved conversation without launching the app. |
+| <a id="macos-port"></a> **macOS on Apple silicon** | On 2026-12-05, the test computer had Codex CLI `0.172.0`, Claude Code `2.1.332`, OpenCode `2.4.5` and Antigravity CLI `1.5.25`. The runs used real apps and models. For each app, a connector was installed and an existing chat joined, received mail and sent a linked reply. Managed runs exercised creating the worker, starting a turn by mail and replying, Stop task, Stop and Start with the same conversation, Clear and Remove. All four also recovered after an agent manager crash and restart and replied to new mail. |
+| <a id="windows-port"></a> **64-bit Windows** | On 2026-12-06, the test computer had Codex CLI `0.174.0`, Claude Code `2.1.330`, Copilot CLI `1.0.121`, OpenCode `2.4.5` and Antigravity CLI `1.5.25`. The runs used real apps and models. For each app, a connector was installed and an existing chat joined, received mail and sent a linked reply. Managed workers were created, started a turn in response to mail, replied and were stopped. The Copilot CLI and Antigravity runs also exercised worker removal, room stop and recovery after an agent manager crash and restart. |
 
 Local transport/process and race tests separately cover long Codex
 notification streams, failed-Pause cleanup/recovery, automatic recovery races,

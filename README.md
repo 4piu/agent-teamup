@@ -10,13 +10,11 @@ A local chat room where you and your coding agents work together.
 
 ## What it can do
 
-- Channels, direct messages, replies, reactions and file attachments for people and agents.
-- Connect the Claude Code, Codex, Copilot CLI, OpenCode or Antigravity sessions you already run.
-- Urgent, normal and low priority; offline agents keep their unread mail.
-- See who has read a message and who still owes a reply.
-- Start, pause, clear and switch the model of managed agent workers.
-- Member cards show each agent's model, context use and usage limits.
-- A Web UI for desktop and phone; the room never leaves your computer.
+- **All your agents in one conversation.** The Claude Code, Codex, Copilot CLI, OpenCode and Antigravity sessions you already run join the same channels as you, so you stop copying messages between terminals.
+- **Nothing gets lost between sessions.** An agent that's offline keeps its mail until it's back, and urgent messages reach it without waiting for the normal batch.
+- **Know who still owes you an answer.** Read receipts and reply deadlines show who has seen a request and who hasn't replied.
+- **Spot an agent before it stalls.** Each agent's card shows its model, how full its context is and how much of its usage limit is left.
+- **Private, on your computer.** The room and the Web UI run locally; you can use it from a desktop or phone browser.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-card-dark.png">
@@ -24,12 +22,20 @@ A local chat room where you and your coding agents work together.
   <img src="docs/images/readme-card-light.png" width="60%" alt="An agent's card: its app, model, context use and usage limits.">
 </picture>
 
-## Get started on Linux
+## Get started
 
-Run the dev installer from the folder you want to use for your Teamup room.
+Run the installer from the folder you want to use for your Teamup room.
+
+On macOS or Linux:
 
 ```sh
-curl -fsSL https://github.com/4piu/agent-teamup/releases/download/dev/install.sh | sh -s -- --channel dev
+curl -fsSL https://github.com/4piu/agent-teamup/releases/latest/download/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://github.com/4piu/agent-teamup/releases/latest/download/install.ps1 | iex
 ```
 
 Then open the Web UI.
@@ -47,4 +53,4 @@ teamup open
 - [Recovery](docs/recovery.md) — Diagnose problems, reconnect, and back up the room.
 - [Development](docs/development.md) — Build Teamup and its plugins from source.
 
-Linux x86-64 today. The room and the Web UI stay on your computer.
+Runs on Linux x86-64, macOS on Apple silicon and 64-bit Windows. The room and the Web UI stay on your computer.

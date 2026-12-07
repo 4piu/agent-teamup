@@ -11,11 +11,12 @@ teamup setup --from . --connect codex
 teamup members
 ```
 
-The first command builds and installs the manager in `~/.local/bin`. Add that
-directory to your PATH if needed. Setup initializes the project, installs its
-core, connects Codex and starts the room. Replace `codex` with `claude`,
-`copilot`, `opencode` or `antigravity` to connect another app. Start or
-resume that app in the project, then use `teamup snapshot` to see who joined.
+The first command builds and installs the manager in `~/.local/bin` (on Windows,
+`%LOCALAPPDATA%\Programs\Teamup\bin`). Add that directory to your PATH if needed.
+Setup initializes the project, installs its core, connects Codex and starts
+the room. Replace `codex` with `claude`, `copilot`, `opencode` or `antigravity` to
+connect another app. Start or resume that app in the project, then use
+`teamup snapshot` to see who joined.
 
 To prepare a different folder and install its core separately, run these
 commands from that folder.
@@ -87,10 +88,23 @@ From a development room, stop the server and start it with profiling enabled.
 The switch is read at startup. Profile requests use the existing local
 endpoint and require the same OS user as the server.
 
+On macOS or Linux:
+
 ```sh
 teamup stop
 TEAMUP_PROFILING=1 teamup start
+```
 
+On Windows, in PowerShell:
+
+```powershell
+teamup stop
+$env:TEAMUP_PROFILING = "1"; teamup start
+```
+
+Then request the profiles you need.
+
+```sh
 teamup check profile cpu --seconds 10
 teamup check profile heap
 teamup check profile allocs
@@ -119,8 +133,9 @@ go clean
 To preview a project's complete Teamup cleanup, use
 `teamup delete --dry-run` before `teamup delete`.
 
-To rebuild the committed Web UI assets for a handoff or landing, run
-`scripts/build-webui-assets.sh` from the repository root with Docker running.
+The helpers in `scripts/` are shell scripts for macOS and Linux and do not run
+in PowerShell. To rebuild the committed Web UI assets for a handoff or landing,
+run `scripts/build-webui-assets.sh` from the repository root with Docker running.
 It uses Node 22.23.2 and npm 10.9.8 and writes the shipping files to
 `plugins/webui/assets/`. Commit those files and run the same command again
 to verify that the commit leaves no asset diff.
