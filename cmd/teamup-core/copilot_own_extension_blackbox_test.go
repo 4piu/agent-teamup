@@ -75,9 +75,9 @@ export async function joinSession(){
     if(scenario==='reject')throw new Error('fixture refused');
     if(scenario==='reject512')throw new Error('x'.repeat(600));
     if(scenario==='reject-no-message')throw 'fixture string rejection';
-    // A blank message and a blank String(error): the reason falls back (p4e-own.yaml refused_when, c6cd7f8).
+    // A blank message and a blank String(error): the connector uses the fallback reason.
     if(scenario==='reject-empty-reason')throw {message:'   ',toString(){return ' \t '}};
-    // A property read on this resolved value is forbidden by accepted_when.
+    // A property read on this resolved value must never happen.
     return new Proxy({}, {get(_target,key){if(key==='then')return undefined;throw new Error('return value was read')}});
    }finally{active--;save();}
  };

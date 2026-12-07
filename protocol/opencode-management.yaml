@@ -3,13 +3,13 @@ version: "2026-10-30"
 components:
   schemas:
     AdapterCapabilities:
-      changes_from: "p6-2a.yaml AdapterCapabilities"
+      changes_from: "Managed adapter capabilities before OpenCode support"
       values_this_slice:
         claude-stream-json: {capabilities: {compact: false, stop_task: true, change_model: true}, autocompact: {min: 100000, max: 1000000}, remove_options: [keep]}
         codex-app-server: {capabilities: {compact: true, stop_task: true, change_model: true}, autocompact: {min: 100000, max: 1000000}, remove_options: [keep, archive, delete]}   # unchanged
         opencode-service: {capabilities: {compact: true, stop_task: true, change_model: true}, autocompact: "omitted", remove_options: [keep, delete], default_model: null, default_effort: null}
   refusals:   # exact text; host results and adapter errors
-    autocompact_unsupported_opencode: "OpenCode doesn't let Teamup set when it compacts."   # the existing p6-2a key's text for <App> = OpenCode
+    autocompact_unsupported_opencode: "OpenCode doesn't let Teamup set when it compacts."   # The standard unsupported-compaction refusal with OpenCode as the app.
     opencode_busy_land: "OpenCode is busy."
     opencode_not_running: "OpenCode is not running."
     opencode_events_not_ready: "OpenCode's event stream didn't open."  # Start step 6, Recoverable
@@ -25,16 +25,16 @@ managed_link:
     opencode-service: "opencode:<ses id matching ^ses_[A-Za-z0-9]{16,128}$>"
 cli:
   managed_route: "teamup connector opencode mcp --managed"
-  mcp_server: {name: teamup-opencode, version: "1", tools: "status + connectorchat.AddMailboxTools (13 at redesign 6add2d78, Leave included; P5-2 removed acknowledge) + connectorchat.AddRoomAdminTools (10) = 24"}
+  mcp_server: {name: teamup-opencode, version: "1", tools: "status + 13 mailbox tools including Leave + 10 room administration tools = 24"}
 opencode_native:   # OpenCode 2.0.32, exact calls used
   launch: "opencode serve --stdio --hostname 127.0.0.1 --port 0 (cwd = worker folder); one JSON line {url}; Basic auth user opencode, password OPENCODE_PASSWORD"
   launch_env_worker:
     OPENCODE_DISABLE_PROJECT_CONFIG: "1"
     OPENCODE_CONFIG_CONTENT: '{"mcp":{"teamup":{"type":"local","command":["<project>/.teamup/programs/core/teamup-core","connector","opencode","mcp","--managed"],"cwd":"<project>","environment":{"TEAMUP_MANAGED_LINK":"…","TEAMUP_MANAGED_MEMBER":"…","TEAMUP_MANAGED_NONCE":"…","TEAMUP_MANAGED_SUBJECT":"opencode:<ses>"},"disabled":false}},"permission":{"*":"allow"}}'
   launch_env_temporary: {OPENCODE_DISABLE_PROJECT_CONFIG: "1"}
-  envelope:   # per call, as the product decodes it at b8596ff9
+  envelope:   # response envelopes read by the adapter
     wrapped_data: "POST /api/session, GET /api/session/{id}, GET /api/session (list, plus cursor.next), GET /api/session/{id}/message (plus cursor.next), GET /api/model, GET /api/session/active, POST /api/session/{id}/prompt → {data: <shown value>}; e.g. GET /api/session/{id} → {data: {id, model: {id, providerID, variant}, …}}"
-    flat: "POST /api/session/{id}/interrupt → {interrupted: bool} (no data wrapper; probe opencode-abort-interrupt-active.json)"
+    flat: "POST /api/session/{id}/interrupt → {interrupted: bool} (no data wrapper)"
     body_not_read: "POST …/compact, POST …/model, POST …/move, POST /api/experimental/session/{id}/wait, DELETE /api/session/{id} (204): status only"
     sse: "each frame is {type, created, data: {sessionID, …}}"
   tools_ready: "connector side: delivery starts after the first successful tools/list response, or 10 s after the room join (room.LogDiagnostic → <project>/.teamup/logs/connectors/<member_id>.log and status Recent problems: Teamup's tools weren't listed by OpenCode within 10 s; delivering anyway.)"

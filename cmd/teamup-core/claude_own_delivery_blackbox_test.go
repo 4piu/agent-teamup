@@ -377,11 +377,11 @@ func (r *p4bRoom) tool(name string, args map[string]any) string {
 	return claudeToolText(result)
 }
 
-// interfaces/p4b-own.yaml construction failures: an unusable socket gives
+// An unusable socket gives
 // `Claude Code's message socket isn't usable: <error>.` and no tmux fallback;
 // an unusable pane gives `The tmux pane <pane> isn't usable: <error>.`; a
 // pane that doesn't run this Claude Code (its PID isn't an ancestor of the
-// connector, f9d15e5 O1) gives `it isn't running this Claude Code` and is
+// connector) gives `it isn't running this Claude Code` and is
 // never pasted into.
 func TestClaudeOwnDeliveryRouteConstructionFailures(t *testing.T) {
 	t.Run("socket", func(t *testing.T) {

@@ -69,7 +69,7 @@ CREATE TABLE outcomes (
   member_id      TEXT    NOT NULL,
   outcome        TEXT    NOT NULL CHECK (outcome IN ('done','refused','failed')),
   text           TEXT    NOT NULL,
-  result_json    TEXT,                                          -- RemoveResult or UndoResult (interfaces/p6-1.yaml)
+  result_json    TEXT,                                          -- RemoveResult or UndoResult
   recorded_at_us INTEGER NOT NULL,
   acked_at_us    INTEGER                                        -- set when the room answers the :result with 204 (host.md §6)
 );

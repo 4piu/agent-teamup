@@ -249,7 +249,7 @@ paths:
       description: >
         Body: protocol#/components/schemas/AgentBootstrapRequest at ba6281b3 **without** `managed_owner` (the
         property is deleted). The room finds the member by (subject_namespace, subject_value) whatever its
-        control_mode; the launch nonce never reaches the room (system/host.md §8). A managed member exists from
+        control_mode; the launch nonce never reaches the room. A managed member exists from
         admission and has its real subject from the create rebind, so its connector attaches; a managed
         member never uses join. Refusals: no member with that subject → 409 not_enrolled; the member is
         dismissed → 403 forbidden `This agent was removed from the room.`; older client → 409 teamup_updated.

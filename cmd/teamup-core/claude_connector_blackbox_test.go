@@ -98,9 +98,8 @@ func TestClaudeBootstrapWithoutAdapterPermissionBlackBox(t *testing.T) {
 	if err != nil || !bytes.Contains(firstSettings, []byte(`"tool": "session_check"`)) ||
 		!bytes.Contains(firstSettings, []byte(`"tool": "session_event"`)) ||
 		!bytes.Contains(firstSettings, []byte(`"UserPromptSubmit"`)) ||
-		// the UserPromptSubmit hook passes the whole prompt, which
-		// carries the batch header that confirms a landing (interfaces/
-		// p4b-own.yaml session_event_input.prompt, proven by P-B2).
+		// The UserPromptSubmit hook forwards the whole prompt so the
+		// connector can use its batch header to confirm delivery.
 		!bytes.Contains(firstSettings, []byte(`${prompt}`)) ||
 		!bytes.Contains(firstSettings, []byte(`"StopFailure"`)) ||
 		!bytes.Contains(firstSettings, []byte(`"PreToolUse"`)) ||

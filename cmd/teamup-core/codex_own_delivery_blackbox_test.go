@@ -559,7 +559,7 @@ func TestCodexOwnDeliveryUrgentMailTakesWaitingMail(t *testing.T) {
 	}
 }
 
-// §4.1 "Refused" (outcome order in interfaces/p4c-own.yaml): a non-zero exit
+// A non-zero exit
 // with stderr, a non-zero exit with empty stderr, and exit 0 without the
 // `Queued message ` line: refused, nothing Seen, the batch cleared and
 // re-planned, so the same message lands again under a new batch ID and is
@@ -783,7 +783,7 @@ func TestCodexOwnDeliveryCrashDuringHandover(t *testing.T) {
 	}
 }
 
-// §5 status (interfaces/p4c-own.yaml status_tool, Codex only): after two
+// After two
 // refusals, `status` shows `Recent problems:` then those diagnostic lines,
 // newest first.
 func TestCodexOwnDeliveryStatusRecentProblems(t *testing.T) {
