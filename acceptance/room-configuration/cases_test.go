@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -109,11 +108,12 @@ func (f *fixture) expectStartupWarning(doc configDocument, file, key, reason str
 	f.t.Fatalf("configuration problems lack %q with reason %q: %v", prefix, reason, doc.Problems)
 }
 
-func expectRunningDefault(t *testing.T, doc configDocument, key string) {
+func expectDefaultIdleTimeout(t *testing.T, doc configDocument) {
 	t.Helper()
-	entry := doc.entry(t, key)
-	if !reflect.DeepEqual(entry.Running, entry.Default) {
-		t.Fatalf("running %s is %v, want default %v", key, entry.Running, entry.Default)
+	const defaultIdleTimeoutMS float64 = 600000
+	entry := doc.entry(t, "idle_timeout_ms")
+	if entry.Running != defaultIdleTimeoutMS || entry.Default != defaultIdleTimeoutMS {
+		t.Fatalf("idle_timeout_ms running=%v and default=%v, want both %v", entry.Running, entry.Default, defaultIdleTimeoutMS)
 	}
 }
 
@@ -165,7 +165,7 @@ func TestInvalidConfigurationAtStartup(t *testing.T) {
 				f.expectStartupWarning(doc, d.file, d.key, d.reason)
 				switch d.key {
 				case "idle_timeout_ms":
-					expectRunningDefault(t, doc, d.key)
+					expectDefaultIdleTimeout(t, doc)
 				case "bogus_key", "watch_inline_observation_ms":
 					expectNoSetting(t, doc, d.key)
 				case "/dev/adapter":
@@ -266,7 +266,7 @@ func TestInvalidReloadChangesNothing(t *testing.T) {
 			f.must("stop")
 			started := f.startWithWarnings()
 			f.expectStartupWarning(started, "settings.json", "idle_timeout_ms", "")
-			expectRunningDefault(t, started, "idle_timeout_ms")
+			expectDefaultIdleTimeout(t, started)
 			for key, want := range map[string]string{"normal_delay_ms": "1500", "excerpt_bytes": "300"} {
 				if running := fmt.Sprint(started.entry(t, key).Running); running != want {
 					t.Fatalf("running %s after restart is %s, want %s", key, running, want)
