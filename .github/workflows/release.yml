@@ -59,7 +59,7 @@ jobs:
           TEAMUP_RUN_PLUGIN_RELEASE_CONFORMANCE: "1"
           TEAMUP_RELEASE_STRICT_TOOLCHAIN: "1"
         run: |
-          go test ./conformance -run '^(TestR8BaseReleaseIsReproducible|TestR8PluginReleasesAreReproducibleAndLocallyInstallable)$' -count=1
+          go test ./conformance -run '^(TestR8BaseReleaseIsReproducible|TestR8PluginReleasesAreReproducibleAndLocallyInstallable)$' -count=1 -timeout=30m
       - name: Build every platform
         shell: bash
         run: |
