@@ -6,23 +6,25 @@ Set up a Teamup room, connect one coding app, and send it a message. Start here 
 
 1. Open a terminal in the folder where you want the room.
 
-2. Run the installer for your system to set up this folder with the defaults.
+2. Run the installer for your system.
 
    On macOS or Linux:
 
    ```sh
-   curl -fsSL https://github.com/4piu/agent-teamup/releases/latest/download/install.sh | sh -s -- --dir . --yes
+   curl -fsSL https://github.com/4piu/agent-teamup/releases/latest/download/install.sh | sh
    ```
 
    On Windows, in PowerShell:
 
    ```powershell
-   & ([scriptblock]::Create((irm https://github.com/4piu/agent-teamup/releases/latest/download/install.ps1))) -Dir . -Yes
+   irm https://github.com/4piu/agent-teamup/releases/latest/download/install.ps1 | iex
    ```
 
-   Setup installs the Web UI and Agent manager, connects supported coding apps it finds on PATH, and starts the room.
+3. Answer **y** when the installer asks to set up this folder and start the room.
 
-3. Follow the installer’s PATH instructions if the terminal cannot find `teamup`.
+4. Keep **Web UI** when setup asks. Keep **Agent manager** too if you want Teamup to start its own agents.
+
+5. Follow the installer’s PATH instructions if the terminal cannot find `teamup`.
 
 ### Details
 
@@ -53,7 +55,17 @@ curl -fsSL https://github.com/4piu/agent-teamup/releases/download/dev/install.sh
 & ([scriptblock]::Create((irm https://github.com/4piu/agent-teamup/releases/download/dev/install.ps1))) -Channel dev
 ```
 
-Select just the Web UI without prompts:
+To set up the current folder without questions, use `--dir . --yes` on macOS or Linux or `-Dir . -Yes` on Windows. Setup installs both plugins and connects the supported coding apps it finds on PATH.
+
+```sh
+curl -fsSL https://github.com/4piu/agent-teamup/releases/latest/download/install.sh | sh -s -- --dir . --yes
+```
+
+```powershell
+& ([scriptblock]::Create((irm https://github.com/4piu/agent-teamup/releases/latest/download/install.ps1))) -Dir . -Yes
+```
+
+To set up with just the Web UI, add the plugin option:
 
 ```sh
 curl -fsSL https://github.com/4piu/agent-teamup/releases/latest/download/install.sh | sh -s -- --dir . --plugins webui --yes
