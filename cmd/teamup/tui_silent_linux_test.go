@@ -18,15 +18,17 @@ func TestNoArgumentPTYSilentTerminalIsFast(t *testing.T) {
 	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, output)
 	}
+	dir := t.TempDir()
+	env := terminalMenuPTYEnv(dir)
+	prepareMenuProject(t, binary, buildMenuCore(t, filepath.Dir(binary)), dir, env)
 	master, slave, err := openLinuxPTY()
 	if err != nil {
 		t.Skipf("open PTY: %v", err)
 	}
 	defer master.Close()
-	dir := t.TempDir()
 	command := exec.Command(binary)
 	command.Dir = dir
-	command.Env = []string{"TERM=xterm-256color", "PATH=" + os.Getenv("PATH"), "HOME=" + dir}
+	command.Env = append(env, "TERM=xterm-256color")
 	command.Stdin, command.Stdout, command.Stderr = slave, slave, slave
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
 	start := time.Now()
@@ -39,7 +41,7 @@ func TestNoArgumentPTYSilentTerminalIsFast(t *testing.T) {
 	go func() { _, _ = io.Copy(&output, master) }()
 	waitDone := make(chan error, 1)
 	go func() { waitDone <- command.Wait() }()
-	for !output.contains("Initialise this folder") {
+	for !output.contains("Start the room") {
 		if time.Since(start) > time.Second {
 			_ = command.Process.Kill()
 			t.Fatalf("no first frame within 1s\n%s", output.string())

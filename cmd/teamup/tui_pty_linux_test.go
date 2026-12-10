@@ -67,56 +67,38 @@ func openLinuxPTY() (*os.File, *os.File, error) {
 	return master, slave, nil
 }
 
+func buildMenuCore(t *testing.T, directory string) string {
+	t.Helper()
+	core := filepath.Join(directory, "teamup-core")
+	if output, err := exec.Command("go", "build", "-o", core, "../teamup-core").CombinedOutput(); err != nil {
+		t.Fatalf("build local core: %v\n%s", err, output)
+	}
+	return core
+}
+
+// Setup is exercised separately on the release route. The menu smoke starts
+// from an initialized project with a verified core so it can open at once.
+func prepareMenuProject(t *testing.T, launcher, core, dir string, env []string) {
+	t.Helper()
+	for _, args := range [][]string{{"init"}, {"install", core}} {
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		command := exec.CommandContext(ctx, launcher, args...)
+		command.Dir, command.Env = dir, env
+		output, err := command.CombinedOutput()
+		cancel()
+		if err != nil {
+			t.Fatalf("prepare project with %v: %v\n%s", args, err, output)
+		}
+	}
+}
+
 func runNoArgumentPTY(t *testing.T, binary, directory string) {
 	t.Helper()
-	master, slave, err := openLinuxPTY()
-	if err != nil {
-		t.Skipf("open PTY: %v", err)
-	}
-	defer master.Close()
-	command := exec.Command(binary)
-	command.Dir = directory
-	// A terminal type other than dumb makes the TUI ask the terminal for its
-	// colours and cursor position, and nothing here answers. Pin the child's
-	// environment so the parent's TERM cannot change the result.
-	command.Env = []string{"TERM=dumb", "PATH=" + os.Getenv("PATH"), "HOME=" + directory}
-	command.Stdin, command.Stdout, command.Stderr = slave, slave, slave
-	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
-	if err := command.Start(); err != nil {
-		_ = slave.Close()
-		t.Fatalf("PTY launch: %v", err)
-	}
-	_ = slave.Close()
-
-	var output synchronizedOutput
-	readDone := make(chan struct{})
-	go func() {
-		_, _ = io.Copy(&output, master)
-		close(readDone)
-	}()
-	waitDone := make(chan error, 1)
-	go func() { waitDone <- command.Wait() }()
-	if _, err := master.Write([]byte("q")); err != nil {
-		t.Fatalf("write PTY input: %v", err)
-	}
-
-	select {
-	case err := <-waitDone:
-		if err != nil {
-			t.Fatalf("PTY launch: %v\n%s", err, output.string())
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatalf("TUI did not exit after PTY input\n%s", output.string())
-	}
-	_ = master.Close()
-	select {
-	case <-readDone:
-	case <-time.After(time.Second):
-		t.Fatal("PTY output reader did not stop")
-	}
-	if !output.contains("Initialise this folder") {
-		t.Fatalf("TUI setup screen was never rendered\n%s", output.string())
-	}
+	env := terminalMenuPTYEnv(directory)
+	prepareMenuProject(t, binary, buildMenuCore(t, filepath.Dir(binary)), directory, env)
+	pty := startTerminalMenuPTY(t, binary, directory, env)
+	pty.await(0, "open Home directly in a set-up folder", "Start the room")
+	pty.quit()
 }
 
 // These cases exercise the real launcher on an isolated Linux terminal.
@@ -127,11 +109,8 @@ func TestTerminalMenuSetupResizeAndMousePTY(t *testing.T) {
 		t.Fatalf("build launcher: %v\n%s", err, output)
 	}
 
-	t.Run("T11_setup_start_and_resize", func(t *testing.T) {
-		core := filepath.Join(bin, "teamup-core")
-		if output, err := exec.Command("go", "build", "-o", core, "../teamup-core").CombinedOutput(); err != nil {
-			t.Fatalf("build local core: %v\n%s", err, output)
-		}
+	core := buildMenuCore(t, bin)
+	t.Run("start_room_and_resize", func(t *testing.T) {
 		dir := t.TempDir()
 		env := terminalMenuPTYEnv(dir)
 		t.Cleanup(func() {
@@ -147,19 +126,11 @@ func TestTerminalMenuSetupResizeAndMousePTY(t *testing.T) {
 			}
 		})
 
+		prepareMenuProject(t, launcher, core, dir, env)
 		pty := startTerminalMenuPTY(t, launcher, dir, env)
-		pty.await(0, "initial setup checklist", "Not set up", "→ Initialise this folder", "· Install the core", "· Start the server")
-		pty.confirm(pty.send("\r"), "init")
-		pty.resumeSetup("→ Install the core")
-		pty.await(pty.send("\r"), "core source chooser", "Another source")
-		pty.await(pty.send("j\r"), "local core source form", "Local path, HTTPS URL, or release selector")
-		pty.confirm(pty.send(core+"\r"), "install "+core)
-		pty.resumeSetup("→ Connect coding tools")
-		pty.await(pty.send("s"), "skip connecting coding tools", "→ Start the server")
-		start := pty.send("\r")
+		pty.await(0, "show Home with the room stopped", "Start the room")
+		start := pty.send("s")
 		pty.confirm(start, "start")
-		pty.resumeSetup("→ Open the Web UI")
-		pty.await(pty.send("s"), "show the setup summary", "Setup summary")
 		pty.await(pty.send("\r"), "return Home with the room running", "Stop the room")
 		// An unchanged status line need not be repainted on return to Home.
 		pty.await(start, "show the running status after starting the room", "● Running")
@@ -173,10 +144,12 @@ func TestTerminalMenuSetupResizeAndMousePTY(t *testing.T) {
 		pty.quit()
 	})
 
-	t.Run("T12_no_mouse_reporting", func(t *testing.T) {
+	t.Run("no_mouse_reporting", func(t *testing.T) {
 		dir := t.TempDir()
-		pty := startTerminalMenuPTY(t, launcher, dir, terminalMenuPTYEnv(dir))
-		pty.await(0, "first menu frame", "Initialise this folder")
+		env := terminalMenuPTYEnv(dir)
+		prepareMenuProject(t, launcher, core, dir, env)
+		pty := startTerminalMenuPTY(t, launcher, dir, env)
+		pty.await(0, "first menu frame", "Start the room")
 		pty.quit()
 		raw := pty.output.string()
 		for _, mode := range []string{"1000", "1002", "1003", "1006"} {
@@ -317,11 +290,6 @@ func (pty *terminalMenuPTY) confirm(from int, argv string) {
 	}
 	pty.awaitText(from, "confirm command argv", removeWhitespace, removeWhitespace(argv))
 	pty.await(pty.send("\r"), "command completed", "Completed successfully.")
-}
-
-func (pty *terminalMenuPTY) resumeSetup(next string) {
-	pty.t.Helper()
-	pty.await(pty.send("\r"), "return to checklist", next)
 }
 
 func (pty *terminalMenuPTY) quit() {

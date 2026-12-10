@@ -38,6 +38,7 @@ trap cleanup EXIT
 stop_rooms() {
   local home
   for home in "$work"/case-*/home; do
+    [[ -f ${home%/home}/proj/.teamup/project.json ]] || continue
     [[ -x $home/.local/bin/teamup ]] || continue
     (cd "${home%/home}/proj" 2>/dev/null && HOME=$home PATH=$work/bin "$home/.local/bin/teamup" stop >/dev/null 2>&1)
   done
@@ -66,10 +67,13 @@ done
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "$work/key.pem" -out "$work/cert.pem" -days 2 \
   -subj /CN=localhost -addext subjectAltName=IP:127.0.0.1 >/dev/null 2>&1 || { echo "cannot make a certificate"; exit 1; }
 
+platform=$(go env GOHOSTOS)_$(go env GOHOSTARCH)
+printf '%s\n' "$platform" >"$work/platforms.txt"
+export TEAMUP_RELEASE_PLATFORMS_FILE="$work/platforms.txt"
 commit=$(git -C "$repo" rev-parse HEAD)
 epoch=$(git -C "$repo" log -1 --format=%ct)
 build() { # VERSION
-  "$repo/scripts/release-assets.sh" "$1" "$commit" "$epoch" "$work/r-$1" >/dev/null 2>&1 || { echo "cannot build release $1"; exit 1; }
+  "$repo/scripts/release-assets.sh" "$1" "$commit" "$epoch" "$work/r-$1" >"$work/build-$1.log" 2>&1 || { cat "$work/build-$1.log"; exit 1; }
 }
 stable1=0.1.0
 stable2=0.1.1
@@ -103,22 +107,26 @@ new_case() { # NAME
   rm -rf "$work/case-$1"
   mkdir -p "$home" "$work/case-$1/tmp"
 }
-# run_install SHELL-WORDS... -- ARGS: pipes the script into the shell, as the one-liner does.
-# MODE: plain | notty | tty:ANSWERS (read from the environment variable $mode)
-mode=plain
+# Pipe the script into the shell, as the one-liner does. Even a broken
+# no-directory arm can only set up its own disposable project folder.
 py=$(command -v python3)
-run_install() {
-  local shell_cmd=$1
-  shift
+mode=plain
+dialogue=()
+run_child() {
   local runner=(env -i HOME="$home" PATH="${test_path:-$work/bin}" TMPDIR="$work/case-$case_name/tmp"
-    SSL_CERT_FILE="$work/cert.pem" CURL_CA_BUNDLE="$work/cert.pem" TEAMUP_RELEASE_API_BASE="$TEAMUP_RELEASE_API_BASE" TERM=dumb)
-  local inner='cat "$1" | '"$shell_cmd"' -s -- "${@:2}"'
+    SSL_CERT_FILE="$work/cert.pem" CURL_CA_BUNDLE="$work/cert.pem" TEAMUP_RELEASE_API_BASE="$TEAMUP_RELEASE_API_BASE" TERM=dumb NO_COLOR=1)
   case $mode in
-    plain | notty) "${runner[@]}" setsid -w bash -c "$inner" bash "$script" "$@" >"$out" 2>&1 </dev/null ;;
-    tty:*) "${runner[@]}" "$py" -I "$here/pty_run.py" "${mode#tty:}" bash -c "$inner" bash "$script" "$@" >"$out" 2>&1 ;;
+    tty) (cd "$proj" && "${runner[@]}" "$py" -I "$here/pty_run.py" "${dialogue[@]}" -- "$@") >"$out" 2>&1 ;;
+    plain) (cd "${install_cwd:-$home}" && "${runner[@]}" "$py" -I -c 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:], start_new_session=True).returncode)' "$@") >"$out" 2>&1 </dev/null ;;
   esac
   rc=$?
   tr -d '\r' <"$out" >"$out.clean" && mv "$out.clean" "$out"
+}
+run_install() {
+  local shell_cmd=$1
+  shift
+  local inner='cat "$1" | '"$shell_cmd"' -s -- "${@:2}"'
+  run_child bash -c "$inner" bash "$script" "$@"
 }
 teamup() { (cd "$proj" && env -i HOME="$home" PATH="$work/bin" TEAMUP_RELEASE_API_BASE="$TEAMUP_RELEASE_API_BASE" SSL_CERT_FILE="$work/cert.pem" "$home/.local/bin/teamup" "$@"); }
 toolchain() { # PYTHON-EXPRESSION over the project's toolchain.json document d
@@ -162,12 +170,13 @@ for sh_name in $shells; do
   expect_line "✓ Install Web UI"
   expect_line "✓ Install Agent manager"
   expect_line "Teamup $stable1 is ready in $proj."
-  expect_line "Open the page: teamup open"
+  expect "room line includes a way to open the page" grep -Eq "^Room running\. Open it (at http://127\.0\.0\.1:[0-9]+/|with: teamup open)$" "$out"
   expect_line "✓ Set up this folder"
-  expect_line "✓ Install Teamup $stable1 (stable)"
+  expect_line "✓ Install Teamup"
   expect_no_line "– Set up this folder (already done)"
   expect_no_line "– Install Teamup (already done)"
-  expect "launcher is mode 0755" test "$(stat -c %a "$home/.local/bin/teamup")" = 755
+  expect "setup step printed once" test "$(grep -xcF '✓ Set up this folder' "$out")" = 1
+  expect "launcher is mode 0755" "$py" -I -c 'import os, stat, sys; sys.exit(stat.S_IMODE(os.stat(sys.argv[1]).st_mode) != 0o755)' "$home/.local/bin/teamup"
   expect "launcher version" test "$(launcher_version)" = "$stable1"
   expect "stable channel recorded" test "$(toolchain 'd.get("channel","stable")')" = stable
   expect "core at the stable version" test "$(toolchain 'd["core"]["version"]')" = "$stable1"
@@ -195,39 +204,121 @@ expect "no Agent manager" test "$(toolchain '"teamup.session-manager" in d["plug
 stop_rooms
 only_stable
 
-new_case a2-tty
-with_dev
-mkdir -p "$proj"
-mode='tty:stable,,n'
-run_install sh --dir "$proj"
-expect_rc 0
-expect_line "✓ Install Web UI"
-expect_no_line "✓ Install Agent manager"
-expect "the questions were asked" grep -q 'Install the Agent manager (starts and runs agents for you)? \[Y/n\]' "$out"
-expect "the channel was asked" grep -q 'Channel: stable or dev? \[stable\]' "$out"
-expect "stable chosen by the answer" test "$(toolchain 'd.get("channel","stable")')" = stable
-stop_rooms
-mode=plain
-only_stable
+webui_question='Install the Web UI (the page you use in a browser)? [Y/n]'
+agents_question='Install the Agent manager (starts and runs agents for you)? [Y/n]'
+channel_question='Channel: stable or dev? [stable]'
+setup_question() { printf 'Set up Teamup in %s and start it? [y/N]' "$proj"; }
+installed_line() { printf 'Teamup %s is installed. To use it in a project, run teamup in its folder.' "$stable1"; }
+expect_order() {
+  expect "output in order: $*" "$py" -I -c '
+import sys
+text = open(sys.argv[1]).read()
+for marker in sys.argv[2:]:
+    index = text.find(marker)
+    if index < 0:
+        sys.exit(1)
+    text = text[index + len(marker):]
+' "$out" "$@"
+}
+expect_untouched_project() {
+  expect "project folder remains empty" test -z "$(ls -A "$proj")"
+  expect_line "$(installed_line)"
+  expect "launcher was installed" test -x "$home/.local/bin/teamup"
+}
 
-new_case a2-tty-channel-dev
+new_case installer-declines-folder
+mkdir -p "$proj"
+mode=tty
+dialogue=("$(setup_question)" "")
+run_install sh --channel stable
+expect_rc 0
+expect_order "$(setup_question)" "$(installed_line)"
+expect_untouched_project
+
+new_case installer-accepts-folder
+mkdir -p "$proj"
 with_dev
-mode='tty:dev,,'
+dialogue=("$channel_question" stable "$(setup_question)" y "$webui_question" "" "$agents_question" n)
+run_install sh
+expect_rc 0
+expect_order "$channel_question" "$(setup_question)" "$webui_question" "$agents_question" \
+  "✓ Set up this folder" "✓ Install Teamup" "✓ Install Web UI" "– Install Agent manager (skipped)" \
+  "– Connect coding tools (skipped)" "✓ Start the room" "Room running. Open it" "Teamup $stable1 is ready in $proj."
+expect_no_line "✓ Install Agent manager"
+expect "stable chosen by the answer" test "$(toolchain 'd.get("channel","stable")')" = stable
+expect "Web UI installed" test "$(toolchain 'd["plugins"]["teamup.webui"]["version"]')" = "$stable1"
+expect "Agent manager declined" test "$(toolchain '"teamup.session-manager" in d["plugins"]')" = False
+stop_rooms
+
+new_case installer-explicit-folder
+mkdir -p "$proj"
+dialogue=("$channel_question" dev "$webui_question" "" "$agents_question" "")
 run_install sh --dir "$proj"
 expect_rc 0
 expect_line "✓ Download teamup $dev"
+expect_line "✓ Install Web UI"
 expect_line "✓ Install Agent manager"
+expect "no folder question with --dir" bash -c '! grep -qF "$2" "$1"' _ "$out" "$(setup_question)"
+expect "dev chosen by the answer" test "$(toolchain 'd["channel"]')" = dev
 stop_rooms
 mode=plain
 only_stable
 
-new_case a2-notty
-mode=notty
+new_case installer-off-terminal
+mkdir -p "$proj"
+install_cwd=$proj run_install sh
+expect_rc 0
+expect_untouched_project
+expect "asked nothing off a terminal" bash -c '! grep -qF "?" "$1"' _ "$out"
+
+new_case installer-yes-without-folder
+mkdir -p "$proj"
+mode=tty
+dialogue=()
+run_install sh --yes
+expect_rc 0
+expect_untouched_project
+expect "asked nothing with --yes" bash -c '! grep -qF "?" "$1"' _ "$out"
+mode=plain
+
+new_case installer-off-terminal-explicit-folder
 run_install sh --dir "$proj"
 expect_rc 0
 expect_line "✓ Install Web UI"
 expect_line "✓ Install Agent manager"
-expect "asked nothing" bash -c '! grep -q "?" "$1"' _ "$out"
+expect "asked nothing" bash -c '! grep -qF "?" "$1"' _ "$out"
+stop_rooms
+
+# Run the released launcher itself, with no arguments and a real terminal.
+new_case launcher-declines-folder
+mkdir -p "$proj" "$home/.local/bin"
+tar -xzf "$work/r-$stable1/teamup_${stable1}_${platform}.tar.gz" -C "$home/.local/bin" teamup
+mode=tty
+dialogue=("$(setup_question)" "")
+run_child "$home/.local/bin/teamup"
+expect_rc 0
+expect_order "$(setup_question)" "Nothing changed. Run teamup here when you want to set it up."
+expect "declining leaves no .teamup" test ! -e "$proj/.teamup"
+
+new_case launcher-accepts-folder
+mkdir -p "$proj" "$home/.local/bin"
+cp "$work/case-launcher-declines-folder/home/.local/bin/teamup" "$home/.local/bin/teamup"
+# A discoverable app exercises the connect question. Declining it means the
+# test needs no app process, account, or connector configuration.
+app_path=$work/case-$case_name/bin
+mkdir -p "$app_path"
+ln -s "$work/bin/true" "$app_path/codex"
+dialogue=("$(setup_question)" y "$webui_question" n "$agents_question" n "Connect Codex? [Y/n]" n "Stop the room" key:q)
+test_path=$app_path:$work/bin run_child "$home/.local/bin/teamup"
+expect_rc 0
+expect_order "$(setup_question)" "$webui_question" "$agents_question" "Connect Codex? [Y/n]" \
+  "✓ Set up this folder" "✓ Install Teamup" "– Install Web UI (skipped)" "– Install Agent manager (skipped)" \
+  "– Connect coding tools (skipped)" "✓ Start the room" "Room running." "Stop the room"
+for line in "✓ Set up this folder" "✓ Install Teamup" "– Install Web UI (skipped)" \
+  "– Install Agent manager (skipped)" "– Connect coding tools (skipped)" "✓ Start the room" "Room running."; do
+  expect_line "$line"
+done
+expect "core installed from the release source" test "$(toolchain 'd["core"]["version"]')" = "$stable1"
 stop_rooms
 mode=plain
 
@@ -316,7 +407,7 @@ only_stable
 new_case a3-no-tar
 no_tar=$work/case-a3-no-tar/bin
 mkdir -p "$no_tar"
-for f in "$work"/bin/*; do [[ ${f##*/} == tar ]] || ln -s "$(readlink -f "$f")" "$no_tar/${f##*/}"; done
+for f in "$work"/bin/*; do [[ ${f##*/} == tar ]] || ln -s "$(readlink "$f")" "$no_tar/${f##*/}"; done
 test_path=$no_tar run_install sh --yes --dir "$proj"
 expect_rc 1
 expect_line "✗ Check tools: install tar first."
@@ -343,15 +434,22 @@ expect "launcher updated" test "$(launcher_version)" = "$stable2"
 expect "core updated" test "$(toolchain 'd["core"]["version"]')" = "$stable2"
 expect "Web UI updated" test "$(toolchain 'd["plugins"]["teamup.webui"]["version"]')" = "$stable2"
 expect "Agent manager added at the newest" test "$(toolchain 'd["plugins"]["teamup.session-manager"]["version"]')" = "$stable2"
-run_install sh --yes --dir "$proj"
+mode=tty
+update_question="Update Teamup in $proj and restart it? [y/N]"
+dialogue=("$update_question" y)
+run_install sh --channel stable
 expect_rc 0
-expect_line "Teamup $stable2 is ready in $proj."
+expect_order "$update_question" "Teamup $stable2 is ready in $proj."
+expect "did not offer fresh setup" bash -c '! grep -qF "$2" "$1"' _ "$out" "$(setup_question)"
+mode=plain
 stop_rooms
 only_stable
 
 # A step's reason is its last stderr line, never a stdout line.
 # A stand-in launcher whose `update` prints success lines to stdout around a failure on stderr.
 new_case a8-stderr-reason
+mkdir -p "$proj/.teamup"
+printf '{}\n' >"$proj/.teamup/project.json"
 fake=$work/case-a8-stderr-reason/fake
 mkdir -p "$fake/pkg"
 cat >"$fake/pkg/teamup" <<'FAKE'
@@ -367,12 +465,12 @@ case $1 in
 esac
 FAKE
 chmod 755 "$fake/pkg/teamup"
-tar -czf "$fake/teamup_0.9.0_linux_amd64.tar.gz" -C "$fake/pkg" teamup
-(cd "$fake" && sha256sum teamup_0.9.0_linux_amd64.tar.gz >SHA256SUMS && rm -rf pkg)
+tar -czf "$fake/teamup_0.9.0_"$platform".tar.gz" -C "$fake/pkg" teamup
+(cd "$fake" && sha256sum teamup_0.9.0_"$platform".tar.gz >SHA256SUMS && rm -rf pkg)
 set_releases "[$(rel v0.9.0 false 0.9.0 | sed "s|$work/r-0.9.0|$fake|")]"
 run_install sh --yes --dir "$proj"
 expect_rc 1
-expect_line "✗ Choose the stable channel: core: download failed: boom"
+expect_line "✗ Update Teamup: core: download failed: boom"
 expect "no stdout line named as the reason" bash -c '! grep -q "^✗.*teamup.webui" "$1"' _ "$out"
 expect "temporary folder removed" no_temp_left
 only_stable
