@@ -143,9 +143,10 @@ func pathContains(dir string) bool {
 }
 
 type fromOptions struct {
-	source  string
-	core    bool
-	plugins []string
+	initialChannel string
+	source         string
+	core           bool
+	plugins        []string
 }
 
 func parseFrom(args []string) (fromOptions, bool, error) {
@@ -261,7 +262,7 @@ func installFrom(selected project.Project, o fromOptions) error {
 	}
 	pending, err := toolchain.Read(selected.Root)
 	if errors.Is(err, os.ErrNotExist) {
-		pending = toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform, Plugins: map[string]toolchain.Plugin{}, PluginRevisions: map[string]int64{}}
+		pending = toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform, Channel: o.initialChannel, Plugins: map[string]toolchain.Plugin{}, PluginRevisions: map[string]int64{}}
 	} else if err != nil {
 		return err
 	}
@@ -318,12 +319,16 @@ func installFrom(selected project.Project, o fromOptions) error {
 		}
 	}
 	plugininstall.MaintainLocked(ctx, selected.Root, os.Stderr)
+	out := io.Writer(os.Stdout)
+	if o.initialChannel != "" {
+		out = installOut
+	}
 	if o.core {
-		coreinstall.ReportInstalled(os.Stdout, selected.Root, activation)
-		fmt.Fprintf(os.Stdout, "Installed core from %s at %.12s%s.\n", source.path, source.commit, dirtySuffix(source.dirty))
+		coreinstall.ReportInstalled(out, selected.Root, activation)
+		fmt.Fprintf(out, "Installed core from %s at %.12s%s.\n", source.path, source.commit, dirtySuffix(source.dirty))
 	}
 	for _, p := range plugins {
-		fmt.Fprintf(os.Stdout, "Installed %s from %s at %.12s%s.\n", p, source.path, source.commit, dirtySuffix(source.dirty))
+		fmt.Fprintf(out, "Installed %s from %s at %.12s%s.\n", p, source.path, source.commit, dirtySuffix(source.dirty))
 	}
 	return nil
 }

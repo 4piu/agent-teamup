@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -29,6 +30,7 @@ func TestSetupOptionsAndUsageErrors(t *testing.T) {
 		message string
 	}{
 		{[]string{"--channel", "nightly"}, "--channel must be stable or dev"},
+		{[]string{"--channel", ""}, "--channel must be stable or dev"},
 		{[]string{"--channel", "stable", "--channel", "dev"}, "usage: " + setupUsage},
 		{[]string{"--plugins", "agents,agents"}, "usage: " + setupUsage},
 		{[]string{"--plugins", "agent"}, "usage: " + setupUsage},
@@ -182,5 +184,78 @@ func TestSetupResolvesFirstCoreOnRequestedChannel(t *testing.T) {
 	}
 	if _, err := os.Stat(toolchain.Path(root)); !os.IsNotExist(err) {
 		t.Fatalf("failed first core lookup wrote a pin: %v", err)
+	}
+}
+
+func TestInstallerSetupDoesNotUseAncestorProject(t *testing.T) {
+	buildDir := t.TempDir()
+	binary := filepath.Join(buildDir, toolchain.ProgramName("teamup-core"))
+	buildVersioned(t, "./cmd/teamup-core", binary, "0.1.0")
+	localAppData := setInstallFixtureHome(t, t.TempDir())
+	if err := os.MkdirAll(localAppData, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	parent, err := project.Init(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(parent.Root)
+	if err := installWithChannel([]string{binary}, "stable"); err != nil {
+		t.Fatalf("seed parent core: %v", err)
+	}
+	pin := toolchain.Path(parent.Root)
+	before, err := os.ReadFile(pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := filepath.Join(parent.Root, "child")
+	if err := os.Mkdir(child, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(child)
+
+	// Ordinary commands still inherit the ancestor project.
+	t.Setenv("TEAMUP_INSTALLER_CURRENT_FOLDER", "")
+	if selected, err := currentProject(); err != nil || selected.Binding != parent.Binding {
+		t.Fatalf("ordinary project resolution returned %+v, %v", selected, err)
+	}
+
+	source := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte("[]"))
+	}))
+	defer source.Close()
+	old := http.DefaultTransport
+	http.DefaultTransport = source.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = old })
+	t.Setenv("TEAMUP_RELEASE_API_BASE", source.URL)
+	t.Setenv("TEAMUP_INSTALLER_CURRENT_FOLDER", "1")
+
+	// Abort after setup initializes its chosen folder, without starting a room.
+	err = runSetup([]string{"--channel", "dev", "--plugins", "none", "--connect", "none", "--yes"})
+	if err == nil || !strings.Contains(err.Error(), "no dev release for this computer") {
+		t.Errorf("setup returned %v, want the child core lookup error", err)
+	}
+	after, err := os.ReadFile(pin)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Errorf("installer setup changed the ancestor pin: %v", err)
+	}
+	own, err := project.ReadBinding(filepath.Join(child, ".teamup", "project.json"))
+	if err != nil || own.ProjectID == parent.Binding.ProjectID {
+		t.Fatalf("installer setup did not create the child binding: %+v, %v", own, err)
+	}
+
+	// Install the first core with an explicit channel into the existing binding.
+	selected, err := currentProject()
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := setupOptions{install: []string{"install", binary}, channel: "dev"}
+	if err := setupCore(selected, options, false, os.ErrNotExist); err != nil {
+		t.Fatalf("install first child core: %v", err)
+	}
+	doc, err := toolchain.Read(child)
+	if err != nil || doc.Channel != "dev" {
+		t.Fatalf("child core pin has channel %q: %v", doc.Channel, err)
 	}
 }

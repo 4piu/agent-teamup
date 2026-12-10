@@ -55,11 +55,14 @@ func parseSetup(args []string) (setupOptions, error) {
 			options.yes = true
 			continue
 		}
-		if i+1 == len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "--") {
+		if i+1 == len(args) {
 			return options, invalid
 		}
 		i++
 		value := args[i]
+		if flag != "--channel" && (value == "" || strings.HasPrefix(value, "--")) {
+			return options, invalid
+		}
 		switch flag {
 		case "--from", "--core":
 			if options.install != nil {
@@ -247,23 +250,6 @@ func setupCore(selected project.Project, options setupOptions, installed bool, p
 		return setupChild(options.install...)
 	}
 
-	if err := installFirstSetupCore(options); err != nil {
-		return err
-	}
-	return recordChannel()
-}
-
-func installFirstSetupCore(options setupOptions) error {
-	if len(options.install) != 2 {
-		return setupChild(options.install...)
-	}
-	source := options.install[1]
-	if strings.Contains(source, "://") || !strings.Contains(source, "@") || strings.ContainsRune(source, os.PathSeparator) {
-		return setupChild(options.install...)
-	}
-	if _, err := os.Lstat(source); err == nil {
-		return setupChild(options.install...)
-	}
 	savedOut, savedReport := installOut, installReport
 	installOut, installReport = io.Discard, io.Discard
 	defer func() { installOut, installReport = savedOut, savedReport }()

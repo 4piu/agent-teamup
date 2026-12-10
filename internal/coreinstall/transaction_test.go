@@ -29,7 +29,7 @@ func TestDeferredActivationRollbackRestoresCoreAndRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldCore := buildTransactionCore(t, strings.Repeat("a", 40))
-	if err := Install(Options{ProjectRoot: root, BinaryPath: oldCore, SourceKind: "file", SourceRef: oldCore, CallerDir: root}); err != nil {
+	if err := Install(Options{ProjectRoot: root, BinaryPath: oldCore, SourceKind: "file", SourceRef: oldCore, CallerDir: root, InitialChannel: toolchain.ChannelDev}); err != nil {
 		t.Fatal(err)
 	}
 	target := filepath.Join(root, ".teamup", "programs", "core", toolchain.ProgramName("teamup-core"))
@@ -38,6 +38,9 @@ func TestDeferredActivationRollbackRestoresCoreAndRecord(t *testing.T) {
 	pending, err := toolchain.Read(root)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if pending.Channel != toolchain.ChannelDev {
+		t.Fatalf("first pin channel = %q, want %q", pending.Channel, toolchain.ChannelDev)
 	}
 	newCore := buildTransactionCore(t, strings.Repeat("b", 40))
 	if err := Install(Options{ProjectRoot: root, BinaryPath: newCore, SourceKind: "file", SourceRef: newCore, CallerDir: root, DeferredDocument: &pending}); err != nil {

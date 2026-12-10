@@ -200,6 +200,7 @@ func installWithChannel(args []string, channel string) error {
 			return fmt.Errorf("install requires an initialized project: %w", err)
 		}
 		defer clearUpdateCheck(selected.Root)
+		from.initialChannel = channel
 		return installFrom(selected, from)
 	}
 	for _, arg := range args {
@@ -225,7 +226,7 @@ func installWithChannel(args []string, channel string) error {
 		return usageError("install source is empty")
 	}
 	if strings.HasPrefix(source, "https://") {
-		return installURL(selected, source, optionalSHA(args))
+		return installURL(selected, source, optionalSHA(args), channel)
 	}
 	if strings.Contains(source, "://") {
 		return errors.New("only HTTPS package URLs are supported")
@@ -255,10 +256,14 @@ func installWithChannel(args []string, channel string) error {
 		return installPlugin(selected, absolute, plugininstall.Source{Kind: "local", Reference: absolute}, "", "")
 	}
 	if strings.HasSuffix(source, ".tar.gz") || strings.HasSuffix(source, ".zip") {
-		return installArchive(selected, absolute, plugininstall.Source{Kind: "local", Reference: absolute}, optionalSHA(args), "", "")
+		return installArchive(selected, absolute, plugininstall.Source{Kind: "local", Reference: absolute}, optionalSHA(args), "", "", channel)
+	}
+	var out io.Writer
+	if channel != "" {
+		out = installReport
 	}
 	return coreinstall.Install(coreinstall.Options{ProjectRoot: selected.Root, BinaryPath: absolute,
-		ExpectedSHA256: optionalSHA(args), SourceKind: "file", SourceRef: absolute, CallerDir: selected.Root})
+		ExpectedSHA256: optionalSHA(args), SourceKind: "file", SourceRef: absolute, CallerDir: selected.Root, InitialChannel: channel, Out: out})
 }
 
 // acquireProject takes the project's acquisition lock, which stays held until
@@ -295,7 +300,7 @@ func optionalSHA(args []string) string {
 	return ""
 }
 
-func installURL(selected project.Project, source, expected string) error {
+func installURL(selected project.Project, source, expected, channel string) error {
 	path, digest, cleanup, err := packageacquire.Download(context.Background(), nil, source,
 		filepath.Join(selected.Root, ".teamup"), expected)
 	defer cleanup()
@@ -303,9 +308,13 @@ func installURL(selected project.Project, source, expected string) error {
 		return err
 	}
 	if expected == "" {
-		_, _ = fmt.Fprintf(os.Stdout, "Trusting explicit HTTPS source without an independent checksum; downloaded SHA-256 %s.\n", digest)
+		out := io.Writer(os.Stdout)
+		if channel != "" {
+			out = installOut
+		}
+		_, _ = fmt.Fprintf(out, "Trusting explicit HTTPS source without an independent checksum; downloaded SHA-256 %s.\n", digest)
 	}
-	return installArchive(selected, path, plugininstall.Source{Kind: "url", Reference: source, ArchiveSHA256: digest}, digest, "", "")
+	return installArchive(selected, path, plugininstall.Source{Kind: "url", Reference: source, ArchiveSHA256: digest}, digest, "", "", channel)
 }
 
 // installOut receives the progress lines of an install; `teamup update`
@@ -338,6 +347,7 @@ func installReleaseOnChannel(selected project.Project, name, version, channel st
 	if name == "" || version == "" {
 		return usageError("usage: teamup install PACKAGE@VERSION")
 	}
+	initialChannel := channel
 	if channel == "" {
 		var err error
 		channel, err = projectChannel(selected.Root)
@@ -349,11 +359,11 @@ func installReleaseOnChannel(selected project.Project, name, version, channel st
 	if err != nil {
 		return err
 	}
-	return installResolved(selected, name, release, name+"@"+version)
+	return installResolved(selected, name, release, name+"@"+version, initialChannel)
 }
 
 // installResolved downloads, verifies and installs one resolved release asset.
-func installResolved(selected project.Project, name string, release packageacquire.Release, selector string) error {
+func installResolved(selected project.Project, name string, release packageacquire.Release, selector, initialChannel string) error {
 	expected, err := packageacquire.ReleaseChecksum(context.Background(), nil, release.ChecksumURL, release.ArchiveName)
 	if err != nil {
 		return err
@@ -365,10 +375,10 @@ func installResolved(selected project.Project, name string, release packageacqui
 		return err
 	}
 	_, _ = fmt.Fprintf(installOut, "Resolved %s@%s; verified published SHA-256 %s.\n", name, release.Version, digest)
-	return installArchive(selected, path, plugininstall.Source{Kind: "release", Reference: selector, ArchiveSHA256: digest}, digest, release.Version, name)
+	return installArchive(selected, path, plugininstall.Source{Kind: "release", Reference: selector, ArchiveSHA256: digest}, digest, release.Version, name, initialChannel)
 }
 
-func installArchive(selected project.Project, archive string, source plugininstall.Source, expected, version, packageName string) error {
+func installArchive(selected project.Project, archive string, source plugininstall.Source, expected, version, packageName, initialChannel string) error {
 	kind, artifact, digest, cleanup, err := packageacquire.Unpack(archive, filepath.Join(selected.Root, ".teamup"))
 	defer cleanup()
 	if err != nil {
@@ -401,7 +411,7 @@ func installArchive(selected project.Project, archive string, source plugininsta
 		archiveSHA = digest
 	}
 	return coreinstall.Install(coreinstall.Options{ProjectRoot: selected.Root, BinaryPath: artifact,
-		SourceKind: source.Kind, SourceRef: source.Reference, ArchiveSHA256: archiveSHA, CallerDir: selected.Root, Out: installReport})
+		SourceKind: source.Kind, SourceRef: source.Reference, ArchiveSHA256: archiveSHA, CallerDir: selected.Root, InitialChannel: initialChannel, Out: installReport})
 }
 
 func installPlugin(selected project.Project, bundle string, source plugininstall.Source, version, packageName string) error {

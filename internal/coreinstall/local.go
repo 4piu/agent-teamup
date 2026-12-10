@@ -31,7 +31,9 @@ type Options struct {
 	CallerDir                               string
 	SourceCommit                            string
 	SourceDirty                             *bool
-	LifecycleLockHeld                       bool
+	// InitialChannel is recorded only when creating the first core pin.
+	InitialChannel    string
+	LifecycleLockHeld bool
 	// Out receives the install's own report; nil means standard output.
 	Out              io.Writer
 	DeferredDocument *toolchain.Document
@@ -297,7 +299,7 @@ func Install(options Options) error {
 	} else if oldExists {
 		err = toolchain.Update(*projectRoot, func(doc *toolchain.Document) error { doc.Core = core; return nil })
 	} else {
-		err = toolchain.Create(*projectRoot, toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform, Core: core, Plugins: map[string]toolchain.Plugin{}})
+		err = toolchain.Create(*projectRoot, toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform, Channel: options.InitialChannel, Core: core, Plugins: map[string]toolchain.Plugin{}})
 	}
 	if err != nil {
 		_ = recoverPending(*projectRoot, target)

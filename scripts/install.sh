@@ -278,17 +278,13 @@ END {
 }' <"$1"
 }
 
-# In a folder that is already a project, no --channel means the
-# recorded channel, and the question isn't asked.
-is_project=0
-if [ -f "${dir:-.}/.teamup/project.json" ]; then
-  is_project=1
-  pin=${dir:-.}/.teamup/toolchain.json
-  recorded='=stable'
-  if [ -e "$pin" ] || [ -L "$pin" ]; then
-    [ -f "$pin" ] && [ -r "$pin" ] || fail "Choose the release channel" "couldn't read the toolchain."
-    recorded=$(read_recorded_channel "$pin") || fail "Choose the release channel" "couldn't read the toolchain."
-  fi
+# A project with a core pin follows its recorded channel unless overridden.
+has_core_pin=0
+pin=${dir:-.}/.teamup/toolchain.json
+if [ -f "${dir:-.}/.teamup/project.json" ] && { [ -e "$pin" ] || [ -L "$pin" ]; }; then
+  has_core_pin=1
+  [ -f "$pin" ] && [ -r "$pin" ] || fail "Choose the release channel" "couldn't read the toolchain."
+  recorded=$(read_recorded_channel "$pin") || fail "Choose the release channel" "couldn't read the toolchain."
   case $recorded in
     =stable | =dev) channel=${channel:-${recorded#=}} ;;
     !*.) value=${recorded#!}; fail "Choose the release channel" "unsupported channel ${value%.}" ;;
@@ -315,7 +311,7 @@ if [ -n "$dir" ]; then
   use_folder=1
 elif [ "$have_tty" = 1 ]; then
   dir=$(pwd)
-  if [ "$is_project" = 1 ]; then
+  if [ "$has_core_pin" = 1 ]; then
     ask_yes_no "Update Teamup in $dir and restart it? [y/N]"
   else
     ask_yes_no "Set up Teamup in $dir and start it? [y/N]"
@@ -498,8 +494,9 @@ if [ "$use_folder" = 1 ]; then
   fi
   dir=$(pwd)
 
+  export TEAMUP_INSTALLER_CURRENT_FOLDER=1
   set -- setup
-  if [ "$is_project" = 1 ]; then
+  if [ "$has_core_pin" = 1 ]; then
     step "Stop the room" "$teamup" stop
     if [ "$channel_given" = 1 ]; then
       step "Update Teamup" "$teamup" update --channel "$channel"

@@ -319,6 +319,7 @@ namespace Teamup.Installer {
             $start = [Diagnostics.ProcessStartInfo]::new($teamup, ($Arguments -join ' '))
             $start.UseShellExecute = $false
             $start.WorkingDirectory = $Dir
+            $start.EnvironmentVariables['TEAMUP_INSTALLER_CURRENT_FOLDER'] = '1'
             $start.RedirectStandardOutput = !$Passthrough
             $start.RedirectStandardError = !$Passthrough
             if (!$Passthrough) {
@@ -406,12 +407,11 @@ namespace Teamup.Installer {
             } catch {
                 throw "couldn't open $Dir."
             }
-            $isProject = [IO.File]::Exists((Join-Path $Dir '.teamup\project.json'))
-            if ($isProject) {
+            $pin = Join-Path $Dir '.teamup\toolchain.json'
+            $hasCorePin = [IO.File]::Exists((Join-Path $Dir '.teamup\project.json')) -and (Test-Path -LiteralPath $pin)
+            if ($hasCorePin) {
                 $step = 'Choose the release channel'
-                $pin = Join-Path $Dir '.teamup\toolchain.json'
-                $recorded = 'stable'
-                if (Test-Path -LiteralPath $pin) { $recorded = Read-RecordedChannel $pin }
+                $recorded = Read-RecordedChannel $pin
                 if (!$Channel) { $Channel = $recorded }
             }
             $ask = !$Yes -and [Environment]::UserInteractive -and ![Console]::IsInputRedirected
@@ -423,7 +423,7 @@ namespace Teamup.Installer {
             }
             $useFolder = $dirGiven
             if (!$dirGiven -and $ask) {
-                $question = if ($isProject) {
+                $question = if ($hasCorePin) {
                     "Update Teamup in $Dir and restart it? [y/N]"
                 } else {
                     "Set up Teamup in $Dir and start it? [y/N]"
@@ -484,7 +484,7 @@ namespace Teamup.Installer {
                 $step = 'Set up this folder'
                 try { $null = [IO.Directory]::CreateDirectory($Dir) } catch { throw "couldn't open $Dir." }
                 $setupArgs = @('setup')
-                if ($isProject) {
+                if ($hasCorePin) {
                     $step = 'Stop the room'
                     Assert-TeamupSuccess (Invoke-Teamup @('stop'))
                     $step = 'Update Teamup'

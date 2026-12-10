@@ -124,11 +124,15 @@ func run(args []string) error {
 	}
 }
 
+const installerCurrentFolder = "TEAMUP_INSTALLER_CURRENT_FOLDER"
+
 func dispatch(args []string) error {
 	path, err := prepareCore()
 	if err != nil {
 		return err
 	}
+	// The installer selection belongs to the launcher, not the room process.
+	_ = os.Unsetenv(installerCurrentFolder)
 	return runCore(path, args)
 }
 
@@ -191,7 +195,23 @@ func currentProject() (project.Project, error) {
 	if err != nil {
 		return project.Project{}, err
 	}
-	return project.Discover(context.Background(), cwd)
+	if os.Getenv(installerCurrentFolder) != "1" {
+		return project.Discover(context.Background(), cwd)
+	}
+
+	root, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return project.Project{}, err
+	}
+	path := filepath.Join(root, ".teamup", "project.json")
+	binding, err := project.ReadBinding(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return project.Project{}, &project.NotFoundError{Start: root}
+	}
+	if err != nil {
+		return project.Project{}, err
+	}
+	return project.Project{Root: root, BindingPath: path, Binding: binding}, nil
 }
 
 func corePath(root string) string {

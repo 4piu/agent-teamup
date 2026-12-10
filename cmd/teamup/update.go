@@ -171,7 +171,7 @@ func updateOne(selected project.Project, apiBase, channel string, part updatePar
 	if part.pkg == "teamup" {
 		err = installManager(selected, release)
 	} else {
-		err = installResolved(selected, part.pkg, release, part.pkg+"@"+release.Version)
+		err = installResolved(selected, part.pkg, release, part.pkg+"@"+release.Version, "")
 	}
 	if err != nil {
 		return "", err
