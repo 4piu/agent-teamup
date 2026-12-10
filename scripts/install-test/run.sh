@@ -307,7 +307,8 @@ cp "$work/case-launcher-declines-folder/home/.local/bin/teamup" "$home/.local/bi
 # test needs no app process, account, or connector configuration.
 app_path=$work/case-$case_name/bin
 mkdir -p "$app_path"
-ln -s "$work/bin/true" "$app_path/codex"
+printf '#!/bin/sh\nexit 0\n' >"$app_path/codex"
+chmod 755 "$app_path/codex"
 dialogue=("$(setup_question)" y "$webui_question" n "$agents_question" n "Connect Codex? [Y/n]" n "Stop the room" key:q)
 test_path=$app_path:$work/bin run_child "$home/.local/bin/teamup"
 expect_rc 0
