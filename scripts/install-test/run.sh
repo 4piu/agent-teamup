@@ -507,6 +507,7 @@ only_stable
 new_case a8-stderr-reason
 mkdir -p "$proj/.teamup"
 printf '{}\n' >"$proj/.teamup/project.json"
+printf '%s\n' '{"channel":"stable"}' >"$proj/.teamup/toolchain.json"
 fake=$work/case-a8-stderr-reason/fake
 mkdir -p "$fake/pkg"
 cat >"$fake/pkg/teamup" <<'FAKE'
