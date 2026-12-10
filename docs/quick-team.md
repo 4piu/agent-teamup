@@ -6,29 +6,35 @@ Set up a Teamup room, connect one coding app, and send it a message. Start here 
 
 1. Open a terminal in the folder where you want the room.
 
-2. Run the installer for your system.
+2. Run the installer for your system to set up this folder with the defaults.
 
    On macOS or Linux:
 
    ```sh
-   curl -fsSL https://github.com/4piu/agent-teamup/releases/latest/download/install.sh | sh
+   curl -fsSL https://github.com/4piu/agent-teamup/releases/latest/download/install.sh | sh -s -- --dir . --yes
    ```
 
    On Windows, in PowerShell:
 
    ```powershell
-   irm https://github.com/4piu/agent-teamup/releases/latest/download/install.ps1 | iex
+   & ([scriptblock]::Create((irm https://github.com/4piu/agent-teamup/releases/latest/download/install.ps1))) -Dir . -Yes
    ```
 
-   The installer initializes the project, installs Teamup, configures supported apps it finds on PATH, and starts the room.
+   Setup installs the Web UI and Agent manager, connects supported coding apps it finds on PATH, and starts the room.
 
-3. Keep **Web UI** selected when the installer asks about plugins.
-
-   Keep **Agent manager** selected too if you want Teamup to start its own workers.
-
-4. Follow the installer’s PATH instructions if the terminal cannot find `teamup`.
+3. Follow the installer’s PATH instructions if the terminal cannot find `teamup`.
 
 ### Details
+
+The installer asks before setting up the current folder if you leave out `--dir` or `-Dir` and run it interactively. Declining setup installs only the command. Without a folder option, `--yes` or `-Yes` also installs only the command.
+
+If Teamup is already installed, run it in a new folder to set up a room interactively:
+
+```sh
+teamup
+```
+
+Teamup asks whether to set up the folder and start the room. If you agree, setup asks about the Web UI, Agent manager, and each supported coding app it finds.
 
 | System | Where the installer puts `teamup` |
 |---|---|
@@ -50,14 +56,14 @@ curl -fsSL https://github.com/4piu/agent-teamup/releases/download/dev/install.sh
 Select just the Web UI without prompts:
 
 ```sh
-curl -fsSL https://github.com/4piu/agent-teamup/releases/latest/download/install.sh | sh -s -- --plugins webui --yes
+curl -fsSL https://github.com/4piu/agent-teamup/releases/latest/download/install.sh | sh -s -- --dir . --plugins webui --yes
 ```
 
 ```powershell
-& ([scriptblock]::Create((irm https://github.com/4piu/agent-teamup/releases/latest/download/install.ps1))) -Plugins webui -Yes
+& ([scriptblock]::Create((irm https://github.com/4piu/agent-teamup/releases/latest/download/install.ps1))) -Dir . -Plugins webui -Yes
 ```
 
-Use `--plugins agents`, `--plugins webui,agents`, or `--plugins none` for Agent manager only, both plugins, or neither. The PowerShell forms are `-Plugins agents`, `-Plugins webui,agents`, and `-Plugins none`.
+Use `--plugins agents`, `--plugins webui,agents`, or `--plugins none` for Agent manager only, both plugins, or neither. The PowerShell forms are `-Plugins agents`, `-Plugins 'webui,agents'`, and `-Plugins none`.
 
 ## 2. Open the Web UI
 

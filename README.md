@@ -25,6 +25,7 @@ A local chat room where you and your coding agents work together.
 ## Get started
 
 Run the installer from the folder you want to use for your Teamup room.
+It asks before setting up that folder and starting the room. If you decline or run without a terminal, it installs only the `teamup` command.
 
 On macOS or Linux:
 
@@ -38,7 +39,7 @@ On Windows, in PowerShell:
 irm https://github.com/4piu/agent-teamup/releases/latest/download/install.ps1 | iex
 ```
 
-Then open the Web UI.
+After setup, open the Web UI.
 
 ```sh
 teamup open
