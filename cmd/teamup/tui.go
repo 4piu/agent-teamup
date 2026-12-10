@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -33,6 +34,18 @@ func runTUI() error {
 	model := newTUIModel(executable)
 	if model.status.RootRefusal != nil {
 		return model.status.RootRefusal
+	}
+	if !model.status.setUp() {
+		input := bufio.NewReader(os.Stdin)
+		question := fmt.Sprintf("Set up Teamup in %s and start it? [y/N]", model.status.ProjectPath)
+		if !askSetupQuestion(input, os.Stdout, question, false) {
+			fmt.Fprintln(os.Stdout, "Nothing changed. Run teamup here when you want to set it up.")
+			return nil
+		}
+		if err := runSetupWithInput(nil, input, true); err != nil {
+			return err
+		}
+		model = newTUIModel(executable)
 	}
 	final, err := tea.NewProgram(model, tea.WithAltScreen()).Run()
 	if finished, ok := final.(*tuiModel); ok {
@@ -133,9 +146,9 @@ func homeActions(status tuiStatus) []tuiAction {
 }
 
 var actionCommandSamples = map[string][]string{
-	"init": {"init"}, "install": {"install", "core@latest"}, "connector": {"connector", "claude", "install"},
-	"pause":  {"agent", "pause", "mem_worker"},
-	"resume": {"agent", "resume", "mem_worker"}, "stop-task": {"agent", "stop-task", "mem_worker"},
+	"connector": {"connector", "claude", "install"},
+	"pause":     {"agent", "pause", "mem_worker"},
+	"resume":    {"agent", "resume", "mem_worker"}, "stop-task": {"agent", "stop-task", "mem_worker"},
 	"configure-worker": {"agent", "model", "mem_worker", "--model", "model"},
 	"server-up":        {"start"}, "server-down": {"stop"}, "server-status": {"status"},
 	"plugin-enable": {"plugin", "enable", "id"}, "plugin-disable": {"plugin", "disable", "id"}, "configure": {"plugin", "configure", "id"},

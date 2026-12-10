@@ -14,6 +14,7 @@ usage='usage: install.sh [--channel stable|dev] [--plugins LIST|none] [--dir DIR
 api_base=${TEAMUP_RELEASE_API_BASE:-https://api.github.com/repos/4piu/agent-teamup/releases}
 
 channel=
+channel_given=0
 plugins=
 plugins_given=0
 dir=
@@ -57,6 +58,7 @@ while [ $# -gt 0 ]; do
           esac
           [ -z "$channel" ] || usage_error "--channel may only be specified once"
           channel=$2
+          channel_given=1
           ;;
         --plugins) plugins=$2; plugins_given=1 ;;
         --dir) dir=$2 ;;
@@ -69,30 +71,22 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-# normalise the plugin list to the two flags
-want_webui=
-want_agents=
-if [ "$plugins_given" = 1 ]; then
-  if [ "$plugins" = none ]; then
-    want_webui=0
-    want_agents=0
-  else
-    want_webui=0
-    want_agents=0
-    rest=$plugins
-    while :; do
-      item=${rest%%,*}
-      case $item in
-        webui) want_webui=1 ;;
-        agents) want_agents=1 ;;
-        *) usage_error "--plugins takes webui, agents or none, not '$item'" ;;
-      esac
-      case $rest in
-        *,*) rest=${rest#*,} ;;
-        *) break ;;
-      esac
-    done
-  fi
+if [ "$plugins_given" = 1 ] && [ "$plugins" != none ]; then
+  want_webui=0
+  want_agents=0
+  rest=$plugins
+  while :; do
+    item=${rest%%,*}
+    case $item in
+      webui) [ "$want_webui" = 0 ] || usage_error "--plugins repeats webui"; want_webui=1 ;;
+      agents) [ "$want_agents" = 0 ] || usage_error "--plugins repeats agents"; want_agents=1 ;;
+      *) usage_error "--plugins takes webui, agents or none, not '$item'" ;;
+    esac
+    case $rest in
+      *,*) rest=${rest#*,} ;;
+      *) break ;;
+    esac
+  done
 fi
 
 # --- system and required tools -------------------------------------------
@@ -139,12 +133,12 @@ ask() {
   reply=$(printf '%s' "$reply" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
 }
 
-ask_yes_no() { # PROMPT -> sets $answer to 1 or 0; empty takes yes
+ask_yes_no() { # PROMPT -> sets $answer to 1 or 0; empty takes no
   while :; do
     ask "$1"
     case $reply in
-      '' | y | yes) answer=1; return ;;
-      n | no) answer=0; return ;;
+      y | yes) answer=1; return ;;
+      '' | n | no) answer=0; return ;;
     esac
   done
 }
@@ -286,7 +280,9 @@ END {
 
 # In a folder that is already a project, no --channel means the
 # recorded channel, and the question isn't asked.
+is_project=0
 if [ -f "${dir:-.}/.teamup/project.json" ]; then
+  is_project=1
   pin=${dir:-.}/.teamup/toolchain.json
   recorded='=stable'
   if [ -e "$pin" ] || [ -L "$pin" ]; then
@@ -314,15 +310,17 @@ if [ -z "$channel" ]; then
   fi
 fi
 
-if [ "$plugins_given" = 0 ]; then
-  want_webui=1
-  want_agents=1
-  if [ "$have_tty" = 1 ]; then
-    ask_yes_no "Install the Web UI (the page you use in a browser)? [Y/n]"
-    want_webui=$answer
-    ask_yes_no "Install the Agent manager (starts and runs agents for you)? [Y/n]"
-    want_agents=$answer
+use_folder=0
+if [ -n "$dir" ]; then
+  use_folder=1
+elif [ "$have_tty" = 1 ]; then
+  dir=$(pwd)
+  if [ "$is_project" = 1 ]; then
+    ask_yes_no "Update Teamup in $dir and restart it? [y/N]"
+  else
+    ask_yes_no "Set up Teamup in $dir and start it? [y/N]"
   fi
+  use_folder=$answer
 fi
 
 # --- download and check --------------------------------------------------
@@ -494,52 +492,32 @@ step() {
   fail "$name" "${reason:-it failed.}"
 }
 
-if [ -z "$dir" ]; then
-  dir=.
-fi
-if ! mkdir -p "$dir" 2>/dev/null || ! cd "$dir" 2>/dev/null; then
-  fail "Set up this folder" "couldn't open $dir."
-fi
-dir=$(pwd)
+if [ "$use_folder" = 1 ]; then
+  if ! mkdir -p "$dir" 2>/dev/null || ! cd "$dir" 2>/dev/null; then
+    fail "Set up this folder" "couldn't open $dir."
+  fi
+  dir=$(pwd)
 
-# The project records the channel first, so `teamup setup` installs the core
-# from it (update installs the core of a project that has none yet).
-fresh=0
-if [ -f .teamup/project.json ]; then
-  # A running room refuses a core update; setup starts it again below.
-  "$teamup" stop >/dev/null 2>&1 || :
+  set -- setup
+  if [ "$is_project" = 1 ]; then
+    step "Stop the room" "$teamup" stop
+    if [ "$channel_given" = 1 ]; then
+      step "Update Teamup" "$teamup" update --channel "$channel"
+    else
+      step "Update Teamup" "$teamup" update
+    fi
+  else
+    set -- "$@" --channel "$channel"
+  fi
+  if [ "$plugins_given" = 1 ]; then set -- "$@" --plugins "$plugins"; fi
+  if [ "$have_tty" = 1 ]; then
+    "$teamup" "$@" </dev/tty || exit 1
+  else
+    "$teamup" "$@" --yes || exit 1
+  fi
+  printf 'Teamup %s is ready in %s.\n' "$version" "$dir"
 else
-  fresh=1
-  step "Set up this folder" "$teamup" init
-  printf '✓ Set up this folder\n'
-fi
-step "Choose the $channel channel" "$teamup" update --channel "$channel"
-
-if [ "$fresh" = 1 ]; then
-  # This script did the set-up and core steps; setup's "already done"
-  # lines for them would be misleading.
-  printf '✓ Install Teamup %s (%s)\n' "$version" "$channel"
-  { "$teamup" setup; echo $? >"$tmp/setup.rc"; } |
-    awk '$0 != "– Set up this folder (already done)" && $0 != "– Install Teamup (already done)" { print; fflush() }'
-  [ "$(cat "$tmp/setup.rc" 2>/dev/null)" = 0 ] || exit 1
-else
-  "$teamup" setup || exit 1
-fi
-
-if [ "$want_webui" = 1 ]; then
-  step "Install Web UI" "$teamup" install webui@latest
-  printf '✓ Install Web UI\n'
-fi
-if [ "$want_agents" = 1 ]; then
-  step "Install Agent manager" "$teamup" install session-manager@latest
-  printf '✓ Install Agent manager\n'
-fi
-
-# --- closing lines -------------------------------------------------------
-
-printf 'Teamup %s is ready in %s.\n' "$version" "$dir"
-if [ "$want_webui" = 1 ]; then
-  printf 'Open the page: teamup open\n'
+  printf 'Teamup %s is installed. To use it in a project, run teamup in its folder.\n' "$version"
 fi
 case ":${PATH:-}:" in
   *":$bin_dir:"*) ;;

@@ -61,7 +61,7 @@ selection only; existing enablement and running services are unchanged.
 	case "self-update":
 		page = "Usage: teamup self-update --from <checkout>\n\nBuild and atomically install " + launcherHelpPath() + ".\n"
 	case "setup":
-		page = "Usage: " + setupUsage + "\n\nSet up the folder, install Teamup, connect coding tools and start the room. By default, connect the supported tools on PATH.\n"
+		page = "Usage: " + setupUsage + "\n\nSet up the folder, install Teamup and the chosen plugins, connect coding apps and start the room. On a terminal it asks about each plugin and app; --yes takes the defaults.\n"
 	case "update":
 		page = "Usage: teamup update [--channel stable|dev]\n\nBring the teamup command, the core and the installed plugins up to the newest release in the project's channel. --channel switches the project to that channel first.\n"
 	case "delete":
@@ -186,6 +186,10 @@ func runInit(args []string) error {
 }
 
 func runInstall(args []string) error {
+	return installWithChannel(args, "")
+}
+
+func installWithChannel(args []string, channel string) error {
 	from, hasFrom, parseErr := parseFrom(args)
 	if parseErr != nil {
 		return parseErr
@@ -237,7 +241,10 @@ func runInstall(args []string) error {
 				return usageError("--sha256 is for an explicit URL or local archive, not a release selector")
 			}
 			name, version, _ := strings.Cut(source, "@")
-			return installRelease(selected, name, version)
+			if channel == "" {
+				return installRelease(selected, name, version)
+			}
+			return installReleaseOnChannel(selected, name, version, channel)
 		}
 		return err
 	}
@@ -324,12 +331,19 @@ func projectChannel(root string) (string, error) {
 }
 
 func installRelease(selected project.Project, name, version string) error {
+	return installReleaseOnChannel(selected, name, version, "")
+}
+
+func installReleaseOnChannel(selected project.Project, name, version, channel string) error {
 	if name == "" || version == "" {
 		return usageError("usage: teamup install PACKAGE@VERSION")
 	}
-	channel, err := projectChannel(selected.Root)
-	if err != nil {
-		return err
+	if channel == "" {
+		var err error
+		channel, err = projectChannel(selected.Root)
+		if err != nil {
+			return err
+		}
 	}
 	release, err := packageacquire.ResolveRelease(context.Background(), nil, os.Getenv("TEAMUP_RELEASE_API_BASE"), channel, name, version)
 	if err != nil {

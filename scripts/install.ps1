@@ -64,7 +64,6 @@
         $ErrorActionPreference = 'Stop'
         $tick = [char]0x2713
         $cross = [char]0x2717
-        $dash = [char]0x2013
         $platform = 'windows_amd64'
 
         function Read-Choice([string]$Question, [string[]]$Choices) {
@@ -315,17 +314,23 @@ namespace Teamup.Installer {
             return $changed
         }
 
-        function Invoke-Teamup([string[]]$Arguments) {
-            # All child arguments are fixed words or the validated channel.
+        function Invoke-Teamup([string[]]$Arguments, [switch]$Passthrough) {
+            # All child arguments are fixed words or validated values.
             $start = [Diagnostics.ProcessStartInfo]::new($teamup, ($Arguments -join ' '))
             $start.UseShellExecute = $false
             $start.WorkingDirectory = $Dir
-            $start.RedirectStandardOutput = $true
-            $start.RedirectStandardError = $true
-            $start.StandardOutputEncoding = [Text.Encoding]::UTF8
-            $start.StandardErrorEncoding = [Text.Encoding]::UTF8
+            $start.RedirectStandardOutput = !$Passthrough
+            $start.RedirectStandardError = !$Passthrough
+            if (!$Passthrough) {
+                $start.StandardOutputEncoding = [Text.Encoding]::UTF8
+                $start.StandardErrorEncoding = [Text.Encoding]::UTF8
+            }
             $process = [Diagnostics.Process]::Start($start)
             try {
+                if ($Passthrough) {
+                    $process.WaitForExit()
+                    return $process.ExitCode
+                }
                 $stdout = $process.StandardOutput.ReadToEndAsync()
                 $stderr = $process.StandardError.ReadToEndAsync()
                 $process.WaitForExit()
@@ -348,23 +353,25 @@ namespace Teamup.Installer {
             Write-UsageError '-Channel must be stable or dev'
             return
         }
-        $wantWebUI = $true
-        $wantAgents = $true
-        if ($PSBoundParameters.ContainsKey('Plugins')) {
+        $pluginsGiven = $PSBoundParameters.ContainsKey('Plugins')
+        $channelGiven = $PSBoundParameters.ContainsKey('Channel')
+        $dirGiven = $PSBoundParameters.ContainsKey('Dir')
+        if ($pluginsGiven) {
             $items = @($Plugins -split ',')
             if ($items.Count -eq 0) { $items = @('') }
-            if ($items.Count -eq 1 -and $items[0] -ceq 'none') {
-                $wantWebUI = $false
-                $wantAgents = $false
-            } else {
+            if ($items.Count -ne 1 -or $items[0] -cne 'none') {
+                $seen = @()
                 foreach ($item in $items) {
                     if ($item -cnotin @('webui', 'agents')) {
                         Write-UsageError "-Plugins takes webui, agents or none, not '$item'"
                         return
                     }
+                    if ($item -cin $seen) {
+                        Write-UsageError "-Plugins repeats $item"
+                        return
+                    }
+                    $seen += $item
                 }
-                $wantWebUI = 'webui' -cin $items
-                $wantAgents = 'agents' -cin $items
             }
         }
 
@@ -414,10 +421,14 @@ namespace Teamup.Installer {
                     $Channel = 'dev'
                 }
             }
-            if ($ask -and !$PSBoundParameters.ContainsKey('Plugins')) {
-                $answers = @('y', 'yes', 'n', 'no')
-                $wantWebUI = (Read-Choice 'Install the Web UI (the page you use in a browser)? [Y/n]' $answers) -notin @('n', 'no')
-                $wantAgents = (Read-Choice 'Install the Agent manager (starts and runs agents for you)? [Y/n]' $answers) -notin @('n', 'no')
+            $useFolder = $dirGiven
+            if (!$dirGiven -and $ask) {
+                $question = if ($isProject) {
+                    "Update Teamup in $Dir and restart it? [y/N]"
+                } else {
+                    "Set up Teamup in $Dir and start it? [y/N]"
+                }
+                $useFolder = (Read-Choice $question @('y', 'yes', 'n', 'no')) -in @('y', 'yes')
             }
 
             $step = 'Download teamup'
@@ -469,46 +480,32 @@ namespace Teamup.Installer {
             $step = 'Update PATH'
             $addedPath = Add-UserPath $bin
 
-            $step = 'Set up this folder'
-            try { $null = [IO.Directory]::CreateDirectory($Dir) } catch { throw "couldn't open $Dir." }
-            if ($isProject) {
-                $null = Invoke-Teamup @('stop')
-            } else {
-                Assert-TeamupSuccess (Invoke-Teamup @('init'))
-                [Console]::WriteLine("$tick Set up this folder")
-            }
-            $step = "Choose the $Channel channel"
-            Assert-TeamupSuccess (Invoke-Teamup @('update', '--channel', $Channel))
-            if (!$isProject) { [Console]::WriteLine("$tick Install Teamup $version ($Channel)") }
-
-            $step = 'Set up Teamup'
-            $setup = Invoke-Teamup @('setup')
-            $lines = [IO.StringReader]::new($setup.Stdout)
-            try {
-                while ($null -ne ($line = $lines.ReadLine())) {
-                    if (!$isProject -and $line -cin @("$dash Set up this folder (already done)", "$dash Install Teamup (already done)")) {
-                        continue
-                    }
-                    [Console]::WriteLine($line)
+            if ($useFolder) {
+                $step = 'Set up this folder'
+                try { $null = [IO.Directory]::CreateDirectory($Dir) } catch { throw "couldn't open $Dir." }
+                $setupArgs = @('setup')
+                if ($isProject) {
+                    $step = 'Stop the room'
+                    Assert-TeamupSuccess (Invoke-Teamup @('stop'))
+                    $step = 'Update Teamup'
+                    $updateArgs = @('update')
+                    if ($channelGiven) { $updateArgs += @('--channel', $Channel) }
+                    Assert-TeamupSuccess (Invoke-Teamup $updateArgs)
+                } else {
+                    $setupArgs += @('--channel', $Channel)
                 }
-            } finally {
-                $lines.Dispose()
-            }
-            Assert-TeamupSuccess $setup
+                if ($pluginsGiven) { $setupArgs += @('--plugins', ($items -join ',')) }
+                if (!$ask) { $setupArgs += '--yes' }
 
-            if ($wantWebUI) {
-                $step = 'Install Web UI'
-                Assert-TeamupSuccess (Invoke-Teamup @('install', 'webui@latest'))
-                [Console]::WriteLine("$tick Install Web UI")
+                $step = 'Set up Teamup'
+                if ((Invoke-Teamup $setupArgs -Passthrough) -ne 0) {
+                    $global:LASTEXITCODE = 1
+                    return
+                }
+                [Console]::WriteLine("Teamup $version is ready in $Dir.")
+            } else {
+                [Console]::WriteLine("Teamup $version is installed. To use it in a project, run teamup in its folder.")
             }
-            if ($wantAgents) {
-                $step = 'Install Agent manager'
-                Assert-TeamupSuccess (Invoke-Teamup @('install', 'session-manager@latest'))
-                [Console]::WriteLine("$tick Install Agent manager")
-            }
-
-            [Console]::WriteLine("Teamup $version is ready in $Dir.")
-            if ($wantWebUI) { [Console]::WriteLine('Open the page: teamup open') }
             if ($addedPath) { [Console]::WriteLine("Added $bin to your PATH. Open a new terminal to use teamup there.") }
             $global:LASTEXITCODE = 0
         } catch {

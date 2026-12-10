@@ -106,7 +106,7 @@ func (m *tuiModel) body(height int) []string {
 			return []string{
 				"Tab/⇧Tab/←→ tabs · 1–4 go to a tab",
 				"↑↓/kj move · Enter choose · Space toggle",
-				"o open · a add · s start/stop or skip",
+				"o open · a add · s start/stop",
 				"Esc back · ? keys · q quit · Ctrl+C cancel",
 			}
 		}
@@ -115,7 +115,7 @@ func (m *tuiModel) body(height int) []string {
 			"1–4   Home, Agents, Plugins, Help",
 			"↑ / ↓, k / j   move",
 			"Enter   choose",
-			"Space   toggle a plugin or setup tool",
+			"Space   toggle a plugin",
 			"o / a / s   open, add, start or stop",
 			"Esc   close panel, form or output",
 			"?   keys   ·   q   quit outside forms",
@@ -123,9 +123,6 @@ func (m *tuiModel) body(height int) []string {
 		}
 	}
 	switch m.screen {
-	case screenSetup, screenSummary:
-		lines, _ := m.setupLines()
-		return lines[m.setupOffset:]
 	case screenSelect:
 		return m.panelLines(height)
 	case screenForm, screenTypedConfirm:
@@ -238,6 +235,9 @@ func agentCountLine(online, needs int) string {
 }
 
 func (m *tuiModel) homeLines() ([]string, int) {
+	if !m.status.setUp() {
+		return tuiWrap("This folder isn't set up. Press q, then run teamup to set it up.", m.width), 0
+	}
 	lines := []string{}
 	selected := 0
 	for i, a := range homeActions(m.status) {
@@ -342,49 +342,6 @@ func (m *tuiModel) agentLines(width int) ([]string, int) {
 	}
 	lines = append(lines, marker(m.index[agentsTab] == len(m.agents))+addAgentRow)
 	return lines, m.index[agentsTab]
-}
-
-func (m *tuiModel) setupLines() ([]string, int) {
-	heading := "Setup guide"
-	if m.screen == screenSummary {
-		heading = "Setup summary"
-	}
-	lines := []string{heading, ""}
-	for i, step := range m.setup {
-		mark, reason := "·", ""
-		switch {
-		case step.state == setupCompleted:
-			mark = "✓"
-		case step.state == setupUnavailable:
-			mark = "–"
-			reason = m.style(fmt.Sprintf("   needs step %d", m.missingSetupStep()), "2")
-		case step.state == setupSkipped || step.state == setupFailed:
-			mark = "–"
-		case i == m.setupIndex:
-			mark = "→"
-		}
-		lines = append(lines, mark+" "+step.label+reason)
-	}
-	if m.screen == screenSummary {
-		return append(lines, "", "Enter: continue"), 0
-	}
-	selected := m.setupIndex + 2
-	if m.setupIndex == 2 {
-		lines = append(lines, "", "Space toggles detected tools:")
-		for i, h := range m.harnesses {
-			mark, reason := "[ ] ", ""
-			if !h.available {
-				reason = " · not found on this machine"
-			} else if h.selected {
-				mark = "[x] "
-			}
-			if i == m.harnessIndex {
-				selected = len(lines)
-			}
-			lines = append(lines, marker(i == m.harnessIndex)+mark+h.id+m.style(reason, "2"))
-		}
-	}
-	return append(lines, "", "Enter next · s skip"), selected
 }
 
 func (m *tuiModel) sidePanel() bool {
@@ -504,12 +461,6 @@ func (m *tuiModel) keepSelectionVisible() {
 		m.offset[m.tab] = keepTUIVisible(m.offset[m.tab], row, len(lines), height)
 	}
 	switch m.screen {
-	case screenSummary:
-		lines, _ := m.setupLines()
-		m.setupOffset = min(m.setupOffset, max(0, len(lines)-height))
-	case screenSetup:
-		lines, row := m.setupLines()
-		m.setupOffset = keepTUIVisible(m.setupOffset, row, len(lines), height)
 	case screenSelect:
 		panel := &m.panels[len(m.panels)-1]
 		width, slots := m.width, height-1

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"reflect"
 	"runtime"
@@ -23,7 +22,6 @@ func menuFixture(t *testing.T) *tuiModel {
 		ProjectPath: "/work/Room project", Initialized: true, CoreInstalled: true,
 		Server: "running", WebUI: "http://127.0.0.1:6767/",
 	}
-	m.setupActive = false
 	m.noColor = true
 	m.agents = []tuiAction{
 		{ID: "worker-member:ada", Label: "Ada", State: "Idle", Detail: "Idle", Model: "GPT-6", Managed: true, Online: true, RemoveOptions: []string{"keep", "delete"}},
@@ -128,7 +126,7 @@ func TestTerminalMenuSizeBounds(t *testing.T) {
 					m.input.SetValue(strings.Repeat("入力", 45))
 				}},
 				{"typed confirm", func(m *tuiModel) { m.setAction(pluginToggle(m.plugins[1])) }},
-				{"setup", func(m *tuiModel) { m.setupActive = true; m.showTab() }},
+				{"not set up", func(m *tuiModel) { m.status.CoreInstalled = false }},
 			} {
 				t.Run(screen.name, func(t *testing.T) {
 					m := menuFixture(t)
@@ -234,25 +232,12 @@ func TestTerminalMenuOutputResizeAndScroll(t *testing.T) {
 
 func TestTerminalMenuHomeStates(t *testing.T) {
 	m := menuFixture(t)
-	m.cwd = t.TempDir()
-	m.status = tuiStatus{ProjectPath: m.cwd}
-	m.setupActive, m.setupIndex = true, 0
-	m.showTab()
-	view := menuSize(m, 120, 40)
-	verifyMenuContains(t, view, "Not set up", "→ Initialise this folder", "· Install the core", "· Connect coding tools", "· Start the server", "· Open the Web UI")
-	menuKey(m, 's')
-	view = m.View()
-	verifyMenuContains(t, view, "Setup summary", "– Initialise this folder", "– Install the core   needs step 1", "– Connect coding tools   needs step 1", "– Start the server   needs step 1", "– Open the Web UI   needs step 1", "Enter: continue")
-	menuSpecial(m, tea.KeyEnter)
-	verifyMenuContains(t, m.View(), "Setup guide", "→ Initialise this folder")
-
-	m = menuFixture(t)
 	verifyMenuContains(t, m.View(), "Stop the room")
 	menuKey(m, 'o')
 	verifyMenuContains(t, m.View(), "Confirm command", menuCommandLine(m.executable, "open"))
 	menuSpecial(m, tea.KeyEsc)
 	m.status.Server = "stopped"
-	view = menuSize(m, 60, 20)
+	view := menuSize(m, 60, 20)
 	verifyMenuContains(t, view, "○ Stopped", "Start the room", "Start the room first")
 	menuSpecial(m, tea.KeyEnter)
 	if m.screen != screenHome {
@@ -297,18 +282,25 @@ func TestTerminalMenuNonrunningRoomAgents(t *testing.T) {
 	}
 }
 
-func TestTerminalMenuFailedSetupPrerequisite(t *testing.T) {
-	m := newTUIModel(testCommand(t, commandFixture{Exit: 1}))
-	m.cwd = t.TempDir()
-	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-	menuSpecial(m, tea.KeyEnter)
-	m.screen = screenOutput
-	m.Update(childEvent{done: true, err: errors.New("initialisation failed")})
-	verifyMenuContains(t, m.View(), "Failed: initialisation failed")
-	menuSpecial(m, tea.KeyEnter)
-	verifyMenuContains(t, m.View(), "Setup summary", "– Start the server   needs step 1")
-	menuSpecial(m, tea.KeyEnter)
-	verifyMenuContains(t, m.View(), "→ Initialise this folder")
+func TestTerminalMenuRefreshWithoutCoreShowsSetupHint(t *testing.T) {
+	m := menuFixture(t)
+	verifyMenuContains(t, m.View(), "Stop the room")
+	m.Update(tuiSnapshot{status: tuiStatus{ProjectPath: m.cwd, Initialized: true}})
+	view := m.View()
+	verifyMenuContains(t, view, "Not set up", "This folder isn't set up. Press q, then run teamup to set it up.")
+	for _, unexpected := range []string{"Setup guide", "Setup summary", "Open the room", "Add an agent", "Start the room"} {
+		if strings.Contains(view, unexpected) {
+			t.Errorf("unexpected text %q in %q", unexpected, view)
+		}
+	}
+	for _, key := range "oas" {
+		for _, tab := range []tuiTab{homeTab, agentsTab, pluginsTab, helpTab} {
+			m.tab = tab
+			if cmd := menuKey(m, key); cmd != nil || m.tab != tab || m.screen != screenHome || m.runner != nil {
+				t.Fatalf("%c changed the menu on tab %v", key, tab)
+			}
+		}
+	}
 }
 
 func TestTerminalMenuHomeSummary(t *testing.T) {
@@ -431,22 +423,6 @@ func TestTerminalMenuKeys(t *testing.T) {
 		t.Fatal("q outside a form should quit")
 	} else if _, ok := cmd().(tea.QuitMsg); !ok {
 		t.Fatal("q outside a form did not return Quit")
-	}
-	for _, key := range []tea.KeyType{tea.KeyEnter, tea.KeyEsc} {
-		m.setupActive = true
-		m.tab, m.setupIndex = homeTab, 2
-		m.showTab()
-		m.harnesses = []harnessChoice{{id: "codex", available: true, selected: true}, {id: "claude", available: true, selected: true}}
-		m.harnessIndex = 0
-		menuSpecial(m, tea.KeyDown)
-		menuSpecial(m, tea.KeySpace)
-		if m.harnesses[1].selected {
-			t.Fatal("Space did not toggle the selected coding tool")
-		}
-		menuSpecial(m, key)
-		if key == tea.KeyEnter && !reflect.DeepEqual(m.action.Argv, []string{"connector", "codex", "install"}) {
-			t.Fatalf("setup applied the wrong connector: %v", m.action.Argv)
-		}
 	}
 }
 

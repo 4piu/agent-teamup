@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -54,8 +53,7 @@ func TestNoArgumentPTYLaunchesTUI(t *testing.T) {
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, output)
 	}
-	// Run outside the source checkout so an existing .teamup project cannot
-	// replace the fresh-project setup screen this test exercises.
+	// Keep the project's state isolated from the source checkout.
 	runNoArgumentPTY(t, binary, t.TempDir())
 }
 
@@ -103,7 +101,7 @@ func TestDestroyNeedsTypedYesAndSuccessfulDestroyQuits(t *testing.T) {
 }
 
 func TestCancellationReportActionTableCoversFrozenRows(t *testing.T) {
-	for _, id := range []string{"init", "install", "connector", "pause", "resume", "stop-task", "configure-worker", "server-up", "server-down", "server-status", "plugin-enable", "plugin-disable", "configure", "diagnostics", "version", "help", "destroy", "webui"} {
+	for _, id := range []string{"connector", "pause", "resume", "stop-task", "configure-worker", "server-up", "server-down", "server-status", "plugin-enable", "plugin-disable", "configure", "diagnostics", "version", "help", "destroy", "webui"} {
 		if len(actionCommandSamples[id]) == 0 {
 			t.Errorf("missing %s", id)
 		}
@@ -156,38 +154,6 @@ func TestChildCancellationInterruptsAndWaits(t *testing.T) {
 		case <-timer.C:
 			t.Fatal("cancel did not wait for child exit")
 		}
-	}
-}
-
-func TestConnectorBatchConfirmsEveryArgvAndClearsOnExit(t *testing.T) {
-	m := newTUIModel(testCommand(t, commandFixture{}))
-	m.screen, m.setupIndex = screenSetup, 2
-	m.harnesses = []harnessChoice{{id: "claude", available: true, selected: true}, {id: "codex", available: true, selected: true}}
-	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if m.screen != screenConfirm || len(m.followups) != 1 {
-		t.Fatalf("first confirm screen=%v followups=%d", m.screen, len(m.followups))
-	}
-	first := append([]string(nil), m.action.Argv...)
-	m.Update(childEvent{done: true})
-	if m.screen != screenConfirm || reflect.DeepEqual(first, m.action.Argv) {
-		t.Fatalf("second command was not separately confirmed: %q", m.action.Argv)
-	}
-	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	if len(m.followups) != 0 {
-		t.Fatal("leaked connector queue")
-	}
-}
-
-func TestSetupCoreSourceChooserReopensAfterEscape(t *testing.T) {
-	m := newTUIModel(testCommand(t, commandFixture{}))
-	m.screen, m.setupIndex = screenSetup, 1
-	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if m.screen != screenSelect || m.panels[0].purpose != "core-source" {
-		t.Fatalf("core source was not selected: %v %v", m.screen, m.panels)
-	}
-	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	if m.screen != screenSetup || m.setupIndex != 1 || m.setup[1].state != setupPending {
-		t.Fatalf("escape changed setup progress: %+v", m.setup)
 	}
 }
 

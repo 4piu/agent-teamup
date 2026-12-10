@@ -30,8 +30,6 @@ type tuiScreen int
 
 const (
 	screenHome tuiScreen = iota
-	screenSetup
-	screenSummary
 	screenSelect
 	screenForm
 	screenTypedConfirm
@@ -40,24 +38,9 @@ const (
 	screenResult
 )
 
-type setupState int
-
-const (
-	setupPending setupState = iota
-	setupCompleted
-	setupSkipped
-	setupFailed
-	setupUnavailable
-)
-
-type setupStep struct {
-	label string
-	state setupState
-}
-
 type harnessChoice struct {
-	id                  string
-	available, selected bool
+	id        string
+	available bool
 }
 
 type tuiPanel struct {
@@ -84,16 +67,11 @@ type tuiModel struct {
 	panels                       []tuiPanel
 	agents, plugins              []tuiAction
 	agentsError, pluginsError    string
-	setup                        []setupStep
-	setupIndex                   int
 	harnesses                    []harnessChoice
-	harnessIndex, setupOffset    int
-	setupActive, inSetupAction   bool
 	action                       tuiAction
 	input                        textinput.Model
 	formKind, formBinding        string
 	runner                       *childRun
-	followups                    []tuiAction
 	result                       string
 	output                       strings.Builder
 	outputOffset                 int
@@ -112,25 +90,14 @@ func newTUIModel(executable string) *tuiModel {
 		executable: executable, cwd: cwd, status: status,
 		width: 100, height: 30,
 		noColor: noColor || colorprofile.Detect(os.Stdout, os.Environ()) == colorprofile.NoTTY,
-		setup: []setupStep{
-			{label: "Initialise this folder"},
-			{label: "Install the core"},
-			{label: "Connect coding tools"},
-			{label: "Start the server"},
-			{label: "Open the Web UI"},
-		},
-		input: textinput.New(),
+		input:   textinput.New(),
 	}
 	for _, id := range []string{"claude", "codex", "opencode", "copilot"} {
 		_, err := exec.LookPath(id)
-		m.harnesses = append(m.harnesses, harnessChoice{id: id, available: err == nil, selected: err == nil})
+		m.harnesses = append(m.harnesses, harnessChoice{id: id, available: err == nil})
 	}
 	m.input.Prompt = "> "
 	m.input.Width = m.width - 6
-	m.setupActive = !status.setUp()
-	if status.Initialized {
-		m.setup[0].state, m.setupIndex = setupCompleted, 1
-	}
 	m.showTab()
 	return m
 }
@@ -147,9 +114,6 @@ func (m *tuiModel) Init() tea.Cmd {
 
 func (m *tuiModel) showTab() {
 	m.screen = screenHome
-	if m.tab == homeTab && m.setupActive {
-		m.screen = screenSetup
-	}
 }
 
 func (m *tuiModel) switchTab(tab tuiTab) tea.Cmd {
@@ -212,8 +176,6 @@ func (m *tuiModel) chooseSelected(a tuiAction) tea.Cmd {
 			}
 		}
 		m.openSelect("worker-remove", "Remove agent", options)
-	case "custom-source":
-		m.startForm("install-source", "Local path, HTTPS URL, or release selector")
 	default:
 		if member, ok := strings.CutPrefix(a.ID, "worker-member:"); ok {
 			m.formBinding = member
@@ -228,6 +190,9 @@ func (m *tuiModel) chooseSelected(a tuiAction) tea.Cmd {
 func (m *tuiModel) normalActions() []tuiAction {
 	switch m.tab {
 	case homeTab:
+		if !m.status.setUp() {
+			return nil
+		}
 		return homeActions(m.status)
 	case agentsTab:
 		if m.agentsError != "" {
@@ -268,10 +233,9 @@ func (m *tuiModel) setAction(a tuiAction) tea.Cmd {
 	if a.DisabledReason != "" {
 		return nil
 	}
-	if m.screen == screenHome || m.screen == screenSetup || m.screen == screenSelect {
+	if m.screen == screenHome || m.screen == screenSelect {
 		m.returnScreen = m.screen
 	}
-	m.followups = nil
 	m.action = a
 	m.outputOffset = 0
 	m.result = ""
@@ -301,12 +265,6 @@ func (m *tuiModel) startForm(kind, prompt string) {
 func (m *tuiModel) finishForm(value string) tea.Cmd {
 	m.input.Blur()
 	switch m.formKind {
-	case "install-source":
-		if value == "" {
-			m.result, m.screen = "A value is required.", screenResult
-			return nil
-		}
-		return m.setAction(tuiAction{ID: "install", Label: "Install core", Argv: []string{"install", value}})
 	case "worker-model":
 		fields := strings.Fields(value)
 		if len(fields) < 1 || len(fields) > 2 {
@@ -323,123 +281,6 @@ func (m *tuiModel) finishForm(value string) tea.Cmd {
 			return nil
 		}
 		return m.setAction(tuiAction{ID: "configure-worker", Label: "Change agent model", Argv: argv})
-	}
-	return nil
-}
-
-func (m *tuiModel) missingSetupStep() int {
-	for i := range 2 {
-		if m.setup[i].state != setupCompleted {
-			return i + 1
-		}
-	}
-	return 0
-}
-
-func (m *tuiModel) advanceSetup(state setupState) {
-	m.setup[m.setupIndex].state = state
-	m.setupIndex++
-	if m.setupIndex <= 2 && state != setupCompleted {
-		for m.setupIndex < len(m.setup) {
-			m.setup[m.setupIndex].state = setupUnavailable
-			m.setupIndex++
-		}
-	}
-	if m.setupIndex == len(m.setup) {
-		m.screen = screenSummary
-	}
-}
-
-func (m *tuiModel) endSetupStep(state setupState) {
-	m.setupOffset = 0
-	m.advanceSetup(state)
-	m.inSetupAction = false
-	m.panels = nil
-	if m.screen != screenSummary {
-		m.showTab()
-	}
-	m.returnScreen = m.screen
-}
-
-func (m *tuiModel) finishSetup() {
-	// A command's post-run snapshot can still be in flight when Enter
-	// dismisses the summary. Check the core before deciding whether to retry.
-	m.status = inspectTUIStatus(m.cwd)
-	m.setupActive = !m.status.setUp()
-	if m.setupActive {
-		m.setupIndex, m.setupOffset = 0, 0
-		if !m.status.Initialized {
-			m.setup[0].state = setupPending
-		}
-		if !m.status.CoreInstalled {
-			m.setup[1].state = setupPending
-		}
-		for i := range m.setup {
-			if m.setup[i].state != setupCompleted {
-				m.setup[i].state = setupPending
-			}
-		}
-		for m.setup[m.setupIndex].state == setupCompleted {
-			m.setupIndex++
-		}
-	}
-	m.showTab()
-}
-
-func (m *tuiModel) setupKey(key string) tea.Cmd {
-	if m.setupIndex == 2 && len(m.harnesses) > 0 {
-		switch key {
-		case "up", "k":
-			m.harnessIndex = max(0, m.harnessIndex-1)
-			return nil
-		case "down", "j":
-			m.harnessIndex = min(len(m.harnesses)-1, m.harnessIndex+1)
-			return nil
-		case " ":
-			h := &m.harnesses[m.harnessIndex]
-			if h.available {
-				h.selected = !h.selected
-			}
-			return nil
-		}
-	}
-	switch key {
-	case "s":
-		m.setupOffset = 0
-		m.advanceSetup(setupSkipped)
-	case "enter":
-		switch m.setupIndex {
-		case 0:
-			m.inSetupAction = true
-			return m.setAction(tuiAction{ID: "init", Label: "Initialise", Argv: []string{"init"}})
-		case 1:
-			m.inSetupAction = true
-			m.openSelect("core-source", "Choose core source", []tuiAction{
-				{ID: "install", Label: "Latest stable core (default)", Argv: []string{"install", "core@latest"}},
-				{ID: "custom-source", Label: "Another source", Detail: "Local path, HTTPS URL, or release selector"},
-			})
-		case 2:
-			var actions []tuiAction
-			for _, h := range m.harnesses {
-				if h.available && h.selected {
-					actions = append(actions, tuiAction{ID: "connector", Label: "Connect " + h.id, Argv: []string{"connector", h.id, "install"}})
-				}
-			}
-			if len(actions) == 0 {
-				m.advanceSetup(setupSkipped)
-			} else {
-				m.inSetupAction = true
-				cmd := m.setAction(actions[0])
-				m.followups = actions[1:]
-				return cmd
-			}
-		case 3:
-			m.inSetupAction = true
-			return m.setAction(tuiAction{ID: "server-up", Label: "Start server", Argv: []string{"start"}})
-		case 4:
-			m.inSetupAction = true
-			return m.setAction(tuiAction{ID: "webui", Label: "Open Web UI", Argv: []string{"open"}, WebUI: true})
-		}
 	}
 	return nil
 }
@@ -480,21 +321,6 @@ func (m *tuiModel) childUpdate(event childEvent) tea.Cmd {
 		return tea.Quit
 	}
 	refresh := m.requestRefresh()
-	if ok && len(m.followups) > 0 {
-		m.action, m.followups = m.followups[0], m.followups[1:]
-		m.outputOffset = 0
-		m.screen = screenConfirm
-		return refresh
-	}
-	m.followups = nil
-	if m.inSetupAction {
-		switch {
-		case ok || webClosed:
-			m.endSetupStep(setupCompleted)
-		case cancel == cancelNone && m.setupIndex < 2:
-			m.endSetupStep(setupFailed)
-		}
-	}
 	m.result = "Completed successfully."
 	if cancel != cancelNone {
 		m.result = "Command cancelled."
@@ -511,19 +337,10 @@ func (m *tuiModel) childUpdate(event childEvent) tea.Cmd {
 
 func (m *tuiModel) dismissCommand() {
 	m.input.Blur()
-	m.followups = nil
 	m.screen = m.returnScreen
-	if m.screen == screenSummary {
-		return
-	}
-	if m.screen == screenSelect && len(m.panels) > 0 {
-		if m.panels[len(m.panels)-1].purpose == "core-source" {
-			m.closePanel()
-		}
-	} else {
+	if m.screen != screenSelect || len(m.panels) == 0 {
 		m.showTab()
 	}
-	m.inSetupAction = false
 }
 
 func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -614,13 +431,6 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 			return m.beginRun()
 		}
 		return m.scrollOutput(key)
-	case screenSummary:
-		if key == "enter" {
-			m.finishSetup()
-		} else {
-			m.setupOffset = moveTUIIndex(m.setupOffset, len(m.setup)+2, key)
-		}
-		return nil
 	case screenOutput, screenResult:
 		if key == "esc" && m.runner != nil {
 			if m.cancelRequested != cancelQuit {
@@ -643,7 +453,6 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 		panel := &m.panels[len(m.panels)-1]
 		switch key {
 		case "esc":
-			m.inSetupAction = false
 			m.closePanel()
 		case "enter":
 			if len(panel.actions) > 0 {
@@ -660,13 +469,8 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 	case "shift+tab", "left":
 		return m.switchTab((m.tab + tuiTab(len(tabNames)) - 1) % tuiTab(len(tabNames)))
 	}
-	if m.screen == screenSetup {
-		return m.setupKey(key)
-	}
 	if key == "o" || key == "a" || key == "s" {
-		if m.setupActive {
-			m.tab = homeTab
-			m.showTab()
+		if !m.status.setUp() {
 			return nil
 		}
 		action := homeActions(m.status)[strings.Index("oas", key)]
