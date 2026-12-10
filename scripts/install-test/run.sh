@@ -321,6 +321,30 @@ if [[ -f $proj/.teamup/project.json ]]; then
 fi
 only_stable
 
+# Retry setup after the release source left a binding without a core pin.
+new_case installer-retries-unpinned-folder
+set_releases "[$(rel v$stable1 false $stable1 '"drop_prefix":["teamup-core_"]')]"
+run_install sh --channel stable --plugins none --yes --dir "$proj"
+expect_rc 1
+expect "first setup failed at the core install" grep -q '^✗ Install Teamup:' "$out"
+expect "first setup left a project binding" test -f "$proj/.teamup/project.json"
+expect "first setup left no core pin" test ! -e "$proj/.teamup/toolchain.json"
+cp "$out" "$work/case-$case_name/first-setup.out"
+cp "$proj/.teamup/project.json" "$work/case-$case_name/project-before-retry.json"
+
+only_stable
+mode=tty
+dialogue=("$(setup_question)" y)
+run_install sh --channel stable --plugins none
+expect_rc 0
+expect_order "$(setup_question)" "– Set up this folder (already done)" \
+  "✓ Install Teamup" "✓ Start the room" "Teamup $stable1 is ready in $proj."
+expect "retry did not offer an update" bash -c '! grep -qF "$2" "$1"' _ "$out" "Update Teamup in $proj and restart it? [y/N]"
+expect "retry kept the original project binding" cmp "$work/case-$case_name/project-before-retry.json" "$proj/.teamup/project.json"
+expect "retry recorded a core pin" test -f "$proj/.teamup/toolchain.json"
+mode=plain
+stop_rooms
+
 # Run the released launcher itself, with no arguments and a real terminal.
 new_case launcher-declines-folder
 mkdir -p "$proj" "$home/.local/bin"
