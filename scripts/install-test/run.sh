@@ -289,6 +289,38 @@ expect_line "✓ Install Agent manager"
 expect "asked nothing" bash -c '! grep -qF "?" "$1"' _ "$out"
 stop_rooms
 
+# Selecting an unbound child sets it up independently of its ancestor.
+new_case installer-unbound-child
+with_dev
+run_install sh --channel stable --plugins none --yes --dir "$proj"
+expect_rc 0
+expect "ancestor pinned to stable" test "$(toolchain 'd.get("channel","stable")')" = stable
+expect "stop the ancestor before the child install" teamup stop
+
+ancestor=$proj
+cp "$ancestor/.teamup/project.json" "$work/case-$case_name/ancestor-project.json"
+cp "$ancestor/.teamup/toolchain.json" "$work/case-$case_name/ancestor-toolchain.json"
+
+proj=$ancestor/child
+mkdir -p "$proj"
+expect "child starts unbound" test ! -e "$proj/.teamup"
+run_install sh --channel dev --plugins none --yes --dir "$proj"
+expect_rc 0
+expect_line "✓ Set up this folder"
+expect_line "✓ Start the room"
+expect "child has its own project" test -f "$proj/.teamup/project.json"
+if [[ -f $proj/.teamup/toolchain.json ]]; then
+  expect "child pins the requested dev core" test "$(toolchain 'd["channel"] + " " + d["core"]["version"]')" = "dev $dev"
+else
+  bad "child pins the requested dev core: no child toolchain record"
+fi
+expect "ancestor project record is unchanged" cmp "$work/case-$case_name/ancestor-project.json" "$ancestor/.teamup/project.json"
+expect "ancestor toolchain pin is unchanged" cmp "$work/case-$case_name/ancestor-toolchain.json" "$ancestor/.teamup/toolchain.json"
+if [[ -f $proj/.teamup/project.json ]]; then
+  expect "stop the child room after the install" teamup stop
+fi
+only_stable
+
 # Run the released launcher itself, with no arguments and a real terminal.
 new_case launcher-declines-folder
 mkdir -p "$proj" "$home/.local/bin"
