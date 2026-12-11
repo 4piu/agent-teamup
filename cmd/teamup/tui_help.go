@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
@@ -41,8 +42,8 @@ func (m *tuiModel) helpRows() []tuiRow {
 			continue
 		}
 		rows = append(rows, tuiRow{id: "update", name: "Update Teamup", value: update.Installed + " → " + update.Newest, action: true, meaning: "Install the latest Teamup release.", enter: func() tea.Cmd {
-			return m.confirm("Update Teamup now? The room restarts.", func() tea.Cmd {
-				return m.invoke("Update Teamup", "Teamup updated.", "update")
+			return m.confirm("Update Teamup now? The room stops while it updates, then starts again.", func() tea.Cmd {
+				return m.updateTeamup("Update Teamup", "Teamup updated.")
 			})
 		}})
 		break
@@ -56,8 +57,8 @@ func (m *tuiModel) helpRows() []tuiRow {
 		tuiRow{id: "version", name: "Version", value: versionLabel, meaning: "The installed Teamup version and its release channel."},
 		tuiRow{id: "channel", name: "Release channel", value: channel, meaning: "Choose which Teamup releases to install.", enter: func() tea.Cmd {
 			return m.pick("Release channel", channel, []tuiChoice{{label: "stable", value: "stable"}, {label: "dev", value: "dev"}}, func(choice string) tea.Cmd {
-				return m.confirm("Switch to "+choice+" and update now?", func() tea.Cmd {
-					return m.invoke("Switch to "+choice, "Now on "+choice+".", "update", "--channel", choice)
+				return m.confirm("Switch to "+choice+" and update now? The room stops while it updates, then starts again.", func() tea.Cmd {
+					return m.updateTeamup("Switch to "+choice, "Now on "+choice+".", "--channel", choice)
 				})
 			})
 		}},
@@ -73,12 +74,12 @@ func (m *tuiModel) saveDiagnostics() tea.Cmd {
 	name := "teamup-report-" + time.Now().Format("20060102-150405") + ".txt"
 	dir, executable := m.cwd, m.executable
 	return m.start(tuiCommand{verb: "Save a diagnostics report", result: fmt.Sprintf("Saved a diagnostics report to %s. Attach it when you report a problem.", name),
-		args: []string{"check"}, run: func(ctx context.Context) (string, string, error) {
-			out, diagnostic, err := tuiRun(ctx, executable, dir, []string{"check"})
-			if err == nil {
-				err = saveTUIReport(filepath.Join(dir, name), out+diagnostic)
+		args: []string{"check"}, run: func(ctx context.Context) tuiCommandResult {
+			result := tuiRun(ctx, executable, dir, []string{"check"})
+			if result.err == nil {
+				result.err = saveTUIReport(filepath.Join(dir, name), result.details())
 			}
-			return out, diagnostic, err
+			return result
 		}})
 }
 
@@ -97,4 +98,53 @@ func saveTUIReport(path, text string) error {
 		_ = os.Remove(path)
 	}
 	return closeErr
+}
+
+func (m *tuiModel) updateTeamup(verb, success string, options ...string) tea.Cmd {
+	executable, dir := m.executable, m.cwd
+	args := append([]string{"update"}, options...)
+	running := m.roomState() == "running"
+	return m.start(tuiCommand{
+		verb: verb, result: success + " Quit and reopen the menu to use the new version.", args: args,
+		run: func(ctx context.Context) tuiCommandResult {
+			return runTUIUpdate(ctx, running, func(ctx context.Context, args []string) tuiCommandResult {
+				return tuiRun(ctx, executable, dir, args)
+			}, args)
+		},
+	})
+}
+
+func runTUIUpdate(ctx context.Context, running bool, child func(context.Context, []string) tuiCommandResult, args []string) tuiCommandResult {
+	if !running {
+		return child(ctx, args)
+	}
+	if ctx.Err() != nil {
+		return tuiCommandResult{err: ctx.Err()}
+	}
+	var output strings.Builder
+	var first tuiCommandResult
+	run := func(ctx context.Context, args []string) {
+		result := child(ctx, args)
+		if result.err != nil && first.err == nil {
+			first.err = result.err
+			first.reason = tuiReason(result.stderr, result.err)
+		}
+		if detail := result.details(); detail != "" {
+			if output.Len() > 0 {
+				output.WriteByte('\n')
+			}
+			output.WriteString(strings.TrimSuffix(detail, "\n"))
+		}
+	}
+	run(ctx, []string{"stop"})
+	if first.err == nil && ctx.Err() == nil {
+		run(ctx, args)
+	}
+	// Restore a room that was running even when the update failed or was
+	// cancelled. Recovery has its own bound so quitting cannot leave it waiting.
+	restart, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	run(restart, []string{"start"})
+	first.output = output.String()
+	return first
 }

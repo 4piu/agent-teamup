@@ -2,13 +2,16 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/plugins/webserver"
+	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -64,6 +67,18 @@ func readTUISnapshot(executable, dir string) tuiSnapshot {
 	work.Go(func() {
 		snapshot.roomErr = tuiRead(executable, dir, &snapshot.room, "status", "--json")
 		readTUIAgents(executable, dir, &snapshot)
+		if snapshot.agentsErr != nil {
+			// A passive read can race with an idle stop after the status
+			// query. A fresh observation distinguishes a stop from an error.
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			_, state, _ := runtimecore.InspectPassive(ctx, dir)
+			cancel()
+			if state == runtimecore.PassiveServerAbsent {
+				snapshot.agentsErr = nil
+				snapshot.room.State = "not_running"
+			}
+		}
+		readTUIPlugins(executable, dir, &snapshot)
 	})
 	work.Go(func() {
 		snapshot.webErr = tuiRead(executable, dir, &snapshot.web, "web", "status", "--json")
@@ -73,7 +88,6 @@ func readTUISnapshot(executable, dir string) tuiSnapshot {
 		snapshot.configErr = tuiRead(executable, dir, &document, "config", "show", "--json")
 		snapshot.config = document.Configuration
 	})
-	work.Go(func() { readTUIPlugins(executable, dir, &snapshot) })
 	work.Go(func() { readTUIVersion(executable, dir, &snapshot) })
 	work.Wait()
 	return snapshot

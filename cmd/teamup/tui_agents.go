@@ -414,7 +414,7 @@ func (m *tuiModel) chooseApp() tea.Cmd {
 		m.result = "No agent templates are available."
 		return nil
 	}
-	return m.pick("App", c.template, options, func(id string) tea.Cmd {
+	cmd := m.pick("App", c.template, options, func(id string) tea.Cmd {
 		c.template, c.adapter, c.model, c.step = id, templates[id].Adapter, "", 1
 		for _, app := range tuiApps {
 			if app.id == tuiAppForAdapter(c.adapter) {
@@ -425,6 +425,8 @@ func (m *tuiModel) chooseApp() tea.Cmd {
 		m.agentRow = "model"
 		return m.chooseCreationModel()
 	})
+	m.dialog.back = m.backCreation
+	return cmd
 }
 
 func tuiAppForAdapter(id string) string {
@@ -472,7 +474,7 @@ func (m *tuiModel) chooseCreationModel() tea.Cmd {
 		m.result = "No models are available for this app."
 		return nil
 	}
-	return m.pick("Model", c.model, options, func(choice string) tea.Cmd {
+	cmd := m.pick("Model", c.model, options, func(choice string) tea.Cmd {
 		c.model, c.step = choice, 2
 		names := make(map[string]bool, len(m.data.agents))
 		for _, agent := range m.data.agents {
@@ -488,14 +490,18 @@ func (m *tuiModel) chooseCreationModel() tea.Cmd {
 		m.agentRow = "name"
 		return m.editAgentName()
 	})
+	m.dialog.back = m.backCreation
+	return cmd
 }
 
 func (m *tuiModel) editAgentName() tea.Cmd {
-	return m.edit("Name", m.creation.name, func(name string) tea.Cmd {
+	cmd := m.edit("Name", m.creation.name, func(name string) tea.Cmd {
 		m.creation.name = strings.TrimSpace(name)
 		m.agentRow = "create"
 		return nil
 	})
+	m.dialog.back = m.backCreation
+	return cmd
 }
 
 func (m *tuiModel) backCreation() {

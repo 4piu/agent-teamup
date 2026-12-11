@@ -71,3 +71,29 @@ func TestMenuCreateStartsWithTemplateAndDefaultModel(t *testing.T) {
 	}
 	m.cancel()
 }
+
+func TestMenuCreateEscapeBacksUpOneStep(t *testing.T) {
+	m := menuFixture(t)
+	menuAgentFixture(m)
+	m.tab = agentsTab
+	menuEnter(t, m, "add")
+	menuSpecial(m, tea.KeyEnter)
+	menuSpecial(m, tea.KeyEnter)
+	if m.dialog.kind != "edit" {
+		t.Fatal("expected the name edit")
+	}
+	menuSpecial(m, tea.KeyEscape)
+	if m.dialog != nil || m.creation.step != 1 || m.agentRow != "model" {
+		t.Fatal("Esc from Name did not return to Model")
+	}
+	menuSpecial(m, tea.KeyEnter)
+	menuSpecial(m, tea.KeyEscape)
+	if m.dialog != nil || m.creation.step != 0 || m.agentRow != "app" {
+		t.Fatal("Esc from Model did not return to App")
+	}
+	menuSpecial(m, tea.KeyEnter)
+	menuSpecial(m, tea.KeyEscape)
+	if m.dialog != nil || m.creation != nil || m.selected[agentsTab] != "add" {
+		t.Fatal("Esc from App did not return to the Agents list")
+	}
+}

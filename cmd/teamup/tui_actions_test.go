@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -50,8 +52,8 @@ func TestMenuActionsRunExactArgumentsWithoutTerminal(t *testing.T) {
 		{"disable agent manager", pluginsTab, plugins.SessionManagerPluginID, nil, []tea.KeyType{tea.KeyRight, tea.KeyEnter}, []string{"plugin", "disable", plugins.SessionManagerPluginID, "--yes"}, "Agent manager turned off."},
 		{"update plugin", pluginsTab, "teamup.webui", func(m *tuiModel) { m.alternate = true }, nil, []string{"install", "webui@2.0.0"}, "Web UI updated to 2.0.0."},
 		{"update agent manager", pluginsTab, plugins.SessionManagerPluginID, func(m *tuiModel) { m.alternate = true }, nil, []string{"install", "session-manager@2.0.0"}, "Agent manager updated to 2.0.0."},
-		{"update teamup", helpTab, "update", nil, []tea.KeyType{tea.KeyRight, tea.KeyEnter}, []string{"update"}, "Teamup updated."},
-		{"switch channel", helpTab, "channel", nil, []tea.KeyType{tea.KeyDown, tea.KeyEnter, tea.KeyRight, tea.KeyEnter}, []string{"update", "--channel", "dev"}, "Now on dev."},
+		{"update teamup", helpTab, "update", menuStopped, []tea.KeyType{tea.KeyRight, tea.KeyEnter}, []string{"update"}, "Teamup updated. Quit and reopen the menu to use the new version."},
+		{"switch channel", helpTab, "channel", menuStopped, []tea.KeyType{tea.KeyDown, tea.KeyEnter, tea.KeyRight, tea.KeyEnter}, []string{"update", "--channel", "dev"}, "Now on dev. Quit and reopen the menu to use the new version."},
 		{"remove project", helpTab, "remove-project", nil, []tea.KeyType{tea.KeyRight, tea.KeyEnter}, []string{"delete", "--yes"}, ""},
 	}
 	for _, app := range tuiApps {
@@ -136,6 +138,47 @@ func TestMenuActionsRunExactArgumentsWithoutTerminal(t *testing.T) {
 			}
 			if test.name == "remove project" && (next == nil || !m.destroyed) {
 				t.Fatal("successful removal didn't quit")
+			}
+		})
+	}
+}
+
+func menuStopped(m *tuiModel) { m.data.room.State = "not_running" }
+
+func TestMenuUpdateRestoresRoom(t *testing.T) {
+	for _, test := range []struct {
+		name, fail, reason       string
+		running, cancelAfterStop bool
+		want                     []string
+	}{
+		{name: "stopped", want: []string{"update --channel dev"}},
+		{name: "running", running: true, want: []string{"stop", "update --channel dev", "start"}},
+		{name: "stop fails", running: true, fail: "stop", reason: "stop refused", want: []string{"stop", "start"}},
+		{name: "update and restart fail", running: true, fail: "update --channel dev", reason: "update --channel dev refused", want: []string{"stop", "update --channel dev", "start"}},
+		{name: "restart fails", running: true, fail: "start", reason: "start refused", want: []string{"stop", "update --channel dev", "start"}},
+		{name: "cancelled after stop", running: true, cancelAfterStop: true, want: []string{"stop", "start"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var calls []string
+			refusal := errors.New("child failed")
+			result := runTUIUpdate(ctx, test.running, func(ctx context.Context, args []string) tuiCommandResult {
+				if ctx.Err() != nil {
+					t.Fatalf("attempted %v with a cancelled context", args)
+				}
+				call := strings.Join(args, " ")
+				calls = append(calls, call)
+				if call == "stop" && test.cancelAfterStop {
+					cancel()
+				}
+				if call == test.fail || call == "start" && test.fail == "update --channel dev" {
+					return tuiCommandResult{stderr: "earlier detail\nteamup: " + call + " refused\n", err: refusal}
+				}
+				return tuiCommandResult{output: "output: " + call}
+			}, []string{"update", "--channel", "dev"})
+			if !slices.Equal(calls, test.want) || result.reason != test.reason || errors.Is(result.err, refusal) != (test.fail != "") {
+				t.Fatalf("calls %q, result %+v, want calls %q and reason %q", calls, result, test.want, test.reason)
 			}
 		})
 	}

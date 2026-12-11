@@ -93,15 +93,15 @@ func (m *tuiModel) roomRows() []tuiRow {
 	pair := tuiRow{id: "pairing", name: "Pairing code", value: tuiPairing(web.Pairing, time.Now()), meaning: "Enter this code to pair a browser with the room."}
 	open := tuiRow{id: "open", name: "Open in browser", action: true, meaning: "Open the room page in your default browser."}
 	open.enter = func() tea.Cmd {
-		return m.start(tuiCommand{verb: "Open in browser", result: "Opened in your browser.", run: func(ctx context.Context) (string, string, error) {
+		return m.start(tuiCommand{verb: "Open in browser", result: "Opened in your browser.", run: func(ctx context.Context) tuiCommandResult {
 			if os.Getenv("TEAMUP_WEBUI_NO_BROWSER") == "1" {
-				return "", "Browser opening is disabled.", fmt.Errorf("browser opening is disabled")
+				return tuiCommandResult{stderr: "Browser opening is disabled.", err: fmt.Errorf("browser opening is disabled")}
 			}
 			err := webserver.OpenBrowser(ctx, web.Address)
 			if err != nil {
-				return "", "Open " + web.Address + " in your browser.", err
+				return tuiCommandResult{stderr: "Open " + web.Address + " in your browser.", err: err}
 			}
-			return "", "", nil
+			return tuiCommandResult{}
 		}})
 	}
 	if web.State != "running" {

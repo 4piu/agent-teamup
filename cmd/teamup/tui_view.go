@@ -50,7 +50,7 @@ func (m *tuiModel) View() string {
 			keys = ansi.Truncate(keys, m.width-ansi.StringWidth(hint), "…") + hint
 		}
 	} else if m.cancel != nil {
-		keys = []string{"◐", "◓", "◑", "◒"}[m.spinner%4] + " " + m.command.verb + "…"
+		keys = []string{"◐", "◓", "◑", "◒"}[m.spinner%4] + " " + tuiSingleLine(m.command.verb) + "…"
 	}
 	lines = append(lines, body[:m.bodyHeight()]...)
 	lines = append(lines, rule, keys)
@@ -113,7 +113,7 @@ func (m *tuiModel) body() []string {
 		switch m.dialog.kind {
 		case "confirm":
 			width := min(65, m.width)
-			text := tuiWrap(m.dialog.title, width-4)
+			text := tuiWrap(tuiSingleLine(m.dialog.title), width-4)
 			if len(text) > height-3 {
 				text = text[:height-3]
 				text[len(text)-1] = ansi.Truncate(text[len(text)-1]+"…", width-4, "…")
@@ -143,6 +143,9 @@ func (m *tuiModel) body() []string {
 		selected = rows[index]
 	}
 	help := m.rowHelp(selected)
+	if m.alternate && selected.alternate != nil {
+		help = []string{m.style(tuiSingleLine(selected.name), "1"), m.style("Install the available plugin update.", "2")}
+	}
 	width := m.width
 	side := 0
 	if width >= 100 {
@@ -219,13 +222,22 @@ func (m *tuiModel) rowLine(row tuiRow, selected bool, nameWidth, width int) stri
 	if row.heading || name == "" {
 		return marker + m.style(name+value, row.colour)
 	}
-	name = tuiFit(m.style(name, row.colour), nameWidth)
-	if row.disabled != "" {
-		return marker + m.style(name+"  "+value, "2")
+	if row.id == "remove-project" {
+		name = m.style(name, row.colour)
 	}
-	value = m.style(value, row.colour)
-	if row.alternate != nil && selected && m.alternate {
-		value = strings.Replace(value, "update to ", "▸ update to ", 1)
+	name = tuiFit(name, nameWidth)
+	if row.disabled != "" {
+		name, value = m.style(name, "2"), m.style(value, "2")
+	} else {
+		value = m.style(value, row.colour)
+	}
+	if row.alternate != nil {
+		label := tuiSingleLine(row.alternateLabel)
+		if selected && m.alternate {
+			marker = "  "
+			label = "▸ " + label
+		}
+		value += "  " + label
 	}
 	return marker + name + "  " + ansi.Truncate(value, max(1, width-nameWidth-4), "…")
 }
@@ -264,12 +276,12 @@ func (m *tuiModel) inlineDialog(width, height int) []string {
 			if i == d.index {
 				marker = "▸ "
 			}
-			label := d.options[i].label
+			label := tuiSingleLine(d.options[i].label)
 			if i == d.current {
 				label += "  ●"
 			}
 			if d.options[i].hint != "" {
-				label += "  " + m.style(d.options[i].hint, "2")
+				label += "  " + m.style(tuiSingleLine(d.options[i].hint), "2")
 			}
 			lines = append(lines, marker+label)
 		}

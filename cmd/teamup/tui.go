@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/cli"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
@@ -105,6 +106,9 @@ func queryJSON(executable, dir string, argv ...string) ([]byte, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, executable, argv...)
 	cmd.Dir, cmd.WaitDelay = dir, time.Second
+	if len(argv) > 0 && argv[0] == "agent" {
+		cmd.Env = append(cmd.Environ(), cli.AgentMenuPassiveRead+"=1")
+	}
 	output, err := cmd.Output()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {

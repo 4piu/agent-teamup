@@ -15,9 +15,11 @@ func readTUIPlugins(executable, dir string, snapshot *tuiSnapshot) {
 	}
 
 	var status struct{ Plugins []plugins.PluginStatus }
-	snapshot.pluginsErr = tuiRead(executable, dir, &status, "plugin", "status", "--json")
-	if snapshot.pluginsErr != nil {
-		return
+	if snapshot.room.State == "running" {
+		snapshot.pluginsErr = tuiRead(executable, dir, &status, "plugin", "status", "--json")
+		if snapshot.pluginsErr != nil {
+			return
+		}
 	}
 	byID := make(map[string]plugins.PluginStatus, len(status.Plugins))
 	for _, plugin := range status.Plugins {
@@ -67,6 +69,10 @@ func (m *tuiModel) pluginRows() []tuiRow {
 			}
 			return m.invoke("Turn "+result+" "+name, name+" turned "+result+".", args...)
 		}
+		if m.roomState() != "running" {
+			row.value = "—  " + plugin.ObservedVersion
+			row.disabled = "Start the room first."
+		}
 		if plugin.SourceKind == "dir" {
 			row.value += "  Built from source"
 		} else {
@@ -78,7 +84,7 @@ func (m *tuiModel) pluginRows() []tuiRow {
 				if pkg != "webui" && pkg != "session-manager" {
 					continue
 				}
-				row.value += "  update to " + update.Newest + " ▸"
+				row.alternateLabel = "update to " + update.Newest + " ▸"
 				row.alternate = func() tea.Cmd {
 					return m.invoke("Update "+name, name+" updated to "+update.Newest+".", "install", pkg+"@"+update.Newest)
 				}

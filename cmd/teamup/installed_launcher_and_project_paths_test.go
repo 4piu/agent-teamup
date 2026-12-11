@@ -9,11 +9,11 @@ func TestReviewerChildOutputIsComplete(t *testing.T) {
 	want := 200000
 	short := 0
 	for i := 0; i < 50; i++ {
-		output, _, err := tuiRun(t.Context(), testCommand(t, commandFixture{Bytes: want}), "", nil)
-		if err != nil {
-			t.Fatal(err)
+		result := tuiRun(t.Context(), testCommand(t, commandFixture{Bytes: want}), "", nil)
+		if result.err != nil {
+			t.Fatal(result.err)
 		}
-		if len(output) != want {
+		if len(result.output) != want {
 			short++
 		}
 	}

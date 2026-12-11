@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -126,13 +127,24 @@ func parseWorkerCommand(args []string) (workerCommand, error) {
 	return c, nil
 }
 
+// AgentMenuPassiveRead marks agent JSON reads made by the terminal menu.
+// Interactive shell commands keep their usual use intent.
+const AgentMenuPassiveRead = "TEAMUP_AGENT_MENU_PASSIVE_READ"
+
 func runWorker(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 	c, err := parseWorkerCommand(args)
 	if err != nil {
 		return workerDiagnostic(stderr, err, ExitUsage)
 	}
 	ctx := context.Background()
-	client, err := ensureChatClient(ctx)
+	acquire := ensureChatClient
+	if c.json && os.Getenv(AgentMenuPassiveRead) == "1" {
+		switch c.verb {
+		case "list", "hosts", "history":
+			acquire = probeChatClient
+		}
+	}
+	client, err := acquire(ctx)
 	if err != nil {
 		return workerDiagnostic(stderr, err, ExitFailure)
 	}
