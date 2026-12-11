@@ -121,7 +121,7 @@ func testMenuAppliesHandEditedSettings(t *testing.T, h *conformanceHarness) {
 	menu.wait("Apply the edited files first.")
 	menu.selectRow("Edited by hand", "[Apply]")
 	menu.keys("Enter")
-	const problem = "settings.json: idle_timeout_ms: must be at least 10000"
+	const problem = "settings.json: idle_timeout_ms: must be between 10000 and 86400000"
 	menu.wait("Couldn't apply the edited settings:", "d details")
 	menu.waitForScreen(12*time.Second, "the reload problem on a row under Apply", func(screen string) bool {
 		lines := strings.Split(strings.TrimSuffix(screen, "\n"), "\n")
