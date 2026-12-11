@@ -257,8 +257,8 @@ func (m *tuiModel) edit(title, value string, accept func(string) tea.Cmd) tea.Cm
 
 func (m *tuiModel) resizeInput() {
 	width := m.width
-	if width >= 100 {
-		width -= max(30, width/3) + 1
+	if side := m.helpWidth(); side > 0 {
+		width -= side + 1
 	}
 	m.input.Width = max(1, width-6)
 }

@@ -12,6 +12,13 @@ const tuiKeys = "↑↓ select   Enter change   ←→ tabs   Esc back   q quit"
 
 func (m *tuiModel) bodyHeight() int { return max(1, m.height-6) }
 
+func (m *tuiModel) helpWidth() int {
+	if m.width < 100 {
+		return 0
+	}
+	return max(30, m.width/3)
+}
+
 func (m *tuiModel) View() string {
 	if m.status.RootRefusal != nil {
 		return m.status.RootRefusal.Error() + "\n"
@@ -20,7 +27,13 @@ func (m *tuiModel) View() string {
 		return ansi.Truncate("Make the terminal larger (40×10)", max(0, m.width), "…")
 	}
 	rule := strings.Repeat("─", m.width)
-	lines := []string{m.statusLine(), rule, m.tabsLine(), rule}
+	top, bottom := rule, rule
+	if side := m.helpWidth(); side != 0 && (m.dialog == nil || m.dialog.kind == "edit" || m.dialog.kind == "pick") {
+		left := strings.Repeat("─", m.width-side-1)
+		right := strings.Repeat("─", side)
+		top, bottom = left+"┬"+right, left+"┴"+right
+	}
+	lines := []string{m.statusLine(), rule, m.tabsLine(), top}
 	body := m.body()
 	for len(body) < m.bodyHeight() {
 		body = append(body, "")
@@ -53,7 +66,7 @@ func (m *tuiModel) View() string {
 		keys = []string{"◐", "◓", "◑", "◒"}[m.spinner%4] + " " + tuiSingleLine(m.command.verb) + "…"
 	}
 	lines = append(lines, body[:m.bodyHeight()]...)
-	lines = append(lines, rule, keys)
+	lines = append(lines, bottom, keys)
 	for i, line := range lines {
 		lines[i] = ansi.Truncate(line, m.width, "…")
 	}
@@ -146,10 +159,9 @@ func (m *tuiModel) body() []string {
 	if m.alternate && selected.alternate != nil {
 		help = []string{m.style(tuiSingleLine(selected.name), "1"), m.style("Install the available plugin update.", "2")}
 	}
+	side := m.helpWidth()
 	width := m.width
-	side := 0
-	if width >= 100 {
-		side = max(30, width/3)
+	if side > 0 {
 		width -= side + 1
 	}
 	var bottom, inline []string

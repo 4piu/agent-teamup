@@ -22,14 +22,16 @@ func TestMenuRendersCommandJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.executable = testCommand(t, commandFixture{
-		Exit:  1,
-		Hosts: `{"hosts":[{"host_id":"host","report":{"adapters":[{"adapter":"codex-app-server","models":[{"model":"fixture-model","efforts":["low"]}],"default_model":"fixture-model"}]}}]}`,
+		Exit:    1,
+		History: `{"items":[{"state":"pending","kind":"create"}]}`,
+		Hosts:   `{"hosts":[{"host_id":"host","report":{"adapters":[{"adapter":"codex-app-server","models":[{"model":"fixture-model","efforts":["low"]}],"default_model":"fixture-model"}]}}]}`,
 		Cases: []commandFixtureCase{
 			{Contains: "plugin status --json", Output: `{"plugins":[{"plugin_id":"teamup.webui","enabled":true}]}`},
 			{Contains: "web status --json", Output: `{"state":"running","address":"http://web.example.test:8123","pairing":{"state":"code","code":"JS0N-TEST","until":"2100-01-01T00:00:00Z"}}`},
 			{Contains: "status --json", Output: `{"state":"running","updates":[{"part":"teamup.webui","installed":"1.0.0","newest":"2.0.0"},{"part":"core","installed":"1.0.0","newest":"2.0.0"}]}`},
 			{Contains: "config show --json", Output: `{"configuration":{"entries":[{"key":"display_name","label":"Room name","saved":"JSON room","default":"","group":"room","unit":"text","meaning":"The room name."}]}}`},
-			{Contains: "agent list --json", Output: `{"members":[{"id":"member","kind":"agent","display_name":"JSON Agent","control_mode":"managed","membership":"active","presence":"online","worker":{"state":"running","host_id":"host","adapter":"codex-app-server","model":"fixture-model","effort":"low"}}]}`},
+			{Contains: "agent list --json", Output: `{"members":[{"id":"member","kind":"agent","display_name":"JSON Agent","control_mode":"managed","membership":"active","presence":"online","worker":{"state":"running","host_id":"host","adapter":"codex-app-server","model":"fixture-model","effort":"low"}},{"id":"pending","kind":"agent","display_name":"Pending Helper","control_mode":"managed","membership":"active","presence":"offline"}]}`},
+			{Contains: "agent history pending --limit 1 --json"},
 			{Contains: "agent hosts --json"},
 			{Contains: "plugin list --json", Output: `{"plugins":[{"plugin_id":"teamup.webui","observed_version":"1.0.0","source_kind":"release"}]}`},
 			{Contains: "version --json", Output: `{"manager":{"version":"v1.0.0"}}`},
@@ -42,7 +44,7 @@ func TestMenuRendersCommandJSON(t *testing.T) {
 		tab     tuiTab
 		phrases []string
 	}{
-		{agentsTab, []string{"JSON Agent", "Idle", "fixture-model"}},
+		{agentsTab, []string{"JSON Agent", "Idle", "fixture-model", "Pending Helper", "Creating…"}},
 		{settingsTab, []string{"Room name", "JSON room"}},
 		{pluginsTab, []string{"Web UI", "On", "1.0.0", "update to 2.0.0"}},
 		{helpTab, []string{"v1.0.0 (dev)", "1.0.0 → 2.0.0"}},
