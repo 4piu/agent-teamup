@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/4piu/agent-teamup/internal/plugins/webserver"
 )
 
 // Run starts one foreground Web UI server and blocks until ctx is cancelled
@@ -75,16 +77,12 @@ func writeStartup(instance *launcher) {
 		instance.notice("Teamup Web UI is listening on %s.", instance.listen)
 	}
 	instance.notice("A new browser pairs with the current code shown below; paired browsers return without one.")
-	switch {
-	case instance.public == nil && !instance.loopback:
-		instance.notice("Warning: %s is not a loopback address and serves plain HTTP. Anyone on the network path can read or alter traffic, including pairing codes and browser credentials.", instance.listen)
-		if instance.anyHost {
-			instance.notice("It accepts any host name on port %s: from another machine, use this machine's address.", instance.port)
-		}
-	case instance.public == nil && instance.options.Listen == "":
-		instance.notice("On a remote machine (SSH, VS Code Remote), forward port %s and open 127.0.0.1:%s; other host names are refused. This project's default port is saved and reused after a restart.", instance.port, instance.port)
-	case instance.public != nil && instance.public.scheme == "http":
-		instance.notice("Warning: the public address uses plain HTTP. Anyone on the network path can read or alter traffic, including pairing codes and browser credentials.")
+	var publicScheme string
+	if instance.public != nil {
+		publicScheme = instance.public.scheme
+	}
+	for _, line := range webserver.AccessLines(instance.listen, instance.options.Listen != "", publicScheme) {
+		instance.notice("%s", line)
 	}
 	instance.notice("Press Ctrl-C to stop.")
 	instance.printPairingStatus(true)
@@ -115,5 +113,5 @@ func openBrowser(ctx context.Context, target string) error {
 	if os.Getenv("TEAMUP_WEBUI_NO_BROWSER") == "1" {
 		return nil
 	}
-	return openDefaultBrowser(ctx, target)
+	return webserver.OpenBrowser(ctx, target)
 }

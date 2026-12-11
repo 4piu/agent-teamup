@@ -1,6 +1,6 @@
 //go:build !windows
 
-package webui
+package webserver
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 	"runtime"
 )
 
-func openDefaultBrowser(ctx context.Context, target string) error {
+func OpenBrowser(ctx context.Context, target string) error {
 	opener := "xdg-open"
 	if runtime.GOOS == "darwin" {
 		opener = "open"

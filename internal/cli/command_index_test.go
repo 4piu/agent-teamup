@@ -16,6 +16,7 @@ func TestAllHelpMatchesDispatch(t *testing.T) {
 	want := make(map[string]bool)
 	for _, route := range []struct{ file, function, prefix string }{
 		{"../../cmd/teamup/main.go", "run", ""},
+		{"../../cmd/teamup/web.go", "parseWebCommand", "web "},
 		{"cli.go", "RunWithIO", ""},
 		{"config.go", "runConfig", "config "},
 		{"plugin.go", "runPlugin", "plugin "},
@@ -23,7 +24,7 @@ func TestAllHelpMatchesDispatch(t *testing.T) {
 		{"worker.go", "parseWorkerCommand", "agent "},
 	} {
 		for _, name := range dispatchSwitchNames(t, route.file, route.function) {
-			if !strings.HasPrefix(name, "-") && !strings.HasPrefix(name, "__") && name != "server" {
+			if !strings.HasPrefix(name, "-") && !strings.HasPrefix(name, "__") && (route.prefix != "" || name != "server" && name != "web") {
 				want[route.prefix+name] = true
 			}
 		}

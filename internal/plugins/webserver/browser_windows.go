@@ -1,4 +1,4 @@
-package webui
+package webserver
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func openDefaultBrowser(ctx context.Context, target string) error {
+func OpenBrowser(ctx context.Context, target string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

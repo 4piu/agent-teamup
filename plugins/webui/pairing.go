@@ -282,6 +282,14 @@ func (launcher *launcher) pairingStatus() string {
 // redirected output gets a plain line only when the code, lockout or window
 // changed.
 func (launcher *launcher) printPairingStatus(changed bool) {
+	if changed {
+		launcher.authMu.Lock()
+		err := launcher.publishServerStatusLocked()
+		launcher.authMu.Unlock()
+		if err != nil {
+			launcher.notice("%v", err)
+		}
+	}
 	line := launcher.pairingStatus()
 	launcher.outputMu.Lock()
 	defer launcher.outputMu.Unlock()

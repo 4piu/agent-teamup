@@ -1,0 +1,27 @@
+package webserver
+
+import (
+	"fmt"
+	"net"
+	"net/netip"
+)
+
+func AccessLines(listen string, explicitListen bool, publicScheme string) []string {
+	host, port, _ := net.SplitHostPort(listen)
+	ip, _ := netip.ParseAddr(host)
+	ip = ip.Unmap()
+	switch {
+	case publicScheme == "" && !ip.IsLoopback():
+		lines := []string{fmt.Sprintf("Warning: %s is not a loopback address and serves plain HTTP. Anyone on the network path can read or alter traffic, including pairing codes and browser credentials.", listen)}
+		if ip.IsUnspecified() {
+			lines = append(lines, fmt.Sprintf("It accepts any host name on port %s: from another machine, use this machine's address.", port))
+		}
+		return lines
+	case publicScheme == "" && !explicitListen:
+		return []string{fmt.Sprintf("On a remote machine (SSH, VS Code Remote), forward port %s and open 127.0.0.1:%s; other host names are refused. This project's default port is saved and reused after a restart.", port, port)}
+	case publicScheme == "http":
+		return []string{"Warning: the public address uses plain HTTP. Anyone on the network path can read or alter traffic, including pairing codes and browser credentials."}
+	default:
+		return nil
+	}
+}

@@ -26,6 +26,9 @@ var groups = []struct {
 		{"stop", "Stop the room", false},
 		{"status", "Is the room running, and where to open it", false},
 		{"open", "Open the room in your browser", false},
+		{"web start", "Run the web page server in the background", false},
+		{"web stop", "Stop the web page server", false},
+		{"web status", "The web page server's address and pairing code", false},
 	}},
 	{"Agents", []entry{
 		{"agent", "Work with agents in the room", true},

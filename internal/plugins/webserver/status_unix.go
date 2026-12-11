@@ -1,0 +1,34 @@
+//go:build !windows
+
+package webserver
+
+import (
+	"errors"
+	"os"
+
+	"golang.org/x/sys/unix"
+)
+
+func serverLockDirectory(root, _ string) (string, error) { return DataDirectory(root), nil }
+
+func lockContention(err error) bool {
+	return errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EAGAIN)
+}
+
+func openStatus(path string) (*os.File, error) {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	file := os.NewFile(uintptr(fd), path)
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	if stat.Uid != uint32(os.Geteuid()) || stat.Mode&0o777 != 0o600 {
+		_ = file.Close()
+		return nil, errors.New("Web UI server status is not private")
+	}
+	return file, nil
+}

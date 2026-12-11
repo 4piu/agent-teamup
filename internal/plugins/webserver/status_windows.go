@@ -1,0 +1,20 @@
+package webserver
+
+import (
+	"errors"
+	"os"
+
+	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/project"
+	"golang.org/x/sys/windows"
+)
+
+func serverLockDirectory(root, projectID string) (string, error) {
+	return localruntime.ProjectLockDirectory(root, projectID)
+}
+
+func lockContention(err error) bool { return errors.Is(err, windows.ERROR_LOCK_VIOLATION) }
+
+func openStatus(path string) (*os.File, error) {
+	return project.OpenPrivatePath(path, windows.GENERIC_READ, windows.OPEN_EXISTING, false)
+}

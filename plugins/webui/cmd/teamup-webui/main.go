@@ -4,39 +4,60 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
 
+	"github.com/4piu/agent-teamup/internal/configprovider"
+	"github.com/4piu/agent-teamup/internal/logrotate"
+	"github.com/4piu/agent-teamup/internal/plugins/webserver"
 	webui "github.com/4piu/agent-teamup/plugins/webui"
 )
 
-func main() {
+func main() { os.Exit(run()) }
+
+func run() int {
 	arguments, err := parseArguments(os.Args[1:])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
+		return 2
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
 	ctx, stopParentWatch, err := notifyParentExit(ctx)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return 1
 	}
 	defer stopParentWatch()
 	bootstrap, err := webui.ReadInheritedClientBootstrap()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return 1
 	}
-	options := webui.Options{Output: os.Stdout, Terminal: isTerminal(os.Stdout), Listen: arguments.listen, PublicURL: arguments.publicURL,
+	var output, diagnostics io.Writer = os.Stdout, os.Stderr
+	terminal := isTerminal(os.Stdout)
+	if os.Getenv("TEAMUP_WEBUI_BACKGROUND") == "1" {
+		logPath := webserver.LogPath(bootstrap.ProjectRoot)
+		writer := logrotate.New(logPath, func() logrotate.Policy {
+			settings := configprovider.SavedSettings(bootstrap.ProjectRoot)
+			return logrotate.Policy{MaxBytes: settings.LogMaxBytes, Keep: int(settings.LogKeep)}
+		}, os.Stderr)
+		writer.RedirectStderr()
+		defer writer.Close()
+		log.SetOutput(writer)
+		output, diagnostics, terminal = writer, writer, false
+	}
+	options := webui.Options{Output: output, Terminal: terminal, Listen: arguments.listen, PublicURL: arguments.publicURL,
 		Wake: webui.ProjectServerWaker(bootstrap.ProjectRoot)}
 	if err := webui.Run(ctx, bootstrap, options); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		fmt.Fprintln(diagnostics, err)
+		return 1
 	}
+	return 0
 }
 
 type arguments struct{ listen, publicURL string }

@@ -38,7 +38,12 @@ func registeredComponent(pluginID string) (plugins.ComponentKind, bool, error) {
 // --public-url URL, each at most once, and returns the arguments the Web UI
 // client process receives. The Web UI validates the public URL fully.
 func webuiArguments(args []string) ([]string, error) {
-	usage := errors.New("usage: teamup open [--listen HOST:PORT] [--public-url URL]")
+	return ParseWebUIArguments(args, "open")
+}
+
+// ParseWebUIArguments validates the listener options shared by open and web start.
+func ParseWebUIArguments(args []string, command string) ([]string, error) {
+	usage := errors.New("usage: teamup " + command + " [--listen HOST:PORT] [--public-url URL]")
 	var forwarded []string
 	seen := map[string]bool{}
 	for index := 0; index < len(args); index++ {

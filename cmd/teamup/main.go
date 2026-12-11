@@ -103,6 +103,13 @@ func run(args []string) error {
 			return runStatusWithNotice(args)
 		}
 		return dispatch(args)
+	case "web":
+		if code := runWebCommand(args[1:], os.Stdout, os.Stderr); code != 0 {
+			return childExit(code)
+		}
+		return nil
+	case "open":
+		return runWebOpen(args)
 	case "delete":
 		return runDestroy(args[1:])
 	case "server":

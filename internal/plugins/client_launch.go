@@ -68,11 +68,53 @@ func RunRegisteredClient(
 	stdout io.Writer,
 	stderr io.Writer,
 ) error {
+	process, err := startRegisteredClient(ctx, registry, pluginID, launch, stdout, stderr, false)
+	if err != nil {
+		return err
+	}
+
+	select {
+	case <-process.done:
+		if process.waitErr != nil {
+			return fmt.Errorf("client process exited unsuccessfully: %w", process.waitErr)
+		}
+		return nil
+	case <-ctx.Done():
+		stopErr := stopClientProcess(process)
+		return clientCancellationError(ctx.Err(), stopErr)
+	}
+}
+
+// DetachedClient observes an exact client started by this invocation. The
+// process is independent of the launcher after bootstrap is published.
+type DetachedClient struct{ process *clientProcess }
+
+func (client DetachedClient) PID() int              { return client.process.command.Process.Pid }
+func (client DetachedClient) Done() <-chan struct{} { return client.process.done }
+
+// Abort kills only the child this invocation started and waits for it to exit.
+func (client DetachedClient) Abort() error {
+	err := client.process.command.Process.Kill()
+	if errors.Is(err, os.ErrProcessDone) {
+		return nil
+	}
+	if err == nil {
+		<-client.process.done
+	}
+	return err
+}
+
+func StartDetachedWebUI(ctx context.Context, registry *Registry, launch ClientLaunchContext) (DetachedClient, error) {
+	process, err := startRegisteredClient(ctx, registry, "teamup.webui", launch, nil, nil, true)
+	return DetachedClient{process: process}, err
+}
+
+func startRegisteredClient(ctx context.Context, registry *Registry, pluginID string, launch ClientLaunchContext, stdout, stderr io.Writer, detached bool) (*clientProcess, error) {
 	if registry == nil {
-		return errors.New("client launch requires a plugin registry")
+		return nil, errors.New("client launch requires a plugin registry")
 	}
 	if err := validateClientLaunchContext(launch); err != nil {
-		return err
+		return nil, err
 	}
 	var process *clientProcess
 	err := registry.WithRegistration(ctx, pluginID, func(registration Registration) error {
@@ -92,23 +134,10 @@ func RunRegisteredClient(
 		if err != nil || len(payload) == 0 || len(payload) > MaxBootstrapBytes {
 			return errors.New("client bootstrap document exceeds its bound")
 		}
-		process, err = startClientProcess(ctx, manifest, launch.Arguments, payload, stdout, stderr)
+		process, err = startClientProcess(ctx, manifest, launch.Arguments, payload, stdout, stderr, detached)
 		return err
 	})
-	if err != nil {
-		return err
-	}
-
-	select {
-	case <-process.done:
-		if process.waitErr != nil {
-			return fmt.Errorf("client process exited unsuccessfully: %w", process.waitErr)
-		}
-		return nil
-	case <-ctx.Done():
-		stopErr := stopClientProcess(process)
-		return clientCancellationError(ctx.Err(), stopErr)
-	}
+	return process, err
 }
 
 func clientCancellationError(contextErr, stopErr error) error {
@@ -154,6 +183,7 @@ func startClientProcess(
 	payload []byte,
 	stdout io.Writer,
 	stderr io.Writer,
+	detached bool,
 ) (*clientProcess, error) {
 	readPipe, writePipe, err := os.Pipe()
 	if err != nil {
@@ -167,13 +197,19 @@ func startClientProcess(
 		readPipe.Close()
 		return nil, err
 	}
-	configureOwnedProcess(command)
-	parentPipe, err := parentexit.Attach(command)
-	if err != nil {
-		readPipe.Close()
-		return nil, err
+	var parentPipe *parentexit.Pipe
+	if detached {
+		command.Env = append(command.Env, "TEAMUP_WEBUI_NO_BROWSER=1", "TEAMUP_WEBUI_BACKGROUND=1")
+		configureDetachedClient(command)
+		err = command.Start()
+	} else {
+		configureOwnedProcess(command)
+		parentPipe, err = parentexit.Attach(command)
+		if err == nil {
+			err = parentexit.StartOwned(command, parentPipe, false, (*exec.Cmd).Start)
+		}
 	}
-	if err := parentexit.StartOwned(command, parentPipe, false, (*exec.Cmd).Start); err != nil {
+	if err != nil {
 		parentPipe.Close()
 		readPipe.Close()
 		return nil, fmt.Errorf("start client process: %w", err)
@@ -209,6 +245,9 @@ func startClientProcess(
 	}
 	if err != nil {
 		_ = writePipe.Close()
+		if detached {
+			return nil, clientStartFailure(err, (DetachedClient{process: process}).Abort())
+		}
 		return nil, clientStartFailure(err, stopClientProcess(process))
 	}
 	return process, nil

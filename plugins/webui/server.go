@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -21,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/plugins/webserver"
 )
 
 // minimumIdleTimeout is the core's lowest allowed idle_timeout_ms (10 s). The
@@ -142,7 +145,6 @@ type launcher struct {
 	listen   string // the bound address as the listener reports it
 	port     string
 	anyHost  bool
-	loopback bool
 	aliases  map[string]bool
 	// public is set for --public-url; entryPath is P and authenticatedPath A.
 	public            *publicURL
@@ -183,6 +185,10 @@ type launcher struct {
 	registry  map[string]map[*registration]bool
 	pairing   pairingState
 	realClock bool
+
+	startedAt        time.Time
+	publishedPairing webserver.Pairing
+	stopRequestDone  chan struct{}
 
 	output      io.Writer
 	outputMu    sync.Mutex
@@ -244,6 +250,9 @@ func (launcher *launcher) start() (<-chan error, error) {
 	if err := validateProjectAfterServerLock(launcher.bootstrap); err != nil {
 		return nil, err
 	}
+	if err := launcher.removeServerStatus(); err != nil {
+		return nil, err
+	}
 	if err := launcher.loadTrust(); err != nil {
 		return nil, err
 	}
@@ -257,7 +266,6 @@ func (launcher *launcher) start() (<-chan error, error) {
 	launcher.port = strconv.Itoa(tcpAddress.Port)
 	launcher.aliases = map[string]bool{normalAuthority(launcher.listen): true}
 	launcher.host = launcher.listen
-	launcher.loopback = tcpAddress.IP.IsLoopback()
 	if tcpAddress.IP.IsUnspecified() {
 		launcher.anyHost = true
 		launcher.host = net.JoinHostPort("127.0.0.1", launcher.port)
@@ -271,8 +279,14 @@ func (launcher *launcher) start() (<-chan error, error) {
 	}
 	launcher.authenticatedPath = launcher.entryPath + "c/" + launcher.trust.Namespace + "/"
 	launcher.authMu.Lock()
-	launcher.startPairingLocked(launcher.options.Now())
+	launcher.startedAt = launcher.options.Now().UTC()
+	launcher.startPairingLocked(launcher.startedAt)
+	err = launcher.publishServerStatusLocked()
 	launcher.authMu.Unlock()
+	if err != nil {
+		_ = listener.Close()
+		return nil, err
+	}
 	launcher.server = &http.Server{
 		Handler:           launcher,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -296,6 +310,8 @@ func (launcher *launcher) start() (<-chan error, error) {
 		serveErrors <- err
 	}()
 	launcher.releaseLock = release
+	launcher.stopRequestDone = make(chan struct{})
+	go launcher.stopRequestLoop(webserver.Generation{PID: os.Getpid(), StartedAt: launcher.startedAt})
 	started = true
 	return serveErrors, nil
 }
@@ -1121,18 +1137,25 @@ func (launcher *launcher) shutdown() error {
 	// ones, which never extends an inactivity lifetime.
 	// It happens once, before the server lock is released: afterwards
 	// another server may own the trust store.
-	var trustErr error
+	var trustErr, statusErr error
 	launcher.releaseOnce.Do(func() {
+		if launcher.stopRequestDone != nil {
+			<-launcher.stopRequestDone
+		}
 		launcher.authMu.Lock()
 		if len(launcher.lastUsed) > 0 {
 			trustErr = launcher.trustTransaction(nil)
+		}
+		if launcher.releaseLock != nil {
+			launcher.startedAt = time.Time{}
+			statusErr = launcher.removeServerStatus()
 		}
 		launcher.authMu.Unlock()
 		if launcher.releaseLock != nil {
 			launcher.releaseLock()
 		}
 	})
-	return errors.Join(shutdownErr, closeErr, trustErr)
+	return errors.Join(shutdownErr, closeErr, trustErr, statusErr)
 }
 
 // passiveBrowserWrite reports the browser writes that are not a use: the

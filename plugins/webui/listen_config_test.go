@@ -230,9 +230,28 @@ func TestPersistentListenReadOnlyConfigKeepsSavedPort(t *testing.T) {
 	}
 	<-first.serveDone
 	restrictConfigWrites(t, *bootstrap.ConfigPath)
-	second := startTestLauncherFor(t, bootstrap, Options{})
-	if second.origin != first.origin {
-		t.Fatalf("saved port ignored: %s -> %s", first.origin, second.origin)
+	second, err := newLauncher(bootstrap, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := second.bindDefault()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if actual := listener.Addr().String(); actual != first.instance.listen {
+		t.Errorf("saved port ignored: %s -> %s", first.instance.listen, actual)
+	}
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// The saved listener is still usable, but a server must also publish
+	// its status before it advertises the address.
+	var output bytes.Buffer
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err = Run(ctx, bootstrap, Options{Output: &output})
+	if err == nil || !strings.Contains(err.Error(), "write Web UI server status") || output.Len() != 0 {
+		t.Fatalf("failed status write advertised the server: error %v, output %q", err, &output)
 	}
 	// A failed atomic replacement keeps the previous valid document intact.
 	if err := writeConfigDocument(listenConfigPath(bootstrap), listenDocument{Port: 7326}); err == nil {
