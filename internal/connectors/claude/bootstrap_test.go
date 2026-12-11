@@ -503,3 +503,28 @@ func TestBootstrapUpdatesSymlinkedConfigThroughItsLink(t *testing.T) {
 		t.Fatalf("the linked file was not updated: %q, %v", data, err)
 	}
 }
+
+func TestBootstrapNeverReplacesALinkWhoseTargetVanished(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(t.TempDir(), "mcp.json")
+	if err := os.WriteFile(target, []byte(`{"mcpServers":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, ".mcp.json")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanBootstrap(root, connectortest.NativeFixturePath("/opt/teamup/bin/teamup"), "prj_00000000000000000000000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyBootstrap(plan); err == nil || !strings.Contains(err.Error(), "leads nowhere") {
+		t.Fatalf("apply over a vanished link target = %v", err)
+	}
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("the link was replaced: %v, %v", info, err)
+	}
+}

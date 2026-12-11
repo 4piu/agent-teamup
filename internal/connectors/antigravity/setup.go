@@ -556,7 +556,10 @@ func rollbackSetup(changes []SetupChange) error {
 }
 
 func atomicWriteSetup(path string, data []byte, mode, dirMode os.FileMode) error {
-	path = connectorchat.FollowConfigLink(path)
+	path, err := connectorchat.FollowConfigLink(path)
+	if err != nil {
+		return err
+	}
 	if dirMode == 0 {
 		dirMode = 0o755
 	}

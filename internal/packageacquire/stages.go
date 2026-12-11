@@ -38,8 +38,6 @@ type stageIdentity struct {
 	device uint64
 	inode  uint64
 	mode   fs.FileMode
-	size   int64
-	hash   string
 }
 
 // InspectStages recognizes bounded acquisition stages with the

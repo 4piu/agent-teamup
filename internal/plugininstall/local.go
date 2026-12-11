@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"time"
 
@@ -235,18 +236,16 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 			return err
 		}
 		_, existsErr := os.Lstat(finalDir)
+		repair := false
 		if existsErr == nil {
 			// A copy that no longer matches its digest is the package's own
 			// files gone wrong; installing the same version again puts them
 			// back instead of refusing.
-			if verifyErr := verifyExistingBundle(finalDir, digest, manifestSHA, executableRel, executableSHA); verifyErr != nil {
-				if err := removeBundle(finalDir); err != nil {
-					return fmt.Errorf("restore the plugin files: %w", err)
-				}
-				existsErr = os.ErrNotExist
-			}
+			repair = verifyExistingBundle(finalDir, digest, manifestSHA, executableRel, executableSHA) != nil
+		} else if !errors.Is(existsErr, os.ErrNotExist) {
+			return existsErr
 		}
-		if errors.Is(existsErr, os.ErrNotExist) {
+		if repair || existsErr != nil {
 			stage := bundleStagePath(projectRoot, receipt)
 			if err := project.CreatePrivateDirectory(stage); err != nil {
 				return err
@@ -265,14 +264,26 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 			if err := verifyExistingBundle(stage, digest, manifestSHA, executableRel, executableSHA); err != nil {
 				return fmt.Errorf("verify copied plugin bundle: %w", err)
 			}
-			if err := localruntime.RenameExclusive(stage, finalDir); err != nil {
+			if repair {
+				// The replacement is complete and verified; only now is the
+				// old copy moved aside, and it returns if the swap fails.
+				aside := stage + ".replaced"
+				if err := os.Rename(finalDir, aside); err != nil {
+					return fmt.Errorf("restore the plugin files: %w", err)
+				}
+				if err := os.Rename(stage, finalDir); err != nil {
+					_ = os.Rename(aside, finalDir)
+					return fmt.Errorf("restore the plugin files: %w", err)
+				}
+				if err := removeBundle(aside); err != nil {
+					return fmt.Errorf("remove the replaced plugin files: %w", err)
+				}
+			} else if err := localruntime.RenameExclusive(stage, finalDir); err != nil {
 				return err
 			}
 			if err := syncDirectory(filepath.Dir(finalDir)); err != nil {
 				return err
 			}
-		} else if existsErr != nil {
-			return existsErr
 		}
 		if err := installConfigDefaults(ctx, projectRoot, finalDir, receipt); err != nil {
 			return err
@@ -446,20 +457,18 @@ func bundleDigest(root string) (string, error) {
 	return toolchain.BundleDigest(root)
 }
 
-// removeBundle deletes a published bundle, whose files are read-only.
+// removeBundle deletes a published bundle. Only Windows needs its read-only
+// marks cleared first; elsewhere removing a file needs no change to the file,
+// which may be linked from outside the bundle.
 func removeBundle(root string) error {
-	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr == nil {
-			if entry.IsDir() {
-				_ = os.Chmod(path, 0o700)
-			} else if !entry.Type().IsRegular() {
-				return nil
-			} else {
+	if runtime.GOOS == "windows" {
+		_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+			if walkErr == nil && !entry.IsDir() {
 				_ = os.Chmod(path, 0o600)
 			}
-		}
-		return nil
-	})
+			return nil
+		})
+	}
 	return os.RemoveAll(root)
 }
 

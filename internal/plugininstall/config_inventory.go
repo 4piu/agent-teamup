@@ -78,7 +78,7 @@ func InspectOwnedConfig(projectRoot string) (OwnedInventory, error) {
 				return errors.New("plugin config inventory exceeds directory or depth limit")
 			}
 			if path != root && !allowedDirs[path] && !withinActiveTree(path, activeDirs) {
-				return fmt.Errorf("unrecorded plugin config directory %s", path)
+				return fmt.Errorf("%s is a plugin settings folder Teamup didn't create; move it aside and try again", path)
 			}
 			if err := checkConfigDirectory(path); err != nil {
 				return err
@@ -89,7 +89,7 @@ func InspectOwnedConfig(projectRoot string) (OwnedInventory, error) {
 			return nil
 		}
 		if err := checkRegular(path); err != nil {
-			return fmt.Errorf("unsafe plugin config file %s: %w", path, err)
+			return fmt.Errorf("%s isn't a regular file; move it aside and try again", path)
 		}
 		info, err := entry.Info()
 		if err != nil {
@@ -100,14 +100,10 @@ func InspectOwnedConfig(projectRoot string) (OwnedInventory, error) {
 		if files > maxBundleFiles*plugins.MaxRegistrations || total > maxBundleBytes*plugins.MaxRegistrations {
 			return errors.New("plugin config inventory exceeds size or file limit")
 		}
-		hash, err := toolchain.SHA256File(path)
-		if err != nil {
-			return err
-		}
 		if !withinActiveTree(path, activeDirs) {
-			return fmt.Errorf("unrecorded plugin config file %s", path)
+			return fmt.Errorf("%s is a plugin settings file Teamup didn't create; move it aside and try again", path)
 		}
-		result.Files[path] = hash
+		result.Files[path] = ""
 		return nil
 	})
 	if err != nil {

@@ -102,7 +102,7 @@ func Preview(ctx context.Context, root string) (Plan, error) {
 	}
 	state := filepath.Join(root, ".teamup")
 	if err := ownedDirectory(state); err != nil {
-		return Plan{}, fmt.Errorf("destroy: state directory: %w", err)
+		return Plan{}, fmt.Errorf("destroy: the .teamup folder in %s belongs to another account or isn't a folder; Teamup won't delete it", root)
 	}
 	binding, err := project.ReadBinding(filepath.Join(state, "project.json"))
 	if err != nil {

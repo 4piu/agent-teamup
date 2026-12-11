@@ -1,10 +1,7 @@
 package packageacquire
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
-	"io"
 	"os"
 
 	"golang.org/x/sys/windows"
@@ -43,19 +40,11 @@ func identifyStagePath(path string, info os.FileInfo) (stageIdentity, error) {
 	if err := windows.GetFileInformationByHandle(windows.Handle(file.Fd()), &stat); err != nil {
 		return stageIdentity{}, err
 	}
-	identity := stageIdentity{device: uint64(stat.VolumeSerialNumber), inode: uint64(stat.FileIndexHigh)<<32 | uint64(stat.FileIndexLow), mode: info.Mode().Type(), size: info.Size()}
-	if info.IsDir() {
-		identity.size = 0
-		return identity, nil
-	}
-	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
-		return stageIdentity{}, err
-	}
-	identity.hash = hex.EncodeToString(hash.Sum(nil))
-	return identity, nil
+	return stageIdentity{device: uint64(stat.VolumeSerialNumber), inode: uint64(stat.FileIndexHigh)<<32 | uint64(stat.FileIndexLow), mode: info.Mode().Type()}, nil
 }
 
+// verifyStagePath checks that the path is still the same file or folder that
+// was inspected; its contents are the person's to edit.
 func verifyStagePath(path string, expected stageIdentity) error {
 	info, err := os.Lstat(path)
 	if err != nil {

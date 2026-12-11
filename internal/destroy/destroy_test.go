@@ -434,7 +434,7 @@ func TestDestroyLeavesUnknownManualStagePathUntouched(t *testing.T) {
 	}
 }
 
-func TestDestroyRejectsAcquisitionStageDriftAfterPreview(t *testing.T) {
+func TestDestroyRemovesEditedAcquisitionStageButNotAReplacedOne(t *testing.T) {
 	root := testRoot(t)
 	stage := filepath.Join(root, ".teamup", ".download-Abc123")
 	writeTestFile(t, stage, "first")
@@ -443,11 +443,28 @@ func TestDestroyRejectsAcquisitionStageDriftAfterPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeTestFile(t, stage, "other") // same length, different contents
-	if err := Execute(context.Background(), plan); err == nil || !strings.Contains(err.Error(), "changed after preview") {
-		t.Fatalf("stage content drift accepted: %v", err)
+	if err := Execute(context.Background(), plan); err != nil {
+		t.Fatalf("edited stage refused: %v", err)
 	}
-	if contents, err := os.ReadFile(stage); err != nil || string(contents) != "other" {
-		t.Fatalf("edited stage removed: %q, %v", contents, err)
+	if _, err := os.Lstat(stage); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("edited stage remains: %v", err)
+	}
+
+	root = testRoot(t)
+	stage = filepath.Join(root, ".teamup", ".download-Abc123")
+	writeTestFile(t, stage, "first")
+	plan, err = Preview(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(stage); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(stage, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := Execute(context.Background(), plan); err == nil {
+		t.Fatal("a folder in place of the stage file was removed")
 	}
 }
 

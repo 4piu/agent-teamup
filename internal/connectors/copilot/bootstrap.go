@@ -755,7 +755,10 @@ func ensureExtensionDirectories(projectRoot string) error {
 }
 
 func atomicWriteExtension(path string, data []byte, mode os.FileMode) error {
-	path = connectorchat.FollowConfigLink(path)
+	path, err := connectorchat.FollowConfigLink(path)
+	if err != nil {
+		return err
+	}
 	temporary, err := os.CreateTemp(filepath.Dir(path), ".teamup-copilot-*")
 	if err != nil {
 		return err

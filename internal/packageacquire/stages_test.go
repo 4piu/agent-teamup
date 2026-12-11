@@ -129,7 +129,7 @@ func TestCleanupStagesChecksNamesAndTypes(t *testing.T) {
 	}
 }
 
-func TestStageIdentityRejectsSameSizeEditBeforeUnlink(t *testing.T) {
+func TestStageIdentityToleratesEditButNotReplacement(t *testing.T) {
 	state := privateStageFixture(t)
 	path := filepath.Join(state, ".download-Abc123")
 	if err := os.WriteFile(path, []byte("first"), 0o600); err != nil {
@@ -142,10 +142,16 @@ func TestStageIdentityRejectsSameSizeEditBeforeUnlink(t *testing.T) {
 	if err := os.WriteFile(path, []byte("other"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyStagePath(path, inventory.identities[path]); err == nil {
-		t.Fatal("same-size content edit was not detected")
+	if err := verifyStagePath(path, inventory.identities[path]); err != nil {
+		t.Fatalf("edited stage refused: %v", err)
 	}
-	if contents, err := os.ReadFile(path); err != nil || string(contents) != "other" {
-		t.Fatalf("edited stage changed: %q, %v", contents, err)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyStagePath(path, inventory.identities[path]); err == nil {
+		t.Fatal("a folder in place of the stage file was accepted")
 	}
 }

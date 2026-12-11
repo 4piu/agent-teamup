@@ -262,7 +262,10 @@ func createPluginDirectories(projectRoot string) error {
 }
 
 func atomicWrite(path string, data []byte, mode os.FileMode) error {
-	path = connectorchat.FollowConfigLink(path)
+	path, err := connectorchat.FollowConfigLink(path)
+	if err != nil {
+		return err
+	}
 	temporary, err := os.CreateTemp(filepath.Dir(path), ".teamup-amp-*")
 	if err != nil {
 		return err

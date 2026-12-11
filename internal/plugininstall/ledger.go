@@ -310,23 +310,18 @@ func InspectOwnedBundles(projectRoot string) (OwnedInventory, error) {
 		}
 		if entry.IsDir() {
 			if !allowedDirs[path] {
-				return fmt.Errorf("unrecorded managed plugin directory %s", path)
+				return fmt.Errorf("%s is a plugin folder Teamup didn't create; move it aside and try again", path)
 			}
 			if stageMembers[path] {
 				return project.CheckDirectory(path)
 			}
 			return checkDirectory(path)
 		}
-		expected, ok := result.Files[path]
-		if !ok {
-			return fmt.Errorf("unrecorded managed plugin file %s", path)
+		if _, ok := result.Files[path]; !ok {
+			return fmt.Errorf("%s is a plugin file Teamup didn't install; move it aside and try again", path)
 		}
 		if err := checkBundleRegular(path); err != nil {
 			return err
-		}
-		actual, err := toolchain.SHA256File(path)
-		if err != nil || actual != expected {
-			return fmt.Errorf("managed plugin file differs from ledger: %s", path)
 		}
 		return nil
 	}); err != nil {
@@ -359,15 +354,6 @@ func InspectOwnedBundles(projectRoot string) (OwnedInventory, error) {
 		}
 		if !complete {
 			continue
-		}
-		actual, err := bundleDigest(bundle)
-		if err != nil || actual != receipt.Digest {
-			return OwnedInventory{}, fmt.Errorf("managed plugin bundle differs from ledger: %s", bundle)
-		}
-		manifest, err := plugins.LoadManifest(filepath.Join(bundle, "manifest.json"))
-		if err != nil || manifest.PluginID != receipt.PluginID || manifest.PluginVersion != receipt.Version ||
-			manifest.Entrypoint.Executable != filepath.Join(bundle, receipt.Executable) {
-			return OwnedInventory{}, fmt.Errorf("managed plugin manifest differs from ledger: %s", bundle)
 		}
 		result.Bundles = append(result.Bundles, OwnedBundle{Path: bundle, PluginID: receipt.PluginID,
 			Version: receipt.Version, Digest: receipt.Digest,

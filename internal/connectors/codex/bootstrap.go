@@ -389,7 +389,10 @@ func rollbackBootstrap(changes []BootstrapChange) error {
 }
 
 func atomicWriteBootstrap(path string, data []byte, mode os.FileMode) error {
-	path = connectorchat.FollowConfigLink(path)
+	path, err := connectorchat.FollowConfigLink(path)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}

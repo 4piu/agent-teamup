@@ -31,17 +31,25 @@ func ConfigFileInfo(path string) (info os.FileInfo, exists bool, err error) {
 	return info, true, nil
 }
 
-// FollowConfigLink returns the file a config path leads to, so a write
-// replaces that file and leaves the person's link in place. A path that is
-// not a link, or whose link can't be followed, is returned unchanged.
-func FollowConfigLink(path string) string {
-	if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink == 0 {
-		return path
+// FollowConfigLink returns the file a config path leads to, so a write replaces that
+// file and leaves the person's link in place. A path that is not a link is
+// returned unchanged; a link that can't be followed, or that leads to
+// something other than a regular file, is an error so the link is never
+// replaced.
+func FollowConfigLink(path string) (string, error) {
+	link, err := os.Lstat(path)
+	if err != nil || link.Mode()&os.ModeSymlink == 0 {
+		return path, nil
 	}
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		return resolved
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", fmt.Errorf("%s is a link that leads nowhere; repair or remove the link first", path)
 	}
-	return path
+	info, err := os.Stat(resolved)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is a link to something other than a file; repair or remove the link first", path)
+	}
+	return resolved, nil
 }
 
 // ConfigFolder checks a folder on the way to a config file. A link to a

@@ -137,7 +137,7 @@ func TestCleanupNeverClaimsOrRemovesPreexistingActiveConfig(t *testing.T) {
 	if data, err := os.ReadFile(userFile); err != nil || string(data) != "user-owned" {
 		t.Fatalf("preexisting active config changed: %q, %v", data, err)
 	}
-	if _, err := InspectOwnedConfig(root); err == nil || !strings.Contains(err.Error(), "unrecorded plugin config directory") {
+	if _, err := InspectOwnedConfig(root); err == nil || !strings.Contains(err.Error(), "plugin settings folder Teamup didn't create") {
 		t.Fatalf("preexisting active config remained falsely owned: %v", err)
 	}
 }

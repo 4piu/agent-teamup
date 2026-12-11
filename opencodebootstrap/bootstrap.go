@@ -298,7 +298,10 @@ func ApplyBootstrap(projectRoot string, plan BootstrapPlan) error {
 }
 
 func atomicWrite(path string, data []byte, mode os.FileMode) error {
-	path = followConfigLink(path)
+	path, err := followConfigLink(path)
+	if err != nil {
+		return err
+	}
 	temporary, err := os.CreateTemp(filepath.Dir(path), ".teamup-opencode-*")
 	if err != nil {
 		return err

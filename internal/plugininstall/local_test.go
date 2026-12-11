@@ -407,7 +407,40 @@ func TestInstalledStateNeedsNoParticularModeOrLinkCount(t *testing.T) {
 	if err := os.Link(installed.ManifestPath, filepath.Join(t.TempDir(), "second-link")); err != nil {
 		t.Skipf("hard links unavailable: %v", err)
 	}
+	if err := os.WriteFile(installed.ManifestPath, []byte("edited"), 0o664); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := InspectOwnedBundles(root); err != nil {
 		t.Fatalf("installed state with other modes or links refused: %v", err)
+	}
+}
+
+func TestReinstallLeavesPermissionsOfLinkedFilesAlone(t *testing.T) {
+	root := testProject(t)
+	bundle := testBundle(t, "1.0.0")
+	selected, err := InstallLocal(context.Background(), root, bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	managed := filepath.Join(filepath.Dir(selected.ManifestPath), toolchain.ProgramName("fixture-service"))
+	outside := filepath.Join(t.TempDir(), "kept")
+	if err := os.Link(managed, outside); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	if err := os.Chmod(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outside, []byte("changed"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallLocal(context.Background(), root, bundle); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(outside)
+	if err != nil || info.Mode().Perm() != 0o755 {
+		t.Fatalf("a file linked from outside changed mode: %v, %v", info, err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(selected.ManifestPath), "manifest.json")); err != nil {
+		t.Fatalf("selected bundle missing after reinstall: %v", err)
 	}
 }

@@ -52,7 +52,33 @@ func unboundEndpoint(err error) bool {
 	return errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND)
 }
 
-func ownedDirectory(path string) error         { return project.CheckPrivatePath(path, true) }
+// ownedDirectory keeps the owner check of a folder destroy deletes: a real
+// folder, not a link, owned by the current account.
+func ownedDirectory(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("not a real directory")
+	}
+	descriptor, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return err
+	}
+	owner, _, err := descriptor.Owner()
+	if err != nil {
+		return err
+	}
+	user, err := project.CurrentUserSID()
+	if err != nil {
+		return err
+	}
+	if !owner.Equals(user) && !owner.IsWellKnown(windows.WinBuiltinAdministratorsSid) {
+		return errors.New("not owned by current user")
+	}
+	return nil
+}
 func ensureRuntimeDirectory(path string) error { return project.MakePrivateDirectoryIfAbsent(path) }
 
 func acquireToolchainLock(ctx context.Context, path string) (func(), error) {
