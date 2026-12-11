@@ -16,3 +16,10 @@ it("covers the strip end with a solid fill and no gradient", () => {
   expect(css).not.toContain("--settings-tab-cue-fade");
   expect(css).toMatch(/\.settings-tabs-wrap:has\(> \.settings-tab-cue\[data-side="right"\]\)::after\s*\{[^}]*background:\s*var\(--surface-raised\)/);
 });
+
+it("keeps at least --space-3 of cover between the arrow's ring and a cut tab", () => {
+  const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  // The cover is the button, its inset from the outer edge (--space-1) and the clear gap (--space-3): --space-4 beyond the button.
+  expect(css).toMatch(/--settings-tab-cue-width:\s*calc\(var\(--settings-tab-cue-size\)\s*\+\s*var\(--space-4\)\)/);
+  expect(css).toMatch(/\.settings-tab-cue\[data-side="right"\]\s*\{\s*inset-inline-end:\s*var\(--space-1\)/);
+});
