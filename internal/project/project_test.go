@@ -92,7 +92,7 @@ func TestDiscoveryChoosesMostSpecificBinding(t *testing.T) {
 
 func TestInitUsesExactSelectedNonGitDirectory(t *testing.T) {
 	ctx := context.Background()
-	outer := filepath.Join(t.TempDir(), "outer")
+	outer := filepath.Join(unboundTempDir(t), "outer")
 	selected := filepath.Join(outer, "nested")
 	mustMkdirAll(t, selected)
 
@@ -173,7 +173,7 @@ func TestInitIsIdempotentAndUsesPrivatePermissions(t *testing.T) {
 
 func TestInitPreservesExistingProjectIgnore(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "project")
-	mustMkdirAll(t, filepath.Join(root, ".teamup"))
+	makePrivateDirectory(t, filepath.Join(root, ".teamup"))
 	ignorePath := filepath.Join(root, ".teamup", ".gitignore")
 	const custom = "*\n!.gitignore\n"
 	if err := os.WriteFile(ignorePath, []byte(custom), 0o600); err != nil {
@@ -292,7 +292,8 @@ func TestDecodeBindingRejectsOversizedInput(t *testing.T) {
 func TestSymlinkBindingIsRejected(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "project")
 	teamupDirectory := filepath.Join(root, ".teamup")
-	mustMkdirAll(t, teamupDirectory)
+	makePrivateDirectory(t, root)
+	makePrivateDirectory(t, teamupDirectory)
 	realBinding := filepath.Join(root, "real-binding.json")
 	writeBinding(t, realBinding, Binding{FormatVersion: 1, ProjectID: deterministicProjectID(t, 0x22)})
 	if err := os.Symlink(realBinding, filepath.Join(teamupDirectory, "project.json")); err != nil {
@@ -324,7 +325,7 @@ func TestBindingWithGroupOrOtherAccessIsRejected(t *testing.T) {
 }
 
 func TestNotFoundIsTyped(t *testing.T) {
-	root := t.TempDir()
+	root := unboundTempDir(t)
 	_, err := Discover(context.Background(), root)
 	var notFound *NotFoundError
 	if !errors.As(err, &notFound) {
@@ -335,7 +336,7 @@ func TestNotFoundIsTyped(t *testing.T) {
 func TestGitIndependentCloneDoesNotInheritBinding(t *testing.T) {
 	requireGit(t)
 	ctx := context.Background()
-	base := t.TempDir()
+	base := unboundTempDir(t)
 	source := filepath.Join(base, "source")
 	initGitRepository(t, source)
 
@@ -395,7 +396,7 @@ func TestGitInitUsesSelectedNestedDirectory(t *testing.T) {
 func TestGitLinkedWorktreesUseIndependentBindings(t *testing.T) {
 	requireGit(t)
 	ctx := context.Background()
-	base := t.TempDir()
+	base := unboundTempDir(t)
 	repository := filepath.Join(base, "repository")
 	initGitRepository(t, repository)
 
@@ -551,13 +552,46 @@ func writeBinding(t *testing.T, path string, binding Binding) {
 
 func writeRawBinding(t *testing.T, path string, data []byte) {
 	t.Helper()
-	mustMkdirAll(t, filepath.Dir(path))
-	if err := os.Chmod(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	makePrivateDirectory(t, filepath.Dir(path))
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// makePrivateDirectory creates path, and any missing parents, so that only
+// its owner can use it: mode 0700 on Unix, and on Windows a protected access
+// list that does not inherit the trustees of the folder above it, which a
+// temporary folder may carry.
+func makePrivateDirectory(t *testing.T, path string) {
+	t.Helper()
+	mustMkdirAll(t, filepath.Dir(path))
+	if err := ensurePrivateDirectory(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// unboundTempDir returns a temporary folder with no Teamup project above it,
+// for tests that expect discovery to find nothing. The test's own temporary
+// folder is used unless a project binding sits above it, as when the user's
+// home folder is itself a project and the temporary folder lies inside it;
+// then the folder is made at the top of the same volume.
+func unboundTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	var notFound *NotFoundError
+	if _, err := Discover(context.Background(), dir); errors.As(err, &notFound) {
+		return dir
+	}
+	top := filepath.VolumeName(dir) + string(filepath.Separator)
+	fallback, err := os.MkdirTemp(top, "teamup-project-test-")
+	if err != nil {
+		t.Fatalf("a project binding lies above %s and %s can't hold a replacement: %v", dir, top, err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(fallback) })
+	if _, err := Discover(context.Background(), fallback); !errors.As(err, &notFound) {
+		t.Fatalf("a project binding lies above %s: %v", fallback, err)
+	}
+	return fallback
 }
 
 func mustMkdirAll(t *testing.T, path string) {
