@@ -32,5 +32,12 @@ func directoryNotEmpty(err error) bool {
 }
 
 func openStatus(path string) (*os.File, error) {
-	return project.OpenPrivatePath(path, windows.GENERIC_READ, windows.OPEN_EXISTING, false)
+	file, err := project.OpenPrivatePath(path, windows.GENERIC_READ, windows.OPEN_EXISTING, false)
+	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		// A file can deny data reads while allowing its ACL to be inspected.
+		if checkErr := project.CheckPrivatePath(path, false); invalidStatusFile(checkErr) {
+			return nil, checkErr
+		}
+	}
+	return file, err
 }
