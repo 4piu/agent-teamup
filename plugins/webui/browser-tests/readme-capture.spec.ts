@@ -1,4 +1,4 @@
-import {statSync, writeFileSync} from "node:fs";
+import {readFileSync, statSync, writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {memberCard, openMemberCard, personRow} from "./member-card-helpers";
@@ -35,6 +35,17 @@ async function openScene(page: Page) {
   });
   await expect(page.locator('[data-message-id="msg_readme_01"]')).toContainText("Could we add dark mode");
   await expect(page.locator('[data-message-id="msg_readme_06"]')).toContainText("Fixing the toggle contrast now.");
+}
+
+// A person sees the screen after its transitions end: wait until none runs and the layout holds still.
+async function settled(page: Page) {
+  await expect.poll(() => page.evaluate(async () => {
+    await Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => undefined)));
+    const before = document.documentElement.scrollHeight + ":" + (document.querySelector(".member-card, .member-sheet")?.getBoundingClientRect().height ?? 0);
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const after = document.documentElement.scrollHeight + ":" + (document.querySelector(".member-card, .member-sheet")?.getBoundingClientRect().height ?? 0);
+    return document.getAnimations().length === 0 && before === after;
+  })).toBe(true);
 }
 
 function checkPNG(path: string) {
@@ -82,6 +93,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(card).toContainText("gpt-6.1-sol");
     await expect(card).toContainText("medium");
     await expect(card.getByRole("meter")).toHaveCount(3);
+    await settled(page);
     const box = await memberCard(page).boundingBox();
     if (!box) throw new Error("Codex member card has no rendered bounds.");
     expect(box.x).toBeGreaterThanOrEqual(24);
@@ -96,3 +108,71 @@ for (const theme of ["light", "dark"] as const) {
     checkPNG(cardPath);
   });
 }
+
+const phone = {width: 390, height: 844};
+const accentKey = `teamup.webui.v1:${JSON.stringify(["prj_browser_test", "/test-launch/", "accent"])}`;
+
+// The phone scene: the same room at phone width, with the accent stored before the page loads,
+// as the Settings choice leaves it.
+async function openPhoneScene(page: Page, theme: "light" | "dark", accent: string) {
+  await page.setViewportSize(phone);
+  await page.emulateMedia({colorScheme: theme});
+  await page.addInitScript(([key, value]) => localStorage.setItem(key, JSON.stringify(value)), [accentKey, accent]);
+  await page.clock.setFixedTime(new Date(readmeNow));
+  await openPaired(page);
+  await expectPageConnected(page);
+  await expect(page.locator("html")).toHaveAttribute("data-accent", accent);
+  await expect(page.locator('.channel-row[data-current="true"], [data-current-channel]').first()).toBeAttached();
+  await expect(page.locator('#message-scroller [data-message-id^="msg_readme_"]')).toHaveCount(6);
+  await expect(page.locator('[data-message-id="msg_readme_03"]')).toContainText("Urgent");
+  await expect(page.locator('[data-message-id="msg_readme_06"]')).toContainText("Fixing the toggle contrast now.");
+  await page.locator("#message-scroller").evaluate(element => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect(page.locator('[data-message-id="msg_readme_06"]')).toBeInViewport();
+  await expect(page.locator(".preference-notice, [role=alert]")).toHaveCount(0);
+}
+
+async function phoneShot(page: Page, name: string) {
+  const path = join(images, name);
+  await settled(page);
+  await page.screenshot({path, animations: "disabled"});
+  checkPNG(path);
+  const header = readFileSync(path);
+  expect([header.readUInt32BE(16), header.readUInt32BE(20)], `${name} must be 780 x 1688`).toEqual([780, 1688]);
+}
+
+test.describe("README phone screenshots", () => {
+  test.use({viewport: phone, deviceScaleFactor: 2});
+  test.beforeEach(async ({request}) => {
+    await expect(await request.post(`${mock}/test/reset`)).toBeOK();
+    await expect(await request.post(`${mock}/test/seed-readme`)).toBeOK();
+  });
+
+  test("captures the planning channel in light and teal", async ({page}) => {
+    await openPhoneScene(page, "light", "teal");
+    await phoneShot(page, "readme-phone-channel.png");
+  });
+
+  test("captures the members drawer in dark and violet", async ({page}) => {
+    await openPhoneScene(page, "dark", "violet");
+    await page.getByRole("button", {name: "Members", exact: true}).click();
+    await expect(page.locator("#roster-panel .person")).toHaveCount(3);
+    for (const name of ["Claude the Designer", "Codex the Developer", "Gemini the Tester"]) {
+      await expect(personRow(page, name)).toBeVisible();
+    }
+    await expect(personRow(page, "Codex the Developer")).toContainText("Fixing the toggle contrast");
+    await phoneShot(page, "readme-phone-members.png");
+  });
+
+  test("captures the developer's card in light and rose", async ({page}) => {
+    await openPhoneScene(page, "light", "rose");
+    await page.getByRole("button", {name: "Members", exact: true}).click();
+    const card = await openMemberCard(page, personRow(page, "Codex the Developer"));
+    await expect(card).toContainText("Codex 0.162.1");
+    await expect(card).toContainText("gpt-6.1-sol");
+    await expect(card).toContainText("medium");
+    await expect(card.getByRole("meter")).toHaveCount(3);
+    await phoneShot(page, "readme-phone-card.png");
+  });
+});
