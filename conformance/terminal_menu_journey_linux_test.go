@@ -41,6 +41,12 @@ func TestTerminalMenuJourney(t *testing.T) {
 			})
 		}
 	})
+	t.Run("update restarts the room", func(t *testing.T) {
+		testMenuUpdate(t, h)
+	})
+	t.Run("room can idle with menu open", func(t *testing.T) {
+		testMenuLeavesRoomIdle(t, h)
+	})
 	t.Run("localhost SSH", func(t *testing.T) {
 		project := h.project(t, "remote-menu")
 		h.installBundle(t, project, web)
@@ -295,7 +301,7 @@ func (menu *menuTerminal) open(project string, environment []string, arguments .
 	command := "cd " + quote(project) + " && exec env -i"
 	for _, name := range []string{"HOME", "PATH", "TERM", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
 		"XDG_RUNTIME_DIR", "XDG_STATE_HOME", "CODEX_HOME", "DISPLAY", "WAYLAND_DISPLAY",
-		"TEAMUP_ENABLE_TEST_COMMANDS", "TEAMUP_TEST_IDLE_TIMEOUT", "TEAMUP_TEST_EFFECT_DRAIN", "TEAMUP_TEST_SHUTDOWN_BUDGET"} {
+		"SSL_CERT_FILE", "TEAMUP_RELEASE_API_BASE", "TEAMUP_ENABLE_TEST_COMMANDS", "TEAMUP_TEST_IDLE_TIMEOUT", "TEAMUP_TEST_EFFECT_DRAIN", "TEAMUP_TEST_SHUTDOWN_BUDGET"} {
 		command += " " + quote(name+"="+environmentValue(environment, name))
 	}
 	for _, arg := range arguments {
@@ -337,8 +343,13 @@ func (menu *menuTerminal) screen() string {
 
 func (menu *menuTerminal) wait(words ...string) string {
 	menu.t.Helper()
+	return menu.waitWithin(12*time.Second, words...)
+}
+
+func (menu *menuTerminal) waitWithin(timeout time.Duration, words ...string) string {
+	menu.t.Helper()
 	var screen string
-	for deadline := time.Now().Add(12 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		screen = menu.screen()
 		matches := true
 		joined := strings.Join(strings.Fields(screen), " ")
