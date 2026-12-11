@@ -219,6 +219,9 @@ func (launcher *launcher) pairBrowser(writer http.ResponseWriter, request *http.
 	credential, credentialErr := randomToken(launcher.options.Entropy)
 	if codeErr != nil || idErr != nil || credentialErr != nil {
 		launcher.authMu.Unlock()
+		if moved {
+			launcher.printPairingStatus(true)
+		}
 		writeConfigError(writer, http.StatusInternalServerError, "pairing_unavailable", "Pairing is unavailable right now. Try again.", nil)
 		return
 	}
@@ -234,6 +237,9 @@ func (launcher *launcher) pairBrowser(writer http.ResponseWriter, request *http.
 	})
 	if err != nil {
 		launcher.authMu.Unlock()
+		if moved {
+			launcher.printPairingStatus(true)
+		}
 		writeConfigError(writer, http.StatusInternalServerError, "trust_unwritable", "The trusted browser list could not be saved; this browser was not paired.", nil)
 		return
 	}

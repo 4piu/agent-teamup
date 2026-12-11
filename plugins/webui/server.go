@@ -278,6 +278,16 @@ func (launcher *launcher) start() (<-chan error, error) {
 		launcher.entryPath, launcher.publicAddress = launcher.public.prefix, launcher.public.text
 	}
 	launcher.authenticatedPath = launcher.entryPath + "c/" + launcher.trust.Namespace + "/"
+	statusLock, err := webserver.AcquireStatusLock(context.Background(), launcher.bootstrap.DataPath)
+	if err != nil {
+		_ = listener.Close()
+		return nil, err
+	}
+	releaseServer := release
+	release = func() {
+		_ = statusLock.Release()
+		releaseServer()
+	}
 	launcher.authMu.Lock()
 	launcher.startedAt = launcher.options.Now().UTC()
 	launcher.startPairingLocked(launcher.startedAt)

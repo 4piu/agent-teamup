@@ -91,6 +91,25 @@ func TestWebStatusAndLifecycleCommands(t *testing.T) {
 	until := time.Date(2026, 12, 10, 11, 12, 13, 0, time.FixedZone("west", -5*60*60))
 	document := webserver.Document{FormatVersion: 1, PID: os.Getpid(), Listen: "127.0.0.1:8123",
 		Address: address, StartedAt: until.Add(-time.Minute)}
+	crashedStatusLock, err := webserver.AcquireStatusLock(t.Context(), directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crashed := document
+	crashed.StartedAt = document.StartedAt.Add(-time.Hour)
+	crashed.Pairing = webserver.Pairing{State: "code", Code: "4F7KQ92D", Until: crashed.StartedAt.Add(time.Minute)}
+	if err := errors.Join(webserver.WriteStatus(directory, crashed), crashedStatusLock.Release()); err != nil {
+		t.Fatal(err)
+	}
+	webTestCommand(t, 0, "{\"state\":\"starting\"}\n", "", "status", "--json")
+	if err := os.Remove(filepath.Join(directory, webserver.StatusFile)); err != nil {
+		t.Fatal(err)
+	}
+	statusLock, err := webserver.AcquireStatusLock(t.Context(), directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = statusLock.Release() })
 	for _, pairing := range []struct {
 		state string
 		code  string
@@ -174,7 +193,7 @@ func TestWebStatusAndLifecycleCommands(t *testing.T) {
 			case <-ticker.C:
 				stop, err := webserver.ConsumeStop(directory, document.Generation())
 				if stop {
-					serverDone <- activeLock.Release()
+					serverDone <- errors.Join(statusLock.Release(), activeLock.Release())
 					return
 				}
 				if err != nil {

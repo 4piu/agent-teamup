@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -11,6 +12,43 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/plugins/webserver"
 )
+
+func TestFailedPairingPublishesRollover(t *testing.T) {
+	for _, failure := range []string{"pairing_unavailable", "trust_unwritable"} {
+		t.Run(failure, func(t *testing.T) {
+			clock := newTestClock()
+			running := startTestLauncherFor(t, testBootstrap(t, ""), Options{Now: clock.Now})
+			instance := running.instance
+			entropyBytes := pairingCodeLength
+			if failure == "trust_unwritable" {
+				entropyBytes += pairingCodeLength + 16 + randomTokenBytes
+				if err := os.WriteFile(instance.trustPath(), []byte("{}"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			instance.authMu.Lock()
+			instance.options.Entropy = bytes.NewReader(bytes.Repeat([]byte{1}, entropyBytes))
+			instance.authMu.Unlock()
+			clock.Advance(pairingWindow)
+			status, response := pairStatusCode(t, running, "11111111")
+			if status != http.StatusInternalServerError || errorCode(response) != failure {
+				t.Fatalf("failed pairing = %d %v, want %s", status, response, failure)
+			}
+			data, err := os.ReadFile(instance.serverStatusPath())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var document webserver.Document
+			if err := json.Unmarshal(data, &document); err != nil {
+				t.Fatal(err)
+			}
+			if document.Pairing.State != "code" || document.Pairing.Code != "11111111" ||
+				!document.Pairing.Until.Equal(clock.Now().Add(pairingWindow)) {
+				t.Fatalf("status did not publish the rolled-over code: %+v", document.Pairing)
+			}
+		})
+	}
+}
 
 func TestServerStatusTracksPairingAndIsRemovedOnStop(t *testing.T) {
 	clock := newTestClock()

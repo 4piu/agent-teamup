@@ -37,21 +37,38 @@ func RequestStop(directory string, generation Generation) error {
 // ConsumeStop removes a matching, stale, or invalid request. Only a request
 // naming this server's generation can stop it.
 func ConsumeStop(directory string, generation Generation) (bool, error) {
+	return consumeStop(directory, generation, readStopRequest)
+}
+
+func consumeStop(directory string, generation Generation, read func(string) (stopRequest, bool)) (bool, error) {
 	path := filepath.Join(directory, stopRequestFile)
-	file, err := openStatus(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+	claimed := path + ".claimed"
+	// Only the lock-owning server consumes requests. Move the current file
+	// aside before reading it so cleanup cannot unlink a later publication.
+	err := os.Rename(path, claimed)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
 	}
 	var request stopRequest
 	var valid bool
 	if err == nil {
-		valid = decodeDocument(file, &request)
-		_ = file.Close()
+		request, valid = read(claimed)
 	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := os.Remove(claimed); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, err
 	}
 	return valid && request.FormatVersion == 1 && request.Equal(generation), nil
+}
+
+func readStopRequest(path string) (stopRequest, bool) {
+	var request stopRequest
+	file, err := openStatus(path)
+	if err != nil {
+		return request, false
+	}
+	defer file.Close()
+	valid := decodeDocument(file, &request)
+	return request, valid
 }
 
 func WriteStatus(directory string, document Document) error {

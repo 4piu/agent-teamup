@@ -15,6 +15,13 @@ func serverLockDirectory(root, projectID string) (string, error) {
 
 func lockContention(err error) bool { return errors.Is(err, windows.ERROR_LOCK_VIOLATION) }
 
+func trySharedLock(file *os.File) error {
+	if err := localruntime.LockFile(file, false, true); err != nil {
+		return err
+	}
+	return localruntime.UnlockFile(file)
+}
+
 func openStatus(path string) (*os.File, error) {
 	return project.OpenPrivatePath(path, windows.GENERIC_READ, windows.OPEN_EXISTING, false)
 }
