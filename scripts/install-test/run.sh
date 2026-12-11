@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Integration tests of scripts/install.sh against a fake
-# release source, with real release builds, in disposable homes.
+# Integration tests of scripts/install.sh against a fake release source, with
+# real native binaries in release-shaped fixture archives, in disposable homes.
 #
 #   scripts/install-test/run.sh [WORKDIR]
 #
@@ -58,7 +58,7 @@ expect_rc() { if [[ $rc == "$1" ]]; then ok; else bad "exit $rc, wanted $1"; sed
 
 # --- tools on PATH: only what the script and teamup need, no coding tools ----
 mkdir -p "$work/bin"
-for tool in sh bash gzip cat awk grep sed tr tail head mkdir mktemp uname cp chmod mv rm curl wget tar sha256sum shasum \
+for tool in sh bash dash gzip cat awk grep sed tr tail head mkdir mktemp uname cp chmod mv rm curl wget tar sha256sum shasum \
   ls env sleep dirname basename sort wc date id git setsid sync ln mkfifo ps kill test true false printf readlink tee find xargs stat hostname uniq cut touch; do
   path=$(command -v "$tool" 2>/dev/null) && [[ $path == /* ]] && ln -sf "$path" "$work/bin/$tool"
 done
@@ -73,7 +73,8 @@ export TEAMUP_RELEASE_PLATFORMS_FILE="$work/platforms.txt"
 commit=$(git -C "$repo" rev-parse HEAD)
 epoch=$(git -C "$repo" log -1 --format=%ct)
 build() { # VERSION
-  "$repo/scripts/release-assets.sh" "$1" "$commit" "$epoch" "$work/r-$1" >"$work/build-$1.log" 2>&1 || { cat "$work/build-$1.log"; exit 1; }
+  python3 -I "$here/build_fixture_release.py" "$repo" "$1" "$commit" "$epoch" \
+    "$platform" "$work/r-$1" >"$work/build-$1.log" 2>&1 || { cat "$work/build-$1.log"; exit 1; }
 }
 stable1=0.1.0
 stable2=0.1.1
@@ -114,9 +115,16 @@ mode=plain
 dialogue=()
 run_child() {
   local runner=(env -i HOME="$home" PATH="${test_path:-$work/bin}" TMPDIR="$work/case-$case_name/tmp"
-    SSL_CERT_FILE="$work/cert.pem" CURL_CA_BUNDLE="$work/cert.pem" TEAMUP_RELEASE_API_BASE="$TEAMUP_RELEASE_API_BASE" TERM=dumb NO_COLOR=1)
+    SSL_CERT_FILE="$work/cert.pem" CURL_CA_BUNDLE="$work/cert.pem" GODEBUG=x509sslcertoverrideplatform=1
+    TEAMUP_RELEASE_API_BASE="$TEAMUP_RELEASE_API_BASE" TERM=dumb NO_COLOR=1)
   case $mode in
-    tty) (cd "$proj" && "${runner[@]}" "$py" -I "$here/pty_run.py" "${dialogue[@]}" -- "$@") >"$out" 2>&1 ;;
+    tty)
+      if [[ ${dialogue[0]+set} ]]; then
+        (cd "$proj" && "${runner[@]}" "$py" -I "$here/pty_run.py" "${dialogue[@]}" -- "$@") >"$out" 2>&1
+      else
+        (cd "$proj" && "${runner[@]}" "$py" -I "$here/pty_run.py" -- "$@") >"$out" 2>&1
+      fi
+      ;;
     plain) (cd "${install_cwd:-$home}" && "${runner[@]}" "$py" -I -c 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:], start_new_session=True).returncode)' "$@") >"$out" 2>&1 </dev/null ;;
   esac
   rc=$?
@@ -128,7 +136,7 @@ run_install() {
   local inner='cat "$1" | '"$shell_cmd"' -s -- "${@:2}"'
   run_child bash -c "$inner" bash "$script" "$@"
 }
-teamup() { (cd "$proj" && env -i HOME="$home" PATH="$work/bin" TEAMUP_RELEASE_API_BASE="$TEAMUP_RELEASE_API_BASE" SSL_CERT_FILE="$work/cert.pem" "$home/.local/bin/teamup" "$@"); }
+teamup() { (cd "$proj" && env -i HOME="$home" PATH="$work/bin" TEAMUP_RELEASE_API_BASE="$TEAMUP_RELEASE_API_BASE" SSL_CERT_FILE="$work/cert.pem" GODEBUG=x509sslcertoverrideplatform=1 "$home/.local/bin/teamup" "$@"); }
 toolchain() { # PYTHON-EXPRESSION over the project's toolchain.json document d
   python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$proj/.teamup/toolchain.json" "$1"
 }
