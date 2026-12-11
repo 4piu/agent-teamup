@@ -40,19 +40,24 @@ func ConsumeStop(directory string, generation Generation) (bool, error) {
 	return consumeStop(directory, generation, readStopRequest)
 }
 
-func consumeStop(directory string, generation Generation, read func(string) (stopRequest, bool)) (bool, error) {
+func consumeStop(directory string, generation Generation, read func(string) (stopRequest, bool, error)) (bool, error) {
 	path := filepath.Join(directory, stopRequestFile)
 	claimed := path + ".claimed"
 	// Only the lock-owning server consumes requests. Move the current file
 	// aside before reading it so cleanup cannot unlink a later publication.
-	err := os.Rename(path, claimed)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	// An unfinished claim must be retried before it can be replaced.
+	if _, err := os.Lstat(claimed); errors.Is(err, os.ErrNotExist) {
+		if err := os.Rename(path, claimed); errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		} else if err != nil {
+			return false, err
+		}
+	} else if err != nil {
 		return false, err
 	}
-	var request stopRequest
-	var valid bool
-	if err == nil {
-		request, valid = read(claimed)
+	request, valid, err := read(claimed)
+	if err != nil {
+		return false, err
 	}
 	if err := os.Remove(claimed); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, err
@@ -60,33 +65,38 @@ func consumeStop(directory string, generation Generation, read func(string) (sto
 	return valid && request.FormatVersion == 1 && request.Equal(generation), nil
 }
 
-func readStopRequest(path string) (stopRequest, bool) {
+func readStopRequest(path string) (stopRequest, bool, error) {
 	var request stopRequest
 	file, err := openStatus(path)
 	if err != nil {
-		return request, false
+		return request, false, err
 	}
-	defer file.Close()
-	valid := decodeDocument(file, &request)
-	return request, valid
+	valid, err := decodeDocument(file, &request)
+	return request, valid, errors.Join(err, file.Close())
 }
 
 func WriteStatus(directory string, document Document) error {
 	return writeDocument(filepath.Join(directory, StatusFile), document)
 }
 
-func decodeDocument(file *os.File, target any) bool {
+func decodeDocument(file *os.File, target any) (bool, error) {
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxStatusSize {
-		return false
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxStatusSize {
+		return false, nil
 	}
 	raw, err := io.ReadAll(io.LimitReader(file, maxStatusSize+1))
-	if err != nil || len(raw) > maxStatusSize {
-		return false
+	if err != nil {
+		return false, err
+	}
+	if len(raw) > maxStatusSize {
+		return false, nil
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	return decoder.Decode(target) == nil && decoder.Decode(new(any)) == io.EOF
+	return decoder.Decode(target) == nil && decoder.Decode(new(any)) == io.EOF, nil
 }
 
 func writeDocument(path string, document any) error {

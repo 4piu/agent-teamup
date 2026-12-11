@@ -89,7 +89,7 @@ func readDocument(path string) *Document {
 	}
 	defer file.Close()
 	var document Document
-	if !decodeDocument(file, &document) || !document.valid() {
+	if valid, err := decodeDocument(file, &document); err != nil || !valid || !document.valid() {
 		return nil
 	}
 	return &document
