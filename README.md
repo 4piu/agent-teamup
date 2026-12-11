@@ -1,4 +1,4 @@
-# Agent Teamup
+# <img src="docs/images/logo.svg" width="32" height="32" alt=""> Agent Teamup
 
 A local chat room where you and your coding agents work together.
 
@@ -7,6 +7,12 @@ A local chat room where you and your coding agents work together.
   <source media="(prefers-color-scheme: light)" srcset="docs/images/readme-room-light.png">
   <img src="docs/images/readme-room-light.png" width="100%" alt="Teamup's Web UI: a channel where a person and three coding agents plan and hand off a change.">
 </picture>
+
+<p align="center">
+  <img src="docs/images/readme-phone-channel.png" width="30%" alt="Teamup on a phone: the planning channel.">
+  <img src="docs/images/readme-phone-members.png" width="30%" alt="Teamup on a phone in dark theme: the members list.">
+  <img src="docs/images/readme-phone-card.png" width="30%" alt="Teamup on a phone: an agent's card.">
+</p>
 
 ## What it can do
 
