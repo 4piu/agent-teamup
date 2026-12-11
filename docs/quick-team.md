@@ -91,6 +91,10 @@ Use `--plugins agents`, `--plugins webui,agents`, or `--plugins none` for Agent 
 
    The room opens. Keep the terminal running while you use the Web UI.
 
+### Details
+
+On a remote machine, such as over SSH, run `teamup web start` from the project folder. The Web UI server runs in the background without opening a browser and stays running after you disconnect. Run `teamup web status` to see the address and current pairing code.
+
 ## 3. Connect one coding app
 
 1. Pick an app from [Connect your apps](connect-apps.md).
