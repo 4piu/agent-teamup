@@ -143,10 +143,9 @@ func cleanupSupersededLocked(ctx context.Context, projectRoot, descriptorPath, s
 }
 
 type ownedStage struct {
-	path      string
-	files     map[string]bundleFile
-	dirs      []string
-	fileModes func(bundleFile) map[os.FileMode]bool
+	path  string
+	files map[string]bundleFile
+	dirs  []string
 }
 
 type inspectedStage struct {
@@ -161,13 +160,7 @@ type inspectedStage struct {
 func recoverOwnedStages(root string, ledger bundleLedger) ([]string, error) {
 	expected := map[string]ownedStage{}
 	for _, receipt := range ledger.Bundles {
-		bundle := ownedStage{path: bundleStagePath(root, receipt), files: receipt.Files, dirs: receipt.Directories,
-			fileModes: func(file bundleFile) map[os.FileMode]bool {
-				if file.Executable {
-					return map[os.FileMode]bool{0o700: true, 0o500: true}
-				}
-				return map[os.FileMode]bool{0o600: true, 0o400: true}
-			}}
+		bundle := ownedStage{path: bundleStagePath(root, receipt), files: receipt.Files, dirs: receipt.Directories}
 		expected[bundle.path] = bundle
 	}
 	if unknown, err := findUnknownPublicationStages(root, expected); err != nil {
@@ -235,7 +228,7 @@ func inspectOwnedStage(stage ownedStage) (inspectedStage, bool, error) {
 			if !allowedDirs[rel] {
 				return fmt.Errorf("unrecorded directory %s", rel)
 			}
-			if err := checkPrivateConfigDirectory(path); err != nil {
+			if err := project.CheckDirectory(path); err != nil {
 				return err
 			}
 			if rel != "." {
@@ -247,7 +240,7 @@ func inspectOwnedStage(stage ownedStage) (inspectedStage, bool, error) {
 		if !ok {
 			return fmt.Errorf("unrecorded file %s", rel)
 		}
-		if err := checkRegular(path); err != nil {
+		if err := checkBundleRegular(path); err != nil {
 			return err
 		}
 		info, err := entry.Info()
@@ -256,9 +249,6 @@ func inspectOwnedStage(stage ownedStage) (inspectedStage, bool, error) {
 		}
 		if !singleLink(path, info) {
 			return fmt.Errorf("file has multiple links: %s", rel)
-		}
-		if !allowedPublishedModes(info, stage.fileModes(receipt)) {
-			return fmt.Errorf("file mode changed: %s", rel)
 		}
 		digest, err := toolchain.SHA256File(path)
 		if err != nil || digest != receipt.SHA256 {

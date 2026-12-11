@@ -233,7 +233,7 @@ func receiptFromBundle(path, pluginID, version, digest, manifestSHA, executable,
 		if err != nil {
 			return err
 		}
-		receipt.Files[rel] = bundleFile{SHA256: sha, Executable: bundleExecutable(member, info)}
+		receipt.Files[rel] = bundleFile{SHA256: sha, Executable: bundleMemberExecutable(rel, executable, info)}
 		return nil
 	})
 	return receipt, err
@@ -246,7 +246,7 @@ func InspectOwnedBundles(projectRoot string) (OwnedInventory, error) {
 	if !filepath.IsAbs(projectRoot) || filepath.Clean(projectRoot) != projectRoot {
 		return OwnedInventory{}, errors.New("project root must be clean and absolute")
 	}
-	if err := checkDirectory(filepath.Join(projectRoot, ".teamup")); err != nil {
+	if err := project.CheckDirectory(filepath.Join(projectRoot, ".teamup")); err != nil {
 		return OwnedInventory{}, err
 	}
 	ledger, exists, err := readLedger(projectRoot)
@@ -257,7 +257,7 @@ func InspectOwnedBundles(projectRoot string) (OwnedInventory, error) {
 	store := filepath.Join(projectRoot, ".teamup", "programs", "plugins")
 	allowedDirs := map[string]bool{store: true}
 	executableModes := map[string]bool{}
-	stageModes := map[string]map[os.FileMode]bool{}
+	stageMembers := map[string]bool{}
 	for key, receipt := range ledger.Bundles {
 		bundle := filepath.Join(projectRoot, ".teamup", key)
 		idDir := filepath.Dir(filepath.Dir(bundle))
@@ -273,26 +273,22 @@ func InspectOwnedBundles(projectRoot string) (OwnedInventory, error) {
 			result.Files[absolute] = file.SHA256
 			executableModes[absolute] = file.Executable
 		}
-		stage := ownedStage{path: bundleStagePath(projectRoot, receipt), files: receipt.Files, dirs: receipt.Directories,
-			fileModes: func(file bundleFile) map[os.FileMode]bool {
-				if file.Executable {
-					return map[os.FileMode]bool{0o700: true, 0o500: true}
-				}
-				return map[os.FileMode]bool{0o600: true, 0o400: true}
-			}}
+		stage := ownedStage{path: bundleStagePath(projectRoot, receipt), files: receipt.Files, dirs: receipt.Directories}
 		inspected, present, err := inspectOwnedStage(stage)
 		if err != nil {
 			return OwnedInventory{}, fmt.Errorf("managed plugin stage differs from ledger: %w", err)
 		}
 		if present {
 			allowedDirs[stage.path] = true
+			stageMembers[stage.path] = true
 			for _, dir := range inspected.dirs {
 				allowedDirs[dir] = true
+				stageMembers[dir] = true
 			}
 			for _, path := range inspected.files {
 				rel, _ := filepath.Rel(stage.path, path)
 				result.Files[path] = receipt.Files[rel].SHA256
-				stageModes[path] = stage.fileModes(receipt.Files[rel])
+				stageMembers[path] = true
 			}
 		}
 	}
@@ -318,31 +314,34 @@ func InspectOwnedBundles(projectRoot string) (OwnedInventory, error) {
 			if !allowedDirs[path] {
 				return fmt.Errorf("unrecorded managed plugin directory %s", path)
 			}
+			if stageMembers[path] {
+				return project.CheckDirectory(path)
+			}
 			return checkDirectory(path)
 		}
 		expected, ok := result.Files[path]
 		if !ok {
 			return fmt.Errorf("unrecorded managed plugin file %s", path)
 		}
-		if err := checkRegular(path); err != nil {
-			return err
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		expectedMode := os.FileMode(0o400)
-		validMode := false
-		if modes, staged := stageModes[path]; staged {
-			validMode = allowedPublishedModes(info, modes)
+		if stageMembers[path] {
+			if err := checkBundleRegular(path); err != nil {
+				return err
+			}
 		} else {
+			if err := checkRegular(path); err != nil {
+				return err
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			expectedMode := os.FileMode(0o400)
 			if executableModes[path] {
 				expectedMode = 0o500
 			}
-			validMode = publishedMode(info, expectedMode)
-		}
-		if !validMode {
-			return fmt.Errorf("managed plugin file has changed mode: %s", path)
+			if !publishedMode(info, expectedMode) {
+				return fmt.Errorf("managed plugin file has changed mode: %s", path)
+			}
 		}
 		actual, err := toolchain.SHA256File(path)
 		if err != nil || actual != expected {

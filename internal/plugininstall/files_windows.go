@@ -37,15 +37,6 @@ func publishedMode(info os.FileInfo, mode os.FileMode) bool {
 }
 func privateDirectoryMode(os.FileInfo) bool { return true } // checkDirectory checked the ACL.
 func privateFileMode(os.FileInfo) bool      { return true } // checkRegular checked the ACL.
-func allowedPublishedModes(info os.FileInfo, modes map[os.FileMode]bool) bool {
-	for mode := range modes {
-		if publishedMode(info, mode) {
-			return true
-		}
-	}
-	return false
-}
-
 func endpointCleanupBarrier(path string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()

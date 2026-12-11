@@ -61,10 +61,6 @@ func configExecutable(_ string, info os.FileInfo) bool      { return info.Mode()
 func publishedMode(info os.FileInfo, mode os.FileMode) bool { return info.Mode().Perm() == mode }
 func privateDirectoryMode(info os.FileInfo) bool            { return info.Mode().Perm() == 0o700 }
 func privateFileMode(info os.FileInfo) bool                 { return info.Mode().Perm()&0o077 == 0 }
-func allowedPublishedModes(info os.FileInfo, modes map[os.FileMode]bool) bool {
-	return modes[info.Mode().Perm()]
-}
-
 func endpointCleanupBarrier(socketPath string) string {
 	connection, err := net.DialTimeout("unix", socketPath, 200*time.Millisecond)
 	if err == nil {

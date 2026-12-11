@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -51,6 +52,32 @@ func TestCleanupSupersededPreservesSelectionAndThePluginFile(t *testing.T) {
 	if _, err := InspectOwnedConfig(root); err != nil {
 		t.Fatalf("config inventory: %v", err)
 	}
+}
+
+func TestPluginInventoriesAcceptSharedProjectStateDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix permission bits")
+	}
+	root := testProject(t)
+	bundle := testBundle(t, "1.0.0")
+	writeDefaultsFile(t, bundle, `{"greeting":"one"}`)
+	if _, err := InstallLocal(t.Context(), root, bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(root, ".teamup"), 0o775); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("bundles", func(t *testing.T) {
+		result, err := InspectOwnedBundles(root)
+		if err != nil || len(result.Bundles) != 1 {
+			t.Fatalf("bundle inventory = %#v, %v", result, err)
+		}
+	})
+	t.Run("config", func(t *testing.T) {
+		if _, err := InspectOwnedConfig(root); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 // The plugin's file belongs to the room's configuration folder, which destroy

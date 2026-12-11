@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/4piu/agent-teamup/internal/plugins"
+	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
@@ -21,7 +22,7 @@ func InspectOwnedConfig(projectRoot string) (OwnedInventory, error) {
 		return OwnedInventory{}, errors.New("project root must be clean and absolute")
 	}
 	state := filepath.Join(projectRoot, ".teamup")
-	if err := checkDirectory(state); err != nil {
+	if err := project.CheckDirectory(state); err != nil {
 		return OwnedInventory{}, err
 	}
 	ledger, _, err := readLedger(projectRoot)

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -147,6 +148,79 @@ func TestInstallRecoversDurablePublicationCutsAfterSIGKILL(t *testing.T) {
 				t.Fatalf("the installer's temporary file remains: %v", err)
 			}
 		})
+	}
+}
+
+func TestInstallRecoversSharedPublicationStage(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix permission bits")
+	}
+	for _, shared := range []struct {
+		name string
+		path string
+		mode os.FileMode
+	}{
+		{"directory", ".", 0o775},
+		{"manifest", "manifest.json", 0o664},
+		{"executable", toolchain.ProgramName("fixture-service"), 0o775},
+	} {
+		t.Run(shared.name, func(t *testing.T) {
+			root := testProject(t)
+			source := testBundle(t, "1.0.0")
+			receipt, err := testReceipt(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ledger := newLedger()
+			key := bundleKey(receipt)
+			ledger.Bundles[key] = receipt
+			if err := writeLedger(root, ledger); err != nil {
+				t.Fatal(err)
+			}
+			stage := bundleStagePath(root, receipt)
+			if err := os.MkdirAll(stage, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := copyBundle(context.Background(), source, stage, receipt.Executable); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(filepath.Join(stage, shared.path), shared.mode); err != nil {
+				t.Fatal(err)
+			}
+			installed, err := InstallLocal(context.Background(), root, source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(installed.ManifestPath); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(stage); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("recovered stage remains: %v", err)
+			}
+		})
+	}
+}
+
+func TestInstallReusesSelectionWhenSourceManifestModeChanges(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix permission bits")
+	}
+	root := testProject(t)
+	source := testBundle(t, "1.0.0")
+	ctx := context.Background()
+	first, err := InstallLocal(ctx, root, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(source, "manifest.json"), 0o775); err != nil {
+		t.Fatal(err)
+	}
+	retry, err := InstallLocal(ctx, root, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retry.Digest != first.Digest || retry.Revision != first.Revision || retry.ManifestPath != first.ManifestPath {
+		t.Fatalf("source manifest mode changed selection: first=%+v retry=%+v", first, retry)
 	}
 }
 

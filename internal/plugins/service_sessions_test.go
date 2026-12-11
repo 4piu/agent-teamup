@@ -3,6 +3,8 @@ package plugins
 import (
 	"context"
 	"errors"
+	"os"
+	"runtime"
 	"testing"
 	"time"
 
@@ -43,6 +45,29 @@ func TestServiceSessionIssueAuthenticateFenceAndStableIdentity(t *testing.T) {
 	}
 	if got := len(fixture.sessions.Snapshots()); got != 1 {
 		t.Fatalf("room logical session count = %d, want operator only", got)
+	}
+}
+
+func TestSelectedServiceIgnoresManifestPermissionChanges(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix permission bits")
+	}
+	fixture := newProjectRepositoryFixture(t)
+	ctx := context.Background()
+	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []os.FileMode{0o775, 0o664} {
+		if err := os.Chmod(fixture.manifest, mode); err != nil {
+			t.Fatal(err)
+		}
+		bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID, LaunchRequested)
+		if err != nil {
+			t.Fatalf("issue service session with manifest mode %04o: %v", mode, err)
+		}
+		if err := fixture.repository.RevokeServiceSession(ctx, bootstrap.ServiceID, "test_stop"); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

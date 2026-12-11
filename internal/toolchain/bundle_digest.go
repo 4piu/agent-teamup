@@ -19,8 +19,8 @@ const (
 
 // BundleDigest is the artifact fingerprint shared by installation and
 // activation. It hashes every relative path, directory/file kind, file size,
-// executable bit, and file byte in WalkDir order. A changed ancillary file
-// therefore invalidates the selected bundle before another process starts.
+// file byte, and program execute bits in WalkDir order. Manifest permissions
+// do not affect its identity.
 func BundleDigest(root string) (string, error) {
 	hash := sha256.New()
 	files, directories, total := 0, 0, int64(0)
@@ -71,7 +71,7 @@ func BundleDigest(root string) (string, error) {
 		}
 		binary.BigEndian.PutUint64(size[:], uint64(info.Size()))
 		_, _ = hash.Write(size[:])
-		if info.Mode().Perm()&0o111 != 0 {
+		if rel != "manifest.json" && info.Mode().Perm()&0o111 != 0 {
 			_, _ = hash.Write([]byte{1})
 		} else {
 			_, _ = hash.Write([]byte{0})
