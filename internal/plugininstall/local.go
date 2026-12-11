@@ -399,7 +399,7 @@ func copyBundle(ctx context.Context, source, stage, executableRel string) error 
 			return errors.New("local plugin bundle exceeds size or file-count limit")
 		}
 		mode := os.FileMode(0o600)
-		if rel == executableRel || bundleMemberExecutable(rel, executableRel, info) {
+		if rel == executableRel || bundleExecutable(path, info) {
 			mode = 0o700
 		}
 		input, err := os.Open(path)
@@ -421,10 +421,6 @@ func copyBundle(ctx context.Context, source, stage, executableRel string) error 
 		}
 		return closeErr
 	})
-}
-
-func bundleMemberExecutable(relativePath, entrypoint string, info os.FileInfo) bool {
-	return (relativePath != "manifest.json" || relativePath == entrypoint) && bundleExecutable(relativePath, info)
 }
 
 func bundleDigest(root string) (string, error) {

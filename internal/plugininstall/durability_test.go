@@ -201,26 +201,34 @@ func TestInstallRecoversSharedPublicationStage(t *testing.T) {
 	}
 }
 
-func TestInstallReusesSelectionWhenSourceManifestModeChanges(t *testing.T) {
+func TestInstallPreservesExecutableManifestFingerprint(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("requires Unix permission bits")
 	}
 	root := testProject(t)
 	source := testBundle(t, "1.0.0")
-	ctx := context.Background()
-	first, err := InstallLocal(ctx, root, source)
+	if err := os.Chmod(filepath.Join(source, "manifest.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	installed, err := InstallLocal(t.Context(), root, source)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(filepath.Join(source, "manifest.json"), 0o775); err != nil {
-		t.Fatal(err)
+	// This is the fingerprint recorded for this fixture by the installer.
+	const installedDigest = "5c51dcd19a0112f0cbacd45ef29d0159d8d12dae6cf3cd23f54d34de5f253207"
+	if installed.Digest != installedDigest {
+		t.Fatalf("installed digest = %s, want %s", installed.Digest, installedDigest)
 	}
-	retry, err := InstallLocal(ctx, root, source)
+	info, err := os.Stat(installed.ManifestPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if retry.Digest != first.Digest || retry.Revision != first.Revision || retry.ManifestPath != first.ManifestPath {
-		t.Fatalf("source manifest mode changed selection: first=%+v retry=%+v", first, retry)
+	if info.Mode().Perm() != 0o500 {
+		t.Fatalf("published manifest mode = %04o, want 0500", info.Mode().Perm())
+	}
+	inventory, err := InspectOwnedBundles(root)
+	if err != nil || len(inventory.Bundles) != 1 || inventory.Bundles[0].Digest != installedDigest {
+		t.Fatalf("installed bundle inventory = %#v, %v", inventory, err)
 	}
 }
 

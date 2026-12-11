@@ -233,7 +233,7 @@ func receiptFromBundle(path, pluginID, version, digest, manifestSHA, executable,
 		if err != nil {
 			return err
 		}
-		receipt.Files[rel] = bundleFile{SHA256: sha, Executable: bundleMemberExecutable(rel, executable, info)}
+		receipt.Files[rel] = bundleFile{SHA256: sha, Executable: bundleExecutable(member, info)}
 		return nil
 	})
 	return receipt, err

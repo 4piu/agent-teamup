@@ -56,7 +56,7 @@ func singleLink(_ string, info os.FileInfo) bool {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	return ok && stat.Nlink == 1
 }
-func bundleExecutable(_ string, info os.FileInfo) bool      { return info.Mode().Perm()&0o111 != 0 }
+func bundleExecutable(_ string, info os.FileInfo) bool      { return info.Mode().Perm()&0o100 != 0 }
 func configExecutable(_ string, info os.FileInfo) bool      { return info.Mode().Perm()&0o111 != 0 }
 func publishedMode(info os.FileInfo, mode os.FileMode) bool { return info.Mode().Perm() == mode }
 func privateDirectoryMode(info os.FileInfo) bool            { return info.Mode().Perm() == 0o700 }

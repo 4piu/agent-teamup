@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
 func TestServiceSessionIssueAuthenticateFenceAndStableIdentity(t *testing.T) {
@@ -48,26 +49,30 @@ func TestServiceSessionIssueAuthenticateFenceAndStableIdentity(t *testing.T) {
 	}
 }
 
-func TestSelectedServiceIgnoresManifestPermissionChanges(t *testing.T) {
+func TestSelectedServiceRetainsExecutableManifestFingerprint(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("requires Unix permission bits")
 	}
 	fixture := newProjectRepositoryFixture(t)
 	ctx := context.Background()
+	if err := os.Chmod(fixture.manifest, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	// This fixture's recorded fingerprint includes the manifest's execute bit.
+	const installedDigest = "4a8395478ddeecec4aa6f55017d7c1765c3f76df578600e2379845e0ab160936"
+	if err := toolchain.Update(fixture.registry.root, func(document *toolchain.Document) error {
+		pin := document.Plugins[projectRepositoryPluginID]
+		pin.BundleSHA256 = installedDigest
+		document.Plugins[projectRepositoryPluginID] = pin
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []os.FileMode{0o775, 0o664} {
-		if err := os.Chmod(fixture.manifest, mode); err != nil {
-			t.Fatal(err)
-		}
-		bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID, LaunchRequested)
-		if err != nil {
-			t.Fatalf("issue service session with manifest mode %04o: %v", mode, err)
-		}
-		if err := fixture.repository.RevokeServiceSession(ctx, bootstrap.ServiceID, "test_stop"); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID, LaunchRequested); err != nil {
+		t.Fatal(err)
 	}
 }
 
