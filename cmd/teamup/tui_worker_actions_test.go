@@ -83,17 +83,61 @@ func TestMenuCreateEscapeBacksUpOneStep(t *testing.T) {
 		t.Fatal("expected the name edit")
 	}
 	menuSpecial(m, tea.KeyEscape)
-	if m.dialog != nil || m.creation.step != 1 || m.agentRow != "model" {
+	if m.dialog != nil || m.creation.step != tuiCreateModel || m.agentRow != "model" {
 		t.Fatal("Esc from Name did not return to Model")
 	}
 	menuSpecial(m, tea.KeyEnter)
 	menuSpecial(m, tea.KeyEscape)
-	if m.dialog != nil || m.creation.step != 0 || m.agentRow != "app" {
+	if m.dialog != nil || m.creation.step != tuiCreateApp || m.agentRow != "app" {
 		t.Fatal("Esc from Model did not return to App")
 	}
 	menuSpecial(m, tea.KeyEnter)
 	menuSpecial(m, tea.KeyEscape)
 	if m.dialog != nil || m.creation != nil || m.selected[agentsTab] != "add" {
 		t.Fatal("Esc from App did not return to the Agents list")
+	}
+}
+
+func TestMenuCreateSelectsAdvertisedReasoningEffort(t *testing.T) {
+	for _, tc := range []struct {
+		name, advertised, want string
+	}{
+		{"adapter default", "high", "high"},
+		{"no adapter default", "", "low"},
+		{"adapter default unavailable for model", "medium", "low"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := menuFixture(t)
+			menuAgentFixture(m)
+			m.tab = agentsTab
+			adapter := &m.data.hosts[0].Report.Adapters[0]
+			adapter.DefaultModel = menuString("one")
+			if tc.advertised != "" {
+				adapter.DefaultEffort = menuString(tc.advertised)
+			}
+			menuEnter(t, m, "add")
+			menuSpecial(m, tea.KeyEnter)
+			menuSpecial(m, tea.KeyEnter)
+			if m.dialog == nil || m.dialog.title != "Reasoning effort" {
+				t.Fatalf("missing reasoning effort picker: %#v", m.dialog)
+			}
+			if len(m.dialog.options) != 2 || m.dialog.options[m.dialog.index].value != tc.want {
+				t.Fatalf("effort picker options %v, index %d, want %q selected", m.dialog.options, m.dialog.index, tc.want)
+			}
+			menuSpecial(m, tea.KeyEnter)
+			menuSpecial(m, tea.KeyEscape)
+			if m.dialog != nil || m.agentRow != "effort" {
+				t.Fatal("Esc from Name did not return to Reasoning effort")
+			}
+			menuSpecial(m, tea.KeyEnter)
+			menuSpecial(m, tea.KeyEnter)
+			menuSpecial(m, tea.KeyEnter)
+			menuSpecial(m, tea.KeyEnter)
+			want := []string{"agent", "create", "--template", "one-codex", "--folder", m.cwd, "--model", "one", "--effort", tc.want, "--name", "Codex agent 1"}
+			if !slices.Equal(m.command.args, want) {
+				t.Fatalf("create command %q, want %q", m.command.args, want)
+			}
+			m.cancel()
+		})
 	}
 }

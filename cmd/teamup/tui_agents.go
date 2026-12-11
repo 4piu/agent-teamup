@@ -362,22 +362,40 @@ func (m *tuiModel) managedAgentRows(agent tuiAgent) []tuiRow {
 	return rows
 }
 
+type tuiCreationStep int
+
+const (
+	tuiCreateApp tuiCreationStep = iota
+	tuiCreateModel
+	tuiCreateEffort
+	tuiCreateName
+)
+
 type tuiCreation struct {
-	template, model, name, app, adapter string
-	step                                int
+	template, model, effort, name, app, adapter string
+	efforts                                     []tuiChoice
+	step                                        tuiCreationStep
 }
 
 func (m *tuiModel) creationRows() []tuiRow {
 	c := m.creation
 	rows := []tuiRow{{id: "app", name: "App", value: c.app, enter: m.chooseApp}}
-	if c.step >= 1 {
+	if c.step >= tuiCreateModel {
 		rows = append(rows, tuiRow{id: "model", name: "Model", value: c.model, enter: m.chooseCreationModel})
 	}
-	if c.step >= 2 {
+	if c.step >= tuiCreateEffort && len(c.efforts) > 0 {
+		rows = append(rows, tuiRow{id: "effort", name: "Reasoning effort", value: c.effort, enter: m.chooseCreationEffort})
+	}
+	if c.step >= tuiCreateName {
 		rows = append(rows,
 			tuiRow{id: "name", name: "Name", value: c.name, enter: m.editAgentName},
 			tuiRow{id: "create", name: "[Create]", meaning: "Create the agent with these settings.", enter: func() tea.Cmd {
-				return m.start(tuiCommand{verb: "Create " + c.name, result: "Creating " + c.name + "…", args: []string{"agent", "create", "--template", c.template, "--folder", m.cwd, "--model", c.model, "--name", c.name}, finish: func() {
+				args := []string{"agent", "create", "--template", c.template, "--folder", m.cwd, "--model", c.model}
+				if c.effort != "" {
+					args = append(args, "--effort", c.effort)
+				}
+				args = append(args, "--name", c.name)
+				return m.start(tuiCommand{verb: "Create " + c.name, result: "Creating " + c.name + "…", args: args, finish: func() {
 					m.creation, m.agentRow = nil, ""
 				}})
 			}},
@@ -415,7 +433,8 @@ func (m *tuiModel) chooseApp() tea.Cmd {
 		return nil
 	}
 	cmd := m.pick("App", c.template, options, func(id string) tea.Cmd {
-		c.template, c.adapter, c.model, c.step = id, templates[id].Adapter, "", 1
+		c.template, c.adapter, c.model, c.effort, c.name, c.step = id, templates[id].Adapter, "", "", "", tuiCreateModel
+		c.efforts = nil
 		for _, app := range tuiApps {
 			if app.id == tuiAppForAdapter(c.adapter) {
 				c.app = app.name
@@ -453,29 +472,68 @@ func tuiModels(models []chat.WorkerModelChoice, first string) []tuiChoice {
 
 func (m *tuiModel) chooseCreationModel() tea.Cmd {
 	c := m.creation
-	var options []tuiChoice
 	for _, host := range m.data.hosts {
 		if host.Report == nil {
 			continue
 		}
 		for _, adapter := range host.Report.Adapters {
-			if adapter.Adapter == c.adapter {
-				options = tuiModels(adapter.Models, tuiText(adapter.DefaultModel))
-				if len(options) > 0 {
-					break
-				}
+			if adapter.Adapter != c.adapter {
+				continue
 			}
-		}
-		if len(options) > 0 {
-			break
+			options := tuiModels(adapter.Models, tuiText(adapter.DefaultModel))
+			if len(options) == 0 {
+				continue
+			}
+			cmd := m.pick("Model", c.model, options, func(choice string) tea.Cmd {
+				c.model, c.effort, c.efforts = choice, "", nil
+				for _, model := range adapter.Models {
+					if model.Model == choice {
+						c.efforts = tuiEfforts(model.Efforts, tuiText(adapter.DefaultEffort))
+						break
+					}
+				}
+				if len(c.efforts) > 0 {
+					c.step, m.agentRow = tuiCreateEffort, "effort"
+					return m.chooseCreationEffort()
+				}
+				return m.enterCreationName()
+			})
+			m.dialog.back = m.backCreation
+			return cmd
 		}
 	}
-	if len(options) == 0 {
-		m.result = "No models are available for this app."
-		return nil
+	m.result = "No models are available for this app."
+	return nil
+}
+
+func tuiEfforts(levels []string, preferred string) []tuiChoice {
+	options := make([]tuiChoice, 0, len(levels))
+	hasDefault := slices.Contains(levels, preferred)
+	if hasDefault {
+		options = append(options, tuiChoice{label: preferred, value: preferred})
 	}
-	cmd := m.pick("Model", c.model, options, func(choice string) tea.Cmd {
-		c.model, c.step = choice, 2
+	for _, level := range levels {
+		if !hasDefault || level != preferred {
+			options = append(options, tuiChoice{label: level, value: level})
+		}
+	}
+	return options
+}
+
+func (m *tuiModel) chooseCreationEffort() tea.Cmd {
+	c := m.creation
+	cmd := m.pick("Reasoning effort", c.effort, c.efforts, func(level string) tea.Cmd {
+		c.effort = level
+		return m.enterCreationName()
+	})
+	m.dialog.back = m.backCreation
+	return cmd
+}
+
+func (m *tuiModel) enterCreationName() tea.Cmd {
+	c := m.creation
+	c.step, m.agentRow = tuiCreateName, "name"
+	if c.name == "" {
 		names := make(map[string]bool, len(m.data.agents))
 		for _, agent := range m.data.agents {
 			names[agent.Name] = true
@@ -487,11 +545,8 @@ func (m *tuiModel) chooseCreationModel() tea.Cmd {
 				break
 			}
 		}
-		m.agentRow = "name"
-		return m.editAgentName()
-	})
-	m.dialog.back = m.backCreation
-	return cmd
+	}
+	return m.editAgentName()
 }
 
 func (m *tuiModel) editAgentName() tea.Cmd {
@@ -506,10 +561,16 @@ func (m *tuiModel) editAgentName() tea.Cmd {
 
 func (m *tuiModel) backCreation() {
 	switch m.creation.step {
-	case 2:
-		m.creation.step, m.agentRow = 1, "model"
-	case 1:
-		m.creation.step, m.agentRow = 0, "app"
+	case tuiCreateName:
+		if len(m.creation.efforts) != 0 {
+			m.creation.step, m.agentRow = tuiCreateEffort, "effort"
+			return
+		}
+		m.creation.step, m.agentRow = tuiCreateModel, "model"
+	case tuiCreateEffort:
+		m.creation.step, m.agentRow = tuiCreateModel, "model"
+	case tuiCreateModel:
+		m.creation.step, m.agentRow = tuiCreateApp, "app"
 	default:
 		m.creation, m.agentRow = nil, ""
 	}

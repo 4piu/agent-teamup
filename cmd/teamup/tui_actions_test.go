@@ -43,7 +43,7 @@ func TestMenuActionsRunExactArgumentsWithoutTerminal(t *testing.T) {
 		{"remove deleting conversation", agentsTab, "remove", nil, []tea.KeyType{tea.KeyDown, tea.KeyDown, tea.KeyEnter, tea.KeyRight, tea.KeyEnter}, []string{"agent", "remove", "member", "--conversation", "delete", "--yes"}, "Removed Helper."},
 		{"create agent", agentsTab, "create", func(m *tuiModel) {
 			m.agentID = ""
-			m.creation = &tuiCreation{template: "one-codex", model: "two", name: "New Helper", step: 2}
+			m.creation = &tuiCreation{template: "one-codex", model: "two", name: "New Helper", step: tuiCreateName}
 		}, nil, []string{"agent", "create", "--template", "one-codex", "--folder", "$project", "--model", "two", "--name", "New Helper"}, "Creating New Helper…"},
 		{"flip setting", settingsTab, "on_demand", nil, nil, []string{"config", "set", "on_demand", "true"}, "Saved. Applies at next start."},
 		{"edit room name", roomTab, "display_name", func(m *tuiModel) {}, []tea.KeyType{tea.KeyEnter}, []string{"config", "set", "display_name", "Sample room"}, "Saved."},
