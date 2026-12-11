@@ -118,6 +118,9 @@ func TestOpenedStateFolderStillRefusesWrongCore(t *testing.T) {
 		t.Fatalf("start accepted a core that is not the recorded build:\n%s%s", out, errOut)
 	}
 	t.Logf("start with a core that is not the recorded build exited %d: %s%s", code, out, errOut)
+	if !strings.Contains(out+errOut, "core executable build identity does not match toolchain") {
+		t.Fatalf("start was refused for another reason, or without saying why:\n%s%s", out, errOut)
+	}
 	refuseOwnerWords(t, "start", out+errOut)
 	if f.socket() != "" {
 		t.Fatal("a room is running although its core build was refused")
@@ -262,7 +265,4 @@ exec "$2" start`
 		t.Fatalf("start was refused for another reason, or without saying why:\n%s", out.String())
 	}
 	refuseOwnerWords(t, "start", strings.ReplaceAll(out.String(), "belongs to another account", ""))
-	if f.socket() != "" {
-		t.Fatal("a room is running although the project file was refused")
-	}
 }

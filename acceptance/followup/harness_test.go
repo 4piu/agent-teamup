@@ -69,6 +69,12 @@ func newFixture(t *testing.T) *fixture {
 }
 
 func newFixtureAt(t *testing.T, relativeProject string) *fixture {
+	return newFixtureAtMode(t, relativeProject, 0o700)
+}
+
+// newFixtureAtMode creates the case folder and the project folder at folderMode
+// (0775 is the shared-folder setup people use).
+func newFixtureAtMode(t *testing.T, relativeProject string, folderMode os.FileMode) *fixture {
 	t.Helper()
 	if err := os.MkdirAll(scratchParent(), 0o700); err != nil {
 		t.Fatal(err)
@@ -78,10 +84,16 @@ func newFixtureAt(t *testing.T, relativeProject string) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{t: t, root: root, project: filepath.Join(root, relativeProject)}
+	if err := os.Chmod(root, folderMode); err != nil {
+		t.Fatal(err)
+	}
 	for _, path := range []string{f.project, filepath.Join(root, "home"), filepath.Join(root, "run")} {
 		if err := os.MkdirAll(path, 0o700); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.Chmod(f.project, folderMode); err != nil {
+		t.Fatal(err)
 	}
 	// Managed launch credentials belong to the fixture's own children. In
 	// particular, a missing-variable case must not inherit its worker's value.

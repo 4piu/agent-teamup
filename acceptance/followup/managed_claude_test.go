@@ -32,8 +32,12 @@ func newManagedRealHost(t *testing.T) *managedRealHost {
 }
 
 func newConfiguredManagedRealHost(t *testing.T, sectionValues map[string]any) *managedRealHost {
+	return newConfiguredManagedRealHostMode(t, sectionValues, 0o700)
+}
+
+func newConfiguredManagedRealHostMode(t *testing.T, sectionValues map[string]any, folderMode os.FileMode) *managedRealHost {
 	t.Helper()
-	f := newFixture(t)
+	f := newFixtureAtMode(t, "project", folderMode)
 	f.installSessionManager()
 	dir := filepath.Join(f.root, "fakeclaude")
 	f.goBuildTagged(".", filepath.Join(dir, "claude"), "./acceptance/followup/fake-claude", "acceptance")
