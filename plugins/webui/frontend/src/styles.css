@@ -689,7 +689,10 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
   padding-inline: var(--space-1);
   scroll-padding-inline: var(--settings-tab-inset);
   scroll-snap-type: x mandatory;
+  /* The scroll arrows and the cue scroll the strip; no scrollbar is drawn over the tab names. */
+  scrollbar-width: none !important; /* the page-wide thin scrollbar rule is unlayered and would win */
 }
+.settings-tabs::-webkit-scrollbar { display: none; }
 /* the Settings tab classes set the desktop size and one 2 px underline. */
 .settings-tabs [role="tab"] {
   position: relative;
