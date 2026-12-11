@@ -50,6 +50,9 @@ func TestTerminalMenuJourney(t *testing.T) {
 	t.Run("update restarts the room", func(t *testing.T) {
 		testMenuUpdate(t, h)
 	})
+	t.Run("apply hand-edited settings", func(t *testing.T) {
+		testMenuAppliesHandEditedSettings(t, h)
+	})
 	t.Run("room can idle with menu open", func(t *testing.T) {
 		testMenuLeavesRoomIdle(t, h)
 	})
@@ -76,6 +79,46 @@ func TestTerminalMenuJourney(t *testing.T) {
 			t.Fatalf("SSH quit changed web address or code: %q %q, wanted %q %q", afterAddress, afterCode, address, code)
 		}
 	})
+}
+
+func testMenuAppliesHandEditedSettings(t *testing.T, h *conformanceHarness) {
+	t.Helper()
+	project := h.project(t, "hand-edited")
+	run := webProjectCommand(h, project, 20*time.Second)
+	menuCommand(t, run, "config", "set", "display_name", "Original room")
+	menuCommand(t, run, "start")
+
+	path := filepath.Join(project, ".teamup", "config", "settings.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		t.Fatal(err)
+	}
+	settings["display_name"] = json.RawMessage(`"Hand-edited room"`)
+	raw, err = json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(raw, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	menu := newMenuTerminal(t, h.root, 120, 36)
+	menu.open(project, h.env, h.manager)
+	menu.wait("[Room]")
+	menu.keys("Right", "Right")
+	menu.wait("[Settings]", "Edited by hand", "[Apply]")
+	menu.selectRow("Room name", "Original room")
+	menu.wait("Apply the edited files first.")
+	menu.selectRow("Edited by hand", "[Apply]")
+	menu.keys("Enter")
+	menu.wait("Applied the edited settings.")
+	menu.selectRow("Room name", "Hand-edited room")
+	menu.assertSetting(run, "display_name", "Hand-edited room")
+	menu.quit()
 }
 
 func buildTerminalMenuBundle(t *testing.T, root, name string, schemas []string) string {
