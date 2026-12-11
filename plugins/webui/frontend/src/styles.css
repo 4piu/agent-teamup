@@ -673,8 +673,8 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 
 /* Settings: tabs for this browser's choices, plugins and diagnostics. */
 .settings-tabs-wrap {
-  --settings-tab-cue-width: max(var(--space-8), var(--hit-height));
-  --settings-tab-cue-fade: 55%;
+  --settings-tab-cue-size: max(var(--space-8), var(--hit-height));
+  --settings-tab-cue-width: calc(var(--settings-tab-cue-size) + var(--space-2));
   --settings-tab-inset: 0px;
   position: relative;
   min-width: 0;
@@ -701,36 +701,34 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
   background: transparent;
   scroll-snap-align: start;
 }
+/* The arrow is a round outline icon button centred on the labels' line; the strip's end behind it is a solid cover, so a partly scrolled tab is cut cleanly. */
 .settings-tab-cue {
   position: absolute;
-  z-index: calc(var(--z-base) + 1);
+  z-index: calc(var(--z-base) + 2);
   inset-block: 0 1px;
-  width: var(--settings-tab-cue-width);
-  display: grid;
-  place-items: center;
-  border: 0;
+  margin-block: auto;
+  width: var(--settings-tab-cue-size);
+  height: var(--settings-tab-cue-size);
+  min-width: 0;
+  min-height: 0;
+  border-radius: 50% !important;
   padding: 0;
-  color: var(--foreground);
-  font-size: var(--text-lg);
   cursor: pointer;
 }
-.settings-tab-cue::before {
+.settings-tab-cue .icon { width: 1rem; height: 1rem; }
+.settings-tabs-wrap:has(> .settings-tab-cue[data-side="left"])::before, .settings-tabs-wrap:has(> .settings-tab-cue[data-side="right"])::after {
   content: "";
   position: absolute;
-  inset: 0;
-  z-index: calc(var(--z-base) - 1);
+  inset-block: 0 1px;
+  width: var(--settings-tab-cue-width);
+  z-index: calc(var(--z-base) + 1);
+  background: var(--surface-raised);
   pointer-events: none;
 }
-.settings-tab-cue[data-side="right"]::before {
-  inset-inline-end: -1px;
-  background: linear-gradient(var(--toward-inline-end), transparent, var(--surface-raised) var(--settings-tab-cue-fade));
-}
-.settings-tab-cue[data-side="left"]::before {
-  inset-inline-start: -1px;
-  background: linear-gradient(var(--toward-inline-start), transparent, var(--surface-raised) var(--settings-tab-cue-fade));
-}
-.settings-tab-cue[data-side="right"] { inset-inline-end: 0; }
-.settings-tab-cue[data-side="left"] { inset-inline-start: 0; }
+.settings-tabs-wrap:has(> .settings-tab-cue[data-side="left"])::before { inset-inline-start: 0; }
+.settings-tabs-wrap:has(> .settings-tab-cue[data-side="right"])::after { inset-inline-end: 0; }
+.settings-tab-cue[data-side="right"] { inset-inline-end: var(--space-1); }
+.settings-tab-cue[data-side="left"] { inset-inline-start: var(--space-1); }
 @media (max-width: 640px) {
   .settings-tabs {
     --visible-tabs: 3;
@@ -754,8 +752,6 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 }
 @media (width < 640px) {
   .settings-panel > .settings-tabs-wrap {
-    /* The fade starts at the inner edge. The chevron sits on the solid part. */
-    --settings-tab-cue-fade: var(--space-4);
     margin-inline: calc(-1 * var(--frame-padding));
   }
   /* Keep the scroll extent fixed when a cue appears or disappears. */
@@ -1235,7 +1231,6 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
   }
   .message-row:not(:hover):not(:focus-within) header .actions-anchor:not(:has([aria-expanded="true"])) { pointer-events: none; }
 }
-.settings-tab-cue { font-size: var(--text-2xl); }
 
 /* when Members is a page panel, its heading uses the same title
    metrics and vertical padding as the conversation heading beside it. */

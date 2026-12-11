@@ -75,8 +75,8 @@ export function AvatarPicker({member, choice, onChoose, disabled}: {
           {t(`avatar.family.${family}`)}
         </Tab>)}
       </Tabs>
-      {edges.before && <Button variant="ghost" size="icon-sm" type="button" className="settings-tab-cue" data-side="left" aria-hidden="true" tabIndex={-1} onClick={() => scrollTabs(-1)}><TabCue previous /></Button>}
-      {edges.after && <Button variant="ghost" size="icon-sm" type="button" className="settings-tab-cue" data-side="right" aria-hidden="true" tabIndex={-1} onClick={() => scrollTabs(1)}><TabCue /></Button>}
+      {edges.before && <Button variant="outline" size="icon-sm" type="button" className="settings-tab-cue" data-side="left" aria-hidden="true" tabIndex={-1} onClick={() => scrollTabs(-1)}><TabCue previous /></Button>}
+      {edges.after && <Button variant="outline" size="icon-sm" type="button" className="settings-tab-cue" data-side="right" aria-hidden="true" tabIndex={-1} onClick={() => scrollTabs(1)}><TabCue /></Button>}
     </div>
     <div className="picture-choices" id={`${id}-choices`} role={tab ? "tabpanel" : undefined} aria-labelledby={tab ? `${id}-${tab}` : undefined}>
       <div className="picture-options">

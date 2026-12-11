@@ -82,7 +82,7 @@ export type IconName = keyof typeof paths;
 const mirroredIcons = new Set<IconName>(["back", "arrowRight", "chevronLeft", "chevronRight", "send", "reply", "replyAll"]);
 
 export function TabCue({previous = false}: {previous?: boolean}) {
-  return <span data-mirror-inline="" className="text-2xl leading-none">{previous ? "‹" : "›"}</span>;
+  return <Icon name={previous ? "chevronLeft" : "chevronRight"} />;
 }
 
 export const Icon = memo(function Icon({name, percent}: {name: IconName; percent?: number}) {
