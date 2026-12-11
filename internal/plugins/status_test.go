@@ -91,6 +91,97 @@ func TestPluginStatusDisplayName(t *testing.T) {
 	}
 }
 
+func TestPluginStatusSourceKind(t *testing.T) {
+	fixture := newProjectRepositoryFixture(t)
+	ctx := context.Background()
+	pluginID := projectRepositoryPluginID
+	if _, err := fixture.repository.Enable(ctx, fixture.actor, pluginID, EnableRequest{}); err != nil {
+		t.Fatal(err)
+	}
+
+	assertSourceKind := func(t *testing.T, want string) {
+		t.Helper()
+		status, err := fixture.repository.Status(ctx, pluginID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		statuses, err := fixture.repository.Statuses(ctx)
+		if err != nil || len(statuses) != 1 || statuses[0].PluginID != pluginID {
+			t.Fatalf("statuses = %#v, %v", statuses, err)
+		}
+		registrations, err := fixture.registry.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := []any{status, statuses[0]}
+		if want == "" {
+			if len(registrations) != 0 {
+				t.Fatalf("registrations = %#v, want an empty list", registrations)
+			}
+		} else {
+			if len(registrations) != 1 || registrations[0].PluginID != pluginID {
+				t.Fatalf("registrations = %#v, want %s", registrations, pluginID)
+			}
+			rows = append(rows, registrations[0])
+		}
+		for _, row := range rows {
+			data, err := json.Marshal(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]any
+			if err := json.Unmarshal(data, &fields); err != nil {
+				t.Fatal(err)
+			}
+			value, present := fields["source_kind"]
+			if want == "" && present || want != "" && value != want {
+				t.Errorf("%T source_kind = %#v (present %v), want %q", row, value, present, want)
+			}
+			if _, ok := row.(Registration); ok && fields["source"] != want {
+				t.Errorf("registration source = %#v, want %q", fields["source"], want)
+			}
+		}
+	}
+
+	source := t.TempDir()
+	for _, test := range []struct {
+		kind, reference string
+		archived        bool
+	}{
+		{kind: "dir", reference: source},
+		{kind: "file", reference: filepath.Join(source, "bundle.tar.gz")},
+		{kind: "local", reference: source},
+		{kind: "url", reference: "https://example.com/bundle.tar.gz", archived: true},
+		{kind: "release", reference: pluginID + "@1.0.0", archived: true},
+		{kind: "upload", reference: "bundle.tar.gz", archived: true},
+	} {
+		t.Run(test.kind, func(t *testing.T) {
+			if err := toolchain.Update(fixture.registry.root, func(doc *toolchain.Document) error {
+				plugin := doc.Plugins[pluginID]
+				plugin.Source, plugin.SourceRef = test.kind, test.reference
+				plugin.Origin = toolchain.Origin{}
+				plugin.ArchiveSHA256 = ""
+				if test.archived {
+					plugin.ArchiveSHA256 = plugin.BundleSHA256
+				}
+				doc.Plugins[pluginID] = plugin
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			assertSourceKind(t, test.kind)
+		})
+	}
+
+	if _, err := fixture.repository.Disable(ctx, fixture.actor, pluginID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.registry.Unregister(ctx, pluginID); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("no toolchain entry", func(t *testing.T) { assertSourceKind(t, "") })
+}
+
 func TestEvaluateRegistrationAndEnablementStates(t *testing.T) {
 	t.Run("registered", func(t *testing.T) {
 		registration, _ := statusFixture(t)

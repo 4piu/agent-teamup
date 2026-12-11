@@ -30,6 +30,7 @@ type PluginStatus struct {
 	ComponentKind      ComponentKind `json:"component_kind,omitempty"`
 	ServiceID          string        `json:"service_id,omitempty"`
 	ManifestPath       string        `json:"manifest_path,omitempty"`
+	SourceKind         string        `json:"source_kind,omitempty"`
 	ObservedVersion    string        `json:"observed_version,omitempty"`
 	PinnedVersion      string        `json:"pinned_version,omitempty"`
 	PinnedManifestPath string        `json:"pinned_manifest_path,omitempty"`
@@ -123,6 +124,7 @@ func statusFromInputs(registration *Registration, enablement *Enablement) Plugin
 		status.PluginID = registration.PluginID
 		status.ComponentKind = registration.ComponentKind
 		status.ManifestPath = registration.ManifestPath
+		status.SourceKind = registration.Source
 		status.ObservedVersion = registration.ObservedVersion
 		status.RegistrationRevision = registration.Revision
 		status.ManagedAdapters = append([]ManagedAdapter{}, registration.ManagedAdapters...)

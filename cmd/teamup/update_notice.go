@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -159,7 +160,18 @@ func checkForUpdates(root string) (updates []updateNotice, ok bool) {
 	// read inside it is left out.
 	ctx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
 	defer cancel()
-	return updatesFor(ctx, root, doc.ReleaseChannel(), updateParts(ctx, doc, true))
+	// Keep release lookup and cache coverage the same for every installed part.
+	updates, ok = updatesFor(ctx, root, doc.ReleaseChannel(), updateParts(ctx, doc, true))
+	return slices.DeleteFunc(updates, func(notice updateNotice) bool {
+		switch notice.Part {
+		case "teamup":
+			return notice.Installed == "dev"
+		case "core":
+			return doc.Core.Source == "dir"
+		default:
+			return doc.Plugins[notice.Part].Source == "dir"
+		}
+	}), ok
 }
 
 func updatesFor(ctx context.Context, root, channel string, parts []updatePart) (updates []updateNotice, ok bool) {

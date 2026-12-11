@@ -44,6 +44,7 @@ type Registration struct {
 	ExecutableSHA256    string           `json:"executable_sha256,omitempty"`
 	BundleSHA256        string           `json:"bundle_sha256"`
 	Source              string           `json:"source,omitempty"`
+	SourceKind          string           `json:"source_kind,omitempty"`
 	ComponentKind       ComponentKind    `json:"component_kind"`
 	ObservedVersion     string           `json:"observed_version"`
 	Protocol            ProtocolRange    `json:"protocol"`
@@ -95,7 +96,10 @@ func (registry *Registry) List(ctx context.Context) ([]Registration, error) {
 	sort.Strings(ids)
 	result := make([]Registration, 0, len(ids))
 	for _, id := range ids {
-		result = append(result, registry.observe(id, document.Plugins[id]))
+		registration := registry.observe(id, document.Plugins[id])
+		// The installed-plugin list exposes the same source kind as status.
+		registration.SourceKind = registration.Source
+		result = append(result, registration)
 	}
 	return result, nil
 }

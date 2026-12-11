@@ -22,7 +22,7 @@ import (
 
 // releaseSource serves one release list with the given versions (core and
 // webui assets) and counts the requests.
-func releaseSource(t *testing.T, requests *atomic.Int32, fail *atomic.Bool, versions map[string]string) string {
+func releaseSource(t *testing.T, requests *atomic.Int32, fail *atomic.Bool, version string, packages ...string) string {
 	t.Helper()
 	platform := packageacquire.Platform()
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -32,14 +32,18 @@ func releaseSource(t *testing.T, requests *atomic.Int32, fail *atomic.Bool, vers
 			return
 		}
 		assets := []map[string]string{{"name": "SHA256SUMS", "browser_download_url": "http://x/sums"}}
-		for pkg, version := range versions {
+		for _, pkg := range packages {
 			prefix := "teamup-" + pkg
 			if pkg == "teamup" {
 				prefix = "teamup"
 			}
-			assets = append(assets, map[string]string{"name": prefix + "_" + version + "_" + platform + ".tar.gz", "browser_download_url": "http://x/" + pkg})
+			archive := prefix + "_" + version + "_" + platform + ".tar.gz"
+			assets = append(assets, map[string]string{"name": archive, "browser_download_url": "http://x/" + pkg})
+			if pkg != "teamup" && pkg != "core" {
+				assets = append(assets, map[string]string{"name": archive + ".sha256", "browser_download_url": "http://x/" + pkg + ".sha256"})
+			}
 		}
-		_ = json.NewEncoder(w).Encode([]any{map[string]any{"tag_name": "v1.2.0", "assets": assets}})
+		_ = json.NewEncoder(w).Encode([]any{map[string]any{"tag_name": "v" + version, "assets": assets}})
 	}))
 	t.Cleanup(server.Close)
 	trustServer(t, server)
@@ -63,7 +67,7 @@ func noticeParts() []updatePart {
 func TestUpdateNoticeLine(t *testing.T) {
 	var requests atomic.Int32
 	var fail atomic.Bool
-	t.Setenv("TEAMUP_RELEASE_API_BASE", releaseSource(t, &requests, &fail, map[string]string{"teamup": "1.2.0", "core": "1.2.0", "webui": "1.2.0"}))
+	t.Setenv("TEAMUP_RELEASE_API_BASE", releaseSource(t, &requests, &fail, "1.2.0", "teamup", "core", "webui"))
 	root := t.TempDir()
 	updates, ok := updatesFor(testCtx(t), root, "stable", noticeParts())
 	if !ok || len(updates) != 2 || updates[0] != (updateNotice{"teamup", "1.0.0", "1.2.0"}) || updates[1] != (updateNotice{"core", "1.1.0", "1.2.0"}) {
@@ -93,11 +97,82 @@ func TestUpdateNoticeLine(t *testing.T) {
 	}
 }
 
+func TestUpdateNoticeOmitsSourceBuilds(t *testing.T) {
+	var requests atomic.Int32
+	var fail atomic.Bool
+	// A four-digit major version exercises the launcher exclusion even
+	// though the version comparator accepts the non-semver value "dev".
+	const latest = "1000.2.0"
+	t.Setenv("TEAMUP_RELEASE_API_BASE", releaseSource(t, &requests, &fail, latest, "teamup", "core", "webui", "session-manager"))
+	home := t.TempDir()
+	localAppData := setInstallFixtureHome(t, home)
+	copyTestCommand(t, installedLauncherFixturePath(home, localAppData), commandFixture{
+		Default: `{"manager":{"version":"dev"}}`,
+	})
+	selected, err := project.Init(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := selected.Root
+	digest := strings.Repeat("a", 64)
+	source := t.TempDir()
+	doc := toolchain.Document{
+		FormatVersion: toolchain.FormatVersion,
+		Platform:      toolchain.Platform,
+		Core: toolchain.Core{
+			Source: "dir", SourceRef: source, Version: "1.0.0-dev",
+			Commit: "abc", BuildTime: "now", ExecutableSHA256: digest,
+		},
+		Plugins:         map[string]toolchain.Plugin{},
+		PluginRevisions: map[string]int64{},
+	}
+	for _, id := range []string{"teamup.webui", "teamup.session-manager"} {
+		doc.Plugins[id] = toolchain.Plugin{
+			Source: "dir", SourceRef: source, Version: "1.0.0-dev", Revision: 1,
+			Manifest:       ".teamup/programs/plugins/" + id + "/bundle/manifest.json",
+			ManifestSHA256: digest, ExecutableSHA256: digest, BundleSHA256: digest,
+		}
+		doc.PluginRevisions[id] = 1
+	}
+	if err := toolchain.Create(root, doc); err != nil {
+		t.Fatal(err)
+	}
+
+	updates, ok := checkForUpdates(root)
+	if !ok || updateLine(updates) != "" || string(withUpdatesField([]byte("{}"), updates, ok)) != "{\"updates\":[]}\n" {
+		t.Errorf("source builds produced an update notice: %v, answered=%v", updates, ok)
+	}
+	cachePath := filepath.Join(root, ".teamup", "run", "update-check.json")
+	cache, err := os.ReadFile(cachePath)
+	if err != nil || requests.Load() != 1 {
+		t.Fatalf("first status cache: %v, release reads=%d", err, requests.Load())
+	}
+
+	if err := toolchain.Update(root, func(doc *toolchain.Document) error {
+		plugin := doc.Plugins["teamup.webui"]
+		plugin.Source, plugin.SourceRef = "release", "teamup.webui@1.0.0"
+		plugin.Version, plugin.ArchiveSHA256 = "1.0.0", digest
+		plugin.Origin = toolchain.Origin{}
+		doc.Plugins["teamup.webui"] = plugin
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	updates, ok = checkForUpdates(root)
+	want := updateNotice{"teamup.webui", "1.0.0", latest}
+	if !ok || len(updates) != 1 || updates[0] != want {
+		t.Errorf("mixed build update notice = %v, answered=%v, want [%v]", updates, ok, want)
+	}
+	if current, err := os.ReadFile(cachePath); err != nil || string(current) != string(cache) || requests.Load() != 1 {
+		t.Errorf("status did not reuse the release cache: %v, release reads=%d", err, requests.Load())
+	}
+}
+
 // Cache reuse, staleness, channel, failure and clearing.
 func TestUpdateNoticeCache(t *testing.T) {
 	var requests atomic.Int32
 	var fail atomic.Bool
-	t.Setenv("TEAMUP_RELEASE_API_BASE", releaseSource(t, &requests, &fail, map[string]string{"core": "1.2.0"}))
+	t.Setenv("TEAMUP_RELEASE_API_BASE", releaseSource(t, &requests, &fail, "1.2.0", "core"))
 	root := t.TempDir()
 	parts := noticeParts()
 	if _, ok := updatesFor(testCtx(t), root, "stable", parts); !ok || requests.Load() != 1 {
@@ -190,7 +265,7 @@ func TestUpdateAndInstallClearTheCache(t *testing.T) {
 	var requests atomic.Int32
 	var fail atomic.Bool
 	fail.Store(true)
-	t.Setenv("TEAMUP_RELEASE_API_BASE", releaseSource(t, &requests, &fail, nil))
+	t.Setenv("TEAMUP_RELEASE_API_BASE", releaseSource(t, &requests, &fail, "1.2.0"))
 	t.Setenv("HOME", t.TempDir())
 	selected, err := project.Init(context.Background(), t.TempDir())
 	if err != nil {
@@ -313,7 +388,7 @@ func TestStatusCommandWiring(t *testing.T) {
 	var requests atomic.Int32
 	var fail atomic.Bool
 	fail.Store(true)
-	t.Setenv("TEAMUP_RELEASE_API_BASE", releaseSource(t, &requests, &fail, nil))
+	t.Setenv("TEAMUP_RELEASE_API_BASE", releaseSource(t, &requests, &fail, "1.2.0"))
 	unreachable := func(root string) ([]updateNotice, bool) {
 		return updatesFor(testCtx(t), root, "stable", noticeParts())
 	}
