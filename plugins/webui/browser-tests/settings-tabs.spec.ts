@@ -62,20 +62,48 @@ for (const width of [390, 360]) {
         }
         // Alice's ruling : a tab is whole when its box lies inside the strip's span minus the area of any showing cue.
         const cues = dialog.locator(".settings-tab-cue");
-        const showing: Array<{side: string; x: number; right: number; solid: number; chevron: {x: number; right: number}}> = [];
+        const showing: Array<{side: string; x: number; right: number; chevron: {x: number; right: number}}> = [];
         for (let i = 0; i < await cues.count(); i++) {
           const cue = cues.nth(i);
           if (!await cue.isVisible()) continue;
           const c = await box(cue);
-          const chevron = await box(cue.locator("span").first());
-          // Width of the cue's fade, from its gradient's last colour stop: the paint is solid beyond it.
-          const fade = await cue.evaluate((element, width) => {
-            const image = getComputedStyle(element, "::before").backgroundImage;
-            const last = [...image.matchAll(/(-?[\d.]+)(px|%)\s*\)?\s*(?:,|\)$)/g)].pop();
-            return last ? (last[2] === "%" ? parseFloat(last[1]) / 100 * width : parseFloat(last[1])) : NaN;
-          }, c.width);
-          expect(Number.isFinite(fade), "the cue's fade width is readable from its gradient").toBe(true);
-          showing.push({side: (await cue.getAttribute("data-side"))!, x: c.x, right: c.x + c.width, solid: fade, chevron: {x: chevron.x, right: chevron.x + chevron.width}});
+          const chevron = await box(cue.locator("svg").first());
+          expect(chevron.width, "the cue uses a 16 px design-system chevron").toBeCloseTo(16, 1);
+          expect(chevron.height, "the cue uses a 16 px design-system chevron").toBeCloseTo(16, 1);
+          expect(Math.abs(chevron.x + chevron.width / 2 - (c.x + c.width / 2)), "the chevron is centred horizontally").toBeLessThanOrEqual(.5);
+          expect(Math.abs(chevron.y + chevron.height / 2 - (c.y + c.height / 2)), "the chevron is centred vertically").toBeLessThanOrEqual(.5);
+          showing.push({side: (await cue.getAttribute("data-side"))!, x: c.x, right: c.x + c.width, chevron: {x: chevron.x, right: chevron.x + chevron.width}});
+        }
+        for (const cue of showing) {
+          const cover = await dialog.locator(".settings-tabs-wrap").evaluate((element, side) => {
+            const probe = document.createElement("span");
+            probe.style.backgroundColor = "var(--surface-raised)";
+            element.append(probe);
+            const surface = getComputedStyle(probe).backgroundColor;
+            probe.remove();
+            const style = getComputedStyle(element, side === "left" ? "::before" : "::after");
+            const alpha = (color: string) => {
+              const slash = color.match(/\/\s*(\d*\.?\d+)(%)?/);
+              if (slash) return parseFloat(slash[1]) * (slash[2] ? .01 : 1);
+              const rgba = color.match(/^rgba\([^,]+,[^,]+,[^,]+,\s*(\d*\.?\d+)\)$/);
+              return rgba ? parseFloat(rgba[1]) : 1;
+            };
+            return {
+              content: style.content,
+              width: parseFloat(style.width) || 0,
+              image: style.backgroundImage,
+              color: style.backgroundColor,
+              opacity: alpha(style.backgroundColor),
+              elementOpacity: parseFloat(style.opacity),
+              surface,
+            };
+          }, cue.side);
+          expect(cover.content, `${cue.side} strip cover is present`).not.toBe("none");
+          expect(cover.width, `${cue.side} strip cover has width`).toBeGreaterThan(0);
+          expect(cover.image, `${cue.side} strip edge is a solid cover, not a fade`).toBe("none");
+          expect(cover.opacity, `${cue.side} strip edge is opaque`).toBe(1);
+          expect(cover.elementOpacity, `${cue.side} strip edge element itself is opaque`).toBe(1);
+          expect(cover.color, `${cue.side} strip edge uses the raised surface colour`).toBe(cover.surface);
         }
         const left = showing.find(c => c.side === "left");
         const right = showing.find(c => c.side === "right");
@@ -94,9 +122,8 @@ for (const width of [390, 360]) {
             const outward = cue.side === "right" ? wholeIndexes.some(w => w > i) : wholeIndexes.some(w => w < i);
             expect(outward, `${t.name} reaches into the ${cue.side} cue but has a whole tab outward of it`).toBe(false);
           }
-          // The chevron sits on solid panel colour: past the fade, so no label shows through it.
-          if (cue.side === "right") expect(cue.chevron.x, "the right chevron is past the fade").toBeGreaterThanOrEqual(cue.x + cue.solid - 0.5);
-          else expect(cue.chevron.right, "the left chevron is past the fade").toBeLessThanOrEqual(cue.right - cue.solid + 0.5);
+          expect(cue.chevron.x, `${cue.side} chevron starts inside its button`).toBeGreaterThan(cue.x);
+          expect(cue.chevron.right, `${cue.side} chevron ends inside its button`).toBeLessThan(cue.right);
         }
         // No cue on a side: no area reserved there.
         const reserved = await strip.evaluate(element => { const style = getComputedStyle(element); return {start: parseFloat(style.scrollPaddingInlineStart) || 0, end: parseFloat(style.scrollPaddingInlineEnd) || 0}; });
