@@ -5,16 +5,18 @@ import {trustedBrowserRow} from "./trusted-browser-helpers";
 
 test("the page icon follows unread messages and the chosen accent, then resets on return to pairing", async ({page, room, agent}) => {
   const icon = page.locator('head link[rel="icon"]');
+  const iconURLs = () => icon.evaluateAll(links => links.map(link => (link as HTMLLinkElement).href));
+  const faviconURL = new URL("./favicon.png", room.launchURL).href;
   const pairingCode = page.getByRole("textbox", {name: "Enter code", exact: true});
   await page.goto(room.launchURL);
   await expect(pairingCode).toBeVisible();
-  const beforePairing = await icon.evaluateAll(links => links.map(link => link.getAttribute("href")));
+  const beforePairing = await iconURLs();
 
   const snapshot = await openRoom(page, room);
   await expect(icon, "signed-in tab icon is a drawn PNG data URL").toHaveAttribute("href", /^data:image\/png;base64,/);
   await expect(icon).toHaveCount(1);
   const clearIcon = (await icon.getAttribute("href"))!;
-  expect(beforePairing, "one static icon before pairing").toEqual(["/favicon.png"]);
+  expect(beforePairing, "one static icon before pairing").toEqual([faviconURL]);
 
   const operator = await room.coreCall<{session_handle: string}>(
     "POST", "/v1/sessions/operator", {connector_protocol: 1, attach_human: true},
@@ -72,12 +74,10 @@ test("the page icon follows unread messages and the chosen accent, then resets o
     .getByRole("button", {name: "Revoke Disposable browser", exact: true}).click();
   await page.getByRole("dialog", {name: "Revoke Disposable browser?", exact: true})
     .getByRole("button", {name: "Revoke", exact: true}).click();
-  await expect(icon, "revoking this browser restores the static icon").toHaveAttribute("href", "/favicon.png");
-  await expect(icon).toHaveCount(1);
+  await expect.poll(iconURLs, {message: "revoking this browser restores one static icon"}).toEqual([faviconURL]);
   await page.getByRole("link", {name: "Open project address", exact: true}).click();
   await expect(pairingCode).toBeVisible();
-  await expect(icon).toHaveAttribute("href", "/favicon.png");
-  await expect(icon).toHaveCount(1);
+  await expect.poll(iconURLs, {message: "one static icon on return to pairing"}).toEqual([faviconURL]);
 
   for (const path of ["/favicon.png", "/apple-touch-icon.png"]) {
     const response = await page.request.get(new URL(path, room.launchURL).href);
