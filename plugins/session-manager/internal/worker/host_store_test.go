@@ -2,7 +2,9 @@ package worker
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -224,5 +226,36 @@ func TestNormalizeSchemaSQLKeepsQuotedText(t *testing.T) {
 	}
 	if got := normalizeSchemaSQL("NOT   NULL /* c */ DEFAULT 1"); got != "NOT NULL DEFAULT 1" {
 		t.Fatalf("words ran together: %q", got)
+	}
+}
+
+// recordedHostSchemas holds, for each schema version, a hash of the store's
+// structure (every table, index and constraint, after comments and spacing
+// are removed). Raising hostSchemaVersion adds the new version's hash here.
+var recordedHostSchemas = map[int]string{
+	4: "d64c3aa51bb3bd75b1cd4dbc6c18717ebd8744740a43b0746a0848f4ff10d6f4",
+}
+
+// A change to the store's structure needs a new version number and a hand
+// migration of the stores people already have. This fails when the structure
+// changes while hostSchemaVersion stays the same; a comment or spacing edit is
+// not a change.
+func TestHostStoreStructureChangeNeedsANewVersion(t *testing.T) {
+	rows, err := referenceHostSchema(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var structure strings.Builder
+	for _, row := range rows {
+		structure.WriteString(strings.Join(row[:], "\x1f") + "\x1e")
+	}
+	sum := sha256.Sum256([]byte(structure.String()))
+	got := hex.EncodeToString(sum[:])
+	recorded, ok := recordedHostSchemas[hostSchemaVersion]
+	if !ok || recorded != got {
+		t.Fatalf("the worker store's structure for schema version %d is %s, but %q is recorded.\n"+
+			"If the structure changed on purpose, raise hostSchemaVersion, write the hand migration for existing stores, "+
+			"and record the new version's hash in recordedHostSchemas. If only a comment or spacing changed, this test would not fail.",
+			hostSchemaVersion, got, recorded)
 	}
 }
