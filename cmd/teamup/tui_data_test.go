@@ -62,9 +62,12 @@ func TestMenuRendersCommandJSON(t *testing.T) {
 func TestMenuRefreshSkipsAgentReadsForStoppedRoom(t *testing.T) {
 	m := menuFixture(t)
 	m.data.room.State = "not_running"
-	readTUIAgents(m.executable, m.cwd, &m.data)
-	if m.data.agentsErr != nil || len(m.data.agents) != 0 {
-		t.Fatalf("stopped snapshot attempted an agent read: %+v", m.data)
+	lastOutput := filepath.Join(t.TempDir(), "last-output")
+	t.Setenv("STATUS_OUT", lastOutput)
+	m.executable = testCommand(t, commandFixture{WriteStatus: true})
+	readTUIAgentsAndCheckRoom(m.executable, m.cwd, &m.data)
+	if _, err := os.Stat(lastOutput); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stopped refresh invoked an agent command: %v", err)
 	}
 }
 
@@ -261,42 +264,100 @@ func TestMenuReadFailureClosesActionDialog(t *testing.T) {
 	for _, tc := range []struct {
 		tab     tuiTab
 		row     string
+		kind    string
 		what    string
 		section tuiReadSection
 		fail    func(*tuiSnapshot)
 	}{
-		{roomTab, "display_name", "web page server status", tuiReadWeb, func(s *tuiSnapshot) { s.webErr = failure }},
-		{helpTab, "update", "version", tuiReadVersion, func(s *tuiSnapshot) { s.versionErr = failure }},
-		{settingsTab, "display_name", "settings", tuiReadConfig, func(s *tuiSnapshot) { s.configErr = failure }},
+		{roomTab, "display_name", "edit", "web page server status", tuiReadWeb, func(s *tuiSnapshot) { s.webErr = failure }},
+		{roomTab, "idle_timeout_ms", "pick", "room status", tuiReadRoom, func(s *tuiSnapshot) { s.roomErr = failure }},
+		{agentsTab, "name", "edit", "agent hosts", tuiReadHosts, func(s *tuiSnapshot) { s.hostsErr = failure }},
+		{agentsTab, "remove", "pick", "agents", tuiReadAgents, func(s *tuiSnapshot) { s.agentsErr = failure }},
+		{agentsTab, "remove", "confirm", "agent hosts", tuiReadHosts, func(s *tuiSnapshot) { s.hostsErr = failure }},
+		{settingsTab, "display_name", "edit", "settings", tuiReadConfig, func(s *tuiSnapshot) { s.configErr = failure }},
+		{settingsTab, "idle_timeout_ms", "pick", "settings", tuiReadConfig, func(s *tuiSnapshot) { s.configErr = failure }},
+		{pluginsTab, plugins.SessionManagerPluginID, "confirm", "plugin status", tuiReadPluginStatus, func(s *tuiSnapshot) { s.pluginStatusErr = failure }},
+		{helpTab, "update", "confirm", "version", tuiReadVersion, func(s *tuiSnapshot) { s.versionErr = failure }},
+		{helpTab, "channel", "pick", "version", tuiReadVersion, func(s *tuiSnapshot) { s.versionErr = failure }},
+		{roomTab, "display_name", "details", "web page server status", tuiReadWeb, func(s *tuiSnapshot) { s.webErr = failure }},
+		{agentsTab, "remove", "details", "agent hosts", tuiReadHosts, func(s *tuiSnapshot) { s.hostsErr = failure }},
+		{settingsTab, "display_name", "details", "settings", tuiReadConfig, func(s *tuiSnapshot) { s.configErr = failure }},
+		{pluginsTab, plugins.SessionManagerPluginID, "details", "plugin status", tuiReadPluginStatus, func(s *tuiSnapshot) { s.pluginStatusErr = failure }},
+		{helpTab, "update", "details", "version", tuiReadVersion, func(s *tuiSnapshot) { s.versionErr = failure }},
 	} {
-		t.Run(tabNames[tc.tab], func(t *testing.T) {
-			for _, read := range []string{"first read", "refresh"} {
+		t.Run(tabNames[tc.tab]+"/"+tc.kind, func(t *testing.T) {
+			for _, read := range []string{"first read failure", "refresh failure", "stopped", "running again"} {
 				t.Run(read, func(t *testing.T) {
 					m := menuFixture(t)
 					m.tab = tc.tab
 					m.data.room.Updates = []updateNotice{{Part: "core", Installed: "1.0.0", Newest: "2.0.0"}}
+					never := int64(0)
 					m.data.config = httpapi.ConfigDocument{
 						Revision: "config-revision",
-						Entries:  []httpapi.ConfigEntry{{Key: "display_name", Label: "Room name", Group: "room", Unit: "text", Saved: "Original"}},
+						Entries: []httpapi.ConfigEntry{
+							{Key: "display_name", Label: "Room name", Group: "room", Unit: "text", Saved: "Original"},
+							{Key: "idle_timeout_ms", Label: "Stop the room after", Group: "room", Unit: "duration_ms", Saved: 600000, NeverValue: &never},
+						},
 					}
-					menuEnter(t, m, tc.row)
-					if m.dialog == nil {
-						t.Fatal("fixture did not open the action dialog")
+					switch tc.tab {
+					case agentsTab:
+						if tc.kind == "edit" {
+							m.creation = &tuiCreation{step: tuiCreateName, name: "Original"}
+						} else {
+							m.agentID = "own"
+							m.data.agents = []tuiAgent{{ID: "own", Name: "Own agent"}}
+						}
+					case pluginsTab:
+						m.data.plugins = []plugins.PluginStatus{{PluginID: plugins.SessionManagerPluginID, Enabled: true}}
 					}
-					if tc.tab == helpTab {
-						menuSpecial(m, tea.KeyRight)
+					if tc.kind == "details" {
+						m.selectRow(tc.row)
+						m.result, m.details = "Earlier command failed", "earlier failure details"
+						menuKey(m, 'd')
 					} else {
+						menuEnter(t, m, tc.row)
+					}
+					if tc.tab == agentsTab && tc.kind == "confirm" {
+						menuSpecial(m, tea.KeyEnter)
+					}
+					if m.dialog == nil || m.dialog.kind != tc.kind {
+						t.Fatalf("fixture did not open the %s dialog: %+v", tc.kind, m.dialog)
+					}
+					switch tc.kind {
+					case "confirm":
+						menuSpecial(m, tea.KeyRight)
+					case "edit":
 						m.input.SetValue("Changed")
+					case "pick":
+						menuSpecial(m, tea.KeyDown)
 					}
 					next := m.data
-					tc.fail(&next)
-					if read == "first read" {
+					switch read {
+					case "stopped", "running again":
+						next.room.State = "not_running"
+						if read == "running again" {
+							m.data.room.State = "not_running"
+							next.room.State = "running"
+						}
+						m.Update(next)
+						wantClosed := tc.tab == agentsTab || tc.tab == pluginsTab
+						if gotClosed := m.dialog == nil; gotClosed != wantClosed {
+							t.Fatalf("dialog closed = %t, want %t", gotClosed, wantClosed)
+						}
+						return
+					case "first read failure":
+						tc.fail(&next)
 						m.firstReads = tc.section
 						m.Update(tuiFirstRead{section: tc.section, snapshot: next})
-					} else {
+					case "refresh failure":
+						tc.fail(&next)
 						m.Update(next)
 					}
-					if m.dialog != nil || menuSpecial(m, tea.KeyEnter) != nil || m.cancel != nil {
+					stillOpen := m.dialog != nil
+					if cmd := menuSpecial(m, tea.KeyEnter); stillOpen || cmd != nil || m.cancel != nil {
+						if m.cancel != nil {
+							m.cancel()
+						}
 						t.Fatal("the read failure left the action dialog available")
 					}
 					menuContains(t, m.View(), "Couldn't read "+tc.what+": fixture read failed")
@@ -312,31 +373,118 @@ func TestMenuReadFailureClosesActionDialog(t *testing.T) {
 	}
 }
 
-func TestMenuRefreshSkipsHistoryWhenHostsDetectsStop(t *testing.T) {
+func TestMenuRefreshSkipsDependentReadsAfterConfirmedStop(t *testing.T) {
+	for _, tc := range []struct {
+		name, listOutput, wantLast string
+		listExit                   int
+	}{
+		{"list detects stop", "list failed", "list failed", 4},
+		{"hosts detect stop", `{"members":[{"id":"managed","kind":"agent","display_name":"Managed agent","control_mode":"managed"}]}`, "hosts failed", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := menuFixture(t)
+			if _, err := project.Init(context.Background(), m.cwd); err != nil {
+				t.Fatal(err)
+			}
+			lastOutput := filepath.Join(t.TempDir(), "last-output")
+			t.Setenv("STATUS_OUT", lastOutput)
+			m.executable = testCommand(t, commandFixture{
+				Exit: 1, Hosts: "hosts failed", History: `{"items":[]}`, WriteStatus: true,
+				Cases: []commandFixtureCase{
+					{Contains: "agent list --json", Output: tc.listOutput, Exit: tc.listExit},
+					{Contains: "agent hosts --json", Exit: 4},
+					{Contains: "agent history managed --limit 1 --json"},
+				},
+			})
+			readTUIAgentsAndCheckRoom(m.executable, m.cwd, &m.data)
+			last, err := os.ReadFile(lastOutput)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(last) != tc.wantLast {
+				t.Fatalf("refresh read past the confirmed stop: last response %q, want %q", last, tc.wantLast)
+			}
+			m.tab = agentsTab
+			if rows := m.rows(); len(rows) != 1 || rows[0].id != "start-room" {
+				t.Fatalf("refresh did not show the stopped view: %+v", rows)
+			}
+		})
+	}
+}
+
+func TestMenuFirstStoppedStatusDoesNotDispatchAgentReads(t *testing.T) {
 	m := menuFixture(t)
-	if _, err := project.Init(context.Background(), m.cwd); err != nil {
-		t.Fatal(err)
-	}
-	lastOutput := filepath.Join(t.TempDir(), "last-output")
-	t.Setenv("STATUS_OUT", lastOutput)
-	m.executable = testCommand(t, commandFixture{
-		Exit: 1, Hosts: "hosts failed", History: `{"items":[]}`, WriteStatus: true,
-		Cases: []commandFixtureCase{
-			{Contains: "agent list --json", Output: `{"members":[{"id":"managed","kind":"agent","display_name":"Managed agent","control_mode":"managed"}]}`},
-			{Contains: "agent hosts --json", Exit: 4},
-			{Contains: "agent history managed --limit 1 --json"},
-		},
-	})
-	readTUIAgentsAndCheckRoom(m.executable, m.cwd, &m.data)
-	last, err := os.ReadFile(lastOutput)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(last) != "hosts failed" {
-		t.Fatalf("refresh read past the hosts failure: last response %q", last)
-	}
 	m.tab = agentsTab
+	m.firstReads, m.refreshing = tuiReadRoom|tuiReadAgents|tuiReadHosts, true
+	_, cmd := m.Update(tuiFirstRead{section: tuiReadRoom, snapshot: tuiSnapshot{room: tuiRoomStatus{State: "not_running"}}})
+	if cmd != nil || m.refreshing {
+		t.Fatal("first stopped status dispatched agent reads")
+	}
 	if rows := m.rows(); len(rows) != 1 || rows[0].id != "start-room" {
-		t.Fatalf("refresh did not show the stopped view: %+v", rows)
+		t.Fatalf("stopped room did not show the stopped view: %+v", rows)
+	}
+}
+
+func TestMenuUnrelatedReadFailureKeepsOpenDialog(t *testing.T) {
+	m := menuFixture(t)
+	m.tab = helpTab
+	m.data.room.Updates = []updateNotice{{Part: "core", Installed: "1.0.0", Newest: "2.0.0"}}
+	menuEnter(t, m, "update")
+	before := m.dialog
+	if before == nil || before.kind != "confirm" {
+		t.Fatal("fixture did not open the update confirmation")
+	}
+	m.Update(tuiFirstRead{section: tuiReadWeb, snapshot: tuiSnapshot{webErr: errors.New("web read failed")}})
+	if m.dialog != before {
+		t.Fatal("a Room read failure dismissed a Help dialog")
+	}
+	menuSpecial(m, tea.KeyRight)
+	if cmd := menuSpecial(m, tea.KeyEnter); cmd == nil || m.cancel == nil {
+		t.Fatal("the unrelated confirmation stopped accepting Enter")
+	}
+	t.Cleanup(m.cancel)
+}
+
+func TestMenuHostsStopClosesEarlyAgentRemoval(t *testing.T) {
+	m := menuFixture(t)
+	m.tab = agentsTab
+	m.firstReads, m.refreshing = tuiReadAgents|tuiReadHosts, true
+	m.Update(tuiFirstRead{section: tuiReadAgents, snapshot: tuiSnapshot{
+		room:   tuiRoomStatus{State: "running"},
+		agents: []tuiAgent{{ID: "own", Name: "Own agent"}},
+	}})
+	menuEnter(t, m, "own")
+	menuEnter(t, m, "remove")
+	menuSpecial(m, tea.KeyEnter)
+	if m.dialog == nil || m.dialog.kind != "confirm" {
+		t.Fatal("fixture did not open the removal confirmation")
+	}
+	menuSpecial(m, tea.KeyRight)
+	m.Update(tuiFirstRead{section: tuiReadHosts, snapshot: tuiSnapshot{room: tuiRoomStatus{State: "not_running"}}})
+	if m.dialog != nil {
+		cmd := menuSpecial(m, tea.KeyEnter)
+		if m.cancel != nil {
+			m.cancel()
+		}
+		t.Fatalf("confirmed stop left the removal dialog open, dispatched command: %t", cmd != nil)
+	}
+	if rows := m.rows(); len(rows) != 1 || rows[0].id != "start-room" {
+		t.Fatalf("confirmed stop did not show the stopped view: %+v", rows)
+	}
+}
+
+func TestMenuRefreshClosesDialogWhenItsRowDisappears(t *testing.T) {
+	m := menuFixture(t)
+	m.tab = helpTab
+	m.data.room.Updates = []updateNotice{{Part: "core", Installed: "1.0.0", Newest: "2.0.0"}}
+	menuEnter(t, m, "update")
+	if m.dialog == nil {
+		t.Fatal("fixture did not open the update confirmation")
+	}
+	next := m.data
+	next.room.Updates = nil
+	m.Update(next)
+	if m.dialog != nil {
+		t.Fatal("the refresh kept the confirmation for an unavailable update")
 	}
 }

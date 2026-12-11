@@ -132,6 +132,12 @@ func (m *tuiModel) Init() tea.Cmd {
 }
 
 func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg.(type) {
+	case tuiFirstRead, tuiFirstHistory, tuiSnapshot:
+		if m.dialog != nil {
+			defer m.closeDialogWhenViewChanges(m.dialog, m.readView())
+		}
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -151,7 +157,6 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tuiSnapshot:
 		m.refreshing = false
 		m.data = msg
-		m.closeDialogAfterReadFailure()
 		if msg.configErr == nil && !m.settingsEdited() {
 			m.settingsProblems = nil
 		}
@@ -556,11 +561,50 @@ func (m *tuiModel) tabReadError() (string, error) {
 	return "", nil
 }
 
-func (m *tuiModel) closeDialogAfterReadFailure() {
-	if m.dialog == nil || m.dialog.kind == "details" {
+type tuiReadView struct {
+	tab      tuiTab
+	rows     []tuiRow
+	selected tuiRow
+}
+
+func (m *tuiModel) readView() tuiReadView {
+	view := tuiReadView{tab: m.tab, rows: m.rows()}
+	if index := m.rowIndex(view.rows); index >= 0 {
+		view.selected = view.rows[index]
+	}
+	return view
+}
+
+func (v tuiReadView) replacement() string {
+	if len(v.rows) == 1 {
+		switch id := v.rows[0].id; id {
+		case "error", "start-room", "agents-pending", "plugins-pending", "settings-pending":
+			return id
+		}
+	}
+	return ""
+}
+
+func (v tuiReadView) keepsDialogRow(before tuiRow) bool {
+	if before.id == "" {
+		return true
+	}
+	for _, row := range v.rows {
+		if row.id == before.id {
+			return (row.enter != nil) == (before.enter != nil) &&
+				(row.alternate != nil) == (before.alternate != nil) &&
+				row.disabled == before.disabled
+		}
+	}
+	return false
+}
+
+func (m *tuiModel) closeDialogWhenViewChanges(dialog *tuiDialog, before tuiReadView) {
+	if m.dialog != dialog {
 		return
 	}
-	if _, err := m.tabReadError(); err != nil {
+	after := m.readView()
+	if before.tab != after.tab || before.replacement() != after.replacement() || !after.keepsDialogRow(before.selected) {
 		m.closeDialog()
 	}
 }

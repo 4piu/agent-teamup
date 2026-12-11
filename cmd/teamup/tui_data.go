@@ -74,11 +74,15 @@ func (m *tuiModel) applyFirstRead(read tuiFirstRead) tea.Cmd {
 	switch read.section {
 	case tuiReadRoom:
 		m.data.room, m.data.roomErr = next.room, next.roomErr
-		commands = append(commands,
-			m.firstRead(tuiReadAgents, next, readTUIAgentList),
-			m.firstRead(tuiReadHosts, next, readTUIAgentHosts),
-			m.firstPluginStatus(),
-		)
+		if next.roomErr == nil && next.room.State == "running" {
+			commands = append(commands,
+				m.firstRead(tuiReadAgents, next, readTUIAgentList),
+				m.firstRead(tuiReadHosts, next, readTUIAgentHosts),
+			)
+		} else {
+			m.firstReads &^= tuiReadAgents | tuiReadHosts
+		}
+		commands = append(commands, m.firstPluginStatus())
 	case tuiReadWeb:
 		m.data.web, m.data.webErr = next.web, next.webErr
 	case tuiReadConfig:
@@ -113,7 +117,6 @@ func (m *tuiModel) applyFirstRead(read tuiFirstRead) tea.Cmd {
 		m.data.plugins, m.data.pluginStatusErr = next.plugins, next.pluginStatusErr
 		m.noteFirstReadRoomStop(next.room)
 	}
-	m.closeDialogAfterReadFailure()
 	return tea.Batch(append(commands, m.finishFirstReads())...)
 }
 
@@ -154,7 +157,6 @@ func (m *tuiModel) applyFirstHistory(read tuiFirstHistory) tea.Cmd {
 			break
 		}
 	}
-	m.closeDialogAfterReadFailure()
 	return m.finishFirstReads()
 }
 
