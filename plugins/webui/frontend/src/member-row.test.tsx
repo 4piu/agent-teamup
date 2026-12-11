@@ -106,6 +106,9 @@ it("line 2 holds no presence word: the pending command, else the fact, else noth
     hostGone.mockReturnValue({...controller.workers.current(), hostsLoaded: true, hosts: [{host_id: "svc_a"} as never], openCommands: []});
     expect(gone(busy).querySelector("li")?.hasAttribute("data-manager-offline")).toBe(false);
     expect(line(busy).text).toBe("Busy · Reading the spec");
+    hostGone.mockReturnValue({...controller.workers.current(), hostsLoaded: true, hosts: [],
+      openCommands: [{member_name: "Ada", command: {command_id: "wcmd_b", member_id: "mem_a", state: "pending", created_at: new Date().toISOString(), kind: "stop", args: {}}} as never]});
+    expect(line(busy).text).toBe("Agent manager offline");
     hostGone.mockRestore();
     const spy = pendingView({kind: "change_model", args: {model: "m", effort: null}});
     expect(line(base).text).toBe("Idle · Changing model… · Waiting for the agent manager · 0s");

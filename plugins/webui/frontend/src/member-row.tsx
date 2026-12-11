@@ -26,9 +26,10 @@ export const MemberRow = memo(function MemberRow({member, controller, room, chan
   const workers = useSyncExternalStore(controller.workers.subscribe, controller.workers.current, controller.workers.current);
   const touch = useHoverNone();
   const rowRef = useRef<HTMLLIElement>(null);
-  const pending = newestPendingCommand(workers.openCommands, member.id);
-  const {badge, fact} = rowStatus(member, pending?.command);
   const offline = workers.hostsLoaded && hostOffline(member, workers.hosts);
+  // A command still queued for an unreachable agent manager is not shown: the row says only that the manager is offline.
+  const pending = offline ? undefined : newestPendingCommand(workers.openCommands, member.id);
+  const {badge, fact} = rowStatus(member, pending?.command);
   const presenceOnly = badge.kind === "online" || badge.kind === "offline";
   /** A click on the row itself, not on one of its controls, does what a click on the avatar does: it shows the member card. */
   const openCard = (event: React.MouseEvent<HTMLLIElement>) => {
