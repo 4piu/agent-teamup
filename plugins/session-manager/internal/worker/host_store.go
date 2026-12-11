@@ -174,33 +174,19 @@ func hostSchema(ctx context.Context, db schemaQueryer) ([][4]string, error) {
 	return result, rows.Err()
 }
 
-// normalizeSchemaSQL reduces a stored table definition to its tokens: it drops
-// comments and optional whitespace, and keeps a single space only where two
-// tokens would otherwise run together (two words or literals) and between any
-// two operator characters, so a spaced and an unspaced pair read the same. So a store whose tables, columns and constraints match
-// is accepted whatever comments or layout its definitions were created with,
-// while quoted text is kept byte for byte.
+// normalizeSchemaSQL reduces a stored table definition to its tokens, written
+// one space apart: comments and optional whitespace are dropped, compound
+// operators (such as <= and ||) stay whole, and quoted text is kept byte for
+// byte. So a store whose tables, columns and constraints match is accepted
+// whatever comments or layout its definitions were created with, and two
+// definitions that tokenize differently never compare equal.
 func normalizeSchemaSQL(definition string) string {
-	const (
-		word = iota + 1
-		literal
-		operator
-		punctuation
-	)
-	var out strings.Builder
-	last, pending := 0, false
-	emit := func(kind int, text string) {
-		if pending && (last == word || last == literal) && (kind == word || kind == literal) ||
-			last == operator && kind == operator {
-			out.WriteByte(' ')
-		}
-		out.WriteString(text)
-		last, pending = kind, false
-	}
 	isSpace := func(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r' }
 	isWord := func(c byte) bool {
 		return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == '$' || c >= 0x80
 	}
+	compound := []string{"->>", "->", "<=", ">=", "<>", "!=", "==", "||", "<<", ">>"}
+	var tokens []string
 	for i := 0; i < len(definition); {
 		c := definition[i]
 		switch {
@@ -208,7 +194,6 @@ func normalizeSchemaSQL(definition string) string {
 			for i < len(definition) && definition[i] != '\n' {
 				i++
 			}
-			pending = true
 		case c == '/' && i+1 < len(definition) && definition[i+1] == '*':
 			end := strings.Index(definition[i+2:], "*/")
 			if end < 0 {
@@ -216,9 +201,7 @@ func normalizeSchemaSQL(definition string) string {
 			} else {
 				i += 2 + end + 2
 			}
-			pending = true
 		case isSpace(c):
-			pending = true
 			i++
 		case c == '\'' || c == '"' || c == '`' || c == '[':
 			closing := c
@@ -237,24 +220,29 @@ func normalizeSchemaSQL(definition string) string {
 				}
 				j++
 			}
-			emit(literal, definition[i:j])
+			tokens = append(tokens, definition[i:j])
 			i = j
 		case isWord(c):
 			j := i + 1
-			for j < len(definition) && isWord(definition[j]) {
+			number := c >= '0' && c <= '9'
+			for j < len(definition) && (isWord(definition[j]) || number && definition[j] == '.') {
 				j++
 			}
-			emit(word, definition[i:j])
+			tokens = append(tokens, definition[i:j])
 			i = j
-		case strings.IndexByte("(),;.", c) >= 0:
-			emit(punctuation, definition[i:i+1])
-			i++
 		default:
-			emit(operator, definition[i:i+1])
-			i++
+			length := 1
+			for _, operator := range compound {
+				if strings.HasPrefix(definition[i:], operator) {
+					length = len(operator)
+					break
+				}
+			}
+			tokens = append(tokens, definition[i:i+length])
+			i += length
 		}
 	}
-	return out.String()
+	return strings.Join(tokens, " ")
 }
 
 func (s *HostStore) Close() error { return s.db.Close() }

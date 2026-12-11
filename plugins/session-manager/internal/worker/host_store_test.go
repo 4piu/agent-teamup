@@ -175,8 +175,12 @@ func TestHostStoreAcceptsDefinitionsThatDifferOnlyInCommentsAndSpacing(t *testin
 	tight := strings.Replace(hostDDL, "CHECK (id = 1)", "CHECK(id=1)", 1)
 	commented := strings.Replace(hostDDL, "CHECK (id = 1)", "CHECK (id /* delimiter */=1)", 1)
 	formFeed := strings.Replace(hostDDL, "CHECK (id = 1)", "CHECK (id\f=\f1)", 1)
+	quotedBoundary := strings.Replace(hostDDL, "'forward' OR commit_state", "'forward'OR commit_state", 1)
+	if quotedBoundary == hostDDL {
+		t.Fatal("the schema has no 'forward' OR to respace")
+	}
 	for name, ddl := range map[string]string{"older comments": older, "extra spacing": spaced, "no spaces around an operator": tight,
-		"comment between tokens": commented, "form feed": formFeed} {
+		"comment between tokens": commented, "form feed": formFeed, "quoted text against a keyword": quotedBoundary} {
 		path := storeCreatedWith(t, ddl)
 		store, err := OpenHostStore(context.Background(), path, "room", "host")
 		if err != nil {
@@ -206,18 +210,19 @@ func TestHostStoreRefusesRealDefinitionDifferencesDespiteMatchingComments(t *tes
 
 func TestNormalizeSchemaSQLKeepsQuotedText(t *testing.T) {
 	got := normalizeSchemaSQL("CREATE TABLE t (\n  a TEXT DEFAULT '-- not a  comment',  -- real comment\n  b TEXT /* block */ CHECK (b IN ('x',  'y'))\n)")
-	want := "CREATE TABLE t(a TEXT DEFAULT '-- not a  comment',b TEXT CHECK(b IN('x','y')))"
-	if again := normalizeSchemaSQL("CREATE TABLE t(a TEXT DEFAULT '-- not a  comment', b TEXT CHECK (b IN ('x','y')))"); again != want {
-		t.Fatalf("another layout gave %q", again)
+	want := normalizeSchemaSQL("CREATE TABLE t(a TEXT DEFAULT '-- not a  comment', b TEXT CHECK (b IN ('x','y')))")
+	if got != want || !strings.Contains(got, "'-- not a  comment'") {
+		t.Fatalf("got  %q\nwant %q", got, want)
 	}
-	// Two operator characters, or two words, stay apart.
-	if a, b := normalizeSchemaSQL("x = -1"), normalizeSchemaSQL("x =-1"); a != b || strings.Contains(a, "=-") {
-		t.Fatalf("operators ran together: %q %q", a, b)
+	for _, pair := range [][2]string{{"x<=1", "x < = 1"}, {"a||b", "a| |b"}, {"x = -1", "x = - 1"}} {
+		if (normalizeSchemaSQL(pair[0]) == normalizeSchemaSQL(pair[1])) != (pair[0] == "x = -1") {
+			t.Fatalf("%q and %q: compared equal = %v", pair[0], pair[1], normalizeSchemaSQL(pair[0]) == normalizeSchemaSQL(pair[1]))
+		}
+	}
+	if normalizeSchemaSQL("x =-1") != normalizeSchemaSQL("x = -1") || normalizeSchemaSQL("'a'OR b") != normalizeSchemaSQL("'a' OR  b") {
+		t.Fatal("optional whitespace between tokens changed the result")
 	}
 	if got := normalizeSchemaSQL("NOT   NULL /* c */ DEFAULT 1"); got != "NOT NULL DEFAULT 1" {
 		t.Fatalf("words ran together: %q", got)
-	}
-	if got != want {
-		t.Fatalf("got  %q\nwant %q", got, want)
 	}
 }
