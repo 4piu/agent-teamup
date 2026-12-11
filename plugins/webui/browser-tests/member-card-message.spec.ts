@@ -5,7 +5,7 @@ import {expectLayoutBounds} from "./bounds";
 import {clearDefaultRecipients, chooseRecipient} from "./composer-helpers";
 import {expect, test, type Locator, type Page, type TestInfo} from "./csp-test";
 import {closeMemberCard, memberCard, openMemberCard, personRow} from "./member-card-helpers";
-import {fixtureWorker, mock, workerFixture} from "./worker-fixture";
+import {mock} from "./worker-fixture";
 
 import {WorkerviewRoom} from "./workerview-fixture";
 
@@ -72,8 +72,8 @@ for (const width of [1440, 900, 390]) {
         for (const target of targets) {
           test(`send the preserved draft to ${target.name} alone`, async ({page, request}, info) => {
             test.skip(info.project.name === "phone", "the case supplies its own viewport and input");
-            const fixture = await workerFixture(page);
-            await fixture.member({control_mode: "managed", profile: "worker", worker: fixtureWorker("running")});
+            expect((await request.post(`${mock}/test/reset`)).ok()).toBe(true);
+            expect((await request.post(`${mock}/test/seed-demo`)).ok()).toBe(true);
             await openPaired(page);
             await expectPageConnected(page);
             await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
@@ -116,7 +116,9 @@ for (const width of [1440, 900, 390]) {
             const attempts = async () => (await request.get(`${mock}/test/message-attempts`)).json();
             expect(await attempts()).toMatchObject({admissions: 0, attempts: []});
             await audit(page, page.locator(".composer"), info, "addressed-composer");
-            await page.getByRole("button", {name: "Send message", exact: true}).click();
+            const send = page.getByRole("button", {name: "Send message", exact: true});
+            await expect(send).toBeEnabled();
+            await send.click();
             await expect.poll(attempts).toMatchObject({
               admissions: 1,
               attempts: [{body: {channel_id: "chn_global", recipient_member_ids: [target.id], content: {text: draftText}},
