@@ -756,3 +756,44 @@ func TestEntrypointAt0655InstallsWithAnUnrelatedLink(t *testing.T) {
 		})
 	}
 }
+
+// An unrelated link in a plugin folder does not change what is installed: the
+// same built bundle, with a LICENSE that is a regular file or the same file
+// reached through a link at the same place, installs as the same bundle (the
+// same digest folder), whatever execute bits the other members carry. The
+// bundle is built once; only the LICENSE path changes between the two installs,
+// each into its own project.
+func TestUnrelatedLinkDoesNotChangeBundleIdentity(t *testing.T) {
+	first := newFixture(t)
+	bundle, entry := first.sessionManagerBundle()
+	for _, name := range []string{"manifest.json", "THIRD_PARTY_NOTICES.txt"} {
+		if err := os.Chmod(filepath.Join(bundle, name), 0o650); err != nil {
+			t.Fatal(err)
+		}
+		mustMode(t, filepath.Join(bundle, name), 0o650)
+	}
+	license := filepath.Join(bundle, "LICENSE")
+	if err := os.WriteFile(license, []byte("the person's license text\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := entryOut(first, entry, "install", bundle); err != nil {
+		t.Fatalf("install with LICENSE as a regular file failed: %v\n%s", err, out)
+	}
+	plain := filepath.Base(installedBundleDir(t, first))
+
+	mine := filepath.Join(first.root, "license-of-mine")
+	if err := os.Rename(license, mine); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(mine, license); err != nil {
+		t.Fatal(err)
+	}
+	second := newFixture(t)
+	if out, err := entryOut(second, entry, "install", bundle); err != nil {
+		t.Fatalf("install with LICENSE as a link failed: %v\n%s", err, out)
+	}
+	linked := filepath.Base(installedBundleDir(t, second))
+	if plain != linked {
+		t.Fatalf("a link to the same LICENSE changed the installed bundle's digest: %s as a regular file, %s as a link", plain, linked)
+	}
+}
