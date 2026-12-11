@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -30,7 +31,10 @@ func TestConsumeStopClassifiesWindowsACLRefusals(t *testing.T) {
 		{name: "private file with data denied to owner", dacl: userDenyData + userAllow, denyData: true, retry: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			directory := t.TempDir()
+			if test.denyData {
+				disableTestBackupPrivilege(t)
+			}
+			directory := privateStopTestDirectory(t)
 			current := Generation{PID: os.Getpid(), StartedAt: time.Now().UTC()}
 			stale := Generation{PID: current.PID, StartedAt: current.StartedAt.Add(-time.Minute)}
 			if err := RequestStop(directory, stale); err != nil {
@@ -85,6 +89,47 @@ func setStopRequestDACL(t *testing.T, path, entries string) {
 		t.Fatal(err)
 	}
 	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func privateStopTestDirectory(t *testing.T) string {
+	t.Helper()
+	directory := filepath.Join(t.TempDir(), "requests")
+	if err := project.MakePrivateDirectory(directory); err != nil {
+		t.Fatal(err)
+	}
+	return directory
+}
+
+// A service account with backup privilege can bypass the fixture's deny ACE.
+// Change only the copied token on this test's thread.
+func disableTestBackupPrivilege(t *testing.T) {
+	t.Helper()
+	runtime.LockOSThread()
+	if err := windows.ImpersonateSelf(windows.SecurityImpersonation); err != nil {
+		runtime.UnlockOSThread()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := windows.RevertToSelf(); err != nil {
+			t.Fatal(err)
+		}
+		runtime.UnlockOSThread()
+	})
+
+	var token windows.Token
+	if err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_ADJUST_PRIVILEGES, true, &token); err != nil {
+		t.Fatal(err)
+	}
+	defer token.Close()
+	name := windows.StringToUTF16Ptr("SeBackupPrivilege")
+	var privilege windows.Tokenprivileges
+	privilege.PrivilegeCount = 1
+	if err := windows.LookupPrivilegeValue(nil, name, &privilege.Privileges[0].Luid); err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.AdjustTokenPrivileges(token, false, &privilege, 0, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 }

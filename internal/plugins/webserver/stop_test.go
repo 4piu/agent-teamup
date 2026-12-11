@@ -22,7 +22,7 @@ func TestConsumeStopRetriesClaimAfterCleanupFailure(t *testing.T) {
 		{name: "new stale request", publishStale: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			directory := t.TempDir()
+			directory := privateStopTestDirectory(t)
 			t.Cleanup(func() { _ = os.Chmod(directory, 0o700) })
 			current := Generation{PID: os.Getpid(), StartedAt: time.Now().UTC()}
 			if err := RequestStop(directory, current); err != nil {
@@ -61,7 +61,7 @@ func TestConsumeStopRetriesClaimAfterCleanupFailure(t *testing.T) {
 }
 
 func TestConsumeStopRetriesClaimAfterReadFailure(t *testing.T) {
-	directory := t.TempDir()
+	directory := privateStopTestDirectory(t)
 	current := Generation{PID: os.Getpid(), StartedAt: time.Now().UTC()}
 	if err := RequestStop(directory, current); err != nil {
 		t.Fatal(err)
@@ -78,7 +78,7 @@ func TestConsumeStopRetriesClaimAfterReadFailure(t *testing.T) {
 }
 
 func TestConsumeStopDiscardsInvalidDocument(t *testing.T) {
-	directory := t.TempDir()
+	directory := privateStopTestDirectory(t)
 	current := Generation{PID: os.Getpid(), StartedAt: time.Now().UTC()}
 	if err := os.WriteFile(filepath.Join(directory, stopRequestFile), []byte(`{"format_version":`), 0o600); err != nil {
 		t.Fatal(err)
@@ -95,7 +95,7 @@ func TestConsumeStopDiscardsInvalidDocument(t *testing.T) {
 }
 
 func TestConsumeStopKeepsRequestPublishedWhileReading(t *testing.T) {
-	directory := t.TempDir()
+	directory := privateStopTestDirectory(t)
 	current := Generation{PID: os.Getpid(), StartedAt: time.Now().UTC()}
 	stale := Generation{PID: current.PID, StartedAt: current.StartedAt.Add(-time.Minute)}
 	if err := RequestStop(directory, stale); err != nil {
@@ -133,7 +133,7 @@ func TestConsumeStopDiscardsInvalidFileBeforeCurrentRequest(t *testing.T) {
 		{name: "directory with contents", withDirectory: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			directory := t.TempDir()
+			directory := privateStopTestDirectory(t)
 			current := Generation{PID: os.Getpid(), StartedAt: time.Now().UTC()}
 			path := filepath.Join(directory, stopRequestFile)
 			if test.withDirectory {
