@@ -341,5 +341,5 @@ func testReceipt(source string) (bundleReceipt, error) {
 	if err != nil {
 		return bundleReceipt{}, err
 	}
-	return receiptFromBundle(source, "fixture.service", "1.0.0", digest, manifestSHA, toolchain.ProgramName("fixture-service"), executableSHA)
+	return receiptFromBundle(source, false, "fixture.service", "1.0.0", digest, manifestSHA, toolchain.ProgramName("fixture-service"), executableSHA)
 }

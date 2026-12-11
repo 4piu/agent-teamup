@@ -307,7 +307,7 @@ func TestCleanupInstallStagesRequiresReceiptAndInspectsAllBeforeRemoval(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	receipt, err := receiptFromBundle(bundle, "fixture.service", "1.0.0", digest, manifestSHA, toolchain.ProgramName("fixture-service"), executableSHA)
+	receipt, err := receiptFromBundle(bundle, false, "fixture.service", "1.0.0", digest, manifestSHA, toolchain.ProgramName("fixture-service"), executableSHA)
 	if err != nil {
 		t.Fatal(err)
 	}

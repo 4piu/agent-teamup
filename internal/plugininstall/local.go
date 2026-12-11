@@ -118,8 +118,7 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 		return Result{}, err
 	}
 	pluginsRoot := filepath.Join(projectRoot, ".teamup", "programs", "plugins")
-	source, cleanupSource, err := followSourceLinks(filepath.Clean(source), pluginsRoot)
-	defer cleanupSource()
+	source, err = resolveSourceRoot(filepath.Clean(source), pluginsRoot)
 	if err != nil {
 		return Result{}, err
 	}
@@ -149,7 +148,7 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	if err != nil {
 		return Result{}, err
 	}
-	receipt, err := receiptFromBundle(source, manifest.PluginID, manifest.PluginVersion, digest, manifestSHA, executableRel, executableSHA)
+	receipt, err := receiptFromBundle(source, true, manifest.PluginID, manifest.PluginVersion, digest, manifestSHA, executableRel, executableSHA)
 	if err != nil {
 		return Result{}, err
 	}
@@ -160,7 +159,7 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	receipt.Files[executableRel] = entrypoint
 	// Re-read identity after hashing the complete source. A source that changes
 	// during acquisition is rejected again after the recorded copy is made.
-	validatedManifest, err := plugins.LoadManifest(filepath.Join(source, "manifest.json"))
+	validatedManifest, err := plugins.LoadBundleManifest(source)
 	if err != nil || validatedManifest.PluginID != manifest.PluginID || validatedManifest.PluginVersion != manifest.PluginVersion ||
 		validatedManifest.Entrypoint.Executable != filepath.Join(source, executableRel) {
 		return Result{}, &ContentError{Cause: errors.New("plugin source identity changed while it was inspected")}
@@ -252,7 +251,7 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 			if err := copyBundle(ctx, source, stage, executableRel); err != nil {
 				return err
 			}
-			copied, err := receiptFromBundle(stage, receipt.PluginID, receipt.Version, receipt.Digest,
+			copied, err := receiptFromBundle(stage, false, receipt.PluginID, receipt.Version, receipt.Digest,
 				receipt.ManifestSHA256, receipt.Executable, receipt.ExecutableSHA256)
 			if err != nil || !reflect.DeepEqual(copied, receipt) {
 				return &ContentError{Cause: errors.New("plugin source changed while it was copied")}
@@ -352,10 +351,6 @@ func validateBundleSource(ctx context.Context, source string) error {
 		if rel == ledgerName {
 			return errors.New("local plugin bundle contains reserved ownership filename")
 		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
 		if entry.IsDir() {
 			directories++
 			if directories > maxBundleFiles || strings.Count(rel, string(filepath.Separator)) >= 16 {
@@ -363,7 +358,11 @@ func validateBundleSource(ctx context.Context, source string) error {
 			}
 			return nil
 		}
-		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		info, err := sourceMemberInfo(path, entry, rel)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
 			return fmt.Errorf("%q in the plugin folder isn't a regular file; replace the link or folder with the file itself", rel)
 		}
 		files++
@@ -379,7 +378,7 @@ func validateBundleSource(ctx context.Context, source string) error {
 	// The room must be able to load the defaults, so they are checked before
 	// anything is created.
 	if _, statErr := os.Lstat(filepath.Join(source, defaultsDirectory)); statErr == nil {
-		return validateConfigDefaults(filepath.Join(source, defaultsDirectory))
+		return validateConfigDefaults(filepath.Join(source, defaultsDirectory), true)
 	}
 	return nil
 }
@@ -403,10 +402,6 @@ func copyBundle(ctx context.Context, source, stage, executableRel string) error 
 		if rel == ledgerName {
 			return errors.New("local plugin bundle contains reserved ownership filename")
 		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
 		target := filepath.Join(stage, rel)
 		if entry.IsDir() {
 			directories++
@@ -415,36 +410,35 @@ func copyBundle(ctx context.Context, source, stage, executableRel string) error 
 			}
 			return os.Mkdir(target, 0o700)
 		}
-		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		// The file is opened without waiting for a writer, and its type and
+		// size are read from the handle that is copied. A link the person
+		// made is the file it leads to.
+		input, info, err := openRegularFile(path)
+		if err != nil {
 			return fmt.Errorf("%q in the plugin folder isn't a regular file; replace the link or folder with the file itself", rel)
 		}
+		defer input.Close()
 		files++
 		total += info.Size()
 		if files > maxBundleFiles || total > maxBundleBytes {
 			return errors.New("local plugin bundle exceeds size or file-count limit")
 		}
+		if sourceCopyObserver != nil {
+			sourceCopyObserver(rel)
+		}
 		mode := os.FileMode(0o600)
 		if rel == executableRel || bundleExecutable(path, info) {
 			mode = 0o700
 		}
-		input, err := os.Open(path)
-		if err != nil {
-			return err
-		}
 		output, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 		if err != nil {
-			_ = input.Close()
 			return err
 		}
 		_, copyErr := io.CopyN(output, input, info.Size())
 		if copyErr == nil {
 			copyErr = output.Sync()
 		}
-		closeErr := errors.Join(input.Close(), output.Close())
-		if copyErr != nil {
-			return copyErr
-		}
-		return closeErr
+		return errors.Join(copyErr, output.Close())
 	})
 }
 
@@ -554,4 +548,42 @@ func checkInstalledDirectory(path string) error {
 		return fmt.Errorf("plugin path %s must be a directory", path)
 	}
 	return nil
+}
+
+// sourceCopyObserver, when set by a test, hears of each file just before its
+// bytes are copied.
+var sourceCopyObserver func(rel string)
+
+// sourceMemberInfo describes a member of a plugin folder the person chose. A
+// link the person made is the regular file it leads to; a link that leads
+// nowhere, loops, or leads to anything else is refused in plain words.
+func sourceMemberInfo(path string, entry os.DirEntry, rel string) (os.FileInfo, error) {
+	info, err := entry.Info()
+	if err != nil {
+		return nil, err
+	}
+	if entry.Type()&os.ModeSymlink == 0 {
+		return info, nil
+	}
+	followed, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("%q in the plugin folder is a link that leads nowhere; repair or remove it", rel)
+	}
+	if !followed.Mode().IsRegular() {
+		return nil, fmt.Errorf("%q in the plugin folder links to something other than a file; replace the link with the file itself", rel)
+	}
+	return followed, nil
+}
+
+// resolveSourceRoot follows a link to the plugin folder itself, once, and
+// refuses a folder that holds the project's own plugin store.
+func resolveSourceRoot(bundlePath, pluginsRoot string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(bundlePath)
+	if err != nil {
+		return "", fmt.Errorf("%s leads nowhere; check the path or the link", bundlePath)
+	}
+	if rel, err := filepath.Rel(resolved, pluginsRoot); err == nil && (rel == "." || safeRelative(rel)) {
+		return "", errors.New("plugin bundle cannot contain the project plugin store")
+	}
+	return resolved, nil
 }

@@ -62,10 +62,16 @@ func TestSCHEMACHECKContentCheck(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "config_schemas " + ownKey + ": schemas"},
-		{"symlink", func(t *testing.T, b string) {
+		{"link to a schema file", func(t *testing.T, b string) {
 			declareSchemas(t, b, map[string]string{ownKey: "own.json"})
 			writeBundleFile(t, b, "real.json", `{}`)
 			if err := os.Symlink("real.json", filepath.Join(b, "own.json")); err != nil {
+				t.Fatal(err)
+			}
+		}, ""},
+		{"link that leads nowhere", func(t *testing.T, b string) {
+			declareSchemas(t, b, map[string]string{ownKey: "own.json"})
+			if err := os.Symlink("missing.json", filepath.Join(b, "own.json")); err != nil {
 				t.Fatal(err)
 			}
 		}, "config_schemas " + ownKey + ": own.json"},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -43,7 +44,7 @@ func checkBundle(ctx context.Context, source string) (plugins.Manifest, error) {
 	if err := project.CheckDirectory(source); err != nil {
 		return empty, fmt.Errorf("bundle: %w", err)
 	}
-	manifest, err := plugins.LoadManifest(filepath.Join(source, "manifest.json"))
+	manifest, err := plugins.LoadBundleManifest(source)
 	if err != nil {
 		return empty, fmt.Errorf("manifest.json: %w", err)
 	}
@@ -67,7 +68,7 @@ func checkBundle(ctx context.Context, source string) (plugins.Manifest, error) {
 		return empty, err
 	}
 	for _, name := range []string{"manifest.json", executableRel, "THIRD_PARTY_NOTICES.txt"} {
-		if err := checkBundleRegular(filepath.Join(source, name)); err != nil {
+		if err := checkSourceRegular(filepath.Join(source, name)); err != nil {
 			return empty, fmt.Errorf("required bundle member %q: %w", name, err)
 		}
 	}
@@ -86,13 +87,7 @@ func checkDeclaredSchemas(source string, manifest plugins.Manifest) (map[string]
 	for _, key := range keys {
 		rel := manifest.ConfigSchemas[key]
 		path := filepath.Join(source, rel)
-		if err := checkBundleRegular(path); err != nil {
-			return nil, fmt.Errorf("config_schemas %s: %s: %w", key, rel, err)
-		}
-		if info, err := os.Lstat(path); err == nil && info.Size() > configprovider.MaxJSONSectionBytes {
-			return nil, fmt.Errorf("config_schemas %s: %s is larger than the limit of at most %d bytes", key, rel, configprovider.MaxJSONSectionBytes)
-		}
-		data, err := os.ReadFile(path)
+		data, err := readSourceMember(path, configprovider.MaxJSONSectionBytes)
 		if err != nil {
 			return nil, fmt.Errorf("config_schemas %s: %s: %w", key, rel, err)
 		}
@@ -148,3 +143,38 @@ func checkDirectory(path string) error {
 }
 
 func checkRegular(path string) error { return checkBundleRegular(path) }
+
+// checkSourceRegular accepts a regular file in a plugin folder the person
+// chose, or a link they made that leads to one.
+func checkSourceRegular(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", path)
+	}
+	return nil
+}
+
+// readSourceMember reads a member of a plugin folder the person chose, without
+// waiting on a pipe and never past limit bytes; the type and size are judged
+// on the handle that is read.
+func readSourceMember(path string, limit int64) ([]byte, error) {
+	file, info, err := openRegularFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	defer file.Close()
+	if info.Size() > limit {
+		return nil, fmt.Errorf("%s is larger than the limit of at most %d bytes", path, limit)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("%s is larger than the limit of at most %d bytes", path, limit)
+	}
+	return data, nil
+}

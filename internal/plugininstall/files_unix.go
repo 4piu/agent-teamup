@@ -59,8 +59,22 @@ func ensurePrivateDirectory(path string) error { return project.MakePrivateDirec
 // change to the file.
 func removeBundleFiles(string) error { return nil }
 
-// executableByInstaller reports whether the account installing can run the
-// file, judged on the file itself with the owner and group it really has.
-var executableByInstaller = func(path string, _ os.FileInfo) bool {
-	return syscall.Access(path, 1) == nil
+// openRegularFile opens a file without waiting for a writer, so a pipe cannot
+// block it, and returns the handle's own description. Only a regular file is
+// returned.
+func openRegularFile(path string) (*os.File, os.FileInfo, error) {
+	descriptor, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	file := os.NewFile(uintptr(descriptor), path)
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		_ = file.Close()
+		if err == nil {
+			err = errors.New("not a regular file")
+		}
+		return nil, nil, err
+	}
+	return file, info, nil
 }

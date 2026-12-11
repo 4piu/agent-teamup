@@ -209,7 +209,7 @@ func validDigest(value string) bool {
 	return true
 }
 
-func receiptFromBundle(path, pluginID, version, digest, manifestSHA, executable, executableSHA string) (bundleReceipt, error) {
+func receiptFromBundle(path string, followLinks bool, pluginID, version, digest, manifestSHA, executable, executableSHA string) (bundleReceipt, error) {
 	receipt := bundleReceipt{PluginID: pluginID, Version: version, Digest: digest,
 		ManifestSHA256: manifestSHA, Executable: executable, ExecutableSHA256: executableSHA,
 		Files: map[string]bundleFile{}, Directories: []string{}}
@@ -228,6 +228,11 @@ func receiptFromBundle(path, pluginID, version, digest, manifestSHA, executable,
 		info, err := entry.Info()
 		if err != nil {
 			return err
+		}
+		if followLinks && entry.Type()&os.ModeSymlink != 0 {
+			if info, err = os.Stat(member); err != nil {
+				return err
+			}
 		}
 		sha, err := toolchain.SHA256File(member)
 		if err != nil {

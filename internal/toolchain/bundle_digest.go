@@ -23,19 +23,23 @@ const (
 // executable bit, and file byte in WalkDir order. A changed ancillary file
 // therefore invalidates the selected bundle before another process starts.
 func BundleDigest(root string) (string, error) {
-	return bundleDigest(root, "")
+	return bundleDigest(root, "", false)
 }
 
 // BundleDigestForInstall fingerprints the source as it will be published.
 // The Unix installer gives the validated entrypoint owner-execute permission.
+//
+// A member that is a link the person made is fingerprinted as the regular file
+// it leads to, with that file's own permission bits; an installed bundle
+// (BundleDigest) never has links.
 func BundleDigestForInstall(root, entrypoint string) (string, error) {
 	if runtime.GOOS == "windows" {
-		return BundleDigest(root)
+		return bundleDigest(root, "", true)
 	}
-	return bundleDigest(root, entrypoint)
+	return bundleDigest(root, entrypoint, true)
 }
 
-func bundleDigest(root, installedEntrypoint string) (string, error) {
+func bundleDigest(root, installedEntrypoint string, followLinks bool) (string, error) {
 	hash := sha256.New()
 	files, directories, total := 0, 0, int64(0)
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
@@ -55,6 +59,11 @@ func bundleDigest(root, installedEntrypoint string) (string, error) {
 		info, err := entry.Info()
 		if err != nil {
 			return err
+		}
+		if followLinks && entry.Type()&os.ModeSymlink != 0 {
+			if info, err = os.Stat(path); err != nil {
+				return fmt.Errorf("plugin bundle member %q is a link that leads nowhere", rel)
+			}
 		}
 		if entry.IsDir() {
 			directories++

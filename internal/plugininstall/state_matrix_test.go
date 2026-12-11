@@ -4,6 +4,7 @@ package plugininstall
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -225,24 +226,6 @@ func TestSourceEveryFolderAndMemberState(t *testing.T) {
 	}
 }
 
-func TestSourceCopyIsRemovedWhateverHappens(t *testing.T) {
-	scratch := t.TempDir()
-	t.Setenv("TMPDIR", scratch)
-	root := testProject(t)
-	bundle := testBundle(t, "1.0.0")
-	moveOutAndLink(t, filepath.Join(bundle, "LICENSE"))
-	if err := os.Remove(filepath.Join(bundle, "THIRD_PARTY_NOTICES.txt")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := InstallLocal(context.Background(), root, bundle); err == nil {
-		t.Fatal("incomplete bundle installed")
-	}
-	if entries, _ := os.ReadDir(scratch); len(entries) != 0 {
-		t.Fatalf("scratch copy left behind: %v", entries)
-	}
-	_ = toolchain.ProgramName
-}
-
 func assertInstall(t *testing.T, err error, refused string) {
 	t.Helper()
 	if refused == "" {
@@ -262,8 +245,15 @@ func moveOutAndLink(t *testing.T, path string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	outside := filepath.Join(t.TempDir(), filepath.Base(path))
 	writeTestFile(t, outside, string(data))
+	if err := os.Chmod(outside, info.Mode().Perm()); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
@@ -324,51 +314,6 @@ func TestReinstallLeavesPermissionsOfLinkedFilesAlone(t *testing.T) {
 	}
 }
 
-// The installer's own right to run the entrypoint decides the copy's execute
-// bit, in both directions, whatever its mode bits say; every other member
-// keeps the bits it has.
-func TestSourceLinkCopyCarriesInstallerExecuteAccess(t *testing.T) {
-	for _, c := range []struct {
-		name       string
-		mode       os.FileMode
-		executable bool
-	}{
-		{"mode says no, installer can run it", 0o650, true},
-		{"mode says yes, installer cannot run it", 0o740, false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			saved := executableByInstaller
-			executableByInstaller = func(string, os.FileInfo) bool { return c.executable }
-			defer func() { executableByInstaller = saved }()
-			source := t.TempDir()
-			program := filepath.Join(source, "program")
-			other := filepath.Join(source, "other")
-			for _, path := range []string{program, other} {
-				writeTestFile(t, path, "x")
-				if err := os.Chmod(path, c.mode); err != nil {
-					t.Fatal(err)
-				}
-			}
-			copyDir := t.TempDir()
-			if err := copyFollowingLinks(source, copyDir, program); err != nil {
-				t.Fatal(err)
-			}
-			info, err := os.Stat(filepath.Join(copyDir, "program"))
-			wantProgram := (c.mode | 0o600) &^ 0o111
-			if c.executable {
-				wantProgram |= 0o700
-			}
-			if err != nil || info.Mode().Perm() != wantProgram {
-				t.Fatalf("entrypoint mode = %v, %v; want %v", info, err, wantProgram)
-			}
-			info, err = os.Stat(filepath.Join(copyDir, "other"))
-			if err != nil || info.Mode().Perm() != c.mode|0o600 {
-				t.Fatalf("other member mode = %v, %v; want %v", info, err, c.mode|0o600)
-			}
-		})
-	}
-}
-
 // Following a link in the source changes neither the bundle's identity nor how
 // its settings file is judged.
 func TestSourceLinkKeepsDigestAndSettingsCheck(t *testing.T) {
@@ -410,62 +355,91 @@ func TestSourceLinkKeepsDigestAndSettingsCheck(t *testing.T) {
 	})
 }
 
-// One cell per kind of member: following a link in the source leaves each
-// member's permission bits as they are, apart from owner read and write, and
-// changes only the entrypoint's execute bit.
-func TestSourceLinkCopyKeepsEveryMemberKindsBits(t *testing.T) {
-	source := t.TempDir()
-	members := map[string]string{
-		"program":                       "entrypoint",
-		"manifest.json":                 "manifest",
-		"config-defaults/settings.json": "default config",
-		"data/ordinary":                 "ordinary file",
-		"THIRD_PARTY_NOTICES.txt":       "notices",
+// One cell per kind of member: whether an unrelated member is a link, or the
+// member itself is, changes nothing about the bundle's identity. Every member
+// has permission bits that matter to some check (0650: group execute).
+func TestLinkingAnyMemberKindKeepsTheBundleIdentity(t *testing.T) {
+	kinds := map[string]string{
+		"entrypoint":     toolchain.ProgramName("fixture-service"),
+		"manifest":       "manifest.json",
+		"default config": filepath.Join(defaultsDirectory, defaultsFile),
+		"ordinary file":  "data/ordinary",
+		"notices":        "THIRD_PARTY_NOTICES.txt",
 	}
-	for rel := range members {
-		writeTestFile(t, filepath.Join(source, rel), "x")
-		if err := os.Chmod(filepath.Join(source, rel), 0o650); err != nil {
-			t.Fatal(err)
+	digest := func(t *testing.T, link string) string {
+		root := testProject(t)
+		bundle := testBundle(t, "1.0.0")
+		writeTestFile(t, filepath.Join(bundle, defaultsDirectory, defaultsFile), "{}")
+		writeTestFile(t, filepath.Join(bundle, "data", "ordinary"), "ordinary")
+		for kind, rel := range kinds {
+			if kind == "entrypoint" || kind == "manifest" {
+				continue // their bits must stay as the fixture made them
+			}
+			if err := os.Chmod(filepath.Join(bundle, rel), 0o640); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	saved := executableByInstaller
-	executableByInstaller = func(string, os.FileInfo) bool { return false }
-	defer func() { executableByInstaller = saved }()
-	copyDir := t.TempDir()
-	if err := copyFollowingLinks(source, copyDir, filepath.Join(source, "program")); err != nil {
-		t.Fatal(err)
-	}
-	for rel, kind := range members {
-		info, err := os.Stat(filepath.Join(copyDir, rel))
+		if link != "" {
+			moveOutAndLink(t, filepath.Join(bundle, link))
+		}
+		installed, err := InstallLocal(context.Background(), root, bundle)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("link=%q: %v", link, err)
 		}
-		want := os.FileMode(0o650 | 0o600)
-		if kind == "entrypoint" {
-			want = 0o600 | 0o040 // installer cannot run it: no execute bits
+		return installed.Digest
+	}
+	plain := digest(t, "")
+	for kind, rel := range kinds {
+		if got := digest(t, rel); got != plain {
+			t.Errorf("linking the %s changed the digest: %s vs %s", kind, got, plain)
 		}
-		if info.Mode().Perm() != want {
-			t.Errorf("%s (%s): mode %v, want %v", rel, kind, info.Mode().Perm(), want)
+	}
+	if got := digest(t, "LICENSE"); got != plain {
+		t.Errorf("linking an unrelated file changed the digest: %s vs %s", got, plain)
+	}
+}
+
+// installWithin runs an install and fails the test if it does not return in
+// time. A pipe the install is stuck on is opened for writing so it can finish.
+func installWithin(t *testing.T, root, source string, pipes ...string) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() {
+		_, err := InstallLocal(context.Background(), root, source)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(10 * time.Second):
+		for _, pipe := range pipes {
+			if unblock, err := os.OpenFile(pipe, os.O_RDWR|syscall.O_NONBLOCK, 0); err == nil {
+				defer unblock.Close()
+			}
 		}
+		<-done
+		t.Fatal("install did not return")
+		return nil
 	}
 }
 
 // An unrelated link must not make an unreadable or oversized manifest hang or
-// be read before it is judged: the install refuses it as it does without the
-// link.
+// be copied before it is judged: the install refuses it as it does without
+// the link.
 func TestLinkedSourceRefusesInvalidManifestsPromptly(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		prepare func(t *testing.T, manifest string)
+		refused string
 	}{
 		{"pipe", func(t *testing.T, manifest string) {
 			if err := syscall.Mkfifo(manifest, 0o600); err != nil {
 				t.Skipf("pipes unavailable: %v", err)
 			}
-		}},
+		}, "plugin manifest is not a regular file"},
 		{"oversized", func(t *testing.T, manifest string) {
 			writeTestFile(t, manifest, strings.Repeat(" ", 300*1024))
-		}},
+		}, "plugin manifest size must be between 1 and"},
 	} {
 		for _, withLink := range []bool{false, true} {
 			name := c.name + " without a link"
@@ -473,6 +447,9 @@ func TestLinkedSourceRefusesInvalidManifestsPromptly(t *testing.T) {
 				name = c.name + " with an unrelated link"
 			}
 			t.Run(name, func(t *testing.T) {
+				var copied []string
+				sourceCopyObserver = func(rel string) { copied = append(copied, rel) }
+				defer func() { sourceCopyObserver = nil }()
 				root := testProject(t)
 				bundle := testBundle(t, "1.0.0")
 				manifest := filepath.Join(bundle, "manifest.json")
@@ -483,18 +460,14 @@ func TestLinkedSourceRefusesInvalidManifestsPromptly(t *testing.T) {
 				if withLink {
 					moveOutAndLink(t, filepath.Join(bundle, "LICENSE"))
 				}
-				done := make(chan error, 1)
-				go func() {
-					_, err := InstallLocal(context.Background(), root, bundle)
-					done <- err
-				}()
-				select {
-				case err := <-done:
-					if err == nil {
-						t.Fatal("install accepted an invalid manifest")
+				err := installWithin(t, root, bundle, manifest)
+				if err == nil || !strings.Contains(err.Error(), c.refused) {
+					t.Fatalf("error = %v, want it to contain %q", err, c.refused)
+				}
+				for _, rel := range copied {
+					if rel == "manifest.json" {
+						t.Fatal("the manifest's bytes were copied before it was judged")
 					}
-				case <-time.After(5 * time.Second):
-					t.Fatal("install did not return")
 				}
 			})
 		}
@@ -502,28 +475,35 @@ func TestLinkedSourceRefusesInvalidManifestsPromptly(t *testing.T) {
 }
 
 // With an unrelated link present, no member kind is read, opened or copied
-// before its type and size are judged: each is refused promptly.
+// before its type and size are judged: each is refused promptly with its own
+// words, and none of its bytes were copied.
 func TestLinkedSourceJudgesEveryMemberKindBeforeReadingIt(t *testing.T) {
 	cases := []struct {
 		name    string
-		prepare func(t *testing.T, bundle string)
+		prepare func(t *testing.T, bundle string) (pipe string)
+		refused string
+		member  string
 	}{
-		{"pipe member", func(t *testing.T, bundle string) {
-			if err := syscall.Mkfifo(filepath.Join(bundle, "pipe"), 0o600); err != nil {
+		{"pipe member", func(t *testing.T, bundle string) string {
+			pipe := filepath.Join(bundle, "pipe")
+			if err := syscall.Mkfifo(pipe, 0o600); err != nil {
 				t.Skipf("pipes unavailable: %v", err)
 			}
-		}},
-		{"link to a pipe", func(t *testing.T, bundle string) {
+			return pipe
+		}, "isn't a regular file", "pipe"},
+		{"link to a pipe", func(t *testing.T, bundle string) string {
 			pipe := filepath.Join(t.TempDir(), "pipe")
 			if err := syscall.Mkfifo(pipe, 0o600); err != nil {
 				t.Skipf("pipes unavailable: %v", err)
 			}
 			symlinkTest(t, pipe, filepath.Join(bundle, "extra"))
-		}},
-		{"link to a device", func(t *testing.T, bundle string) {
+			return pipe
+		}, "something other than a file", "extra"},
+		{"link to a device", func(t *testing.T, bundle string) string {
 			symlinkTest(t, "/dev/null", filepath.Join(bundle, "extra"))
-		}},
-		{"file over the size limit", func(t *testing.T, bundle string) {
+			return ""
+		}, "something other than a file", "extra"},
+		{"file over the size limit", func(t *testing.T, bundle string) string {
 			file, err := os.Create(filepath.Join(bundle, "big"))
 			if err != nil {
 				t.Fatal(err)
@@ -532,47 +512,75 @@ func TestLinkedSourceJudgesEveryMemberKindBeforeReadingIt(t *testing.T) {
 			if err := file.Truncate(maxBundleBytes + 1); err != nil {
 				t.Skipf("sparse files unavailable: %v", err)
 			}
-		}},
-		{"too many files", func(t *testing.T, bundle string) {
+			return ""
+		}, "exceeds size or file-count limit", "big"},
+		{"too many files", func(t *testing.T, bundle string) string {
 			for i := 0; i <= maxBundleFiles; i++ {
-				writeTestFile(t, filepath.Join(bundle, "many", strings.Repeat("a", 1)+string(rune('a'+i%26))+string(rune('a'+i/26%26))), "x")
+				writeTestFile(t, filepath.Join(bundle, "many", fmt.Sprintf("f%03d", i)), "x")
 			}
-		}},
-		{"folders too deep", func(t *testing.T, bundle string) {
+			return ""
+		}, "exceeds size or file-count limit", ""},
+		{"too many folders", func(t *testing.T, bundle string) string {
+			for i := 0; i <= maxBundleFiles; i++ {
+				if err := os.MkdirAll(filepath.Join(bundle, "dirs", fmt.Sprintf("d%03d", i)), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return ""
+		}, "exceeds directory-count or depth limit", ""},
+		{"folders too deep", func(t *testing.T, bundle string) string {
 			deep := bundle
-			for i := 0; i < 20; i++ {
+			for i := 0; i < 17; i++ {
 				deep = filepath.Join(deep, "d")
 			}
-			writeTestFile(t, filepath.Join(deep, "x"), "x")
-		}},
+			if err := os.MkdirAll(deep, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			return ""
+		}, "exceeds directory-count or depth limit", ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			scratch := t.TempDir()
 			t.Setenv("TMPDIR", scratch)
+			var copied []string
+			sourceCopyObserver = func(rel string) { copied = append(copied, rel) }
+			defer func() { sourceCopyObserver = nil }()
 			root := testProject(t)
 			bundle := testBundle(t, "1.0.0")
 			moveOutAndLink(t, filepath.Join(bundle, "LICENSE"))
-			c.prepare(t, bundle)
-			done := make(chan error, 1)
-			go func() {
-				_, err := InstallLocal(context.Background(), root, bundle)
-				done <- err
-			}()
-			select {
-			case err := <-done:
-				if err == nil {
-					t.Fatal("install accepted it")
-				}
-			case <-time.After(10 * time.Second):
-				t.Fatal("install did not return")
+			pipe := c.prepare(t, bundle)
+			err := installWithin(t, root, bundle, pipe)
+			if err == nil || !strings.Contains(err.Error(), c.refused) {
+				t.Fatalf("error = %v, want it to contain %q", err, c.refused)
 			}
-			for _, e := range readDirNames(scratch) {
-				if strings.HasPrefix(e, "teamup-plugin-source-") {
-					t.Fatalf("scratch copy left behind: %s", e)
+			for _, rel := range copied {
+				if rel == c.member && c.member != "" {
+					t.Fatalf("%s was copied before it was judged", rel)
+				}
+			}
+			for _, name := range readDirNames(scratch) {
+				if strings.HasPrefix(name, "teamup-plugin-source-") {
+					t.Fatalf("scratch copy left behind: %s", name)
 				}
 			}
 		})
+	}
+}
+
+// The deepest folder the no-link check allows, with a file inside it, still
+// installs when an unrelated link is present.
+func TestLinkedSourceKeepsTheNoLinkDepthRule(t *testing.T) {
+	root := testProject(t)
+	bundle := testBundle(t, "1.0.0")
+	moveOutAndLink(t, filepath.Join(bundle, "LICENSE"))
+	deep := bundle
+	for i := 0; i < 16; i++ {
+		deep = filepath.Join(deep, "d")
+	}
+	writeTestFile(t, filepath.Join(deep, "x"), "x")
+	if err := installWithin(t, root, bundle); err != nil {
+		t.Fatalf("deepest allowed folder with a file refused: %v", err)
 	}
 }
 

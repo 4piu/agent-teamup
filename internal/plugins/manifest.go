@@ -62,32 +62,88 @@ func readManifest(path string) (string, []byte, error) {
 		return "", nil, fmt.Errorf("resolve plugin manifest path: %w", err)
 	}
 	canonical = filepath.Clean(canonical)
-	file, err := openManifest(canonical)
+	data, err := readManifestFile(canonical)
 	if err != nil {
 		return "", nil, err
+	}
+	return canonical, data, nil
+}
+
+// readManifestFile reads a manifest through one open handle: it must be a
+// regular file within the size limit, and no more than the limit is read.
+func readManifestFile(canonical string) ([]byte, error) {
+	file, err := openManifest(canonical)
+	if err != nil {
+		return nil, err
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return "", nil, fmt.Errorf("inspect plugin manifest: %w", err)
+		return nil, fmt.Errorf("inspect plugin manifest: %w", err)
 	}
 	if !info.Mode().IsRegular() {
-		return "", nil, errors.New("plugin manifest is not a regular file")
+		return nil, errors.New("plugin manifest is not a regular file")
 	}
 	if info.Size() < 1 || info.Size() > MaxManifestBytes {
-		return "", nil, fmt.Errorf("plugin manifest size must be between 1 and %d bytes", MaxManifestBytes)
+		return nil, fmt.Errorf("plugin manifest size must be between 1 and %d bytes", MaxManifestBytes)
 	}
 	data, err := io.ReadAll(io.LimitReader(file, MaxManifestBytes+1))
 	if err != nil {
-		return "", nil, fmt.Errorf("read plugin manifest: %w", err)
+		return nil, fmt.Errorf("read plugin manifest: %w", err)
 	}
 	if len(data) > MaxManifestBytes {
-		return "", nil, fmt.Errorf("plugin manifest exceeds %d bytes", MaxManifestBytes)
+		return nil, fmt.Errorf("plugin manifest exceeds %d bytes", MaxManifestBytes)
 	}
 	if !utf8.Valid(data) {
-		return "", nil, errors.New("plugin manifest is not valid UTF-8")
+		return nil, errors.New("plugin manifest is not valid UTF-8")
 	}
-	return canonical, data, nil
+	return data, nil
+}
+
+// LoadBundleManifest reads the manifest of an unpacked bundle folder the
+// person chose. The manifest, and the program it names, may be links the
+// person made: they are read as the files they lead to, and the program is
+// named inside the folder, where the bundle will hold it. The folder path
+// must already be canonical.
+func LoadBundleManifest(directory string) (Manifest, error) {
+	path := filepath.Join(directory, "manifest.json")
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("%w: resolve plugin manifest path: %w", ErrInvalidManifest, err)
+	}
+	data, err := readManifestFile(filepath.Clean(target))
+	if err != nil {
+		return Manifest{}, fmt.Errorf("%w: %w", ErrInvalidManifest, err)
+	}
+	manifest, err := decodeManifest(data)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("%w: plugin manifest %q: %w", ErrInvalidManifest, path, err)
+	}
+	manifest.Path = path
+	manifest.Entrypoint.Executable, err = resolveBundleExecutable(directory, manifest.Entrypoint.Executable)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("%w: plugin manifest %q entrypoint: %w", ErrInvalidManifest, path, err)
+	}
+	return manifest, nil
+}
+
+func resolveBundleExecutable(directory, declared string) (string, error) {
+	candidate := declared
+	if !filepath.IsAbs(candidate) {
+		candidate = filepath.Join(directory, candidate)
+		if !pathWithinDirectory(directory, candidate) {
+			return "", errors.New("relative executable resolves outside the manifest directory")
+		}
+	}
+	candidate = filepath.Clean(candidate)
+	target, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return "", fmt.Errorf("resolve executable: %w", err)
+	}
+	if err := checkManifestExecutable(target); err != nil {
+		return "", err
+	}
+	return candidate, nil
 }
 
 func decodeManifest(data []byte) (Manifest, error) {
