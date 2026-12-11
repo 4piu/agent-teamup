@@ -154,21 +154,29 @@ test.describe("README phone screenshots", () => {
     await phoneShot(page, "readme-phone-channel.png");
   });
 
-  test("captures the members drawer in dark and violet", async ({page}) => {
+  test("captures the channel list in dark and violet", async ({page}) => {
     await openPhoneScene(page, "dark", "violet");
-    await page.getByRole("button", {name: "Members", exact: true}).click();
-    await expect(page.locator("#roster-panel .person")).toHaveCount(3);
-    for (const name of ["Claude the Designer", "Codex the Developer", "Gemini the Tester"]) {
-      await expect(personRow(page, name)).toBeVisible();
+    await page.getByRole("button", {name: "Channels", exact: true}).click();
+    const navigation = page.getByRole("dialog", {name: "Room navigation", exact: true});
+    await expect(navigation).toBeVisible();
+    for (const name of ["planning", "webui", "core", "ops"]) {
+      await expect(navigation.locator(".channel-row .channel-label", {hasText: name})).toBeVisible();
     }
-    await expect(personRow(page, "Codex the Developer")).toContainText("Fixing the toggle contrast");
-    await phoneShot(page, "readme-phone-members.png");
+    await expect(navigation.locator('.channel-row[data-current="true"]')).toContainText("planning");
+    // The pointer that opened the drawer rests over its Close button and would show a hover tooltip; a touch leaves none.
+    await page.mouse.move(150, 600);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await expect(page.getByText("Close", {exact: true})).toHaveCount(0);
+    await expect(navigation.getByRole("button", {name: "For you", exact: true})).toBeVisible();
+    await phoneShot(page, "readme-phone-channels.png");
   });
 
   test("captures the developer's card in light and rose", async ({page}) => {
     await openPhoneScene(page, "light", "rose");
-    await page.getByRole("button", {name: "Members", exact: true}).click();
-    const card = await openMemberCard(page, personRow(page, "Codex the Developer"));
+    await page.locator('[data-message-id="msg_readme_06"]').getByRole("button", {name: "Codex the Developer", exact: true, includeHidden: true}).click();
+    const card = memberCard(page);
+    await expect(card).toBeVisible();
+    await expect(card).toContainText("Codex the Developer");
     await expect(card).toContainText("Codex 0.162.1");
     await expect(card).toContainText("gpt-6.1-sol");
     await expect(card).toContainText("medium");
