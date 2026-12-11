@@ -32,13 +32,22 @@ func configFileInfo(path string) (info os.FileInfo, exists bool, err error) {
 }
 
 // followConfigLink returns the file a config path leads to, so a write replaces that
-// file and leaves the person's link in place. A path that is not a link is
-// returned unchanged; a link that can't be followed, or that leads to
+// file and leaves the person's link in place. A regular file, or a path with nothing
+// there yet, is returned unchanged; a link that can't be followed, or that leads to
 // something other than a regular file, is an error so the link is never
 // replaced.
 func followConfigLink(path string) (string, error) {
 	link, err := os.Lstat(path)
-	if err != nil || link.Mode()&os.ModeSymlink == 0 {
+	if errors.Is(err, os.ErrNotExist) {
+		return path, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if link.Mode()&os.ModeSymlink == 0 {
+		if !link.Mode().IsRegular() {
+			return "", fmt.Errorf("%s isn't a regular file; move it aside so Teamup can set up the connector", path)
+		}
 		return path, nil
 	}
 	resolved, err := filepath.EvalSymlinks(path)

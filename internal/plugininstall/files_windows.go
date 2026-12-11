@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unsafe"
 
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/project"
@@ -50,3 +51,29 @@ func sealBundleFile(path string, mode os.FileMode) error {
 }
 
 func ensurePrivateDirectory(path string) error { return project.MakePrivateDirectoryIfAbsent(path) }
+
+// removeBundleFiles unlinks each file of a published bundle by name, ignoring
+// its read-only mark, so a file the bundle shares with another name keeps the
+// attributes that name sees.
+func removeBundleFiles(root string) error {
+	return filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil || entry.IsDir() {
+			return walkErr
+		}
+		name, err := windows.UTF16PtrFromString(path)
+		if err != nil {
+			return err
+		}
+		handle, err := windows.CreateFile(name, windows.DELETE, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+			nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+		if err != nil {
+			return &os.PathError{Op: "open", Path: path, Err: err}
+		}
+		defer windows.CloseHandle(handle)
+		flags := uint32(windows.FILE_DISPOSITION_DELETE | windows.FILE_DISPOSITION_POSIX_SEMANTICS | windows.FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE)
+		if err := windows.SetFileInformationByHandle(handle, windows.FileDispositionInfoEx, (*byte)(unsafe.Pointer(&flags)), 4); err != nil {
+			return &os.PathError{Op: "remove", Path: path, Err: err}
+		}
+		return nil
+	})
+}

@@ -272,7 +272,7 @@ func InspectOwnedBundles(projectRoot string) (OwnedInventory, error) {
 			result.Files[absolute] = file.SHA256
 		}
 		stage := ownedStage{path: bundleStagePath(projectRoot, receipt), files: receipt.Files, dirs: receipt.Directories}
-		inspected, present, err := inspectOwnedStage(stage)
+		inspected, present, err := inspectOwnedStage(stage, false)
 		if err != nil {
 			return OwnedInventory{}, fmt.Errorf("managed plugin stage differs from ledger: %w", err)
 		}

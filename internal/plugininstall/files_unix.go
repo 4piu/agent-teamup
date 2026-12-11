@@ -54,3 +54,7 @@ func sealBundleFile(path string, mode os.FileMode) error {
 }
 
 func ensurePrivateDirectory(path string) error { return project.MakePrivateDirectoryIfAbsent(path) }
+
+// removeBundleFiles has nothing to do here: removing a file by name needs no
+// change to the file.
+func removeBundleFiles(string) error { return nil }

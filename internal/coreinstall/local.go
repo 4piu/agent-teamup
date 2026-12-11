@@ -145,6 +145,7 @@ func Install(options Options) error {
 	if (*sourceKind == "file" || *sourceKind == "local") && *sourceRef == "" {
 		*sourceRef = *selectedBinary
 	}
+	originalBinary := *selectedBinary
 	if *selectedBinary, err = followBinaryLink(*selectedBinary); err != nil {
 		return err
 	}
@@ -153,7 +154,7 @@ func Install(options Options) error {
 		return err
 	}
 	if err := ownedExecutable(*selectedBinary, info); err != nil {
-		return fmt.Errorf("source binary: %w", err)
+		return fmt.Errorf("source binary %s: %w", originalBinary, err)
 	}
 	if _, err := management.Probe(*selectedBinary); err != nil {
 		return err

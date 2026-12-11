@@ -444,3 +444,94 @@ func TestReinstallLeavesPermissionsOfLinkedFilesAlone(t *testing.T) {
 		t.Fatalf("selected bundle missing after reinstall: %v", err)
 	}
 }
+
+func TestInterruptedRepairIsSettledByTheNextInstall(t *testing.T) {
+	for _, publishedFirst := range []bool{false, true} {
+		root := testProject(t)
+		bundle := testBundle(t, "1.0.0")
+		installed, err := InstallLocal(context.Background(), root, bundle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		final := filepath.Dir(installed.ManifestPath)
+		aside := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(final))), ".install-"+installed.Digest+".replaced")
+		if publishedFirst {
+			if err := copyTreeForTestErr(final, aside); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.Rename(final, aside); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := InstallLocal(context.Background(), root, bundle); err != nil {
+			t.Fatalf("install after an interrupted repair (published=%v): %v", publishedFirst, err)
+		}
+		if _, err := os.Stat(installed.ManifestPath); err != nil {
+			t.Fatalf("bundle missing after settling: %v", err)
+		}
+		if _, err := os.Lstat(aside); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("set-aside copy remains: %v", err)
+		}
+	}
+}
+
+func copyTreeForTestErr(source, target string) error {
+	return filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, _ := filepath.Rel(source, path)
+		destination := filepath.Join(target, rel)
+		if entry.IsDir() {
+			return os.MkdirAll(destination, 0o700)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(destination, data, 0o600)
+	})
+}
+
+func TestSourceLinkDoesNotChangeWhatInstalls(t *testing.T) {
+	t.Run("project root with a link is still refused", func(t *testing.T) {
+		root := testProject(t)
+		if err := os.WriteFile(filepath.Join(root, "file"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(root, "file"), filepath.Join(root, "link")); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		if _, err := InstallLocal(context.Background(), root, root); err == nil || !strings.Contains(err.Error(), "cannot contain the project plugin store") {
+			t.Fatalf("project root as a source = %v", err)
+		}
+	})
+	t.Run("entrypoint keeps its permissions", func(t *testing.T) {
+		root := testProject(t)
+		bundle := testBundle(t, "1.0.0")
+		if err := os.Symlink(filepath.Join(bundle, "LICENSE"), filepath.Join(bundle, "LICENSE-link")); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		if _, err := InstallLocal(context.Background(), root, bundle); err != nil {
+			t.Fatalf("install with an unrelated link: %v", err)
+		}
+	})
+}
+
+func TestDeleteInventoryIgnoresEditedPublicationStage(t *testing.T) {
+	root := testProject(t)
+	installed, err := InstallLocal(context.Background(), root, testBundle(t, "1.0.0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	final := filepath.Dir(installed.ManifestPath)
+	stage := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(final))), ".install-"+installed.Digest)
+	if err := copyTreeForTestErr(final, stage); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stage, "manifest.json"), []byte("edited"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InspectOwnedBundles(root); err != nil {
+		t.Fatalf("edited publication stage refused: %v", err)
+	}
+}

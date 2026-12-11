@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"time"
 
@@ -118,7 +117,8 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	if err != nil {
 		return Result{}, err
 	}
-	source, cleanupSource, err := followSourceLinks(filepath.Clean(source))
+	pluginsRoot := filepath.Join(projectRoot, ".teamup", "programs", "plugins")
+	source, cleanupSource, err := followSourceLinks(filepath.Clean(source), pluginsRoot)
 	defer cleanupSource()
 	if err != nil {
 		return Result{}, err
@@ -128,7 +128,6 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 		return Result{}, err
 	}
 	executableRel, _ := filepath.Rel(source, manifest.Entrypoint.Executable)
-	pluginsRoot := filepath.Join(projectRoot, ".teamup", "programs", "plugins")
 	if rel, err := filepath.Rel(source, pluginsRoot); err == nil && (rel == "." || safeRelative(rel)) {
 		return Result{}, errors.New("plugin bundle cannot contain the project plugin store")
 	}
@@ -272,7 +271,9 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 					return fmt.Errorf("restore the plugin files: %w", err)
 				}
 				if err := os.Rename(stage, finalDir); err != nil {
-					_ = os.Rename(aside, finalDir)
+					if restoreErr := os.Rename(aside, finalDir); restoreErr != nil {
+						return fmt.Errorf("restore the plugin files: %w; the previous copy is kept at %s: %v", err, aside, restoreErr)
+					}
 					return fmt.Errorf("restore the plugin files: %w", err)
 				}
 				if err := removeBundle(aside); err != nil {
@@ -457,17 +458,11 @@ func bundleDigest(root string) (string, error) {
 	return toolchain.BundleDigest(root)
 }
 
-// removeBundle deletes a published bundle. Only Windows needs its read-only
-// marks cleared first; elsewhere removing a file needs no change to the file,
-// which may be linked from outside the bundle.
+// removeBundle deletes a published bundle without changing the permissions of
+// its files, which may be linked from outside the bundle.
 func removeBundle(root string) error {
-	if runtime.GOOS == "windows" {
-		_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
-			if walkErr == nil && !entry.IsDir() {
-				_ = os.Chmod(path, 0o600)
-			}
-			return nil
-		})
+	if err := removeBundleFiles(root); err != nil {
+		return err
 	}
 	return os.RemoveAll(root)
 }

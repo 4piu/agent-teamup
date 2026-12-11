@@ -13,11 +13,16 @@ import (
 // the link leads to. A folder without links is used as it is. Otherwise the
 // followed contents are copied to a private scratch folder, and cleanup
 // removes it.
-func followSourceLinks(bundlePath string) (source string, cleanup func(), err error) {
+func followSourceLinks(bundlePath, pluginsRoot string) (source string, cleanup func(), err error) {
 	noop := func() {}
 	resolved, err := filepath.EvalSymlinks(bundlePath)
 	if err != nil {
 		return "", noop, fmt.Errorf("%s leads nowhere; check the path or the link", bundlePath)
+	}
+	// The folder the person named, not its scratch copy, must not hold the
+	// project's own plugin store.
+	if rel, err := filepath.Rel(resolved, pluginsRoot); err == nil && (rel == "." || safeRelative(rel)) {
+		return "", noop, errors.New("plugin bundle cannot contain the project plugin store")
 	}
 	hasLink := false
 	err = filepath.WalkDir(resolved, func(path string, entry os.DirEntry, walkErr error) error {
@@ -94,7 +99,7 @@ func copyFollowingLinks(source, target string) error {
 			return err
 		}
 		defer input.Close()
-		output, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm()&0o700|0o600)
+		output, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
 			return err
 		}
@@ -102,6 +107,11 @@ func copyFollowingLinks(source, target string) error {
 			_ = output.Close()
 			return err
 		}
-		return output.Close()
+		if err := output.Close(); err != nil {
+			return err
+		}
+		// Keep the permissions the source file has, so the entrypoint's
+		// execute access is judged as it would be without the link.
+		return os.Chmod(destination, info.Mode().Perm())
 	})
 }

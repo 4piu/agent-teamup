@@ -158,6 +158,9 @@ type inspectedStage struct {
 // receipts. It first validates every present stage and rejects any unrecorded
 // stage name, so one unknown member cannot cause a misleading partial cleanup.
 func recoverOwnedStages(root string, ledger bundleLedger) ([]string, error) {
+	if err := settleReplacedBundles(root, ledger); err != nil {
+		return nil, err
+	}
 	expected := map[string]ownedStage{}
 	for _, receipt := range ledger.Bundles {
 		bundle := ownedStage{path: bundleStagePath(root, receipt), files: receipt.Files, dirs: receipt.Directories}
@@ -175,7 +178,7 @@ func recoverOwnedStages(root string, ledger bundleLedger) ([]string, error) {
 	sort.Strings(paths)
 	inspected := make([]inspectedStage, 0, len(paths))
 	for _, path := range paths {
-		stage, present, err := inspectOwnedStage(expected[path])
+		stage, present, err := inspectOwnedStage(expected[path], true)
 		if err != nil {
 			return nil, fmt.Errorf("stage %s retained: %w", path, err)
 		}
@@ -205,7 +208,7 @@ func recoverOwnedStages(root string, ledger bundleLedger) ([]string, error) {
 	return removed, nil
 }
 
-func inspectOwnedStage(stage ownedStage) (inspectedStage, bool, error) {
+func inspectOwnedStage(stage ownedStage, verifyContent bool) (inspectedStage, bool, error) {
 	if _, err := os.Lstat(stage.path); errors.Is(err, os.ErrNotExist) {
 		return inspectedStage{}, false, nil
 	} else if err != nil {
@@ -243,9 +246,11 @@ func inspectOwnedStage(stage ownedStage) (inspectedStage, bool, error) {
 		if err := checkBundleRegular(path); err != nil {
 			return err
 		}
-		digest, err := toolchain.SHA256File(path)
-		if err != nil || digest != receipt.SHA256 {
-			return fmt.Errorf("file content changed: %s", rel)
+		if verifyContent {
+			digest, err := toolchain.SHA256File(path)
+			if err != nil || digest != receipt.SHA256 {
+				return fmt.Errorf("file content changed: %s", rel)
+			}
 		}
 		result.files = append(result.files, path)
 		return nil
@@ -254,7 +259,7 @@ func inspectOwnedStage(stage ownedStage) (inspectedStage, bool, error) {
 }
 
 func verifyCompleteOwnedStage(stage ownedStage) error {
-	inspected, present, err := inspectOwnedStage(stage)
+	inspected, present, err := inspectOwnedStage(stage, true)
 	if err != nil {
 		return err
 	}
@@ -395,6 +400,34 @@ func removeReceiptTree(root string, files map[string]bundleFile, dirs []string) 
 	}
 	if err := os.Remove(root); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	return nil
+}
+
+// settleReplacedBundles finishes a same-version repair that was interrupted
+// while the old copy was set aside. If the bundle is missing from its place,
+// the old copy goes back; otherwise the replacement is in place and the old
+// copy is removed.
+func settleReplacedBundles(root string, ledger bundleLedger) error {
+	for _, receipt := range ledger.Bundles {
+		aside := bundleStagePath(root, receipt) + ".replaced"
+		if _, err := os.Lstat(aside); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		final := filepath.Join(root, ".teamup", bundleKey(receipt))
+		if _, err := os.Lstat(final); errors.Is(err, os.ErrNotExist) {
+			if err := os.Rename(aside, final); err != nil {
+				return fmt.Errorf("put the plugin files back from %s: %w", aside, err)
+			}
+			continue
+		} else if err != nil {
+			return err
+		}
+		if err := removeBundle(aside); err != nil {
+			return fmt.Errorf("remove the replaced plugin files at %s: %w", aside, err)
+		}
 	}
 	return nil
 }

@@ -1065,3 +1065,90 @@ func TestDestroyRemovesInstalledCoreWithoutComparingItToAPin(t *testing.T) {
 		t.Fatalf("core remains: %v", err)
 	}
 }
+
+// Every state a recognised state file can be in when delete previews and again
+// when it runs.
+func TestDestroyEveryKnownFileState(t *testing.T) {
+	type step func(t *testing.T, path string)
+	remove := func(t *testing.T, path string) {
+		if err := os.RemoveAll(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asFolder := func(t *testing.T, path string) {
+		remove(t, path)
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asLink := func(t *testing.T, path string) {
+		remove(t, path)
+		if err := os.Symlink(filepath.Join(filepath.Dir(path), "elsewhere"), path); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+	edit := func(t *testing.T, path string) { writeTestFile(t, path, "edited by hand") }
+	widen := func(t *testing.T, path string) {
+		if err := os.Chmod(path, 0o666); err != nil {
+			t.Skipf("modes unavailable: %v", err)
+		}
+	}
+	cases := []struct {
+		name          string
+		beforePreview step
+		afterPreview  step
+		previewFails  bool
+		executeFails  bool
+	}{
+		{"regular", nil, nil, false, false},
+		{"missing", remove, nil, false, false},
+		{"wide permissions", widen, nil, false, false},
+		{"edited before preview", edit, nil, false, false},
+		{"folder", asFolder, nil, true, false},
+		{"link", asLink, nil, true, false},
+		{"edited after preview", nil, edit, false, false},
+		{"widened after preview", nil, widen, false, false},
+		{"replaced by a folder after preview", nil, asFolder, false, true},
+		{"replaced by a link after preview", nil, asLink, false, true},
+		{"removed after preview", nil, remove, false, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			root := testRoot(t)
+			path := filepath.Join(root, ".teamup", "config.json")
+			writeTestFile(t, path, "one")
+			if c.beforePreview != nil {
+				c.beforePreview(t, path)
+			}
+			plan, err := Preview(context.Background(), root)
+			if c.previewFails {
+				if err == nil {
+					t.Fatal("preview accepted it")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("preview refused: %v", err)
+			}
+			if c.afterPreview != nil {
+				c.afterPreview(t, path)
+			}
+			err = Execute(context.Background(), plan)
+			if c.executeFails {
+				if err == nil {
+					t.Fatal("execute accepted a state that changed type")
+				}
+				if _, statErr := os.Stat(filepath.Join(root, ".teamup", "project.json")); statErr != nil {
+					t.Fatalf("a refused delete removed the binding: %v", statErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("execute refused: %v", err)
+			}
+			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("state file remains: %v", err)
+			}
+		})
+	}
+}
