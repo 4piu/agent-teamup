@@ -169,7 +169,14 @@ func TestHostStoreAcceptsDefinitionsThatDifferOnlyInCommentsAndSpacing(t *testin
 		older = strings.Replace(older, change[0], change[1], 1)
 	}
 	spaced := strings.Replace(older, "CREATE TABLE workers (", "CREATE   TABLE\tworkers  (\n\n", 1)
-	for name, ddl := range map[string]string{"older comments": older, "extra spacing": spaced} {
+	if !strings.Contains(hostDDL, "CHECK (id = 1)") {
+		t.Fatal("the schema has no CHECK (id = 1) to respace")
+	}
+	tight := strings.Replace(hostDDL, "CHECK (id = 1)", "CHECK(id=1)", 1)
+	commented := strings.Replace(hostDDL, "CHECK (id = 1)", "CHECK (id /* delimiter */=1)", 1)
+	formFeed := strings.Replace(hostDDL, "CHECK (id = 1)", "CHECK (id\f=\f1)", 1)
+	for name, ddl := range map[string]string{"older comments": older, "extra spacing": spaced, "no spaces around an operator": tight,
+		"comment between tokens": commented, "form feed": formFeed} {
 		path := storeCreatedWith(t, ddl)
 		store, err := OpenHostStore(context.Background(), path, "room", "host")
 		if err != nil {
@@ -200,6 +207,16 @@ func TestHostStoreRefusesRealDefinitionDifferencesDespiteMatchingComments(t *tes
 func TestNormalizeSchemaSQLKeepsQuotedText(t *testing.T) {
 	got := normalizeSchemaSQL("CREATE TABLE t (\n  a TEXT DEFAULT '-- not a  comment',  -- real comment\n  b TEXT /* block */ CHECK (b IN ('x',  'y'))\n)")
 	want := "CREATE TABLE t(a TEXT DEFAULT '-- not a  comment',b TEXT CHECK(b IN('x','y')))"
+	if again := normalizeSchemaSQL("CREATE TABLE t(a TEXT DEFAULT '-- not a  comment', b TEXT CHECK (b IN ('x','y')))"); again != want {
+		t.Fatalf("another layout gave %q", again)
+	}
+	// Two operator characters, or two words, stay apart.
+	if a, b := normalizeSchemaSQL("x = -1"), normalizeSchemaSQL("x =-1"); a != b || strings.Contains(a, "=-") {
+		t.Fatalf("operators ran together: %q %q", a, b)
+	}
+	if got := normalizeSchemaSQL("NOT   NULL /* c */ DEFAULT 1"); got != "NOT NULL DEFAULT 1" {
+		t.Fatalf("words ran together: %q", got)
+	}
 	if got != want {
 		t.Fatalf("got  %q\nwant %q", got, want)
 	}
