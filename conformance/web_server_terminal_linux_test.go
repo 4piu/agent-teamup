@@ -592,6 +592,9 @@ func privateSSHCommand(t *testing.T, harness *conformanceHarness, project string
 	for _, path := range []string{harness.root, environmentValue(harness.env, "TMPDIR"), environmentValue(harness.env, "XDG_RUNTIME_DIR")} {
 		sandbox = append(sandbox, "--bind", path, path)
 	}
+	if terminal {
+		sandbox = append(sandbox, "--unshare-pid")
+	}
 	sandbox = append(sandbox, "--ro-bind", dir, dir, "--remount-ro", "/")
 	server := exec.Command("bwrap", append(sandbox,
 		"--", sshd, "-D", "-e", "-f", "/dev/null", "-h", hostKey, "-p", port,
@@ -610,6 +613,9 @@ func privateSSHCommand(t *testing.T, harness *conformanceHarness, project string
 	t.Cleanup(func() {
 		_ = server.Process.Kill()
 		<-serverExit
+		if terminal && t.Failed() {
+			t.Logf("private SSH server:\n%s", serverOutput.String())
+		}
 	})
 	deadline := time.Now().Add(5 * time.Second)
 	for !strings.Contains(serverOutput.String(), "Server listening on 127.0.0.1 port "+port+".") {
@@ -630,17 +636,19 @@ func privateSSHCommand(t *testing.T, harness *conformanceHarness, project string
 		"TEAMUP_ENABLE_TEST_COMMANDS", "TEAMUP_TEST_EFFECT_DRAIN", "TEAMUP_TEST_IDLE_TIMEOUT", "TEAMUP_TEST_SHUTDOWN_BUDGET"} {
 		remote += " " + quote(name+"="+environmentValue(harness.env, name))
 	}
+	if terminal {
+		remote += ` SSH_CONNECTION="$SSH_CONNECTION"`
+	}
 	remote += " " + quote(harness.manager)
 	for _, argument := range arguments {
 		remote += " " + quote(argument)
 	}
-	terminalOption := "-T"
+	// The private non-root daemon cannot write system login records for
+	// a native SSH PTY. Allocate the menu's PTY inside the SSH session.
 	if terminal {
-		terminalOption = "-tt"
+		remote = "exec script -qefc " + quote("stty rows 36 cols 120 && "+remote) + " /dev/null"
 	}
-	// The Linux PTY arm covers terminal hangup. Use a normal SSH remote
-	// command here so the private non-root daemon needs no login records.
-	command := exec.Command("ssh", "-4", terminalOption, "-F", "/dev/null", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+	command := exec.Command("ssh", "-4", "-T", "-F", "/dev/null", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
 		"-o", "IdentityAgent=none", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+knownHosts,
 		"-o", "GlobalKnownHostsFile=/dev/null", "-o", "ConnectTimeout=5", "-i", clientKey, "-p", port, "localhost", remote)
 	command.Env = harness.env

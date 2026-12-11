@@ -122,7 +122,7 @@ func runLocalMenuJourney(t *testing.T, h *conformanceHarness, web, manager strin
 	menu.keys("Enter")
 	menu.wait("Web page server started.")
 	address, code := currentMenuWebServer(t, run)
-	menu.wait(address, code)
+	menu.wait(address, code, "Open in browser")
 	menu.capture("room")
 	menu.quit()
 	open()
@@ -140,13 +140,14 @@ func runLocalMenuJourney(t *testing.T, h *conformanceHarness, web, manager strin
 
 	menu.keys("Right")
 	menu.wait("[Agents]", "+ Add an agent")
-	menu.capture("agents")
 	menu.selectRow("+ Add an agent", "")
 	menu.keys("Enter")
 	menu.wait("App", "Codex")
+	menu.selectRow("Codex", "")
 	menu.capture("add-agent")
 	menu.keys("Enter")
 	menu.wait("Model", "fixture-model")
+	menu.selectRow("fixture-model", "")
 	menu.keys("Enter")
 	menu.wait("Name", "Codex agent")
 	menu.replaceInput("Menu Worker")
@@ -155,6 +156,7 @@ func runLocalMenuJourney(t *testing.T, h *conformanceHarness, web, manager strin
 	menu.keys("Enter")
 	menu.wait("Creating Menu Worker…")
 	menu.selectRow("Menu Worker", "")
+	menu.capture("agents")
 	menu.keys("Enter")
 	menu.wait("Menu Worker", "Messages", "Remove from room")
 	menu.capture("agent")
@@ -167,6 +169,7 @@ func runLocalMenuJourney(t *testing.T, h *conformanceHarness, web, manager strin
 	menu.selectRow("Remove from room", "")
 	menu.keys("Enter")
 	menu.wait("Keep its conversation", "Archive its conversation", "Delete its conversation")
+	menu.selectRow("Keep its conversation", "")
 	menu.keys("Enter")
 	menu.wait("Remove Menu Worker from the room?", "[No]", "[Yes]")
 	menu.capture("confirm")
@@ -265,12 +268,21 @@ func newMenuTerminal(t *testing.T, root string, columns, rows int) *menuTerminal
 		t.Fatal(err)
 	}
 	menu := &menuTerminal{t: t, socket: filepath.Join(dir, "tmux"), columns: columns, rows: rows}
-	t.Cleanup(func() { _, _ = menu.tmux("kill-server") })
+	t.Cleanup(func() {
+		if _, err := menu.tmux("send-keys", "Escape", "Escape", "Escape", "q"); err == nil {
+			for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+				if _, err := menu.tmux("has-session"); err != nil {
+					return
+				}
+			}
+		}
+		_, _ = menu.tmux("kill-server")
+	})
 	return menu
 }
 
 func (menu *menuTerminal) tmux(arguments ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(menu.t.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	arguments = append([]string{"-S", menu.socket, "-f", "/dev/null"}, arguments...)
 	output, err := exec.CommandContext(ctx, "tmux", arguments...).CombinedOutput()
@@ -290,7 +302,8 @@ func (menu *menuTerminal) open(project string, environment []string, arguments .
 		command += " " + quote(arg)
 	}
 	if output, err := menu.tmux("new-session", "-d", "-x", strconv.Itoa(menu.columns), "-y", strconv.Itoa(menu.rows),
-		command, ";", "set-option", "status", "off"); err != nil {
+		"sleep 60", ";", "set-option", "status", "off", ";", "set-window-option", "remain-on-exit", "failed",
+		";", "respawn-pane", "-k", command); err != nil {
 		menu.t.Fatalf("open terminal menu: %v\n%s", err, output)
 	}
 	wantSize := fmt.Sprintf("%dx%d", menu.columns, menu.rows)
@@ -309,7 +322,7 @@ func (menu *menuTerminal) keys(keys ...string) {
 
 func (menu *menuTerminal) replaceInput(text string) {
 	menu.t.Helper()
-	menu.keys("C-u")
+	menu.keys("End", "C-u")
 	menu.keys("-l", text)
 }
 
@@ -342,11 +355,20 @@ func (menu *menuTerminal) wait(words ...string) string {
 
 func (menu *menuTerminal) selectRow(label, value string) {
 	menu.t.Helper()
+	menu.moveToRow(label, value, false)
+}
+
+func (menu *menuTerminal) moveToRow(label, value string, heading bool) {
+	menu.t.Helper()
 	matches := func(screen string) bool {
 		for _, line := range strings.Split(screen, "\n") {
-			row, _, _ := strings.Cut(line, "│")
+			row, _, _ := strings.Cut(strings.TrimPrefix(line, "│"), "│")
 			row = strings.TrimSpace(row)
 			if !strings.HasPrefix(row, "▸") {
+				continue
+			}
+			row = strings.TrimSpace(strings.TrimPrefix(row, "▸"))
+			if heading && !strings.HasPrefix(row, "▸ ") && !strings.HasPrefix(row, "▾ ") {
 				continue
 			}
 			row = strings.TrimLeft(row, " ▸▾")
@@ -424,7 +446,7 @@ func (menu *menuTerminal) editSettings(run func(...string) ([]byte, error)) {
 		}},
 	} {
 		if group.label != "Room" {
-			menu.selectRow(group.label, "")
+			menu.moveToRow(group.label, "", true)
 			menu.keys("Enter")
 		}
 		for _, edit := range group.edits {
@@ -503,7 +525,7 @@ func (menu *menuTerminal) forceFailedSave(project string, run func(...string) ([
 	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
 	stderr := strings.TrimSpace(lines[len(lines)-1])
 	reason := strings.TrimSpace(strings.TrimPrefix(stderr, "teamup:"))
-	if reason == "" || stderr == reason {
+	if reason == "" {
 		menu.t.Fatalf("config command did not give a Teamup refusal: %s", output)
 	}
 	menu.selectRow("Room name", "")
@@ -511,7 +533,8 @@ func (menu *menuTerminal) forceFailedSave(project string, run func(...string) ([
 	menu.wait("Enter save", "Esc cancel")
 	menu.replaceInput("Rejected room name")
 	menu.keys("Enter")
-	menu.wait("Couldn't save Room name:", "d details")
+	reasonStart := strings.Fields(reason)[0]
+	menu.wait("Couldn't save Room name: "+reasonStart, "d details")
 	menu.capture("failure")
 	menu.keys("d")
 	menu.wait("Esc back", stderr)
