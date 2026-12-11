@@ -6,7 +6,7 @@ import {openChannelDetails, openRowMenu} from "./message-actions";
 // The owner's order for the channel and member lists, saved as one revisioned
 // document and shown in every browser. Drag, the row menu on touch, and Alt+↑/↓ moves.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
-const demoChannels = ["# global", "# ops", "# worker-manager", "# reviews", "# webui"];
+const demoChannels = ["# global", "# ops", "# reviews", "# webui", "# worker-manager"];
 
 async function load(page: Page) {
   await openPaired(page);
@@ -101,15 +101,15 @@ test("Alt+↓ and Alt+↑ move a focused channel row, save at once and announce 
   await load(page);
   await channelRow(page, "# ops").locator(".channel-button").focus();
   await page.keyboard.press("Alt+ArrowDown");
-  await expect(channelNames(page)).toHaveText(["# global", "# worker-manager", "# ops", "# reviews", "# webui"]);
-  await expect(page.getByRole("status").filter({hasText: "Moved # ops above # reviews"})).toBeAttached();
+  await expect(channelNames(page)).toHaveText(["# global", "# reviews", "# ops", "# webui", "# worker-manager"]);
+  await expect(page.getByRole("status").filter({hasText: "Moved # ops above # webui"})).toBeAttached();
   // The row keeps keyboard focus after it moved.
   await expect(channelRow(page, "# ops").locator(".channel-button")).toBeFocused();
   await savedRevision(request, 1, page);
   await page.keyboard.press("Alt+ArrowUp");
   await savedRevision(request, 2, page);
   await page.keyboard.press("Alt+ArrowUp");
-  await expect(channelNames(page)).toHaveText(["# ops", "# global", "# worker-manager", "# reviews", "# webui"]);
+  await expect(channelNames(page)).toHaveText(["# ops", "# global", "# reviews", "# webui", "# worker-manager"]);
   await savedRevision(request, 3, page);
   const {document, puts} = await saved(request);
   expect(document.revision).toBe(3);
@@ -122,7 +122,7 @@ test("a channel and member move one place through their reorder controls", async
   await load(page);
   await moveChannel(page, "# webui", "Move up", "# reviews");
   await showChannels(page);
-  await expect(channelNames(page)).toHaveText(["# global", "# ops", "# worker-manager", "# webui", "# reviews"]);
+  await expect(channelNames(page)).toHaveText(["# global", "# ops", "# webui", "# reviews", "# worker-manager"]);
   await savedRevision(request, 1, page);
   // On touch the first row cannot move up, and says so (a drag has no such move).
   if (phone(page)) {
@@ -149,12 +149,12 @@ test("on touch every row's menu moves it up or down, and an end row says why it 
     await (await openRowMenu(page, channelRow(page, label), label)).getByRole("menuitem", {name: move, exact: true}).click({force: true});
   };
   await reorder("# webui", "Move up");
-  await expect(channelNames(page)).toHaveText(["# global", "# ops", "# worker-manager", "# webui", "# reviews"]);
+  await expect(channelNames(page)).toHaveText(["# global", "# ops", "# webui", "# reviews", "# worker-manager"]);
   await savedRevision(request, 1, page);
   await reorder("# global", "Move up");
   await expect(page.getByRole("alert").filter({hasText: "It is already first."})).toBeVisible();
-  await expect(channelNames(page)).toHaveText(["# global", "# ops", "# worker-manager", "# webui", "# reviews"]);
-  await reorder("# reviews", "Move down");
+  await expect(channelNames(page)).toHaveText(["# global", "# ops", "# webui", "# reviews", "# worker-manager"]);
+  await reorder("# worker-manager", "Move down");
   await expect(page.getByRole("alert").filter({hasText: "It is already last."})).toBeVisible();
   expect((await saved(request)).document.revision).toBe(1);
 });
@@ -164,7 +164,7 @@ test("dragging a channel by its handle and a member by its row moves each", asyn
   await load(page);
   await channelRow(page, "# webui").hover();
   await channelRow(page, "# webui").getByRole("button", {name: "Drag # webui to reorder"}).dragTo(channelRow(page, "# ops"), {targetPosition: {x: 40, y: 2}});
-  await expect(channelNames(page)).toHaveText(["# global", "# webui", "# ops", "# worker-manager", "# reviews"]);
+  await expect(channelNames(page)).toHaveText(["# global", "# webui", "# ops", "# reviews", "# worker-manager"]);
   await savedRevision(request, 1, page);
   const names = await memberNames(page).allTextContents();
   const last = memberRow(page, names.at(-1)!);
@@ -195,7 +195,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         await expect(handle).toBeVisible();
         expect(await handle.evaluate((element) => getComputedStyle(element).backgroundColor)).toMatch(/^(transparent|rgba\(0, 0, 0, 0\))$/);
         await nativeDrag(page, handle, target, false);
-        await expect(channelNames(page)).toHaveText(["# global", "# webui", "# ops", "# worker-manager", "# reviews"]);
+        await expect(channelNames(page)).toHaveText(["# global", "# webui", "# ops", "# reviews", "# worker-manager"]);
         expect((await saved(request)).puts).toHaveLength(0);
         await page.screenshot({path: testInfo.outputPath(`drag-mid-swap-${colorScheme}-${width}.png`)});
         await handle.dispatchEvent("dragend");
@@ -239,19 +239,19 @@ test("two browsers see the same order, and a stale move gets the current order a
   // The first browser moves a channel.
   await moveChannel(page, "# webui", "Move up", "# reviews");
   await showChannels(page);
-  await expect(channelNames(page)).toHaveText(["# global", "# ops", "# worker-manager", "# webui", "# reviews"]);
+  await expect(channelNames(page)).toHaveText(["# global", "# ops", "# webui", "# reviews", "# worker-manager"]);
   await savedRevision(request, 1, page);
   // The second still shows the old order until it refreshes; its move is stale.
   await expect(channelNames(other)).toHaveText(demoChannels);
-  await moveChannel(other, "# ops", "Move down", "# worker-manager");
+  await moveChannel(other, "# ops", "Move down", "# reviews");
   await showChannels(other);
   await expect(other.getByRole("alert").filter({hasText: "The order was changed elsewhere"})).toBeVisible();
-  await expect(channelNames(other)).toHaveText(["# global", "# ops", "# worker-manager", "# webui", "# reviews"]);
+  await expect(channelNames(other)).toHaveText(["# global", "# ops", "# webui", "# reviews", "# worker-manager"]);
   // Nothing was overwritten, and the repeated move succeeds.
   expect((await saved(request)).document.revision).toBe(1);
-  await moveChannel(other, "# ops", "Move down", "# worker-manager");
+  await moveChannel(other, "# ops", "Move down", "# webui");
   await showChannels(other);
-  await expect(channelNames(other)).toHaveText(["# global", "# worker-manager", "# ops", "# webui", "# reviews"]);
+  await expect(channelNames(other)).toHaveText(["# global", "# webui", "# ops", "# reviews", "# worker-manager"]);
   await savedRevision(request, 2, other);
   await second.close();
 });
@@ -260,7 +260,7 @@ test("a failed save puts the previous order back with a notice", async ({page, r
   await load(page);
   await showChannels(page);
   await request.post(`${mock}/test/sidebar-order-fail-next`, {data: {status: 500, body: {error: {code: "sidebar_order_unwritable", message: "cannot save the order"}}}});
-  await moveChannel(page, "# ops", "Move down", "# worker-manager");
+  await moveChannel(page, "# ops", "Move down", "# reviews");
   await showChannels(page);
   await expect(page.getByRole("alert").filter({hasText: "Something went wrong. Try again."})).toBeVisible();
   await expect(channelNames(page)).toHaveText(demoChannels);
@@ -313,7 +313,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await closeChannelDetails(page, details.dialog);
     await showChannels(page);
     await request.post(`${mock}/test/sidebar-order-fail-next`, {data: {status: 500, body: {error: {code: "sidebar_order_unwritable", message: "cannot save the order"}}}});
-    await moveChannel(page, "# ops", "Move down", "# worker-manager");
+    await moveChannel(page, "# ops", "Move down", "# reviews");
     await showChannels(page);
     await expect(page.getByRole("alert").filter({hasText: "Something went wrong. Try again."})).toBeVisible();
     await page.screenshot({path: testInfo.outputPath(`order-notice-${colorScheme}-${testInfo.project.name}.png`)});
