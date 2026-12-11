@@ -655,10 +655,29 @@ func copyTree(t *testing.T, from, to string) {
 	}
 }
 
-// A same-version reinstall that was interrupted while the old copy was set
-// aside is finished by the next install, whichever state it was left in.
+// unlockTree makes every folder and file under root writable by the person, so
+// a test can take a read-only installed copy apart.
+func unlockTree(t *testing.T, root string) {
+	t.Helper()
+	if err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		return os.Chmod(path, info.Mode().Perm()|0o700)
+	}); err != nil {
+		t.Fatalf("fixture precondition: unlock %s: %v", root, err)
+	}
+}
+
+// A same-version reinstall that was interrupted is finished by the next
+// install, from the states the installer itself leaves: the bundle folder
+// gone with its complete stage beside it, or the bundle folder partly removed.
 func TestInterruptedReinstallIsRecovered(t *testing.T) {
-	for _, state := range []string{"old copy aside only", "both copies present"} {
+	for _, state := range []string{"bundle folder removed, complete stage beside it", "bundle folder partly removed"} {
 		t.Run(state, func(t *testing.T) {
 			f := newFixture(t)
 			bundle, entry := f.sessionManagerBundle()
@@ -666,24 +685,35 @@ func TestInterruptedReinstallIsRecovered(t *testing.T) {
 				t.Fatalf("fixture precondition: first install: %v\n%s", err, out)
 			}
 			final := installedBundleDir(t, f)
-			aside := filepath.Join(f.teamup(), "programs", "plugins", ".install-"+filepath.Base(final)+".replaced")
+			stage := filepath.Join(f.teamup(), "programs", "plugins", ".install-"+filepath.Base(final))
+			unlockTree(t, final)
 			switch state {
-			case "old copy aside only":
-				if err := os.Rename(final, aside); err != nil {
-					t.Fatal(err)
+			case "bundle folder partly removed":
+				for _, name := range []string{"THIRD_PARTY_NOTICES.txt", "teamup-session-manager"} {
+					if err := os.Remove(filepath.Join(final, name)); err != nil {
+						t.Fatalf("fixture precondition: remove %s: %v", name, err)
+					}
 				}
 			default:
-				copyTree(t, final, aside)
+				copyTree(t, final, stage)
+				if err := os.RemoveAll(final); err != nil {
+					t.Fatalf("fixture precondition: remove the bundle folder: %v", err)
+				}
+				mustBeGone(t, final, "the bundle folder (set up by the test)")
 			}
 			out, err := entryOut(f, entry, "install", bundle)
 			if err != nil {
 				t.Fatalf("the retried install did not recover (%s): %v\n%s", state, err, out)
 			}
 			noOwnerWords(t, "retried install", out)
-			if _, err := os.Stat(filepath.Join(final, "manifest.json")); err != nil {
-				t.Fatalf("the plugin's bundle is not in place after the retry: %v", err)
+			want, err := os.ReadFile(filepath.Join(bundle, "THIRD_PARTY_NOTICES.txt"))
+			if got, gerr := os.ReadFile(filepath.Join(final, "THIRD_PARTY_NOTICES.txt")); err != nil || gerr != nil || !bytes.Equal(got, want) {
+				t.Fatalf("the plugin's files are not the package's after the retry: %v %v", err, gerr)
 			}
-			mustBeGone(t, aside, "the set-aside copy")
+			if _, err := os.Stat(filepath.Join(final, "teamup-session-manager")); err != nil {
+				t.Fatalf("the plugin's program is missing after the retry: %v", err)
+			}
+			mustBeGone(t, stage, "the stage")
 			f.up()
 			f.must("plugin", "enable", sessionManagerID, "--json")
 			hostListed(f, f.operator())
