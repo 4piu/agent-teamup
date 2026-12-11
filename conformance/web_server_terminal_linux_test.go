@@ -1,0 +1,491 @@
+//go:build linux && acceptance
+
+package conformance
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+const webServerCode = `[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}`
+
+var (
+	webStartLines     = regexp.MustCompile(`^Web page server started\.\nAddress: (http://127\.0\.0\.1:[0-9]+/)\nPairing code: (` + webServerCode + `) \(until ([0-9]{2}:[0-9]{2}:[0-9]{2})\)(?:\n|$)`)
+	webForegroundLine = regexp.MustCompile(`Teamup Web UI: (http://127\.0\.0\.1:[0-9]+/) · pairing code (` + webServerCode + `) \(until [0-9]{2}:[0-9]{2}:[0-9]{2}\)`)
+)
+
+type webServerFile struct {
+	PID     int    `json:"pid"`
+	Address string `json:"address"`
+	Listen  string `json:"listen"`
+	Pairing struct {
+		State string    `json:"state"`
+		Code  string    `json:"code"`
+		Until time.Time `json:"until"`
+	} `json:"pairing"`
+}
+
+func TestWebServerTerminalLifecycle(t *testing.T) {
+	harness := newConformanceHarness(t)
+	harness.env = replaceEnvironment(harness.env, "TEAMUP_TEST_IDLE_TIMEOUT=30s", "TERM=dumb")
+	bundle := filepath.Join(harness.root, "webui")
+	bin := filepath.Join(harness.root, "bin")
+	for _, dir := range []string{bundle, bin} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	buildBinary(t, "../plugins/webui", filepath.Join(bundle, "teamup-webui"), "./cmd/teamup-webui")
+	manifest := filepath.Join(bundle, "manifest.json")
+	installRootlessArtifact(t, "../plugins/webui/manifest.json", manifest, 0o600)
+	openerLog := filepath.Join(environmentValue(harness.env, "XDG_RUNTIME_DIR"), "browser-opened")
+	opener := "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$XDG_RUNTIME_DIR/browser-opened\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "xdg-open"), []byte(opener), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	harness.env = replaceEnvironment(harness.env, "PATH="+bin+":"+os.Getenv("PATH"))
+
+	for _, transport := range []string{"local terminal", "localhost SSH"} {
+		t.Run(transport, func(t *testing.T) {
+			project := harness.project(t, "background-"+strings.ReplaceAll(transport, " ", "-"))
+			harness.installBundle(t, project, manifest)
+			run := webProjectCommand(harness, project, 20*time.Second)
+			t.Cleanup(func() { _, _ = run("web", "stop") })
+			if err := os.Remove(openerLog); err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+
+			command := exec.Command(harness.manager, "web", "start")
+			command.Dir, command.Env = project, harness.env
+			if transport == "localhost SSH" {
+				command = webSSHStartCommand(t, harness, project)
+			}
+			terminal := startWebTerminal(t, command)
+			output := terminal.finish(t)
+			if err := terminal.master.Close(); err != nil {
+				t.Fatal(err)
+			}
+			start := webStartLines.FindStringSubmatch(output)
+			if start == nil {
+				t.Fatalf("web start output after terminal closed: %q", output)
+			}
+			address, code := start[1], start[2]
+			if _, err := os.Stat(openerLog); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("web start must not open a browser, opener log stat: %v", err)
+			}
+			statusFile := readWebServerFile(t, project)
+			if statusFile.Address != address || statusFile.Pairing.Code != strings.ReplaceAll(code, "-", "") {
+				t.Fatalf("startup lines and status file disagree: %q, %+v", output, statusFile)
+			}
+			expectWebCommand(t, run, "Web page server: running\nAddress: "+address+"\nPairing code: "+code+" (until "+start[3]+")\n", false, "web", "status")
+			expectWebCommand(t, run, "The web page server is already running at "+address+".\n", true, "web", "start")
+			expectWebCommand(t, run, "The web page server is already running; stop it first to change its address.\n", true, "open", "--listen", "127.0.0.1:0")
+			expectWebCommand(t, run, "Opened "+address+" in your browser.\n", false, "open")
+			opened, err := os.ReadFile(openerLog)
+			if err != nil || string(opened) != address+"\n" {
+				t.Fatalf("open invoked the browser for %q, want one invocation at %q: %v", opened, address, err)
+			}
+			if after := readWebServerFile(t, project); after.PID != statusFile.PID {
+				t.Fatalf("open replaced web server PID %d with %d", statusFile.PID, after.PID)
+			}
+
+			pairWebServerBrowser(t, address, code)
+			if transport == "local terminal" {
+				testWebServerCodeExpiry(t, run, address, code)
+			}
+			expectWebCommand(t, run, "Web page server stopped.\n", false, "web", "stop")
+			assertWebServerClosed(t, project, statusFile.PID)
+			expectWebCommand(t, run, "Web page server: stopped\n", false, "web", "status")
+			expectWebCommand(t, run, "The web page server isn't running.\n", false, "web", "stop")
+		})
+	}
+
+	t.Run("foreground interruption", func(t *testing.T) {
+		project := harness.project(t, "foreground")
+		harness.installBundle(t, project, manifest)
+		command := exec.Command(harness.manager, "open")
+		command.Dir, command.Env = project, harness.env
+		terminal := startWebTerminal(t, command)
+		waitWebCondition(t, 15*time.Second, "foreground pairing line", func() bool {
+			return webForegroundLine.MatchString(terminal.output.String())
+		})
+		output := terminal.output.String()
+		line := webForegroundLine.FindStringSubmatch(output)
+		address, code := line[1], line[2]
+		parsed, err := url.Parse(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantLines := []string{
+			"Teamup Web UI is listening on " + parsed.Host + ".",
+			"A new browser pairs with the current code shown below; paired browsers return without one.",
+			"On a remote machine (SSH, VS Code Remote), forward port " + parsed.Port() + " and open " + parsed.Host + "; other host names are refused. This project's default port is saved and reused after a restart.",
+			"Press Ctrl-C to stop.",
+			line[0],
+		}
+		remaining := output
+		for _, want := range wantLines {
+			index := strings.Index(remaining, want)
+			if index < 0 {
+				t.Errorf("missing or out-of-order foreground line %q in %q", want, output)
+				break
+			}
+			remaining = remaining[index+len(want):]
+		}
+		var file webServerFile
+		var fileErr error
+		for deadline := time.Now().Add(2 * time.Second); ; {
+			file, fileErr = loadWebServerFile(project)
+			if fileErr == nil || !errors.Is(fileErr, os.ErrNotExist) || time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if fileErr != nil {
+			t.Errorf("read foreground status file after pairing line: %v", fileErr)
+		} else if file.Address != address || file.Pairing.Code != strings.ReplaceAll(code, "-", "") {
+			t.Errorf("foreground terminal and status file disagree: %q, %+v", output, file)
+		}
+		if _, err := terminal.master.Write([]byte{3}); err != nil {
+			t.Fatal(err)
+		}
+		output = terminal.finish(t)
+		stopping := strings.Index(output, "Stopping the Web UI: closing browser connections and the room session...")
+		stopped := strings.Index(output, "Web UI stopped.")
+		if stopping < 0 || stopped <= stopping {
+			t.Errorf("missing or out-of-order foreground shutdown lines: %q", output)
+		}
+		if fileErr == nil {
+			assertWebServerClosed(t, project, file.PID)
+		}
+	})
+}
+
+func webProjectCommand(harness *conformanceHarness, project string, timeout time.Duration) func(...string) ([]byte, error) {
+	return func(args ...string) ([]byte, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		command := exec.CommandContext(ctx, harness.manager, args...)
+		command.Dir, command.Env = project, harness.env
+		return command.CombinedOutput()
+	}
+}
+
+func expectWebCommand(t *testing.T, run func(...string) ([]byte, error), want string, refusal bool, args ...string) {
+	t.Helper()
+	output, err := run(args...)
+	var exit *exec.ExitError
+	correctExit := err == nil
+	if refusal {
+		correctExit = errors.As(err, &exit) && exit.ExitCode() == 1
+	}
+	if !correctExit || string(output) != want {
+		t.Fatalf("teamup %v: exit=%v, output=%q, want %q (refusal=%v)", args, err, output, want, refusal)
+	}
+}
+
+func webServerDirectory(project string) string {
+	return filepath.Join(project, ".teamup", "data", "plugins", "teamup.webui")
+}
+
+func loadWebServerFile(project string) (webServerFile, error) {
+	var record webServerFile
+	data, err := os.ReadFile(filepath.Join(webServerDirectory(project), "server.json"))
+	if err != nil {
+		return record, err
+	}
+	if err := json.Unmarshal(data, &record); err != nil {
+		return record, err
+	}
+	if record.PID <= 0 || record.Address == "" || record.Listen == "" || record.Pairing.State != "code" || record.Pairing.Code == "" || record.Pairing.Until.IsZero() {
+		return record, fmt.Errorf("incomplete running server record: %+v", record)
+	}
+	return record, nil
+}
+
+func readWebServerFile(t *testing.T, project string) webServerFile {
+	t.Helper()
+	record, err := loadWebServerFile(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return record
+}
+
+func assertWebServerClosed(t *testing.T, project string, pid int) {
+	t.Helper()
+	waitWebCondition(t, 3*time.Second, "web server process exit", func() bool {
+		return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+	})
+	directory := webServerDirectory(project)
+	if _, err := os.Stat(filepath.Join(directory, "server.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("server.json after shutdown: %v, want absent", err)
+	}
+	lock, err := os.OpenFile(filepath.Join(directory, "webui-server.lock"), os.O_RDWR, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		t.Errorf("web server lock unavailable after shutdown: %v", err)
+	}
+}
+
+func pairWebServerBrowser(t *testing.T, address, code string) {
+	t.Helper()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
+	t.Cleanup(client.CloseIdleConnections)
+	origin := strings.TrimSuffix(address, "/")
+	payload, err := json.Marshal(map[string]string{"name": "Terminal acceptance browser", "code": code})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := webUIRequest(t, client, http.MethodPost, origin+"/pair", "", payload, map[string]string{
+		"Origin": origin, "Content-Type": "application/json",
+	})
+	body := readWebUIBody(t, response)
+	var pair struct {
+		ClientID string `json:"client_id"`
+		Path     string `json:"authenticated_path"`
+	}
+	if response.StatusCode != http.StatusOK || json.Unmarshal(body, &pair) != nil || pair.ClientID == "" || !strings.HasPrefix(pair.Path, "/c/") {
+		t.Fatalf("browser pairing: HTTP %d, body=%s", response.StatusCode, body)
+	}
+	activateWebUIBrowser(t, client, origin+strings.TrimSuffix(pair.Path, "/"), origin)
+}
+
+func testWebServerCodeExpiry(t *testing.T, run func(...string) ([]byte, error), address, consumedCode string) {
+	t.Helper()
+	var state struct {
+		State   string `json:"state"`
+		Address string `json:"address"`
+		Listen  string `json:"listen"`
+		Pairing struct {
+			State string    `json:"state"`
+			Code  string    `json:"code"`
+			Until time.Time `json:"until"`
+		} `json:"pairing"`
+	}
+	readCode := func() (string, time.Time) {
+		t.Helper()
+		output, err := run("web", "status", "--json")
+		if err != nil {
+			t.Fatalf("web status --json: %v: %s", err, output)
+		}
+		if err := json.Unmarshal(output, &state); err != nil {
+			t.Fatalf("web status --json: %v: %s", err, output)
+		}
+		if state.State != "running" || state.Address != address || state.Listen != strings.TrimPrefix(strings.TrimSuffix(address, "/"), "http://") ||
+			state.Pairing.State != "code" || !regexp.MustCompile("^"+webServerCode+"$").MatchString(state.Pairing.Code) || state.Pairing.Until.IsZero() {
+			t.Fatalf("expected a running server with a pairing code: %s", output)
+		}
+		return state.Pairing.Code, state.Pairing.Until
+	}
+	code, until := readCode()
+	if code == consumedCode {
+		t.Fatal("successful pairing left the consumed code in web status")
+	}
+	if duration := time.Until(until); duration < 9*time.Minute+50*time.Second || duration > 10*time.Minute {
+		t.Fatalf("new pairing code expires in %s, want 10 minutes", duration)
+	}
+	time.Sleep(time.Until(until))
+	var newCode string
+	var newUntil time.Time
+	waitWebCondition(t, 15*time.Second, "new pairing code after expiry", func() bool {
+		newCode, newUntil = readCode()
+		return newCode != code && newUntil.After(until)
+	})
+	expectWebCommand(t, run, "Web page server: running\nAddress: "+address+"\nPairing code: "+newCode+" (until "+newUntil.Local().Format("15:04:05")+")\n", false, "web", "status")
+}
+
+func waitWebCondition(t *testing.T, timeout time.Duration, condition string, ready func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if ready() {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", condition)
+}
+
+type webTerminal struct {
+	master  *os.File
+	output  syncedOutput
+	exit    chan error
+	drained chan struct{}
+}
+
+func startWebTerminal(t *testing.T, command *exec.Cmd) *webTerminal {
+	t.Helper()
+	masterFD, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminal := &webTerminal{master: os.NewFile(uintptr(masterFD), "/dev/ptmx"), exit: make(chan error, 1), drained: make(chan struct{})}
+	t.Cleanup(func() { _ = terminal.master.Close() })
+	if err := unix.IoctlSetPointerInt(masterFD, unix.TIOCSPTLCK, 0); err != nil {
+		t.Fatal(err)
+	}
+	index, err := unix.IoctlGetInt(masterFD, unix.TIOCGPTN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slave, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", index), os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slave.Close()
+	command.Stdin, command.Stdout, command.Stderr = slave, slave, slave
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		_, _ = io.Copy(&terminal.output, terminal.master)
+		close(terminal.drained)
+	}()
+	go func() {
+		terminal.exit <- command.Wait()
+		close(terminal.exit)
+	}()
+	t.Cleanup(func() {
+		_ = terminal.master.Close()
+		select {
+		case <-terminal.exit:
+		case <-time.After(2 * time.Second):
+			_ = command.Process.Kill()
+			<-terminal.exit
+		}
+		<-terminal.drained
+	})
+	return terminal
+}
+
+func (terminal *webTerminal) finish(t *testing.T) string {
+	t.Helper()
+	select {
+	case err := <-terminal.exit:
+		select {
+		case <-terminal.drained:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("terminal still in use after command exited: %s", terminal.output.String())
+		}
+		if err != nil {
+			t.Fatalf("terminal command exited with %v: %s", err, terminal.output.String())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("terminal command did not exit: %s", terminal.output.String())
+	}
+	return strings.ReplaceAll(terminal.output.String(), "\r\n", "\n")
+}
+
+// webSSHStartCommand uses a private OpenSSH server so the case never depends
+// on the workstation's SSH daemon, keys, agent or known_hosts.
+func webSSHStartCommand(t *testing.T, harness *conformanceHarness, project string) *exec.Cmd {
+	t.Helper()
+	for _, name := range []string{"ssh", "sshd", "ssh-keygen", "bwrap"} {
+		if _, err := exec.LookPath(name); err != nil {
+			t.Fatalf("localhost SSH fixture requires %s: %v", name, err)
+		}
+	}
+	dir := t.TempDir()
+	hostKey, clientKey := filepath.Join(dir, "host"), filepath.Join(dir, "client")
+	for _, key := range []string{hostKey, clientKey} {
+		if output, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key).CombinedOutput(); err != nil {
+			t.Fatalf("generate private fixture SSH key: %v: %s", err, output)
+		}
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	publicKey, err := os.ReadFile(hostKey + ".pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	knownHosts := filepath.Join(dir, "known_hosts")
+	if err := os.WriteFile(knownHosts, append([]byte("[localhost]:"+port+" "), publicKey...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var serverOutput syncedOutput
+	sshd, err := exec.LookPath("sshd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := exec.Command("bwrap", "--die-with-parent", "--bind", "/", "/", "--dev", "/dev", "--tmpfs", "/run", "--dir", "/run/sshd",
+		"--", sshd, "-D", "-e", "-f", "/dev/null", "-h", hostKey, "-p", port,
+		"-o", "ListenAddress=127.0.0.1", "-o", "AuthorizedKeysFile="+clientKey+".pub", "-o", "PidFile="+filepath.Join(dir, "sshd.pid"),
+		"-o", "StrictModes=no", "-o", "UsePAM=no", "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no",
+		"-o", "DisableForwarding=yes")
+	server.Stdout, server.Stderr = &serverOutput, &serverOutput
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	serverExit := make(chan error, 1)
+	go func() {
+		serverExit <- server.Wait()
+		close(serverExit)
+	}()
+	t.Cleanup(func() {
+		_ = server.Process.Kill()
+		<-serverExit
+	})
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(serverOutput.String(), "Server listening on 127.0.0.1 port "+port+".") {
+		select {
+		case err := <-serverExit:
+			t.Fatalf("private SSH server exited: %v: %s", err, serverOutput.String())
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("private SSH server did not listen: %s", serverOutput.String())
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
+	remote := "cd " + quote(project) + " && exec env -i"
+	for _, name := range []string{"HOME", "PATH", "TERM", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME",
+		"TEAMUP_ENABLE_TEST_COMMANDS", "TEAMUP_TEST_EFFECT_DRAIN", "TEAMUP_TEST_IDLE_TIMEOUT", "TEAMUP_TEST_SHUTDOWN_BUDGET"} {
+		remote += " " + quote(name+"="+environmentValue(harness.env, name))
+	}
+	remote += " " + quote(harness.manager) + " web start"
+	// The Linux PTY arm covers terminal hangup. Use a normal SSH remote
+	// command here so the private non-root daemon needs no login records.
+	command := exec.Command("ssh", "-4", "-T", "-F", "/dev/null", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+		"-o", "IdentityAgent=none", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+knownHosts,
+		"-o", "GlobalKnownHostsFile=/dev/null", "-o", "ConnectTimeout=5", "-i", clientKey, "-p", port, "localhost", remote)
+	command.Env = harness.env
+	return command
+}
