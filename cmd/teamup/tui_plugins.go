@@ -45,6 +45,9 @@ func readTUIPlugins(executable, dir string, snapshot *tuiSnapshot) {
 }
 
 func (m *tuiModel) pluginRows() []tuiRow {
+	if m.firstReads&tuiReadPlugins != 0 {
+		return []tuiRow{tuiPendingRow("plugins-pending", "")}
+	}
 	if m.data.pluginsErr != nil {
 		return tuiReadFailure("plugins", m.data.pluginsErr)
 	}

@@ -13,6 +13,9 @@ import (
 )
 
 func (m *tuiModel) roomState() string {
+	if m.firstReads&tuiReadRoom != 0 {
+		return "pending"
+	}
 	if m.cancel != nil && len(m.command.args) == 1 {
 		switch m.command.args[0] {
 		case "start":
@@ -32,6 +35,8 @@ func (m *tuiModel) roomState() string {
 
 func tuiState(state string) (string, string) {
 	switch state {
+	case "pending":
+		return "…", ""
 	case "running":
 		return "● Running", "32"
 	case "stopped", "not_running":
@@ -108,13 +113,27 @@ func (m *tuiModel) roomRows() []tuiRow {
 		address.value, pair.value = "—", "—"
 		address.disabled, pair.disabled, open.disabled = "Start the web page server first.", "Start the web page server first.", "Start the web page server first."
 	}
+	if m.firstReads&tuiReadWeb != 0 {
+		webRow = tuiPendingRow(webRow.id, webRow.name)
+		address = tuiPendingRow(address.id, address.name)
+		pair = tuiPendingRow(pair.id, pair.name)
+		open = tuiPendingRow(open.id, open.name)
+	}
 	rows := []tuiRow{room, webRow, address, pair}
 	if !m.hideBrowser {
 		rows = append(rows, open)
 	}
-	for _, key := range []string{"display_name", "on_demand", "idle_timeout_ms"} {
+	for _, setting := range []struct{ key, name string }{
+		{"display_name", "Room name"},
+		{"on_demand", "Auto start and stop"},
+		{"idle_timeout_ms", "Stop the room after"},
+	} {
+		if m.firstReads&tuiReadConfig != 0 {
+			rows = append(rows, tuiPendingRow(setting.key, setting.name))
+			continue
+		}
 		for _, entry := range m.data.config.Entries {
-			if entry.Key == key {
+			if entry.Key == setting.key {
 				rows = append(rows, m.settingRow(entry))
 			}
 		}
@@ -122,6 +141,9 @@ func (m *tuiModel) roomRows() []tuiRow {
 	agents := tuiRow{id: "agents", name: "Agents", value: m.agentSummary(), action: true, meaning: "See the agents in this room.", enter: func() tea.Cmd { m.tab = agentsTab; return nil }}
 	if !running {
 		agents.value = "—"
+	}
+	if m.firstReads&tuiReadAgents != 0 {
+		agents = tuiPendingRow(agents.id, agents.name)
 	}
 	return append(rows, agents)
 }

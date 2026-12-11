@@ -128,6 +128,83 @@ func TestMenuRefreshSelectionAndReadFailure(t *testing.T) {
 	}
 }
 
+func TestMenuFirstFrameWaitsForReadValues(t *testing.T) {
+	t.Chdir(t.TempDir())
+	executable := testCommand(t, commandFixture{Exit: 1, Cases: []commandFixtureCase{
+		{Contains: "web status --json", Output: `{"state":"running","address":"http://127.0.0.1:8000"}`},
+		{Contains: "status --json", Output: `{"state":"running"}`},
+	}})
+	m := newTUIModel(executable)
+	m.width, m.height, m.noColor, m.hideBrowser = 120, 36, true, false
+	reads := m.Init()().(tea.BatchMsg)
+	roomRows := []string{"Room", "Web page server", "Address", "Pairing code", "Room name", "Auto start and stop", "Stop the room after", "Agents"}
+	for tab, names := range [][]string{roomRows, {""}, {""}, {""}, {"Version", "Release channel"}} {
+		m.tab = tuiTab(tab)
+		frame := m.View()
+		for _, name := range names {
+			hasPendingValue := false
+			for _, line := range strings.Split(frame, "\n") {
+				body, _, _ := strings.Cut(line, "│")
+				body = strings.TrimPrefix(strings.TrimSpace(body), "▸ ")
+				if strings.Join(strings.Fields(body), " ") == strings.TrimSpace(name+" …") {
+					hasPendingValue = true
+					break
+				}
+			}
+			if !hasPendingValue {
+				t.Errorf("%s: %q has no pending value in:\n%s", tabNames[tab], name, frame)
+			}
+		}
+		for _, row := range m.rows() {
+			m.selectRow(row.id)
+			if cmd := menuSpecial(m, tea.KeyEnter); cmd != nil || m.cancel != nil || m.dialog != nil {
+				t.Fatalf("%s: pending row %q accepted Enter", tabNames[tab], row.id)
+			}
+		}
+		if strings.Contains(frame, "[Start]") || strings.Contains(frame, "[Stop]") || strings.Contains(frame, "Stopped") {
+			t.Errorf("%s: first frame showed a button or stopped state", tabNames[tab])
+		}
+	}
+	m.tab = roomTab
+	_, dependentReads := m.Update(reads[0]())
+	if dependentReads == nil {
+		t.Fatal("room status did not start dependent reads")
+	}
+	m.Update(reads[1]())
+	menuContains(t, m.View(), "● Running  [Stop]", "http://127.0.0.1:8000")
+	if row := menuRow(t, m, "agents"); row.value != "…" || row.enter != nil {
+		t.Fatal("web status changed the pending agent row")
+	}
+	m.tab = agentsTab
+	if rows := m.rows(); len(rows) != 1 || rows[0].value != "…" || rows[0].enter != nil {
+		t.Fatal("the agent list was not still pending after web status returned")
+	}
+	m.tab = roomTab
+	cmd := menuEnter(t, m, "web")
+	if cmd == nil || strings.Join(m.command.args, " ") != "web stop" {
+		t.Fatal("running web server did not offer Stop")
+	}
+	t.Cleanup(m.cancel)
+	for _, section := range []tuiReadSection{tuiReadAgents, tuiReadConfig, tuiReadPlugins, tuiReadVersion} {
+		m.Update(tuiFirstRead{section: section})
+	}
+	before := m.View()
+	if m.requestRefresh() == nil || m.View() != before {
+		t.Fatal("refresh replaced the known values before delivering new ones")
+	}
+}
+
+func TestMenuFirstReadFailureReplacesPendingValues(t *testing.T) {
+	m := menuFixture(t)
+	m.firstReads = tuiReadWeb | tuiReadAgents
+	m.Update(tuiFirstRead{section: tuiReadWeb, snapshot: tuiSnapshot{webErr: errors.New("web status unavailable")}})
+	menuContains(t, m.View(), "Couldn't read web page server status: web status unavailable")
+	m.tab = agentsTab
+	if rows := m.rows(); len(rows) != 1 || rows[0].value != "…" {
+		t.Fatal("web read failure replaced another tab's pending values")
+	}
+}
+
 func TestMenuFeedbackAndFailureDetails(t *testing.T) {
 	m := menuFixture(t)
 	m.invoke("Stop the room", "Room stopped.", "stop")

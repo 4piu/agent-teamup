@@ -47,7 +47,7 @@ func TestNoArgumentPTYSilentTerminalIsFast(t *testing.T) {
 	go func() { _, _ = io.Copy(&output, master) }()
 	waitDone := make(chan error, 1)
 	go func() { waitDone <- command.Wait() }()
-	for !output.contains("[Room]") || !output.contains("[Start]") {
+	for !output.contains("[Room]") || !output.contains("Web page server") {
 		if time.Since(start) > time.Second {
 			_ = command.Process.Kill()
 			t.Fatalf("no first frame within 1s\n%s", output.string())

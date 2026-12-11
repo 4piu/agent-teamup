@@ -34,6 +34,10 @@ type tuiRow struct {
 	alternateLabel                                                            string
 }
 
+func tuiPendingRow(id, name string) tuiRow {
+	return tuiRow{id: id, name: name, value: "…"}
+}
+
 type tuiCommand struct {
 	verb, result   string
 	args, env      []string
@@ -78,6 +82,7 @@ type tuiModel struct {
 	width, height                              int
 	generation                                 uint64
 	refreshing, refreshAgain                   bool
+	firstReads                                 tuiReadSection
 	awaitingSettingsRefresh                    bool
 	settingsProblems                           []string
 	spinner, busyUntil                         int
@@ -90,6 +95,7 @@ func newTUIModel(executable string) *tuiModel {
 	return &tuiModel{
 		executable: executable, cwd: status.ProjectPath, status: status,
 		width: 100, height: 30, input: textinput.New(),
+		firstReads:  tuiReadRoom | tuiReadWeb | tuiReadConfig | tuiReadAgents | tuiReadPlugins | tuiReadVersion,
 		noColor:     noColor || colorprofile.Detect(os.Stdout, os.Environ()) == colorprofile.NoTTY,
 		hideBrowser: tuiHideBrowser(), groups: map[string]bool{"Room": true},
 	}
@@ -112,7 +118,16 @@ func tuiSpin(generation uint64) tea.Cmd {
 	return tea.Tick(100*time.Millisecond, func(time.Time) tea.Msg { return tuiSpinnerTick(generation) })
 }
 
-func (m *tuiModel) Init() tea.Cmd { return tea.Batch(m.requestRefresh(), tuiTick()) }
+func (m *tuiModel) Init() tea.Cmd {
+	m.refreshing = true
+	return tea.Batch(
+		m.firstRead(tuiReadRoom, tuiSnapshot{}, readTUIRoom),
+		m.firstRead(tuiReadWeb, tuiSnapshot{}, readTUIWeb),
+		m.firstRead(tuiReadConfig, tuiSnapshot{}, readTUIConfig),
+		m.firstRead(tuiReadVersion, tuiSnapshot{}, readTUIVersion),
+		tuiTick(),
+	)
+}
 
 func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -127,6 +142,8 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(tuiTick(), m.requestRefresh())
 		}
 		return m, tuiTick()
+	case tuiFirstRead:
+		return m, m.applyFirstRead(msg)
 	case tuiSnapshot:
 		m.refreshing = false
 		m.data = msg

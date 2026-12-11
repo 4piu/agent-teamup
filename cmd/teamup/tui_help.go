@@ -36,6 +36,9 @@ func (m *tuiModel) helpRows() []tuiRow {
 		return tuiReadFailure("version", m.data.versionErr)
 	}
 	report := tuiRow{id: "report", name: "Save a diagnostics report", action: true, meaning: "Save a report to attach when you report a problem.", enter: m.saveDiagnostics}
+	if m.firstReads&tuiReadVersion != 0 {
+		report = tuiPendingRow(report.id, report.name)
+	}
 	rows := []tuiRow{report}
 	for _, update := range m.data.room.Updates {
 		if update.Part != "teamup" && update.Part != "core" {
@@ -48,20 +51,31 @@ func (m *tuiModel) helpRows() []tuiRow {
 		}})
 		break
 	}
+	if m.firstReads&tuiReadVersion != 0 {
+		return append(rows,
+			tuiPendingRow("version", "Version"),
+			tuiPendingRow("channel", "Release channel"),
+			tuiPendingRow("remove-project", "Remove Teamup from this folder"),
+		)
+	}
 	version, channel := m.data.version.Manager.Version, m.data.version.channel
 	versionLabel := version
 	if channel != "" {
 		versionLabel += " (" + channel + ")"
 	}
-	return append(rows,
-		tuiRow{id: "version", name: "Version", value: versionLabel, meaning: "The installed Teamup version and its release channel."},
-		tuiRow{id: "channel", name: "Release channel", value: channel, meaning: "Choose which Teamup releases to install.", enter: func() tea.Cmd {
+	var changeChannel func() tea.Cmd
+	if m.firstReads&tuiReadRoom == 0 {
+		changeChannel = func() tea.Cmd {
 			return m.pick("Release channel", channel, []tuiChoice{{label: "stable", value: "stable"}, {label: "dev", value: "dev"}}, func(choice string) tea.Cmd {
 				return m.confirm("Switch to "+choice+" and update now? The room stops while it updates, then starts again.", func() tea.Cmd {
 					return m.updateTeamup("Switch to "+choice, "Now on "+choice+".", "--channel", choice)
 				})
 			})
-		}},
+		}
+	}
+	return append(rows,
+		tuiRow{id: "version", name: "Version", value: versionLabel, meaning: "The installed Teamup version and its release channel."},
+		tuiRow{id: "channel", name: "Release channel", value: channel, meaning: "Choose which Teamup releases to install.", enter: changeChannel},
 		tuiRow{id: "remove-project", name: "Remove Teamup from this folder", action: true, colour: "31", meaning: "Remove Teamup and this room's data from the folder.", enter: func() tea.Cmd {
 			return m.confirm("Remove Teamup from this folder? Its room, messages and settings are deleted. Your apps' own conversations stay.", func() tea.Cmd {
 				return m.start(tuiCommand{verb: "Remove Teamup from this folder", args: []string{"delete", "--yes"}, finish: func() { m.destroyed = true }})

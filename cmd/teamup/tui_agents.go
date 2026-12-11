@@ -203,6 +203,9 @@ func (m *tuiModel) agentRows() []tuiRow {
 	if m.data.roomErr != nil {
 		return tuiReadFailure("room status", m.data.roomErr)
 	}
+	if m.firstReads&tuiReadAgents != 0 {
+		return []tuiRow{tuiPendingRow("agents-pending", "")}
+	}
 	if m.roomState() != "running" {
 		return []tuiRow{{id: "start-room", name: "[Start the room]", value: "Agents show while the room is running.", enter: func() tea.Cmd {
 			return m.invoke("Start the room", "Room started.", "start")
