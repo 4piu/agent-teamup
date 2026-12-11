@@ -31,7 +31,19 @@ func (f *fixture) smRoot() string {
 
 func (f *fixture) installSessionManager() string {
 	f.t.Helper()
-	bundle := filepath.Join(f.root, "manager-bundle")
+	bundle, entry := f.sessionManagerBundle()
+	install := execIn(f, entry, "install", bundle)
+	if install != nil {
+		f.t.Fatalf("fixture precondition: install the session manager: %v", install)
+	}
+	return filepath.Join(f.teamup(), "data", "host")
+}
+
+// sessionManagerBundle builds the session manager's plugin bundle folder and
+// the teamup command that installs it, and installs nothing.
+func (f *fixture) sessionManagerBundle() (bundle, entry string) {
+	f.t.Helper()
+	bundle = filepath.Join(f.root, "manager-bundle")
 	if err := os.MkdirAll(bundle, 0o700); err != nil {
 		f.t.Fatal(err)
 	}
@@ -74,15 +86,11 @@ func (f *fixture) installSessionManager() string {
 			f.t.Fatalf("fixture precondition: copy the host's schemas: %v", err)
 		}
 	}
-	entry := filepath.Join(f.root, "teamup-entry")
+	entry = filepath.Join(f.root, "teamup-entry")
 	if _, err := os.Lstat(entry); err != nil {
 		f.goBuild("", entry, "./cmd/teamup")
 	}
-	install := execIn(f, entry, "install", bundle)
-	if install != nil {
-		f.t.Fatalf("fixture precondition: install the session manager: %v", install)
-	}
-	return filepath.Join(f.teamup(), "data", "host")
+	return bundle, entry
 }
 
 // The session manager's records live under data/host/, and nothing

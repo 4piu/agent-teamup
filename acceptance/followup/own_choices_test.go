@@ -1,0 +1,325 @@
+//go:build acceptance
+
+package followup
+
+import (
+	"bytes"
+	"encoding/json"
+	"io/fs"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// Things the person chose, in their own folders: a plugin folder they made, a
+// core program they built, their own links, their own home. None of them is
+// refused for its mode, owner, links or contents, and what must still be
+// refused says so in plain words. No model is called.
+
+func entryOut(f *fixture, entry string, args ...string) (string, error) {
+	cmd := exec.Command(entry, args...)
+	cmd.Dir, cmd.Env = f.project, f.env
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	return out.String(), err
+}
+
+func noOwnerWords(t *testing.T, what, text string) {
+	t.Helper()
+	for _, phrase := range []string{"unsafe", "group-writable", "world-writable", "writable by", "owned by", "differs from its digest", "link count"} {
+		if strings.Contains(strings.ToLower(text), phrase) {
+			t.Fatalf("%s says %q, which a person who chose that folder must not read:\n%s", what, phrase, text)
+		}
+	}
+}
+
+func hostListed(f *fixture, owner string) {
+	f.t.Helper()
+	f.waitFor(30*time.Second, func() bool {
+		res := f.do(http.MethodGet, "/v1/hosts", owner, nil)
+		var hosts struct {
+			Hosts []struct {
+				Report json.RawMessage `json:"report"`
+			} `json:"hosts"`
+		}
+		return res.Status == http.StatusOK && json.Unmarshal(res.Body, &hosts) == nil && len(hosts.Hosts) == 1 && string(hosts.Hosts[0].Report) != "null"
+	}, "the plugin's host listed with its capability report")
+}
+
+// A plugin folder from an ordinary place: 0775 folders, group-writable files,
+// and a hard link between two members, installed and used.
+func TestChosenPluginFolderInstalls(t *testing.T) {
+	f := newFixture(t)
+	bundle, entry := f.sessionManagerBundle()
+	_ = filepath.WalkDir(bundle, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			return os.Chmod(path, 0o775)
+		}
+		if strings.HasSuffix(path, "teamup-session-manager") {
+			return os.Chmod(path, 0o775) // the program stays runnable
+		}
+		return os.Chmod(path, 0o664)
+	})
+	notices := filepath.Join(bundle, "THIRD_PARTY_NOTICES.txt")
+	linked := filepath.Join(bundle, "schemas", "linked-notices.txt")
+	if err := os.MkdirAll(filepath.Dir(linked), 0o775); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(notices, linked); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(notices)
+	if err != nil || info.Sys().(*syscall.Stat_t).Nlink != 2 {
+		t.Fatalf("fixture precondition: two members share one file: %v %+v", err, info)
+	}
+	out, err := entryOut(f, entry, "install", bundle)
+	if err != nil {
+		t.Fatalf("install of the plugin folder failed: %v\n%s", err, out)
+	}
+	noOwnerWords(t, "install", out)
+	f.up()
+	f.must("plugin", "enable", sessionManagerID, "--json")
+	hostListed(f, f.operator())
+}
+
+// A core program the person built, in a group-writable folder, with two names
+// for one file, is installed and the room runs on it. (A root-owned or
+// other-user file cannot be made without root here, so this arm is group-writable.)
+func TestChosenCoreProgramInstalls(t *testing.T) {
+	f := newFixture(t)
+	_, entry := f.sessionManagerBundle()
+	dir := filepath.Join(f.root, "my-core")
+	if err := os.Mkdir(dir, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program := filepath.Join(dir, "teamup-core")
+	if err := os.WriteFile(program, data, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(program, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(program, filepath.Join(dir, "teamup-core-second-name")); err != nil {
+		t.Fatal(err)
+	}
+	out, err := entryOut(f, entry, "install", program)
+	if err != nil {
+		t.Fatalf("install of the core program failed: %v\n%s", err, out)
+	}
+	noOwnerWords(t, "install", out)
+	f.up()
+	if out, errOut, code := f.run("check"); code != 0 {
+		t.Fatalf("check on the installed core exited %d\n%s\n%s", code, out, errOut)
+	}
+}
+
+// Installing the version that is already installed, over a bundle whose files
+// were changed, puts the package's files back and succeeds.
+func TestSameVersionReinstallRestoresFiles(t *testing.T) {
+	f := newFixture(t)
+	bundle, entry := f.sessionManagerBundle()
+	if out, err := entryOut(f, entry, "install", bundle); err != nil {
+		t.Fatalf("fixture precondition: first install: %v\n%s", err, out)
+	}
+	var installed string
+	_ = filepath.WalkDir(filepath.Join(f.teamup(), "programs", "plugins"), func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && d.Name() == "THIRD_PARTY_NOTICES.txt" {
+			installed = path
+		}
+		return nil
+	})
+	if installed == "" {
+		t.Fatal("fixture precondition: the installed plugin tree has no notices file")
+	}
+	want, err := os.ReadFile(filepath.Join(bundle, "THIRD_PARTY_NOTICES.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(installed, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(installed, []byte("edited by hand\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := entryOut(f, entry, "install", bundle)
+	if err != nil {
+		t.Fatalf("reinstall over an edited bundle failed: %v\n%s", err, out)
+	}
+	noOwnerWords(t, "reinstall", out)
+	got, err := os.ReadFile(installed)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("the package's file was not restored: %v\n%q", err, got)
+	}
+}
+
+// The person keeps their app config in their own dotfiles and links it into the
+// project. Connecting updates the file through the link and leaves the link; a
+// link to nothing is refused in plain words that name it.
+func TestConnectorConfigThroughPersonsLink(t *testing.T) {
+	f := newFixture(t)
+	dotfiles := filepath.Join(f.root, "dotfiles")
+	if err := os.Mkdir(dotfiles, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := func(target, at string, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if content != "" {
+			if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Symlink(target, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct {
+		app, at, target, content, expect string
+	}{
+		{"claude", filepath.Join(f.project, ".mcp.json"), filepath.Join(dotfiles, "claude-mcp.json"), "{}\n", "teamup"},
+		{"codex", filepath.Join(f.project, ".codex", "config.toml"), filepath.Join(dotfiles, "codex-config.toml"), "# mine\n", "teamup"},
+	}
+	for _, c := range cases {
+		link(c.target, c.at, c.content)
+		out, errOut, code := f.run("connector", c.app, "install")
+		if code != 0 {
+			t.Fatalf("%s: connect through the person's link exited %d\n%s\n%s", c.app, code, out, errOut)
+		}
+		noOwnerWords(t, c.app+" connect", out+errOut)
+		if info, err := os.Lstat(c.at); err != nil || info.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("%s: the person's link at %s was replaced: %v %v", c.app, c.at, info, err)
+		}
+		data, err := os.ReadFile(c.target)
+		if err != nil || !strings.Contains(strings.ToLower(string(data)), c.expect) {
+			t.Fatalf("%s: the linked file was not updated: %v\n%s", c.app, err, data)
+		}
+		// The same link, now pointing at nothing, is refused and named.
+		if err := os.Remove(c.target); err != nil {
+			t.Fatal(err)
+		}
+		out, errOut, code = f.run("connector", c.app, "install")
+		if code == 0 {
+			t.Fatalf("%s: a link to nothing was accepted\n%s\n%s", c.app, out, errOut)
+		}
+		if !strings.Contains(out+errOut, c.at) {
+			t.Fatalf("%s: the refusal does not name %s:\n%s\n%s", c.app, c.at, out, errOut)
+		}
+		noOwnerWords(t, c.app+" refusal", out+errOut)
+		t.Logf("%s: dangling link refused: %s%s", c.app, out, errOut)
+	}
+}
+
+// The folders above the project may be links (a linked home, a linked work
+// folder); the room still starts, writes its log and passes check.
+func TestLogWriterUnderLinkedHome(t *testing.T) {
+	f := newFixture(t)
+	real := filepath.Join(f.root, "home")
+	linkedHome := filepath.Join(f.root, "home-link")
+	if err := os.Symlink(real, linkedHome); err != nil {
+		t.Fatal(err)
+	}
+	for i, entry := range f.env {
+		if strings.HasPrefix(entry, "HOME=") {
+			f.env[i] = "HOME=" + linkedHome
+		}
+	}
+	linkedRoot := f.root + "-link"
+	if err := os.Symlink(f.root, linkedRoot); err != nil {
+		t.Fatal(err)
+	}
+	f.project = filepath.Join(linkedRoot, "project")
+	f.env = append(f.env, "PWD="+f.project) // the shell's own, linked view of the folder
+	f.up()
+	data, err := os.ReadFile(filepath.Join(f.root, "project", ".teamup", "logs", "server.log"))
+	if err != nil || !strings.Contains(string(data), "starting at") {
+		t.Fatalf("the room wrote no log under linked folders: %v\n%s", err, data)
+	}
+	if out, errOut, code := f.run("check"); code != 0 {
+		t.Fatalf("check exited %d\n%s\n%s", code, out, errOut)
+	}
+}
+
+// Deleting a project whose files sit at odd modes still removes what Teamup
+// made, keeps what it does not recognise and says so, and refuses a recognised
+// path that is the wrong kind of thing.
+func TestDeleteProjectWithOddModes(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	f.down()
+	odd := []struct {
+		rel  string
+		mode os.FileMode
+	}{{"project.json", 0o666}, {"toolchain.json", 0o444}, {"data/room.sqlite3", 0o666}, {"logs/server.log", 0o664}}
+	for _, o := range odd {
+		path := filepath.Join(f.teamup(), filepath.FromSlash(o.rel))
+		if _, err := os.Lstat(path); err != nil {
+			continue
+		}
+		if err := os.Chmod(path, o.mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unknown := filepath.Join(f.teamup(), "notes-of-mine.txt")
+	if err := os.WriteFile(unknown, []byte("keep me\n"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	out, errOut, code := f.run("delete", "--yes")
+	t.Logf("delete exited %d\n%s\n%s", code, out, errOut)
+	if code != 0 {
+		t.Fatalf("delete of a project with odd modes exited %d\n%s\n%s", code, out, errOut)
+	}
+	noOwnerWords(t, "delete", out+errOut)
+	if data, err := os.ReadFile(unknown); err != nil || string(data) != "keep me\n" {
+		t.Fatalf("the file Teamup does not recognise was not kept: %v %q", err, data)
+	}
+	if !strings.Contains(out+errOut, "notes-of-mine.txt") {
+		t.Fatalf("delete did not say it kept notes-of-mine.txt:\n%s\n%s", out, errOut)
+	}
+	if _, err := os.Lstat(filepath.Join(f.teamup(), "data", "room.sqlite3")); err == nil {
+		t.Fatal("the room database was not removed")
+	}
+}
+
+func TestDeleteRefusesWrongTypeInPlainWords(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	f.down()
+	wrong := filepath.Join(f.teamup(), "toolchain.json")
+	other := filepath.Join(f.root, "elsewhere.json")
+	if err := os.Rename(wrong, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, wrong); err != nil {
+		t.Fatal(err)
+	}
+	out, errOut, code := f.run("delete", "--yes")
+	t.Logf("delete exited %d\n%s\n%s", code, out, errOut)
+	if code == 0 {
+		t.Fatalf("delete accepted a recognised file that is a link:\n%s\n%s", out, errOut)
+	}
+	if !strings.Contains(out+errOut, "toolchain.json") {
+		t.Fatalf("the refusal does not name the item:\n%s\n%s", out, errOut)
+	}
+	noOwnerWords(t, "delete refusal", out+errOut)
+	if _, err := os.Lstat(filepath.Join(f.teamup(), "project.json")); err != nil {
+		t.Fatalf("a refused delete removed project.json: %v", err)
+	}
+}
