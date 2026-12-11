@@ -68,7 +68,7 @@ func coreForLaunch(projectID, pinned string) (string, error) {
 		return "", err
 	}
 	if copyInfo != nil && !copyInfo.Mode().IsRegular() {
-		return "", fmt.Errorf("launch copy %s must be a regular file", target)
+		return "", fmt.Errorf("launch copy %s must be a regular file; move the current item aside", target)
 	}
 	if !sameCoreCopyMetadata(sourceInfo, copyInfo) {
 		if err := publishCoreCopy(pinned, target, sourceInfo, copyInfo != nil); err != nil {

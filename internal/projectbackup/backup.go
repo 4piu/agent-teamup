@@ -339,7 +339,12 @@ func copyTree(ctx context.Context, sourceRoot, targetRoot, rel string, files *[]
 	if err != nil {
 		return err
 	}
-	return copyTreeEntry(ctx, sourceRoot, targetRoot, rel, info, nil, files)
+	// A backup destination inside the source must not copy its own staging tree.
+	target, err := os.Stat(targetRoot)
+	if err != nil {
+		return err
+	}
+	return copyTreeEntry(ctx, sourceRoot, targetRoot, rel, info, []os.FileInfo{target}, files)
 }
 
 func copyTreeEntry(ctx context.Context, sourceRoot, targetRoot, rel string, info os.FileInfo, parents []os.FileInfo, files *[]File) error {
