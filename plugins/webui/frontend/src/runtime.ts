@@ -32,10 +32,14 @@ export function newerRelease(release: string, pinned?: string): boolean {
   return a.length > b.length;
 }
 
-/** the dot shows when an installed plugin has a newer release. */
-export function updateWaiting(installed: {plugin_id: string; observed_version?: string}[] | undefined, releases: PluginReleases | undefined): boolean {
+export function pluginUpdateAvailable(plugin: Pick<PluginStatus, "observed_version" | "source_kind">, release: PluginRelease): boolean {
+    return plugin.source_kind !== "dir" && newerRelease(release.newest_version, plugin.observed_version);
+}
+
+/** The dot shows when an installed plugin has an available update. */
+export function updateWaiting(installed: Pick<PluginStatus, "plugin_id" | "observed_version" | "source_kind">[] | undefined, releases: PluginReleases | undefined): boolean {
     if (!installed || releases?.releases_state !== "available") return false;
-    return releases.plugins.some(release => installed.some(plugin => plugin.plugin_id === release.plugin_id && newerRelease(release.newest_version, plugin.observed_version)));
+    return releases.plugins.some(release => installed.some(plugin => plugin.plugin_id === release.plugin_id && pluginUpdateAvailable(plugin, release)));
 }
 /** how often the page asks again while open. */
 export const updateCheckInterval = 24 * 60 * 60 * 1000;

@@ -1084,6 +1084,7 @@
   "runtime.available": "Available",
   "runtime.badAddress": "Use an https:// address with no user name, ? or #.",
   "runtime.badFileName": "This file's name can't be used. Rename the file and try again.",
+  "runtime.builtFromSource": "Built from source",
   "runtime.check": "Check",
   "runtime.checkFailed": "Couldn't check the package. Try again.",
   "runtime.checkingPackage": "Checking the package…",

@@ -24,6 +24,14 @@ describe("Plugin release offers",()=>{
   const html=markup();expect(html).toContain("Update to 0.2.0");expect(html).toContain("Available</h3>");expect(html).toContain('aria-label="Version"');
   expect((html.match(/>Remove</g)||[]).length).toBe(2);expect((html.match(/>Disable</g)||[]).length).toBe(2);
  });
+ it.each([["dir", false], ["release", true]] as const)("shows the appropriate update row for a %s install", (source_kind, offersUpdate) => {
+  const document = new DOMParser().parseFromString(markup({plugins:[plugin("teamup.session-manager",{source_kind})]}), "text/html");
+  const row = document.querySelector(".plugin-row")!;
+  expect([...row.querySelectorAll("button")].map(button => button.textContent)).toEqual(
+   offersUpdate ? ["Disable", "Restart", "Update to 0.2.0", "Remove"] : ["Disable", "Restart", "Remove"]
+  );
+  expect([...row.querySelectorAll(".hint")].some(hint => hint.textContent === "Built from source")).toBe(!offersUpdate);
+ });
  it("compares the selected version even with no pin",()=>{const html=markup({plugins:[plugin("teamup.session-manager",{observed_version:"0.1.0",pinned_version:undefined})]});expect(html).toContain("Update to 0.2.0");expect(markup({plugins:[plugin("teamup.session-manager",{observed_version:"0.3.0",pinned_version:"0.1.0"})]})).not.toContain("Update to");});
  it("shows selected and different running versions, only for room-run plugins",()=>{expect(markup({plugins:[plugin("teamup.session-manager",{observed_version:"0.2.0",running_version:"0.1.0"})]})).toContain("Version 0.2.0 (running 0.1.0)");expect(markup({plugins:[plugin("teamup.webui",{component_kind:"client",observed_version:"0.2.0",running_version:"0.1.0"})]})).not.toContain("(running");});
  it("keeps the restart note off an off plugin",()=>{expect(markup({plugins:[plugin("teamup.session-manager",{enabled:false,restart_needed:true})]})).not.toContain("Restart to apply");});

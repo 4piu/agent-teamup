@@ -1192,6 +1192,7 @@
   "runtime.available": "متاح",
   "runtime.badAddress": "استخدم عنوان https:// بدون اسم مستخدم أو ? أو #.",
   "runtime.badFileName": "لا يمكن استخدام اسم هذا الملف. أعد تسمية الملف وحاول مرة أخرى.",
+  "runtime.builtFromSource": "مبني من الشفرة المصدرية",
   "runtime.check": "فحص",
   "runtime.checkFailed": "تعذر فحص الحزمة. حاول مرة أخرى.",
   "runtime.checkingPackage": "جار فحص الحزمة…",

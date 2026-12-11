@@ -1111,6 +1111,7 @@
   "runtime.available": "Disponible",
   "runtime.badAddress": "Usa una dirección https:// sin nombre de usuario, ? ni #.",
   "runtime.badFileName": "No se puede usar el nombre de este archivo. Cámbiale el nombre e inténtalo de nuevo.",
+  "runtime.builtFromSource": "Compilado desde el código fuente",
   "runtime.check": "Comprobar",
   "runtime.checkFailed": "No se pudo comprobar el paquete. Inténtalo de nuevo.",
   "runtime.checkingPackage": "Comprobando el paquete…",

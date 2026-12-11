@@ -1057,6 +1057,7 @@
   "runtime.available": "可用",
   "runtime.badAddress": "使用不含用户名、? 或 # 的 https:// 地址。",
   "runtime.badFileName": "无法使用此文件名。重命名文件后再试。",
+  "runtime.builtFromSource": "从源代码构建",
   "runtime.check": "检查",
   "runtime.checkFailed": "无法检查插件包。再试一次。",
   "runtime.checkingPackage": "正在检查插件包…",

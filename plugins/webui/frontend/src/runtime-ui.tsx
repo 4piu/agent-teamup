@@ -4,7 +4,7 @@ import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type React
 import {roomPermissions} from "./admin";
 import {activityLabel} from "./composition";
 import type {RuntimeView, PluginRelease, StagedPackage} from "./runtime";
-import {newerRelease, releaseLabelText, updateWaiting} from "./runtime";
+import {newerRelease, pluginUpdateAvailable, releaseLabelText, updateWaiting} from "./runtime";
 import {Icon, IconButton, TabCue} from "./icons";
 import type {RoomController} from "./state";
 import type {ManagedAdapter, Member, PluginStatus} from "./types";
@@ -182,25 +182,28 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
     {(error || runtime.changeError) && <Alert tone="error" title={say(runtime.changeError ?? error!)} onDismiss={() => {setError(undefined); controller.runtime.dismissChangeError();}} dismissLabel={t("runtime.dismissError")} detail={runtime.releaseRetry && <Button variant="outline" disabled={allBusy} onClick={() => act(() => controller.runtime.retryReleaseChange())}>{t("runtime.retry")}</Button>} />}
     {runtime.plugins.length === 0 ? <p>{runtime.loading ? t("runtime.loading") : t("runtime.noPlugins")}</p> : <ul className="plugin-list">{runtime.plugins.map((plugin) => {
       const name = pluginName(plugin);
-      const purpose = pluginNames(plugin.plugin_id)?.[1] ?? (name === plugin.plugin_id ? "" : plugin.plugin_id);
+      const names = pluginNames(plugin.plugin_id);
+      const purpose = names?.[1] ?? (name === plugin.plugin_id ? "" : plugin.plugin_id);
+      const builtFromSource = names !== undefined && plugin.source_kind === "dir";
       const pending = runtime.pluginPending[plugin.plugin_id];
       const changing = runtime.releasePending?.pluginID === plugin.plugin_id ? runtime.releasePending.label : undefined;
       const disabled = busy || Boolean(pending);
       const client = plugin.component_kind === "client";
       const webui = plugin.plugin_id === "teamup.webui";
       const release = available && releaseRead.plugins.find(p => p.plugin_id === plugin.plugin_id);
-      const newer = release && newerRelease(release.newest_version, plugin.observed_version);
+      const newer = release && pluginUpdateAvailable(plugin, release);
       return <li key={plugin.plugin_id} className="plugin-row">
         <div className="plugin-copy"><strong>{name}</strong>{/* A warning outranks a client note on the row: row warnings need a room-run plugin (`!client`) or a stopped-unconfirmed one, which a client's answer note never accompanies. */}{rowWarning(plugin, client) ? <InfoTip kind="warning" label={name}>{rowWarning(plugin, client)}</InfoTip> : runtime.clientNotes?.[plugin.plugin_id] ? <InfoTip kind="info" label={name}>{say(runtime.clientNotes[plugin.plugin_id])}</InfoTip> : null}{purpose && <span className="hint"> {purpose}</span>}</div>
         <Badge className="plugin-state">{changing ? t("runtime.pendingLabel", {label: releaseLabelText(changing)}) : pending ? t("runtime.pendingLabel", {label: valueText("runtime.pending", pending)}) : pluginStateText(plugin)}</Badge>
         {plugin.observed_version && <p className="hint plugin-version">{!client && plugin.running_version && plugin.running_version !== plugin.observed_version ? t("runtime.versionRunning", {version: plugin.observed_version, running: plugin.running_version}) : t("runtime.version", {version: plugin.observed_version})}</p>}
-        {(!client || newer || !webui) && <div className="plugin-actions">
+        {(!client || newer || builtFromSource || !webui) && <div className="plugin-actions">
           {!client && <>
             {!plugin.enabled && <Button variant="outline" type="button" disabled={disabled} onClick={() => act(() => controller.runtime.pluginEnable(plugin))}>{t("runtime.enable")}</Button>}
             {plugin.enabled && !webui && <Button variant="outline" type="button" disabled={disabled} onClick={() => setConfirmOff(plugin)}>{t("runtime.disable")}</Button>}
             {plugin.enabled && (plugin.plugin_id==="teamup.session-manager"?<ManagerRestartButton plugin={plugin} controller={controller} disabled={disabled} membersAvailable={membersAvailable}/>:<Button variant="outline" type="button" disabled={disabled} onClick={() => act(() => controller.runtime.pluginAction(plugin.plugin_id, "restart"))}>{t("runtime.restart")}</Button>)}
           </>}
           {newer && <Button variant="outline" disabled={allBusy} onClick={() => setConfirm({plugin, version: release.newest_version})}>{t("runtime.updateTo", {version: release.newest_version})}</Button>}
+          {builtFromSource && <span className="hint self-center">{t("runtime.builtFromSource")}</span>}
           {!webui && <Button variant="outline" className="plugin-remove" disabled={allBusy} onClick={() => setConfirm({plugin})}>{t("runtime.remove")}</Button>}
         </div>}
       </li>;

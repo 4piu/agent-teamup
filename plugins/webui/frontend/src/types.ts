@@ -158,6 +158,7 @@ export interface PluginStatus {
   service_id?: string;
   manifest_path?: string;
   observed_version?: string;
+  source_kind?: "dir" | "file" | "local" | "url" | "release" | "upload";
   pinned_version?: string;
   pinned_manifest_path?: string;
   running_version?: string;

@@ -1138,6 +1138,7 @@
   "runtime.available": "Доступно",
   "runtime.badAddress": "Используйте адрес https:// без имени пользователя, ? или #.",
   "runtime.badFileName": "Имя этого файла нельзя использовать. Переименуйте файл и попробуйте снова.",
+  "runtime.builtFromSource": "Собрано из исходного кода",
   "runtime.check": "Проверить",
   "runtime.checkFailed": "Не удалось проверить пакет. Попробуйте снова.",
   "runtime.checkingPackage": "Проверка пакета…",

@@ -14,9 +14,9 @@ window.matchMedia ??= ((query: string) => ({matches: false, media: query, addEve
 const now = "2026-12-04T00:00:00Z";
 const known = {knownPlugins: [{plugin_id: "teamup.session-manager", observed_version: "0.1.0"}],
   knownReleases: {releases_state: "available", plugins: [{plugin_id: "teamup.session-manager", newest_version: "0.2.0", versions: ["0.2.0"]}]}};
-function stub(role: "operator" | "agent", waiting: boolean) {
+function stub(role: "operator" | "agent", waiting: boolean, source_kind?: "dir" | "release") {
   const watch = vi.fn(() => () => undefined);
-  const view = waiting ? known : {};
+  const view = waiting ? {...known, knownPlugins: known.knownPlugins.map(plugin => ({...plugin, source_kind}))} : {};
   const state = {connection: "connected", selectedChannelID: "chn_global", messages: [], hasMore: false, loadingOlder: false,
     snapshot: {project: {project_id: "prj_test"}, through_sequence: 1, members: [], channels: [{kind: "room", id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
       cohorts: [], instructions: [], room_instructions: {room_id: "room_test", text: "", revision: 0, author_role: null, author_member_id: null, updated_at: null}, caller: {role, member_id: "owner"}, live: {members: [], runtime: {state: "ready"}}}};
@@ -35,9 +35,14 @@ function Probe({controller, administrator}: {controller: RoomController; adminis
 
 describe("the top bar's dot", () => {
   it("with an update waiting an operator's Settings button carries the dot and their names", () => {
-    const markup = page(stub("operator", true).controller);
+    const markup = page(stub("operator", true, "release").controller);
     expect(markup).toContain('aria-label="Settings, update available"');
     expect(markup).toContain("update-dot-button");
+  });
+  it("a newer release for a source-built plugin leaves Settings without a dot", () => {
+    const markup = page(stub("operator", true, "dir").controller);
+    expect(markup).toContain('aria-label="Settings"');
+    expect(markup).not.toContain("update-dot");
   });
   it("with nothing waiting an operator has the plain name and no dot", () => {
     const markup = page(stub("operator", false).controller);
@@ -62,8 +67,13 @@ describe("the top bar's dot", () => {
 describe("the Plugins tab's dot", () => {
   const panel = (controller: RoomController) => renderedMarkup(<SettingsPanel controller={controller} close={() => undefined} webui={<p>general</p>} attachments={null} />);
   it("an operator's Plugins tab carries the dot and its name while an update waits", async () => {
-    const markup = await panel(stub("operator", true).controller);
+    const markup = await panel(stub("operator", true, "release").controller);
     expect(markup).toContain('aria-label="Plugins, update available"'); expect(markup).toContain("update-dot-tab");
+  });
+  it("a newer release for a source-built plugin leaves the Plugins tab without a dot", async () => {
+    const markup = await panel(stub("operator", true, "dir").controller);
+    expect(markup).not.toContain("update available");
+    expect(markup).not.toContain("update-dot");
   });
   it("without a waiting update the tab is plain", async () => {
     const markup = await panel(stub("operator", false).controller);
