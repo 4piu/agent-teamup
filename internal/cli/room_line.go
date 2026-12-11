@@ -24,6 +24,9 @@ func SavedRoomAddress(root string) string {
 	return fmt.Sprintf("http://127.0.0.1:%d/", listen.Port)
 }
 
+// RoomJobNotice describes the lifetime of a room that remains in a Windows job.
+const RoomJobNotice = "The room stops when the program that started this command ends, because Windows keeps them together here."
+
 // RoomRunningLine describes how to open a running room without launching a client.
 func RoomRunningLine(root string) string {
 	selection, err := toolchain.Read(root)

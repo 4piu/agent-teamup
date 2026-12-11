@@ -828,7 +828,10 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		if foreground {
 			_, _ = io.WriteString(stdout, "Starting project server in the foreground...\n")
 		}
-		status, err := runtimecore.Up(ctx, "", foreground, func(root string) {
+		status, err := runtimecore.Up(ctx, "", foreground, func(root string, jobBound bool) {
+			if jobBound {
+				_, _ = fmt.Fprintln(stdout, RoomJobNotice)
+			}
 			_, _ = fmt.Fprintln(stdout, RoomRunningLine(root))
 		})
 		if err != nil {

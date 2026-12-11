@@ -215,11 +215,15 @@ func runSetupWithInput(args []string, input *bufio.Reader, interactive bool) err
 	}
 
 	_, state, _ := runtimecore.InspectPassive(ctx, selected.Root)
+	var startOutput string
 	if state != runtimecore.PassiveServerRunning {
-		err = setupChild("start")
+		startOutput, err = setupChildOutput("start")
 	}
 	if err := printSetupResult(out, "Start the room", state == runtimecore.PassiveServerRunning, err); err != nil {
 		return err
+	}
+	if strings.HasPrefix(startOutput, cli.RoomJobNotice+"\n") {
+		fmt.Fprintln(out, cli.RoomJobNotice)
 	}
 	fmt.Fprintln(out, cli.RoomRunningLine(selected.Root))
 	return nil
@@ -282,20 +286,26 @@ func printSetupResult(out io.Writer, step string, alreadyDone bool, err error) e
 }
 
 func setupChild(args ...string) error {
+	_, err := setupChildOutput(args...)
+	return err
+}
+
+func setupChildOutput(args ...string) (string, error) {
 	executable, err := os.Executable()
 	if err != nil {
-		return err
+		return "", err
 	}
 	cmd := exec.Command(executable, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	if stdout, err := cmd.Output(); err != nil {
+	stdout, err := cmd.Output()
+	if err != nil {
 		for _, detail := range []string{stderr.String(), string(stdout)} {
 			if detail = strings.TrimSpace(detail); detail != "" {
-				return errors.New(detail)
+				return "", errors.New(detail)
 			}
 		}
-		return err
+		return "", err
 	}
-	return nil
+	return string(stdout), nil
 }

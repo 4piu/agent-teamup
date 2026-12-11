@@ -12,8 +12,8 @@ import (
 	"syscall"
 )
 
-func startServerCommand(command *exec.Cmd, _ *parentexit.Pipe, _ bool, _ string) error {
-	return command.Start()
+func startServerCommand(command *exec.Cmd, _ *parentexit.Pipe, _ bool, _ string) (bool, error) {
+	return false, command.Start()
 }
 func isUnboundEndpoint(err error) bool {
 	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT)

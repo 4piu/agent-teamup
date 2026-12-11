@@ -49,6 +49,8 @@ type Status struct {
 	OnDemandUnknown  bool   `json:"-"`
 	LifecycleWarning string `json:"-"`
 	ManualHold       bool   `json:"manual_hold"`
+	// JobBound is set only for a detached room started by this invocation.
+	JobBound bool `json:"-"`
 	// Phase is active or held while the server is running,
 	// and null otherwise. Unavailable timestamps and a missing hold
 	// observation are explicit nulls.
@@ -205,9 +207,9 @@ func Ensure(ctx context.Context, start string) (Status, error) {
 }
 
 // Up starts or reuses a server with an in-memory manual hold. It calls onReady
-// with the project root when the server is ready. In foreground mode, Up then
-// waits for a child it started to exit.
-func Up(ctx context.Context, start string, foreground bool, onReady func(root string)) (Status, error) {
+// with the project root and job membership when the server is ready.
+// In foreground mode, Up then waits for a child it started to exit.
+func Up(ctx context.Context, start string, foreground bool, onReady func(root string, jobBound bool)) (Status, error) {
 	resolved, err := resolveLifecycle(ctx, start)
 	if err != nil {
 		return Status{}, err
@@ -217,7 +219,7 @@ func Up(ctx context.Context, start string, foreground bool, onReady func(root st
 		return status, err
 	}
 	if onReady != nil {
-		onReady(resolved.project.Root)
+		onReady(resolved.project.Root, status.JobBound)
 	}
 	if child == nil || !foreground {
 		return status, nil
@@ -559,7 +561,7 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 			return Status{}, nil, err
 		}
 	}
-	err = startServerCommand(command, parentPipe, options.foreground, resolved.paths.SocketPath)
+	jobBound, err := startServerCommand(command, parentPipe, options.foreground, resolved.paths.SocketPath)
 	stderrLog.Close()
 	if err != nil {
 		return Status{}, nil, err
@@ -673,6 +675,7 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 		return Status{}, nil, err
 	}
 	status = statusFrom(resolved, descriptorValue, health)
+	status.JobBound = jobBound
 	if !options.foreground {
 		// A long-lived activator, such as a connector, would otherwise keep
 		// the exited server as a zombie whose PID and start identity still

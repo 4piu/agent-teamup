@@ -17,22 +17,22 @@ func configureServerChildCommand(command *exec.Cmd, workingDirectory string, for
 	command.Dir = workingDirectory
 	if !foreground {
 		command.Env = parentexit.WithoutMarker(command)
-		command.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_BREAKAWAY_FROM_JOB}
 	}
 }
 
-func startServerCommand(command *exec.Cmd, pipe *parentexit.Pipe, foreground bool, _ string) error {
+func startServerCommand(command *exec.Cmd, pipe *parentexit.Pipe, foreground bool, _ string) (bool, error) {
 	if foreground {
-		return parentexit.StartOwned(command, pipe, false, (*exec.Cmd).Start)
+		return false, parentexit.StartOwned(command, pipe, false, (*exec.Cmd).Start)
 	}
-	if err := command.Start(); err != nil {
+	jobBound, err := parentexit.StartDetached(command)
+	if err != nil {
 		var path *os.PathError
 		if errors.As(err, &path) {
 			err = path.Err
 		}
-		return fmt.Errorf("local runtime: the room can't run detached from this terminal: %w", err)
+		return false, fmt.Errorf("local runtime: the room couldn't start: %w", err)
 	}
-	return nil
+	return jobBound, nil
 }
 
 func childExited(pid int) bool {
