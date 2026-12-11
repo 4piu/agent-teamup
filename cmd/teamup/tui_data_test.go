@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 	tea "github.com/charmbracelet/bubbletea"
@@ -185,4 +187,68 @@ func TestMenuFirstListsPublishBeforeSecondaryReads(t *testing.T) {
 		t.Fatal("plugin status did not enable the toggle")
 	}
 	t.Cleanup(m.cancel)
+}
+
+func TestMenuSecondaryReadFailureReplacesAffectedTab(t *testing.T) {
+	failure := errors.New("fixture read failed")
+	for _, tc := range []struct {
+		what string
+		tab  tuiTab
+		msg  tea.Msg
+	}{
+		{"agent hosts", agentsTab, tuiFirstRead{section: tuiReadHosts, snapshot: tuiSnapshot{hostsErr: failure}}},
+		{"agent history", agentsTab, tuiFirstHistory{id: "managed", err: failure}},
+		{"plugin status", pluginsTab, tuiFirstRead{section: tuiReadPluginStatus, snapshot: tuiSnapshot{pluginStatusErr: failure}}},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			m := menuFixture(t)
+			m.data.agents = []tuiAgent{{ID: "managed", Name: "Managed agent", ControlMode: "managed", historyPending: true}}
+			m.data.room.Updates = []updateNotice{{Part: "teamup.webui", Newest: "2.0.0"}}
+			registrations := []plugins.PluginStatus{{PluginID: "teamup.webui"}}
+			m.data.plugins = registrations
+			if read, ok := tc.msg.(tuiFirstRead); ok && read.section == tuiReadPluginStatus {
+				read.snapshot.plugins = registrations
+				tc.msg = read
+			}
+			m.firstHistories = 1
+			m.tab = tc.tab
+			if tc.what == "agent history" {
+				m.confirm("Remove agent?", func() tea.Cmd {
+					t.Fatal("a dialog from the failed tab still accepted Enter")
+					return nil
+				})
+			}
+			m.Update(tc.msg)
+			rows := m.rows()
+			if len(rows) != 1 || rows[0].value != "Couldn't read "+tc.what+": fixture read failed" {
+				t.Fatalf("failure did not replace the tab: %+v", rows)
+			}
+			if rows[0].enter != nil || rows[0].alternate != nil || m.dialog != nil || menuEnter(t, m, rows[0].id) != nil {
+				t.Fatal("failed tab still offered an action")
+			}
+			m.tab = roomTab
+			if row := menuRow(t, m, "web"); row.enter == nil {
+				t.Fatal("failed secondary read disabled the Room tab")
+			}
+		})
+	}
+}
+
+func TestMenuLateAgentListDoesNotStartHistoryAfterRoomStops(t *testing.T) {
+	m := menuFixture(t)
+	m.firstReads, m.refreshing, m.tab = tuiReadAgents|tuiReadHosts, true, agentsTab
+	m.Update(tuiFirstRead{section: tuiReadHosts, snapshot: tuiSnapshot{room: tuiRoomStatus{State: "not_running"}}})
+	if rows := m.rows(); len(rows) != 1 || rows[0].id != "start-room" {
+		t.Fatalf("confirmed stop did not take effect while the list was pending: %+v", rows)
+	}
+	_, cmd := m.Update(tuiFirstRead{section: tuiReadAgents, snapshot: tuiSnapshot{
+		room:   tuiRoomStatus{State: "running"},
+		agents: []tuiAgent{{ID: "managed", Name: "Managed agent", ControlMode: "managed"}},
+	}})
+	if cmd != nil || m.refreshing {
+		t.Fatal("late list scheduled history after the room stopped")
+	}
+	if rows := m.rows(); len(rows) != 1 || rows[0].id != "start-room" {
+		t.Fatalf("late list replaced the stopped view: %+v", rows)
+	}
 }

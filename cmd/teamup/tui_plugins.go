@@ -68,6 +68,9 @@ func (m *tuiModel) pluginRows() []tuiRow {
 	if m.data.pluginsErr != nil {
 		return tuiReadFailure("plugins", m.data.pluginsErr)
 	}
+	if m.data.pluginStatusErr != nil && m.roomState() == "running" {
+		return tuiReadFailure("plugin status", m.data.pluginStatusErr)
+	}
 	var rows []tuiRow
 	for _, plugin := range m.data.plugins {
 		name := plugin.DisplayName
@@ -97,9 +100,6 @@ func (m *tuiModel) pluginRows() []tuiRow {
 		switch {
 		case m.firstReads&tuiReadPluginStatus != 0:
 			row.value, row.enter = "…  "+plugin.ObservedVersion, nil
-		case m.data.pluginStatusErr != nil:
-			row.value = tuiReadFailure("plugin status", m.data.pluginStatusErr)[0].value + "  " + plugin.ObservedVersion
-			row.enter = nil
 		case m.roomState() != "running":
 			row.value = "—  " + plugin.ObservedVersion
 			row.disabled = "Start the room first."

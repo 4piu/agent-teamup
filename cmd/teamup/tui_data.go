@@ -37,7 +37,7 @@ type tuiSnapshot struct {
 	roomErr, webErr, configErr, agentsErr error
 	agents                                []tuiAgent
 	hosts                                 []tuiHost
-	hostsErr                              error
+	hostsErr, agentHistoryErr             error
 	afterSettingsSave                     bool
 }
 
@@ -87,6 +87,10 @@ func (m *tuiModel) applyFirstRead(read tuiFirstRead) tea.Cmd {
 		m.data.version, m.data.versionErr = next.version, next.versionErr
 	case tuiReadAgents:
 		m.data.agents, m.data.agentsErr = next.agents, next.agentsErr
+		m.noteFirstReadRoomStop(next.room)
+		if m.roomState() != "running" {
+			break
+		}
 		for i := range m.data.agents {
 			agent := &m.data.agents[i]
 			if agent.ControlMode == "managed" && agent.Worker == nil {
@@ -99,7 +103,6 @@ func (m *tuiModel) applyFirstRead(read tuiFirstRead) tea.Cmd {
 				})
 			}
 		}
-		m.noteFirstReadRoomStop(next.room)
 	case tuiReadHosts:
 		m.data.hosts, m.data.hostsErr = next.hosts, next.hostsErr
 		m.noteFirstReadRoomStop(next.room)
@@ -110,6 +113,7 @@ func (m *tuiModel) applyFirstRead(read tuiFirstRead) tea.Cmd {
 		m.data.plugins, m.data.pluginStatusErr = next.plugins, next.pluginStatusErr
 		m.noteFirstReadRoomStop(next.room)
 	}
+	m.closeDialogAfterFirstReadFailure()
 	return tea.Batch(append(commands, m.finishFirstReads())...)
 }
 
@@ -142,12 +146,29 @@ func (m *tuiModel) applyFirstHistory(read tuiFirstHistory) tea.Cmd {
 	for i := range m.data.agents {
 		agent := &m.data.agents[i]
 		if agent.ID == read.id && agent.historyPending {
-			agent.creating, agent.historyErr, agent.historyPending = read.creating, read.err, false
+			agent.creating, agent.historyPending = read.creating, false
+			if m.data.agentHistoryErr == nil {
+				m.data.agentHistoryErr = read.err
+			}
 			m.firstHistories--
 			break
 		}
 	}
+	m.closeDialogAfterFirstReadFailure()
 	return m.finishFirstReads()
+}
+
+func (m *tuiModel) closeDialogAfterFirstReadFailure() {
+	if m.dialog == nil || m.dialog.kind == "details" {
+		return
+	}
+	_, agentErr := m.agentReadError()
+	switch {
+	case m.tab == agentsTab && agentErr != nil:
+		m.closeDialog()
+	case m.tab == pluginsTab && m.data.pluginStatusErr != nil:
+		m.closeDialog()
+	}
 }
 
 func (m *tuiModel) finishFirstReads() tea.Cmd {

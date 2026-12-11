@@ -24,7 +24,6 @@ type tuiAgent struct {
 	Activity                       *struct{ Status string }
 	Worker                         *chat.Worker
 	creating, historyPending       bool
-	historyErr                     error
 }
 
 type tuiHost struct {
@@ -122,9 +121,6 @@ func (m *tuiModel) agentBadge(agent tuiAgent) (string, string) {
 		if m.firstReads&tuiReadHosts != 0 {
 			return "…", ""
 		}
-		if m.data.hostsErr != nil {
-			return tuiReadFailure("agent hosts", m.data.hostsErr)[0].value, ""
-		}
 		switch agent.Worker.State {
 		case "starting":
 			badge = "Starting"
@@ -149,8 +145,6 @@ func (m *tuiModel) agentBadge(agent tuiAgent) (string, string) {
 		}
 	case agent.historyPending:
 		return "…", ""
-	case agent.historyErr != nil:
-		return tuiReadFailure("agent history", agent.historyErr)[0].value, ""
 	case agent.creating:
 		badge = "Creating…"
 	case agent.ControlMode == "managed":
@@ -226,7 +220,10 @@ func (m *tuiModel) currentAgent() *tuiAgent {
 }
 
 func (m *tuiModel) pageTitle() string {
-	if m.tab != agentsTab || m.roomState() != "running" || m.data.agentsErr != nil {
+	if m.tab != agentsTab || m.roomState() != "running" {
+		return ""
+	}
+	if _, err := m.agentReadError(); err != nil {
 		return ""
 	}
 	if m.creation != nil {
@@ -241,20 +238,32 @@ func (m *tuiModel) pageTitle() string {
 	return ""
 }
 
+func (m *tuiModel) agentReadError() (string, error) {
+	switch {
+	case m.data.agentsErr != nil:
+		return "agents", m.data.agentsErr
+	case m.data.hostsErr != nil:
+		return "agent hosts", m.data.hostsErr
+	default:
+		return "agent history", m.data.agentHistoryErr
+	}
+}
+
 func (m *tuiModel) agentRows() []tuiRow {
 	if m.data.roomErr != nil {
 		return tuiReadFailure("room status", m.data.roomErr)
 	}
-	if m.firstReads&tuiReadAgents != 0 {
-		return []tuiRow{tuiPendingRow("agents-pending", "")}
-	}
-	if m.roomState() != "running" {
+	state := m.roomState()
+	if state != "running" && state != "pending" {
 		return []tuiRow{{id: "start-room", name: "[Start the room]", value: "Agents show while the room is running.", enter: func() tea.Cmd {
 			return m.invoke("Start the room", "Room started.", "start")
 		}}}
 	}
-	if m.data.agentsErr != nil {
-		return tuiReadFailure("agents", m.data.agentsErr)
+	if what, err := m.agentReadError(); err != nil {
+		return tuiReadFailure(what, err)
+	}
+	if m.firstReads&tuiReadAgents != 0 {
+		return []tuiRow{tuiPendingRow("agents-pending", "")}
 	}
 	if m.connecting {
 		return m.connectorRows()
@@ -281,7 +290,7 @@ func (m *tuiModel) agentRows() []tuiRow {
 			m.offset[agentsTab] = 0
 			return nil
 		}}
-		if agent.historyPending || agent.historyErr != nil || (agent.Worker != nil && (m.firstReads&tuiReadHosts != 0 || m.data.hostsErr != nil)) {
+		if agent.historyPending || (agent.Worker != nil && m.firstReads&tuiReadHosts != 0) {
 			row.enter = nil
 		}
 		rows = append(rows, row)
@@ -294,8 +303,6 @@ func (m *tuiModel) agentRows() []tuiRow {
 	switch {
 	case m.firstReads&(tuiReadHosts|tuiReadConfig) != 0:
 		add.value, add.enter = "…", nil
-	case m.data.hostsErr != nil:
-		add.value, add.enter = tuiReadFailure("agent hosts", m.data.hostsErr)[0].value, nil
 	case len(m.data.hosts) == 0:
 		add.disabled = "Turn on the Agent manager in Plugins first."
 	}
