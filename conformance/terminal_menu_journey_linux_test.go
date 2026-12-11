@@ -10,10 +10,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestTerminalMenuJourney(t *testing.T) {
@@ -557,9 +560,9 @@ func (menu *menuTerminal) forceFailedSave(project string, run func(...string) ([
 	if err == nil {
 		menu.t.Fatalf("read-only settings fixture unexpectedly saved: %s", output)
 	}
-	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
-	stderr := strings.TrimSpace(lines[len(lines)-1])
-	reason := strings.TrimSpace(strings.TrimPrefix(stderr, "teamup:"))
+	stderr := strings.TrimSuffix(string(output), "\n")
+	lines := strings.Split(stderr, "\n")
+	reason := strings.TrimSpace(strings.TrimPrefix(lines[len(lines)-1], "teamup:"))
 	if reason == "" {
 		menu.t.Fatalf("config command did not give a Teamup refusal: %s", output)
 	}
@@ -572,7 +575,28 @@ func (menu *menuTerminal) forceFailedSave(project string, run func(...string) ([
 	menu.wait("Couldn't save Room name: "+reasonStart, "d details")
 	menu.capture("failure")
 	menu.keys("d")
-	menu.wait("Esc back", stderr)
+	// Predict only the terminal wrapping of each original stderr line. Compare
+	// the resulting rows exactly so spaces within a row and original line
+	// breaks are still checked. tmux omits right-edge padding.
+	var wantDetails []string
+	for _, line := range lines {
+		wrapped := ansi.Hardwrap(ansi.Wordwrap(line, menu.columns, ""), menu.columns, true)
+		for _, row := range strings.Split(wrapped, "\n") {
+			wantDetails = append(wantDetails, strings.TrimRight(row, " "))
+		}
+	}
+	menu.waitForScreen(12*time.Second, "the complete CLI failure in the details body", func(screen string) bool {
+		frame := strings.Split(strings.TrimSuffix(screen, "\n"), "\n")
+		if len(frame) < 7 || !strings.Contains(frame[len(frame)-1], "Esc back") {
+			return false
+		}
+		body := frame[4 : len(frame)-2]
+		return len(body) >= len(wantDetails) && slices.Equal(body[:len(wantDetails)], wantDetails) &&
+			!slices.ContainsFunc(body[len(wantDetails):], func(row string) bool { return row != "" })
+	})
+	if err := os.Chmod(dir, info.Mode().Perm()); err != nil {
+		menu.t.Fatalf("restore settings directory mode: %v", err)
+	}
 	menu.keys("Escape")
 	menu.wait("[Room]", "Room name")
 	menu.assertSetting(run, "display_name", "Menu journey")
