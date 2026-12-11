@@ -32,7 +32,10 @@ func TestTerminalMenuJourney(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		buildBinary(t, "fixture-codex-app-server", filepath.Join(bin, "codex"), ".")
+		// The session manager uses the Unix WebSocket App Server transport.
+		// The wrapper bridges it to the deterministic stdio fixture.
+		buildBinary(t, "fixture-codex-app-server", filepath.Join(bin, "fixture-codex-app-server"), ".")
+		buildBinary(t, "..", filepath.Join(bin, "codex"), "-tags", "acceptance", "./acceptance/followup/fake-codex-app")
 		local := *h
 		local.env = replaceEnvironment(h.env, "CODEX_HOME="+codexHome, "PATH="+bin+":/usr/bin:/bin")
 		for _, size := range []struct{ cols, rows int }{{120, 36}, {80, 24}} {
