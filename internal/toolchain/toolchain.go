@@ -439,6 +439,29 @@ func SHA256File(path string) (string, error) {
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
+// SHA256RegularFile hashes a person's source file: the handle is checked to be
+// a regular file before any byte is read, and no more than limit bytes are
+// read, so a pipe or a file that grows cannot hold the install.
+func SHA256RegularFile(path string, limit int64) (string, error) {
+	file, info, err := openRegular(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	if info.Size() > limit {
+		return "", fmt.Errorf("%s is larger than the limit of at most %d bytes", path, limit)
+	}
+	hash := sha256.New()
+	n, err := io.Copy(hash, io.LimitReader(file, limit+1))
+	if err != nil {
+		return "", err
+	}
+	if n > limit {
+		return "", fmt.Errorf("%s is larger than the limit of at most %d bytes", path, limit)
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
 func safeIdentity(value string) bool {
 	if value == "" || len(value) > 256 {
 		return false

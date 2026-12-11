@@ -412,12 +412,13 @@ func installWithin(t *testing.T, root, source string, pipes ...string) error {
 	case err := <-done:
 		return err
 	case <-time.After(10 * time.Second):
+		// A read that waits for end of file never returns, so the failure
+		// path does not wait for it: the stuck call is abandoned.
 		for _, pipe := range pipes {
 			if unblock, err := os.OpenFile(pipe, os.O_RDWR|syscall.O_NONBLOCK, 0); err == nil {
 				defer unblock.Close()
 			}
 		}
-		<-done
 		t.Fatal("install did not return")
 		return nil
 	}

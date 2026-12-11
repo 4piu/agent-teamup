@@ -450,6 +450,18 @@ func installArchive(selected project.Project, archive string, source plugininsta
 		SourceKind: source.Kind, SourceRef: source.Reference, ArchiveSHA256: archiveSHA, CallerDir: selected.Root, InitialChannel: initialChannel, Out: installReport})
 }
 
+// loadPluginSourceManifest reads the manifest of a plugin folder the person
+// chose. The folder is resolved once, and its members are read as the install
+// reads them, so a link the person made to a manifest or program is judged
+// the same way here as at the copy.
+func loadPluginSourceManifest(bundle string) (plugins.Manifest, error) {
+	root, err := filepath.EvalSymlinks(bundle)
+	if err != nil {
+		return plugins.Manifest{}, fmt.Errorf("%s leads nowhere; check the path or the link", bundle)
+	}
+	return plugins.LoadBundleManifest(root)
+}
+
 func installPlugin(selected project.Project, bundle string, source plugininstall.Source, version, packageName string) error {
 	path, err := toolchain.CoreForLaunch(selected.Root, corePath(selected.Root))
 	if err != nil {
@@ -459,7 +471,7 @@ func installPlugin(selected project.Project, bundle string, source plugininstall
 	if err != nil {
 		return err
 	}
-	manifest, err := plugins.LoadManifest(filepath.Join(bundle, "manifest.json"))
+	manifest, err := loadPluginSourceManifest(bundle)
 	if err != nil {
 		return err
 	}

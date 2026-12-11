@@ -99,12 +99,20 @@ func bundleDigest(root, installedEntrypoint string, followLinks bool) (string, e
 		} else {
 			_, _ = hash.Write([]byte{0})
 		}
-		file, err := os.Open(path)
+		file, opened, err := openRegular(path)
 		if err != nil {
 			return err
 		}
-		_, err = io.Copy(hash, file)
-		return errors.Join(err, file.Close())
+		if opened.Size() != info.Size() {
+			_ = file.Close()
+			return fmt.Errorf("plugin bundle member %q changed while it was read", rel)
+		}
+		n, err := io.Copy(hash, io.LimitReader(file, info.Size()+1))
+		err = errors.Join(err, file.Close())
+		if err == nil && n != info.Size() {
+			err = fmt.Errorf("plugin bundle member %q changed while it was read", rel)
+		}
+		return err
 	})
 	return hex.EncodeToString(hash.Sum(nil)), err
 }

@@ -234,7 +234,7 @@ func receiptFromBundle(path string, followLinks bool, pluginID, version, digest,
 				return err
 			}
 		}
-		sha, err := toolchain.SHA256File(member)
+		sha, err := toolchain.SHA256RegularFile(member, maxBundleBytes)
 		if err != nil {
 			return err
 		}

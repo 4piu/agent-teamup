@@ -107,7 +107,7 @@ func checkDefaultsAgainstSchema(source string, manifest plugins.Manifest, schema
 	if !declared {
 		return nil
 	}
-	defaults, err := os.ReadFile(filepath.Join(source, defaultsDirectory, defaultsFile))
+	defaults, err := readSourceMember(filepath.Join(source, defaultsDirectory, defaultsFile), configprovider.MaxJSONSectionBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -163,6 +163,9 @@ func checkSourceRegular(path string) error {
 func readSourceMember(path string, limit int64) ([]byte, error) {
 	file, info, err := openRegularFile(path)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("%s is not a regular file", path)
 	}
 	defer file.Close()

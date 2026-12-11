@@ -140,11 +140,11 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	if err != nil {
 		return Result{}, err
 	}
-	manifestSHA, err := toolchain.SHA256File(filepath.Join(source, "manifest.json"))
+	manifestSHA, err := toolchain.SHA256RegularFile(filepath.Join(source, "manifest.json"), maxBundleBytes)
 	if err != nil {
 		return Result{}, err
 	}
-	executableSHA, err := toolchain.SHA256File(filepath.Join(source, executableRel))
+	executableSHA, err := toolchain.SHA256RegularFile(filepath.Join(source, executableRel), maxBundleBytes)
 	if err != nil {
 		return Result{}, err
 	}
