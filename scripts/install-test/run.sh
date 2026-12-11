@@ -212,8 +212,11 @@ expect "no Agent manager" test "$(toolchain '"teamup.session-manager" in d["plug
 stop_rooms
 only_stable
 
-webui_question='Install the Web UI (the page you use in a browser)? [Y/n]'
-agents_question='Install the Agent manager (starts and runs agents for you)? [Y/n]'
+# Setup asks its choices in one checklist; keys are sent when its help line shows.
+checklist_title='Choose what to set up:'
+checklist_help='↑↓ move · Space select · Enter confirm'
+webui_row='Web UI (the page you use in a browser)'
+agents_row='Agent manager (starts and runs agents for you)'
 channel_question='Channel: stable or dev? [stable]'
 setup_question() { printf 'Set up Teamup in %s and start it? [y/N]' "$proj"; }
 installed_line() { printf 'Teamup %s is installed. To use it in a project, run teamup in its folder.' "$stable1"; }
@@ -246,11 +249,12 @@ expect_untouched_project
 new_case installer-accepts-folder
 mkdir -p "$proj"
 with_dev
-dialogue=("$channel_question" stable "$(setup_question)" y "$webui_question" "" "$agents_question" n)
+dialogue=("$channel_question" stable "$(setup_question)" y
+  "$checklist_help" key:j "$checklist_help" "key: " "$checklist_help" $'key:\r')
 run_install sh
 expect_rc 0
-expect_order "$channel_question" "$(setup_question)" "$webui_question" "$agents_question" \
-  "✓ Set up this folder" "✓ Install Teamup" "✓ Install Web UI" "– Install Agent manager (skipped)" \
+expect_order "$channel_question" "$(setup_question)" "$checklist_title" "[x] $webui_row" "[x] $agents_row" \
+  "✓ $webui_row" "– $agents_row (not chosen)" "✓ Set up this folder" "✓ Install Teamup" "✓ Install Web UI" "– Install Agent manager (skipped)" \
   "– Connect coding tools (skipped)" "✓ Start the room" "Room running. Open it" "Teamup $stable1 is ready in $proj."
 expect_no_line "✓ Install Agent manager"
 expect "stable chosen by the answer" test "$(toolchain 'd.get("channel","stable")')" = stable
@@ -260,9 +264,10 @@ stop_rooms
 
 new_case installer-explicit-folder
 mkdir -p "$proj"
-dialogue=("$channel_question" dev "$webui_question" "" "$agents_question" "")
+dialogue=("$channel_question" dev "$checklist_help" $'key:\r')
 run_install sh --dir "$proj"
 expect_rc 0
+expect_order "$channel_question" "$checklist_title" "[x] $webui_row" "[x] $agents_row" "✓ $webui_row" "✓ $agents_row"
 expect_line "✓ Download teamup $dev"
 expect_line "✓ Install Web UI"
 expect_line "✓ Install Agent manager"
@@ -373,10 +378,13 @@ app_path=$work/case-$case_name/bin
 mkdir -p "$app_path"
 printf '#!/bin/sh\nexit 0\n' >"$app_path/codex"
 chmod 755 "$app_path/codex"
-dialogue=("$(setup_question)" y "$webui_question" n "$agents_question" n "Connect Codex? [Y/n]" n "Stop the room" key:q)
+dialogue=("$(setup_question)" y
+  "$checklist_help" "key: " "$checklist_help" key:j "$checklist_help" "key: " "$checklist_help" key:j
+  "$checklist_help" "key: " "$checklist_help" $'key:\r' "Stop the room" key:q)
 test_path=$app_path:$work/bin run_child "$home/.local/bin/teamup"
 expect_rc 0
-expect_order "$(setup_question)" "$webui_question" "$agents_question" "Connect Codex? [Y/n]" \
+expect_order "$(setup_question)" "$checklist_title" "[x] $webui_row" "[x] $agents_row" "[x] Connect Codex" \
+  "– $webui_row (not chosen)" "– $agents_row (not chosen)" "– Connect Codex (not chosen)" \
   "✓ Set up this folder" "✓ Install Teamup" "– Install Web UI (skipped)" "– Install Agent manager (skipped)" \
   "– Connect coding tools (skipped)" "✓ Start the room" "Room running." "Stop the room"
 for line in "✓ Set up this folder" "✓ Install Teamup" "– Install Web UI (skipped)" \
