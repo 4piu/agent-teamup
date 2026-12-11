@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -497,11 +498,28 @@ func webSSHStartCommand(t *testing.T, harness *conformanceHarness, project strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := exec.Command("bwrap", "--die-with-parent", "--bind", "/", "/", "--dev", "/dev", "--tmpfs", "/run", "--dir", "/run/sshd",
+	account, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The user namespace maps the test UID only. A private root keeps the
+	// scratch paths' ancestors owned by that UID, while exact bind paths
+	// let commands outside SSH inspect and stop the same project.
+	sandbox := []string{"--die-with-parent", "--tmpfs", "/", "--dev", "/dev",
+		"--ro-bind", "/usr", "/usr", "--ro-bind", "/etc", "/etc", "--ro-bind", "/proc", "/proc",
+		"--dir", "/run/sshd", "--dir", account.HomeDir}
+	for _, path := range []string{"/bin", "/sbin", "/lib", "/lib64"} {
+		sandbox = append(sandbox, "--ro-bind-try", path, path)
+	}
+	for _, path := range []string{harness.root, environmentValue(harness.env, "TMPDIR"), environmentValue(harness.env, "XDG_RUNTIME_DIR")} {
+		sandbox = append(sandbox, "--bind", path, path)
+	}
+	sandbox = append(sandbox, "--ro-bind", dir, dir, "--remount-ro", "/")
+	server := exec.Command("bwrap", append(sandbox,
 		"--", sshd, "-D", "-e", "-f", "/dev/null", "-h", hostKey, "-p", port,
-		"-o", "ListenAddress=127.0.0.1", "-o", "AuthorizedKeysFile="+clientKey+".pub", "-o", "PidFile="+filepath.Join(dir, "sshd.pid"),
+		"-o", "ListenAddress=127.0.0.1", "-o", "AuthorizedKeysFile="+clientKey+".pub", "-o", "PidFile="+filepath.Join(harness.root, "sshd.pid"),
 		"-o", "StrictModes=no", "-o", "UsePAM=no", "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no",
-		"-o", "DisableForwarding=yes")
+		"-o", "DisableForwarding=yes")...)
 	server.Stdout, server.Stderr = &serverOutput, &serverOutput
 	if err := server.Start(); err != nil {
 		t.Fatal(err)
