@@ -1,0 +1,91 @@
+package main
+
+import (
+	"strings"
+
+	"github.com/4piu/agent-teamup/internal/plugins"
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+func readTUIPlugins(executable, dir string, snapshot *tuiSnapshot) {
+	var registered struct{ Plugins []plugins.Registration }
+	snapshot.pluginsErr = tuiRead(executable, dir, &registered, "plugin", "list", "--json")
+	if snapshot.pluginsErr != nil || len(registered.Plugins) == 0 {
+		return
+	}
+
+	var status struct{ Plugins []plugins.PluginStatus }
+	snapshot.pluginsErr = tuiRead(executable, dir, &status, "plugin", "status", "--json")
+	if snapshot.pluginsErr != nil {
+		return
+	}
+	byID := make(map[string]plugins.PluginStatus, len(status.Plugins))
+	for _, plugin := range status.Plugins {
+		byID[plugin.PluginID] = plugin
+	}
+	for _, registration := range registered.Plugins {
+		plugin := byID[registration.PluginID]
+		plugin.PluginID = registration.PluginID
+		plugin.ObservedVersion = registration.ObservedVersion
+		plugin.SourceKind = registration.SourceKind
+		if plugin.DisplayName == "" {
+			if manifest, err := plugins.LoadManifest(registration.ManifestPath); err == nil {
+				plugin.DisplayName = manifest.DisplayName
+			}
+		}
+		snapshot.plugins = append(snapshot.plugins, plugin)
+	}
+}
+
+func (m *tuiModel) pluginRows() []tuiRow {
+	if m.data.pluginsErr != nil {
+		return tuiReadFailure("plugins", m.data.pluginsErr)
+	}
+	var rows []tuiRow
+	for _, plugin := range m.data.plugins {
+		name := plugin.DisplayName
+		switch plugin.PluginID {
+		case plugins.SessionManagerPluginID:
+			name = "Agent manager"
+		case "teamup.webui":
+			name = "Web UI"
+		}
+		if name == "" {
+			name = plugin.PluginID
+		}
+		on, verb, result := "Off", "enable", "on"
+		if plugin.Enabled {
+			on, verb, result = "On", "disable", "off"
+		}
+		row := tuiRow{id: plugin.PluginID, name: name, value: on + "  " + plugin.ObservedVersion, meaning: "Turn this plugin on or off."}
+		row.enter = func() tea.Cmd {
+			args := []string{"plugin", verb, plugin.PluginID}
+			if plugin.Enabled && plugin.PluginID == plugins.SessionManagerPluginID {
+				return m.confirm("Turn off the Agent manager? Its agents stop until you turn it on again.", func() tea.Cmd {
+					return m.invoke("Turn off "+name, name+" turned off.", append(args, "--yes")...)
+				})
+			}
+			return m.invoke("Turn "+result+" "+name, name+" turned "+result+".", args...)
+		}
+		if plugin.SourceKind == "dir" {
+			row.value += "  Built from source"
+		} else {
+			for _, update := range m.data.room.Updates {
+				if update.Part != plugin.PluginID {
+					continue
+				}
+				pkg := strings.TrimPrefix(plugin.PluginID, "teamup.")
+				if pkg != "webui" && pkg != "session-manager" {
+					continue
+				}
+				row.value += "  update to " + update.Newest + " ▸"
+				row.alternate = func() tea.Cmd {
+					return m.invoke("Update "+name, name+" updated to "+update.Newest+".", "install", pkg+"@"+update.Newest)
+				}
+				break
+			}
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}

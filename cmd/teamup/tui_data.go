@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/4piu/agent-teamup/internal/httpapi"
+	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/plugins/webserver"
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -22,6 +23,8 @@ type tuiWebStatus struct {
 }
 
 type tuiSnapshot struct {
+	plugins                               []plugins.PluginStatus
+	pluginsErr                            error
 	room                                  tuiRoomStatus
 	web                                   tuiWebStatus
 	config                                httpapi.ConfigDocument
@@ -68,6 +71,7 @@ func readTUISnapshot(executable, dir string) tuiSnapshot {
 		snapshot.configErr = tuiRead(executable, dir, &document, "config", "show", "--json")
 		snapshot.config = document.Configuration
 	})
+	work.Go(func() { readTUIPlugins(executable, dir, &snapshot) })
 	work.Wait()
 	return snapshot
 }
