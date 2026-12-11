@@ -451,6 +451,12 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     unreadTop.current = scroller.scrollTop;
     virtualState.current?.followPageScroll?.(scroller.scrollTop - before);
     revealThen.current = revealTarget.current ? "anchor" : null;
+    // A target that rests at the end of the list is the latest message: the reader follows it, so rows that finish measuring after the
+    // placement keep the end in view instead of leaving the scroller short of it.
+    if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 1) {
+      unreadPlacement.current = false;
+      unreadTop.current = undefined;
+    }
     recordPosition(true, article);
     previous.current = {...previous.current, scrollHeight: scroller.scrollHeight, scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight};
     return atBottom.current;

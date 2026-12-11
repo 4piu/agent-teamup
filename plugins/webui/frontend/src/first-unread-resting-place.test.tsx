@@ -10,11 +10,12 @@ import type {Message} from "./types";
 const messages = [{id: "target", accepted_sequence: 1, sender_member_id: "other"}, {id: "last", accepted_sequence: 2, sender_member_id: "other"}] as Message[];
 const viewHeight = 600, padding = 8;
 
-async function open(targetTop: number, contentEnd: number) {
+async function open(targetTop: number, contentEnd: number, lateGrowth = 0) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("CSS", {escape: (value: string) => value});
   vi.stubGlobal("requestAnimationFrame", vi.fn());
-  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  let resized: () => void = () => {};
+  vi.stubGlobal("ResizeObserver", class { constructor(callback: () => void) { resized = callback; } observe() {} disconnect() {} });
   const style = window.getComputedStyle;
   let pane!: HTMLElement, scroll!: ConversationScroll;
   vi.stubGlobal("getComputedStyle", (node: HTMLElement) => node === pane ? {paddingBottom: "0px", scrollPaddingTop: `${padding}px`} : style(node));
@@ -48,6 +49,14 @@ async function open(targetTop: number, contentEnd: number) {
   try {
     await act(async () => root.render(<Conversation/>));
     await act(async () => { scroll.revealUnread(pane.querySelector("article")!); });
+    // Rows that finish measuring after the placement make the content taller.
+    if (lateGrowth) {
+      contentEnd += lateGrowth;
+      const target = pane.querySelector("article")!;
+      const placed = targetTop;
+      target.getBoundingClientRect = () => new DOMRect(0, placed - offset, 800, 40);
+      await act(async () => resized());
+    }
     return {top: pane.scrollTop, range: pane.scrollHeight, targetTop: pane.querySelector("article")!.getBoundingClientRect().top};
   } finally {
     await act(async () => root.unmount());
@@ -62,6 +71,13 @@ test("one new message after a long read history: the view rests at its end with 
   expect(result.range).toBe(contentEnd);
   expect(result.top).toBe(contentEnd - viewHeight);
   expect(result.targetTop).toBe(viewHeight - 40); // its bottom is the scroller's bottom
+});
+
+test("rows that grow after the view rested at its end keep it at the end", async () => {
+  const contentEnd = 9000, growth = 24;
+  const result = await open(contentEnd - 40, contentEnd, growth);
+  expect(result.range).toBe(contentEnd + growth);
+  expect(result.top).toBe(contentEnd + growth - viewHeight);
 });
 
 test("many new messages: the first new message's top sits at the scroll padding", async () => {
