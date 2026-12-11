@@ -162,5 +162,5 @@ export async function openPlugins(page: Page, room: PluginPageRoom, launchURL = 
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   await openRoomSettings(page);
   const panel = page.getByRole("dialog", {name: "Settings", exact: true});
-  await panel.getByRole("tab", {name: "Plugins", exact: true}).click(); return panel;
+  await panel.getByRole("tab", {name: /^Plugins(?:, update available)?$/}).click(); return panel;
 }

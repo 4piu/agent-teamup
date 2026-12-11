@@ -17,8 +17,8 @@ test.beforeEach(async ({}, info) => {
   const retriesLostInstallAnswer = info.title === lostInstallAnswerTitle;
   test.skip(info.project.name === "phone" && (updatesTwoTabs || retriesLostInstallAnswer), "desktop real-server journey");
   room = new PluginPageRoom(`pp-${info.project.name}-${info.testId.replace(/[^\w-]/g, "_")}`, productRoot);
-  const sourcePlugins = updatesTwoTabs ? ["webui", "session-manager"] : [];
-  await room.setup(sourcePlugins);
+  // Use local bundles so the first-party rows can offer release updates.
+  await room.setup();
 });
 
 test(updateTwoTabsTitle, async ({page, context}) => {
@@ -173,7 +173,7 @@ async function assertShippingAssets(page: import("@playwright/test").Page): Prom
     expect(path).toBeTruthy();
     const response = await page.request.get(new URL(path!, page.url()).href);
     expect(response.status()).toBe(200);
-    expect(createHash("sha256").update(await response.body()).digest("hex"), `source-installed ${name} matches committed shipping asset`).toBe(
+    expect(createHash("sha256").update(await response.body()).digest("hex"), `served ${name} matches committed shipping asset`).toBe(
       createHash("sha256").update(readFileSync(join(productRoot, "assets", name))).digest("hex"));
   }
 }
