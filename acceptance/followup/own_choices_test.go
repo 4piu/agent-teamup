@@ -407,7 +407,11 @@ func TestChosenSourcesThroughLinks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := os.ReadFile(filepath.Join(installedBundleDir(t, f), member))
+			installed := filepath.Join(installedBundleDir(t, f), member)
+			if info, err := os.Lstat(installed); err != nil || !info.Mode().IsRegular() {
+				t.Fatalf("the installed %s is not an ordinary file (the target was not copied in): %v %v", member, info, err)
+			}
+			got, err := os.ReadFile(installed)
 			if err != nil || !bytes.Equal(got, want) {
 				t.Fatalf("the installed %s is not its target's content: %v", member, err)
 			}
