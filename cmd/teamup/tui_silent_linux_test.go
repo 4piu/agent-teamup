@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // A terminal that never answers colour queries shows the first screen and takes keys at once.
@@ -26,6 +28,10 @@ func TestNoArgumentPTYSilentTerminalIsFast(t *testing.T) {
 		t.Skipf("open PTY: %v", err)
 	}
 	defer master.Close()
+	if err := unix.IoctlSetWinsize(int(master.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Col: 80, Row: 24}); err != nil {
+		_ = slave.Close()
+		t.Fatalf("set PTY size to 80×24: %v", err)
+	}
 	command := exec.Command(binary)
 	command.Dir = dir
 	command.Env = append(env, "TERM=xterm-256color")
@@ -41,7 +47,7 @@ func TestNoArgumentPTYSilentTerminalIsFast(t *testing.T) {
 	go func() { _, _ = io.Copy(&output, master) }()
 	waitDone := make(chan error, 1)
 	go func() { waitDone <- command.Wait() }()
-	for !output.contains("Start the room") {
+	for !output.contains("[Room]") || !output.contains("[Start]") {
 		if time.Since(start) > time.Second {
 			_ = command.Process.Kill()
 			t.Fatalf("no first frame within 1s\n%s", output.string())
