@@ -1,15 +1,23 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expectLayoutBounds} from "./bounds";
-import {expect, test, type APIRequestContext, type Page} from "./csp-test";
+import {expect, test, type APIRequestContext, type Locator, type Page} from "./csp-test";
 import {closeMemberCard, memberCard, openMemberCard, personRow} from "./member-card-helpers";
-import {firstUnreadPlacement, navigation, topAligned} from "./readscroll-fixture";
+import {navigation, pane} from "./readscroll-fixture";
 import {replyReceipt} from "./receipt-fixture";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const names = ["Codex 01a0b89d", "Claude 98d7fe32"];
 const article = (page: Page, n: number) => page.locator(`#message-scroller [data-message-id="history_${n}"] article`);
 const nameButton = (page: Page, n: number) => article(page, n).getByRole("button", {name: names[n % 2], exact: true, includeHidden: true});
+
+async function waitForCardToSettle(card: Locator) {
+  // Scan the rendered colors after the card's opening opacity transition.
+  await expect.poll(() => card.evaluate(element => ({
+    opacity: Number(getComputedStyle(element).opacity),
+    moving: element.getAnimations().some(animation => animation.pending || animation.playState === "running"),
+  }))).toEqual({opacity: 1, moving: false});
+}
 
 async function audit(page: Page, info: Parameters<typeof expectLayoutBounds>[1], label: string) {
   await expectLayoutBounds(page, info, label);
@@ -48,6 +56,33 @@ async function openAtUnread(page: Page, request: APIRequestContext, unread: numb
   await expect(article(page, 201)).toBeFocused();
 }
 
+async function expectUnreadPlacement(page: Page, unread: number) {
+  const tolerance = 4;
+  const geometry = () => article(page, 201).evaluate((target, atEnd) => {
+    const scroller = target.closest("#message-scroller")!;
+    const top = scroller.getBoundingClientRect().top + scroller.clientTop;
+    const inset = parseFloat(getComputedStyle(scroller).scrollPaddingTop);
+    if (!atEnd) return Math.abs(target.getBoundingClientRect().top - top - inset);
+
+    // The ordinary gap is the scroller's bottom padding plus the list's standard margin.
+    // Resolve the spacing tokens without using the live list's margin or adding scroll range.
+    const probe = document.createElement("div");
+    probe.style.cssText = "position:fixed; visibility:hidden; height:calc(var(--space-4) + var(--space-2));";
+    document.body.append(probe);
+    const expectedGap = probe.getBoundingClientRect().height;
+    probe.remove();
+
+    const newest = target.closest("li")!;
+    const gap = top + scroller.clientHeight - newest.getBoundingClientRect().bottom;
+    const remaining = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+    return Math.max(Math.abs(remaining), Math.abs(gap - expectedGap));
+  }, unread === 1);
+  await expect(pane(page)).toBeVisible();
+  await expect.poll(geometry, {
+    message: unread === 1 ? "newest message at the natural end with ordinary spacing" : "first unread aligned to the scroll inset",
+  }).toBeLessThanOrEqual(tolerance);
+}
+
 for (const width of [1440, 900, 390]) {
   const phone = width === 390;
   test.describe(`conversation and member card at ${width}px`, () => {
@@ -60,13 +95,13 @@ for (const width of [1440, 900, 390]) {
             test.skip(info.project.name === "phone", "the case supplies its own viewport and input");
             await openAtUnread(page, request, unread, theme);
             if (unread === 40) {
-              await topAligned(page, "history_201");
+              await expectUnreadPlacement(page, unread);
               return;
             }
 
             await expect(article(page, 201)).toBeInViewport();
             await expect(article(page, 198)).toBeInViewport();
-            await firstUnreadPlacement(page, "history_201", "history_201", {fillsViewport: true});
+            await expectUnreadPlacement(page, unread);
             await audit(page, info, "first unread near the end");
             await page.screenshot({path: info.outputPath(`first-unread-${width}-${theme}.png`)});
           });
@@ -81,9 +116,12 @@ for (const width of [1440, 900, 390]) {
           if (phone) await sender.tap();
           else await sender.press("Enter");
           const card = memberCard(page);
+          const presentation = phone ? "member-sheet" : "member-card";
           await expect(card).toBeVisible();
+          await expect(card).toContainClass(presentation);
           await expect(card).toContainText(names[1]);
           await expect(sender).toHaveAttribute("aria-expanded", "true");
+          await waitForCardToSettle(card);
           await audit(page, info, "card opened from a message");
           await page.screenshot({path: info.outputPath(`message-sender-card-${width}-${theme}.png`)});
           await closeMemberCard(page);
@@ -92,6 +130,7 @@ for (const width of [1440, 900, 390]) {
           if (phone) await avatar.tap();
           else await avatar.click();
           await expect(card).toBeVisible();
+          await expect(card).toContainClass(presentation);
           await expect(card).toContainText(names[1]);
           if (phone) await closeMemberCard(page);
           else {
@@ -99,9 +138,11 @@ for (const width of [1440, 900, 390]) {
             await expect(card).toHaveCount(0);
             await sender.press("Space");
             await expect(card).toBeVisible();
+            await expect(card).toContainClass(presentation);
             await closeMemberCard(page);
             await sender.click();
             await expect(card).toBeVisible();
+            await expect(card).toContainClass(presentation);
             await sender.click();
             await expect(card).toHaveCount(0);
           }
@@ -111,7 +152,9 @@ for (const width of [1440, 900, 390]) {
           await expect(roster).toBeVisible();
           await audit(page, info, "member roster");
           const rosterCard = await openMemberCard(page, personRow(page, names[1]));
+          await expect(rosterCard).toContainClass(presentation);
           await expect(rosterCard).toContainText(names[1]);
+          await waitForCardToSettle(rosterCard);
           await audit(page, info, "card opened from the roster");
         });
       });
