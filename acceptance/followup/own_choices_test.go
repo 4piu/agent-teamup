@@ -4,6 +4,7 @@ package followup
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -795,5 +796,77 @@ func TestUnrelatedLinkDoesNotChangeBundleIdentity(t *testing.T) {
 	linked := filepath.Base(installedBundleDir(t, second))
 	if plain != linked {
 		t.Fatalf("a link to the same LICENSE changed the installed bundle's digest: %s as a regular file, %s as a link", plain, linked)
+	}
+}
+
+// A manifest that is not an ordinary small file (a named pipe, a link to one,
+// or one far too large) is refused promptly, in the same words, whether or not
+// the folder also holds an unrelated link.
+func TestNonRegularManifestRefusedPromptlyWithAndWithoutLink(t *testing.T) {
+	for _, kind := range []string{"named pipe", "link to a named pipe", "oversized file"} {
+		t.Run(kind, func(t *testing.T) {
+			refusal := func(withLink bool) (string, time.Duration) {
+				f := newFixture(t)
+				bundle, entry := f.sessionManagerBundle()
+				manifest := filepath.Join(bundle, "manifest.json")
+				if err := os.Remove(manifest); err != nil {
+					t.Fatal(err)
+				}
+				switch kind {
+				case "named pipe":
+					if err := syscall.Mkfifo(manifest, 0o644); err != nil {
+						t.Fatalf("fixture precondition: make a named pipe: %v", err)
+					}
+				case "link to a named pipe":
+					pipe := filepath.Join(f.root, "manifest-pipe")
+					if err := syscall.Mkfifo(pipe, 0o644); err != nil {
+						t.Fatalf("fixture precondition: make a named pipe: %v", err)
+					}
+					if err := os.Symlink(pipe, manifest); err != nil {
+						t.Fatal(err)
+					}
+				default:
+					if err := os.WriteFile(manifest, bytes.Repeat([]byte(" "), 16<<20), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if withLink {
+					if err := os.Symlink(filepath.Join(bundle, "THIRD_PARTY_NOTICES.txt"), filepath.Join(bundle, "LICENSE")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				defer cancel()
+				cmd := exec.CommandContext(ctx, entry, "install", bundle)
+				cmd.Dir, cmd.Env = f.project, f.env
+				var out bytes.Buffer
+				cmd.Stdout, cmd.Stderr = &out, &out
+				start := time.Now()
+				err := cmd.Run()
+				took := time.Since(start)
+				if ctx.Err() != nil {
+					t.Fatalf("install of a folder with a %s manifest (link %v) did not finish within 20 s:\n%s", kind, withLink, out.String())
+				}
+				if err == nil {
+					t.Fatalf("a %s manifest was accepted (link %v):\n%s", kind, withLink, out.String())
+				}
+				return out.String(), took
+			}
+			plain, plainTook := refusal(false)
+			linked, linkedTook := refusal(true)
+			t.Logf("without a link (%s): %s", plainTook, plain)
+			t.Logf("with a link (%s): %s", linkedTook, linked)
+			if linkedTook > 10*time.Second {
+				t.Fatalf("the refusal with an unrelated link took %s", linkedTook)
+			}
+			// The two projects have different folder names, so compare the words, not the paths.
+			norm := func(text string) string {
+				return strings.Join(strings.Fields(regexp.MustCompile(`/\S*`).ReplaceAllString(text, "<path>")), " ")
+			}
+			if norm(plain) != norm(linked) {
+				t.Fatalf("the refusal differs with an unrelated link:\nwithout: %s\nwith:    %s", plain, linked)
+			}
+			noOwnerWords(t, "refusal", linked)
+		})
 	}
 }
