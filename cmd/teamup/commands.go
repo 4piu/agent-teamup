@@ -271,6 +271,7 @@ func installWithChannel(args []string, channel string) error {
 		}
 		return err
 	}
+	info = followedInfo(absolute, info)
 	if info.IsDir() {
 		if len(args) == 3 {
 			return usageError("--sha256 applies to archive/download bytes, not an unpacked plugin directory")
@@ -286,6 +287,19 @@ func installWithChannel(args []string, channel string) error {
 	}
 	return coreinstall.Install(coreinstall.Options{ProjectRoot: selected.Root, BinaryPath: absolute,
 		ExpectedSHA256: optionalSHA(args), SourceKind: "file", SourceRef: absolute, CallerDir: selected.Root, InitialChannel: channel, Out: out})
+}
+
+// followedInfo describes what a link the person made leads to, so a link to a
+// plugin folder installs as a folder. A link that leads nowhere keeps its own
+// description and is refused later, naming the path.
+func followedInfo(path string, info os.FileInfo) os.FileInfo {
+	if info.Mode()&os.ModeSymlink == 0 {
+		return info
+	}
+	if followed, err := os.Stat(path); err == nil {
+		return followed
+	}
+	return info
 }
 
 // acquireProject takes the project's acquisition lock, which stays held until
