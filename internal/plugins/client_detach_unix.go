@@ -7,7 +7,7 @@ import (
 	"syscall"
 )
 
-func configureDetachedClient(command *exec.Cmd) (jobBound bool, err error) {
+func startDetachedClient(command *exec.Cmd) (bool, error) {
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	return false, nil
+	return false, command.Start()
 }

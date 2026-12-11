@@ -203,10 +203,7 @@ func startClientProcess(
 	var jobBound bool
 	if detached {
 		command.Env = append(command.Env, "TEAMUP_WEBUI_NO_BROWSER=1", "TEAMUP_WEBUI_BACKGROUND=1")
-		jobBound, err = configureDetachedClient(command)
-		if err == nil {
-			err = command.Start()
-		}
+		jobBound, err = startDetachedClient(command)
 	} else {
 		configureOwnedProcess(command)
 		parentPipe, err = parentexit.Attach(command)
