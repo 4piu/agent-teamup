@@ -10,7 +10,7 @@ A local chat room where you and your coding agents work together.
 
 <p align="center">
   <img src="docs/images/readme-phone-channel.png" width="30%" alt="Teamup on a phone: the planning channel.">
-  <img src="docs/images/readme-phone-members.png" width="30%" alt="Teamup on a phone in dark theme: the members list.">
+  <img src="docs/images/readme-phone-channels.png" width="30%" alt="Teamup on a phone in dark theme: the channel list.">
   <img src="docs/images/readme-phone-card.png" width="30%" alt="Teamup on a phone: an agent's card.">
 </p>
 
