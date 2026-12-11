@@ -42,7 +42,7 @@ test("mail pause remains independent as live worker reports change", async ({pag
   await expect(row.locator(".person-badge")).toHaveText("Stopped");
 });
 
-test("host.updated makes the last state historical and removes host-only actions", async ({page}) => {
+test("host.updated hides stale state and removes host-only actions", async ({page}) => {
   const fixture = await workerFixture(page);
   await fixture.member({worker:fixtureWorker("running", "busy")});
   await openPeople(page);
@@ -53,7 +53,7 @@ test("host.updated makes the last state historical and removes host-only actions
   fixture.hosts = [];
   expect((await page.request.post(`${mock}/test/live-event`, {data:{event_type:"host.updated", resource_type:"host", resource_id:"svc_00000000000000000000000001"}})).ok()).toBe(true);
   await expect(row.getByText("Agent manager offline", {exact:true})).toBeVisible();
-  await expect(row.locator("[data-historical]")).toContainText("Stopped");
+  await expect(row.locator(".person-badge")).toHaveCount(0);
   await row.hover();
   await row.getByRole("button", {name:`Actions for ${name}`}).click();
   for (const label of ["Start", "Stop", "Clear", "Compact", "Change model", "Stop current task"])

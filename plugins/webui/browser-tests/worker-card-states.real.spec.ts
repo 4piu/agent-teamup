@@ -190,7 +190,7 @@ test("host offline shows last reported time and keeps only room controls",async(
  const row=personRow(page,name);await expect(row.getByText("Agent manager offline",{exact:true})).toBeVisible();const card=await room.card(page,name);
  const offline=chips(card).locator(".ui-badge").filter({hasText:"Agent manager offline · last reported"});await expect(offline).toHaveCount(1);
  await expect(offline.locator("time")).toHaveAttribute("datetime",new Date(doc.worker.reported_at).toISOString());
- await expect(chips(card).locator("[data-historical]")).toContainText("Idle");await closeMemberCard(page);await menu(page,name,[]);
+ await expect(chips(card).locator(".ui-badge")).toHaveCount(1);await closeMemberCard(page);await menu(page,name,[]);
  await row.hover();
  await row.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
  await expect(page.getByRole("menuitem",{name:"Pause room delivery",exact:true})).toBeVisible();await expect(page.getByRole("menuitem",{name:"Remove from room",exact:true})).toBeVisible();
