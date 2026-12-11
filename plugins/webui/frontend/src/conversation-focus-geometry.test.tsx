@@ -156,10 +156,9 @@ test.each(["near tail", "short window", "Chromium Tab", "WebKit Tab", "Tab pendi
   let height = 300;
   let contentEnd = mode === "near tail" ? 516 : mode === "short window" ? 270 : 850;
   let offset = 0;
-  const extra = () => parseFloat(pane.style.getPropertyValue("--unread-scroll-space")) || 0;
   const style = window.getComputedStyle;
   vi.stubGlobal("getComputedStyle", (node: HTMLElement) => node === pane
-    ? {paddingBottom: `${extra()}px`, scrollPaddingTop: "8px"} : style(node));
+    ? {paddingBottom: "0px", scrollPaddingTop: "8px"} : style(node));
 
   function attach(node: HTMLElement) {
     if (pane === node) return;
@@ -167,7 +166,7 @@ test.each(["near tail", "short window", "Chromium Tab", "WebKit Tab", "Tab pendi
     target = node.querySelector("article")!;
     Object.defineProperties(node, {
       clientHeight: {get: () => height},
-      scrollHeight: {get: () => Math.max(height, contentEnd + extra())},
+      scrollHeight: {get: () => Math.max(height, contentEnd)},
       scrollTop: {
         get: () => offset = Math.min(offset, pane.scrollHeight - height),
         set: (top: number) => { offset = Math.max(0, Math.min(top, pane.scrollHeight - height)); },
@@ -196,7 +195,8 @@ test.each(["near tail", "short window", "Chromium Tab", "WebKit Tab", "Tab pendi
     const laterButton = pane.querySelector("button")!;
     if (mode === "Tab pending before unread") await act(async () => laterButton.focus());
     await act(async () => { scroll.revealUnread(target); });
-    expect(pane.scrollTop).toBe(192);
+    // The target goes as high as the conversation allows; the page never adds space below the newest message to raise it.
+    expect(pane.scrollTop).toBe(mode === "short window" ? 0 : 192);
     if (mode === "unseen native scroll") {
       // A scroll the page has not been told about (its event is held) moves the reader 12 px; a later update of the messages must keep that position.
       pane.scrollTop = 204;
@@ -210,17 +210,13 @@ test.each(["near tail", "short window", "Chromium Tab", "WebKit Tab", "Tab pendi
       expect(pane.scrollTop).toBe(192);
       height += 100;
       await act(async () => resize([], {} as ResizeObserver));
-      expect(target.getBoundingClientRect().top).toBe(8);
+      // Less now follows the target than fills the view: the pane rests at its end and the target sits as high as that leaves it.
+      expect(pane.scrollTop).toBe(pane.scrollHeight - height);
+      expect(target.getBoundingClientRect().top).toBe(200 - pane.scrollTop);
     } else if (mode === "short window") {
-      pane.dispatchEvent(new WheelEvent("wheel", {deltaY: -10}));
-      expect(pane.scrollTop).toBe(192);
-      pane.scrollTop -= 10;
-      await act(async () => pane.dispatchEvent(new Event("scroll")));
-      expect(pane.scrollTop).toBe(182);
-      expect(extra()).toBeGreaterThan(0);
-      pane.scrollTop = 0;
-      await act(async () => pane.dispatchEvent(new Event("scroll")));
-      expect(extra()).toBe(0);
+      // Everything is in view: nothing to scroll, and no blank space was made below the newest message.
+      expect(pane.scrollHeight).toBe(height);
+      expect(target.getBoundingClientRect().top).toBe(200);
     } else {
       if (mode === "Chromium Tab") pane.scrollTop = 300;
       if (mode !== "Tab pending before unread") await act(async () => laterButton.focus());

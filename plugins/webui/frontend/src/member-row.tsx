@@ -1,6 +1,7 @@
 import {useT} from "./i18n";
 import {memo, useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {MemberAvatar} from "./member-card";
+import {pressVerdict} from "./card-press";
 import {MemberMenu} from "./member-menu";
 import {hostOffline, isRowBodyClick, rowStatus, workerBusy} from "./member-row-state";
 import {newestPendingCommand, PendingLineText} from "./worker-ui";
@@ -35,7 +36,12 @@ export const MemberRow = memo(function MemberRow({member, controller, room, chan
   const openCard = (event: React.MouseEvent<HTMLLIElement>) => {
     // A click inside a card or sheet the row opened (drawn in a portal) bubbles here through React; it is not a click on the row.
     if (!isRowBodyClick(event.currentTarget, event.target)) return;
-    rowRef.current?.querySelector<HTMLElement>(".member-avatar-button")?.click();
+    // A click that only dismissed a menu does nothing more, and one on the row whose card is open leaves it closed (the press closed it).
+    const verdict = pressVerdict(event.nativeEvent, member.id);
+    if (verdict === "ignore") return;
+    const avatar = rowRef.current?.querySelector<HTMLElement>(".member-avatar-button");
+    if (verdict === "switch" && avatar) avatar.dataset.cardSwitch = "true";
+    avatar?.click();
   };
   const line = pending ? <PendingLineText item={pending} busy={workerBusy(member)}/> : fact && !offline ? fact.text : undefined;
   const lineTime = !pending && fact && !offline ? fact.at : undefined;
@@ -49,7 +55,7 @@ export const MemberRow = memo(function MemberRow({member, controller, room, chan
   if (line) parts.push(<span key="fact" className="person-fact-text" title={typeof line === "string" ? line : undefined}>{line}</span>);
   if (lastSeen) parts.push(<span key="seen" className={offline ? "person-fact-text" : "person-fact-time"}>{t("member.lastSeen")} <Time value={lastSeen} /></span>);
   if (lineTime) parts.push(<Time key="time" className="person-fact-time" value={lineTime} />);
-  return <li ref={rowRef} className="person orderable" data-manager-offline={offline || undefined} onClick={openCard} {...reorder.rowProps(member.id)} {...reorder.rowDragProps?.(member.id, !touch && !busy)}>
+  return <li ref={rowRef} className="person orderable" data-card-trigger={member.id} data-manager-offline={offline || undefined} onClick={openCard} {...reorder.rowProps(member.id)} {...reorder.rowDragProps?.(member.id, !touch && !busy)}>
     <MemberAvatar member={member} controller={controller} />
     <div className="person-body">
       <div className="person-head">

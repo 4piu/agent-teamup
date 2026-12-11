@@ -1,7 +1,9 @@
-import {memo, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
+import {memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {copyText} from "./copy-text";
 import {i18n, useT} from "./i18n";
 import {Avatar} from "./avatar";
+import {announceSwitch, pressVerdict} from "./card-press";
+import {MemberCardPopover} from "./member-card";
 import {Icon, IconButton} from "./icons";
 import {isMarkdown, renderMarkdown} from "./markdown";
 import type {Channel, Member, Message} from "./types";
@@ -110,14 +112,39 @@ export function MessageRow({message, senderName, recipientNames, continued, repl
       setCopied(t("message.copyFailed"));
     }
   };
+  const senderMember = mentionContext && message.sender_member_id ? mentionContext.members.get(message.sender_member_id) : undefined;
+  // A removed member has no card, so their name stays plain; a continued message has no sender header and no button.
+  const cardMember = !continued && senderMember && senderMember.membership !== "dismissed" && !senderMember.dismissed_at ? senderMember : undefined;
+  const [cardOpen, setCardOpen] = useState(false);
+  const [cardInstant, setCardInstant] = useState(false);
+  // The card is built at the first opening, so a conversation of many rows holds no card machinery until one is wanted.
+  const [cardBuilt, setCardBuilt] = useState(false);
+  const cardAnchor = useRef<HTMLElement | null>(null);
+  const closeCard = useCallback(() => setCardOpen(false), []);
+  const openCard = (event: React.MouseEvent<HTMLElement>) => {
+    if (!cardMember) return;
+    const verdict = pressVerdict(event.nativeEvent, cardMember.id);
+    if (verdict === "ignore") return;
+    // A key on the open card's name toggles it; a pointer press already closed it before this click.
+    if (event.detail <= 0 && cardOpen && cardAnchor.current === event.currentTarget) { setCardOpen(false); return; }
+    cardAnchor.current = event.currentTarget;
+    setCardInstant(verdict === "switch");
+    if (verdict === "switch") announceSwitch(cardMember.id);
+    setCardBuilt(true);
+    setCardOpen(true);
+  };
   return <article className="message-row" data-continued={continued} data-plain-continuation={continued && !message.reply_by && message.priority !== "urgent" && message.priority !== "low" ? "true" : undefined} data-reply-deadline={message.reply_by ? "true" : undefined} aria-label={t("message.from", {name: senderName})} tabIndex={-1}>
     {/* The sender's avatar on the left; a continued message from the same
         sender keeps the column empty, as chat apps do. */}
-    <div className="message-avatar">{!continued && <Avatar memberID={message.sender_member_id} />}</div>
+    <div className="message-avatar">{!continued && (cardMember
+      ? <span className="message-avatar-trigger" data-card-trigger={cardMember.id} onClick={openCard}><Avatar memberID={message.sender_member_id} /></span>
+      : <Avatar memberID={message.sender_member_id} />)}</div>
     <div className="message-main">
     <header>
       <div className="message-ident">
-        <strong className="sender"><TruncatedText text={senderName} /></strong>
+        <strong className="sender">{cardMember
+          ? <Button variant="link" type="button" className="sender-button" data-card-trigger={cardMember.id} aria-haspopup="dialog" aria-expanded={cardOpen} onClick={openCard}><TruncatedText text={senderName} /></Button>
+          : <TruncatedText text={senderName} />}</strong>
         <Time value={message.created_at} />
         {message.priority === "urgent" && <Badge tone="danger">{t("message.urgent")}</Badge>}
         {message.priority === "low" && <Badge tone="neutral">{t("message.low")}</Badge>}
@@ -135,6 +162,7 @@ export function MessageRow({message, senderName, recipientNames, continued, repl
       <span className="recipients"><span className="recipient-address" title={recipientNames}><span className="recipient-arrow" aria-hidden="true"><Icon name="arrowRight" /></span><span className="visually-hidden">{t("message.to")}</span><TruncatedText text={recipientNames || t("message.noRecipients")} /></span>
         {message.reply_by && <span className="reply-deadline">{t("message.replyBy", {deadline: formatReplyDeadline(message.reply_by, {now, timeZone})})}</span>}</span>
     </header>
+    {cardBuilt && cardMember && mentionContext && <MemberCardPopover member={cardMember} controller={mentionContext.controller} anchor={cardAnchor} open={cardOpen} onClose={closeCard} instant={cardInstant} />}
     {reply && <ReplyQuote reply={reply} onShowOriginal={onShowOriginal} mentionContext={mentionContext} />}
     {message.question_batch_answer
       ? <div className="message-body"><div id={bodyID} className="message-content message-answer"><ReadOnlyQuestions batch={message.question_batch_answer} answers={message.question_batch_answer.answers} /></div></div>

@@ -75,3 +75,5 @@
 .member-value-button>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .member-value-button .icon{width:16px;height:16px;flex:none}
 @media(hover:none){.member-value-button.ui-button{min-width:44px;min-height:44px}}
+/* A card that takes over from another member's open card arrives with no motion, so the card moves in place. */
+.member-card-instant.ui-popover { animation: none; transition: none; }

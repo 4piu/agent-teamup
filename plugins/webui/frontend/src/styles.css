@@ -1310,7 +1310,7 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 .pane-notes { position: absolute; inset-inline: 0; bottom: 0; display: grid; margin: 0; background: var(--card); pointer-events: none; }
 .pane-notes > p { margin: 0; padding: var(--space-2); color: var(--muted-foreground); font-size: var(--text-sm); line-height: var(--leading-sm); overflow-wrap: anywhere; }
 /* while the lines show, the list keeps their height clear below its last message and Jump to latest sits above them. */
-.message-pane > .messages-region { padding-bottom: calc(var(--space-4) + var(--pane-notes-height, 0px) + var(--unread-scroll-space, 0px)); scroll-padding-bottom: calc(var(--space-14) + var(--pane-notes-height, 0px)); }
+.message-pane > .messages-region { padding-bottom: calc(var(--space-4) + var(--pane-notes-height, 0px)); scroll-padding-bottom: calc(var(--space-14) + var(--pane-notes-height, 0px)); }
 .message-pane > .new-messages { bottom: calc(var(--pane-notes-height, 0px) + .75rem); }
 
 /* the automatic-revocation switch with its After select: side by side, the select below the switch when the row is narrow. */
@@ -1331,3 +1331,8 @@ time, .ui-badge, .icon-text, .unread-bar, .pairing-code-expiry, .question-count-
 /* The Plugins tab's own flex gap is the 6 px; only the menu row's inline label needs a margin. */
 .update-dot-tab { vertical-align: middle; }
 .ui-menu-label > .update-dot-tab { margin-inline-start: var(--space-1_5); }
+
+/* The sender's name and picture open their member card; the name reads as plain text until pointed at (the kit's link look is overridden, as for the other text buttons above). */
+.message-ident .sender-button.ui-button { display: inline-flex; max-width: 100%; min-width: 0; height: auto; min-height: 0; margin: 0; padding: 0; justify-content: flex-start; font: inherit; text-align: start; color: inherit !important; text-decoration: none !important; }
+.message-ident .sender-button.ui-button:hover { text-decoration: underline !important; }
+.message-avatar-trigger { display: inline-flex; cursor: pointer; border-radius: 50%; }

@@ -9,7 +9,7 @@ import {RecipientPicker} from "./recipient-picker";
 import {observeRecipientStrip} from "./recipient-strip";
 import {memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject} from "react";
 import {useConversationFocus, useConversationVirtual} from "./conversation-virtual";
-import {jumpToLatestShown, keepRevealed, useConversationScroll} from "./conversation-scroll";
+import {jumpToLatestShown, keepRevealed, needsOlderToFill, useConversationScroll} from "./conversation-scroll";
 import {refocusLoadOlder, useHistoryAutoload} from "./history-autoload";
 import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
 import {PriorityField, usePriorityDelays} from "./priority-field";
@@ -466,6 +466,9 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
             conversation.endJump();
             const following = scroll.revealUnread(article);
             if (following !== undefined) controller.setFollowingLatest(following);
+            // Nothing to scroll means the loaded messages don't fill the view: read the older page, as a scroll to the top would.
+            const placed = scroll.scrollerRef.current;
+            if (placed && needsOlderToFill(placed, controller.current().hasMore, controller.current().loadingOlder)) void controller.loadOlder();
             const active = document.activeElement;
             const scroller = scroll.scrollerRef.current;
             const messageHasFocus = active?.matches("li[data-message-id], li[data-message-id] article") && scroller?.contains(active);
