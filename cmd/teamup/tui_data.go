@@ -21,10 +21,12 @@ type tuiWebStatus struct {
 }
 
 type tuiSnapshot struct {
-	room                       tuiRoomStatus
-	web                        tuiWebStatus
-	config                     httpapi.ConfigDocument
-	roomErr, webErr, configErr error
+	room                                  tuiRoomStatus
+	web                                   tuiWebStatus
+	config                                httpapi.ConfigDocument
+	roomErr, webErr, configErr, agentsErr error
+	agents                                []tuiAgent
+	hosts                                 []tuiHost
 }
 
 func tuiRead(executable, dir string, target any, argv ...string) error {
@@ -53,6 +55,7 @@ func readTUISnapshot(executable, dir string) tuiSnapshot {
 	var work sync.WaitGroup
 	work.Go(func() {
 		snapshot.roomErr = tuiRead(executable, dir, &snapshot.room, "status", "--json")
+		readTUIAgents(executable, dir, &snapshot)
 	})
 	work.Go(func() {
 		snapshot.webErr = tuiRead(executable, dir, &snapshot.web, "web", "status", "--json")
