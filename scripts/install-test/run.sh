@@ -59,7 +59,7 @@ expect_rc() { if [[ $rc == "$1" ]]; then ok; else bad "exit $rc, wanted $1"; sed
 # --- tools on PATH: only what the script and teamup need, no coding tools ----
 mkdir -p "$work/bin"
 for tool in sh bash dash gzip cat awk grep sed tr tail head mkdir mktemp uname cp chmod mv rm curl wget tar sha256sum shasum \
-  ls env sleep dirname basename sort wc date id git setsid sync ln mkfifo ps kill test true false printf readlink tee find xargs stat hostname uniq cut touch; do
+  ls env sleep dirname basename sort wc date id git setsid sync ln mkfifo ps kill test true false printf readlink tee find xargs stat hostname uniq cut touch stty; do
   path=$(command -v "$tool" 2>/dev/null) && [[ $path == /* ]] && ln -sf "$path" "$work/bin/$tool"
 done
 
@@ -393,6 +393,60 @@ for line in "✓ Set up this folder" "✓ Install Teamup" "– Install Web UI (s
 done
 expect "core installed from the release source" test "$(toolchain 'd["core"]["version"]')" = "$stable1"
 stop_rooms
+mode=plain
+
+# Setup in a folder other users can write to, answered through the checklist,
+# with the terminal's settings compared before and after.
+stty_wrapper='stty -g >"$1/stty-before"; "${@:2}"; status=$?; stty -g >"$1/stty-after"; exit $status'
+expect_terminal_restored() {
+  expect "terminal settings restored" bash -c '[[ -s $1/stty-before ]] && cmp -s "$1/stty-before" "$1/stty-after"' _ "$work/case-$case_name"
+}
+
+new_case installer-shared-folder
+mkdir -p "$proj"
+chmod 775 "$proj" "$work/case-$case_name"
+dialogue=("$channel_question" stable "$(setup_question)" y
+  "$checklist_help" key:j "$checklist_help" "key: " "$checklist_help" $'key:\r')
+mode=tty
+run_install sh
+expect_rc 0
+expect_order "$(setup_question)" "$checklist_title" "✓ $webui_row" "– $agents_row (not chosen)" \
+  "✓ Install Web UI" "– Install Agent manager (skipped)" "✓ Start the room" "Room running."
+expect "Web UI installed in the shared folder" test "$(toolchain 'd["plugins"]["teamup.webui"]["version"]')" = "$stable1"
+expect "Agent manager not chosen" test "$(toolchain '"teamup.session-manager" in d["plugins"]')" = False
+expect "folder is still group-writable" test "$(stat -c %a "$proj")" = 775
+stop_rooms
+mode=plain
+
+new_case launcher-shared-folder
+mkdir -p "$proj" "$home/.local/bin"
+chmod 775 "$proj" "$work/case-$case_name"
+tar -xzf "$work/r-$stable1/teamup_${stable1}_${platform}.tar.gz" -C "$home/.local/bin" teamup
+app_path=$work/case-$case_name/bin
+mkdir -p "$app_path"
+printf '#!/bin/sh\nexit 0\n' >"$app_path/codex"
+chmod 755 "$app_path/codex"
+mode=tty
+dialogue=("$(setup_question)" y "$checklist_help" key:j "$checklist_help" key:j "$checklist_help" "key: " "$checklist_help" $'key:\r' "Stop the room" key:q)
+test_path=$app_path:$work/bin run_child bash -c "$stty_wrapper" bash "$work/case-$case_name" "$home/.local/bin/teamup"
+expect_rc 0
+expect_order "$(setup_question)" "$checklist_title" "✓ $webui_row" "✓ $agents_row" "– Connect Codex (not chosen)" \
+  "✓ Install Web UI" "✓ Install Agent manager" "– Connect coding tools (skipped)" "✓ Start the room" "Room running."
+expect "Web UI installed in the shared folder" test "$(toolchain 'd["plugins"]["teamup.webui"]["version"]')" = "$stable1"
+expect_terminal_restored
+stop_rooms
+mode=plain
+
+new_case launcher-checklist-cancelled
+mkdir -p "$proj" "$home/.local/bin"
+tar -xzf "$work/r-$stable1/teamup_${stable1}_${platform}.tar.gz" -C "$home/.local/bin" teamup
+mode=tty
+dialogue=("$(setup_question)" y "$checklist_help" $'key:\x03')
+run_child bash -c "$stty_wrapper" bash "$work/case-$case_name" "$home/.local/bin/teamup"
+expect_rc 1
+expect_order "$checklist_title" "Nothing changed."
+expect "nothing set up in the folder" test ! -e "$proj/.teamup"
+expect_terminal_restored
 mode=plain
 
 # Refusals
