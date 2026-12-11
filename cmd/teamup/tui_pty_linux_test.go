@@ -97,7 +97,7 @@ func runNoArgumentPTY(t *testing.T, binary, directory string) {
 	env := terminalMenuPTYEnv(directory)
 	prepareMenuProject(t, binary, buildMenuCore(t, filepath.Dir(binary)), directory, env)
 	pty := startTerminalMenuPTY(t, binary, directory, env)
-	pty.await(0, "open Home directly in a set-up folder", "Start the room")
+	pty.await(0, "open Room directly in a set-up folder", "[Room]", "[Start]")
 	pty.quit()
 }
 
@@ -128,14 +128,11 @@ func TestTerminalMenuSetupResizeAndMousePTY(t *testing.T) {
 
 		prepareMenuProject(t, launcher, core, dir, env)
 		pty := startTerminalMenuPTY(t, launcher, dir, env)
-		pty.await(0, "show Home with the room stopped", "Start the room")
-		start := pty.send("s")
-		pty.confirm(start, "start")
-		pty.await(pty.send("\r"), "return Home with the room running", "Stop the room")
-		// An unchanged status line need not be repainted on return to Home.
-		pty.await(start, "show the running status after starting the room", "● Running")
+		pty.await(0, "show Room with the room stopped", "[Room]", "○ Stopped", "[Start]")
+		start := pty.send("\r")
+		pty.await(start, "start from the Room row", "Room started.", "● Running", "[Stop]")
 
-		pty.await(pty.send("\t"), "switch to the wide Agents tab", "[Agents]", "No agents yet.")
+		pty.await(pty.send("\x1b[C"), "switch to the wide Agents tab", "[Agents]", "+ Add an agent")
 		from := pty.checkpoint()
 		// With a foreground process group on the controlling terminal,
 		// TIOCSWINSZ delivers SIGWINCH through the kernel.
@@ -149,7 +146,7 @@ func TestTerminalMenuSetupResizeAndMousePTY(t *testing.T) {
 		env := terminalMenuPTYEnv(dir)
 		prepareMenuProject(t, launcher, core, dir, env)
 		pty := startTerminalMenuPTY(t, launcher, dir, env)
-		pty.await(0, "first menu frame", "Start the room")
+		pty.await(0, "first menu frame", "[Room]", "[Start]")
 		pty.quit()
 		raw := pty.output.string()
 		for _, mode := range []string{"1000", "1002", "1003", "1006"} {

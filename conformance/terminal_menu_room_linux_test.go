@@ -50,7 +50,7 @@ func testMenuUpdate(t *testing.T, h *conformanceHarness) {
 	}
 	menu.selectRow("Update Teamup", newest)
 	menu.keys("Enter")
-	menu.wait("Update Teamup now?", "then starts again.", "[No]", "[Yes]")
+	menu.wait("Update Teamup now? The room stops while it updates, then starts again.", "[No]", "[Yes]")
 	menu.keys("Right", "Enter")
 	menu.wait("Teamup updated. Quit and reopen the menu to use the new version.")
 
@@ -87,22 +87,30 @@ func testMenuLeavesRoomIdle(t *testing.T, h *conformanceHarness) {
 
 	menu := newMenuTerminal(t, local.root, 120, 36)
 	menu.open(project, local.env, local.manager)
-	menu.wait("[Room]", "● Running")
+	waitForMenuRoomState(menu, "● Running", 12*time.Second)
 	// Leave the terminal untouched and read the passive status externally
 	// only after the menu itself has shown the room stopping on idle.
-	menu.waitWithin(25*time.Second, "[Room]", "○ Stopped")
+	waitForMenuRoomState(menu, "○ Stopped", 25*time.Second)
 	status := decodeObject(t, menuCommand(t, run, "status", "--json"))
 	if status["state"] != "not_running" || status["on_demand"] != true {
 		t.Fatalf("wanted a stopped on-demand room with the menu still open: %#v", status)
 	}
 	// The next scheduled refresh must also leave the room stopped.
 	time.Sleep(6 * time.Second)
-	menu.wait("[Room]", "○ Stopped")
+	waitForMenuRoomState(menu, "○ Stopped", 12*time.Second)
 	status = decodeObject(t, menuCommand(t, run, "status", "--json"))
 	if status["state"] != "not_running" {
 		t.Fatalf("menu refresh restarted the idle room: %#v", status)
 	}
 	menu.quit()
+}
+
+func waitForMenuRoomState(menu *menuTerminal, state string, timeout time.Duration) {
+	menu.t.Helper()
+	menu.waitForScreen(timeout, "the Room tab with frame status "+state, func(screen string) bool {
+		header, _, _ := strings.Cut(screen, "\n")
+		return strings.Contains(header, state) && strings.Contains(screen, "[Room]")
+	})
 }
 
 func serveMenuCoreReleases(t *testing.T, versions ...string) (source, certificate string) {

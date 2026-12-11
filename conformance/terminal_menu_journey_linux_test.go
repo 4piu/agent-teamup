@@ -56,7 +56,10 @@ func TestTerminalMenuJourney(t *testing.T) {
 		address, code := currentMenuWebServer(t, run)
 		command := privateSSHCommand(t, h, project, true)
 		menu := newMenuTerminal(t, h.root, 120, 36)
-		menu.open(".", command.Env, command.Args...)
+		// SSH without a remote tty leaves its local terminal in canonical
+		// mode. Use raw input so the menu receives single keystrokes.
+		ssh := append([]string{"sh", "-c", `stty raw -echo && exec "$@"`, "sh"}, command.Args...)
+		menu.open(".", command.Env, ssh...)
 		screen := menu.wait("[Room]", "Web page server", "Address", address, "Pairing code", code)
 		if strings.Contains(screen, "Open in browser") {
 			t.Fatalf("SSH menu shows a browser opener without a display:\n%s", screen)
@@ -117,6 +120,7 @@ func runLocalMenuJourney(t *testing.T, h *conformanceHarness, web, manager strin
 	serviceID := serviceIDFromEnablement(t, enabled)
 	menuCommand(t, run, "stop")
 	open()
+	t.Log("starting and stopping the room from its Room row")
 	menu.selectRow("Room", "[Start]")
 	menu.keys("Enter")
 	menu.wait("Room started.")
@@ -124,6 +128,7 @@ func runLocalMenuJourney(t *testing.T, h *conformanceHarness, web, manager strin
 	menu.keys("Enter")
 	menu.wait("Room stopped.")
 
+	t.Log("starting the web server, reopening the menu, and stopping the web server")
 	menu.selectRow("Web page server", "[Start]")
 	menu.keys("Enter")
 	menu.wait("Web page server started.")
@@ -138,9 +143,12 @@ func runLocalMenuJourney(t *testing.T, h *conformanceHarness, web, manager strin
 	menu.wait("Web page server stopped.")
 	expectWebCommand(t, run, "Web page server: stopped\n", false, "web", "status")
 
-	menu.selectRow("Room", "[Start]")
-	menu.keys("Enter")
-	menu.wait("Room started.")
+	// Starting the web server also ensures the room. Stopping the web
+	// server leaves that room running for the agent journey.
+	room := decodeObject(t, menuCommand(t, run, "status", "--json"))
+	if room["state"] != "running" {
+		t.Fatalf("expected the room to remain running after web stop: %#v", room)
+	}
 	api := h.api(t, project)
 	waitServiceAvailabilityWithin(t, api, api.operator(), serviceID, "ready", 60*time.Second)
 
@@ -343,24 +351,28 @@ func (menu *menuTerminal) screen() string {
 
 func (menu *menuTerminal) wait(words ...string) string {
 	menu.t.Helper()
-	return menu.waitWithin(12*time.Second, words...)
+	description := fmt.Sprintf("%q", words)
+	return menu.waitForScreen(12*time.Second, description, func(screen string) bool {
+		text := strings.Join(strings.Fields(strings.ReplaceAll(screen, "│", " ")), " ")
+		for _, word := range words {
+			if !strings.Contains(text, word) {
+				return false
+			}
+		}
+		return true
+	})
 }
 
-func (menu *menuTerminal) waitWithin(timeout time.Duration, words ...string) string {
+func (menu *menuTerminal) waitForScreen(timeout time.Duration, description string, matches func(string) bool) string {
 	menu.t.Helper()
 	var screen string
 	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		screen = menu.screen()
-		matches := true
-		joined := strings.Join(strings.Fields(screen), " ")
-		for _, word := range words {
-			matches = matches && strings.Contains(joined, word)
-		}
-		if matches {
+		if matches(screen) {
 			return screen
 		}
 	}
-	menu.t.Fatalf("terminal menu never showed %q:\n%s", words, screen)
+	menu.t.Fatalf("terminal menu never showed %s:\n%s", description, screen)
 	return ""
 }
 
@@ -425,10 +437,13 @@ func (menu *menuTerminal) capture(name string) {
 func (menu *menuTerminal) quit() {
 	menu.t.Helper()
 	menu.keys("q")
-	waitWebCondition(menu.t, 5*time.Second, "terminal menu exit", func() bool {
-		_, err := menu.tmux("has-session")
-		return err != nil
-	})
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if _, err := menu.tmux("has-session"); err != nil {
+			return
+		}
+	}
+	pane, _ := menu.tmux("display-message", "-p", "#{pane_dead} #{pane_dead_status} #{pane_current_command}")
+	menu.t.Fatalf("terminal menu did not exit after q (dead, exit status, command: %s):\n%s", strings.TrimSpace(pane), menu.screen())
 }
 
 func (menu *menuTerminal) editSettings(run func(...string) ([]byte, error)) {
