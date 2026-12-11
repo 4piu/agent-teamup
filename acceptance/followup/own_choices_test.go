@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -321,5 +322,134 @@ func TestDeleteRefusesWrongTypeInPlainWords(t *testing.T) {
 	noOwnerWords(t, "delete refusal", out+errOut)
 	if _, err := os.Lstat(filepath.Join(f.teamup(), "project.json")); err != nil {
 		t.Fatalf("a refused delete removed project.json: %v", err)
+	}
+}
+
+// Links in what the person chose are followed: a linked plugin folder, a member
+// that is a link to a file, and a linked core program install from their
+// targets; a member whose link leads nowhere is refused, naming the path.
+func TestChosenSourcesThroughLinks(t *testing.T) {
+	t.Run("linked plugin folder", func(t *testing.T) {
+		f := newFixture(t)
+		bundle, entry := f.sessionManagerBundle()
+		linked := filepath.Join(f.root, "plugin-link")
+		if err := os.Symlink(bundle, linked); err != nil {
+			t.Fatal(err)
+		}
+		out, err := entryOut(f, entry, "install", linked)
+		if err != nil {
+			t.Fatalf("install through a linked plugin folder failed: %v\n%s", err, out)
+		}
+		noOwnerWords(t, "install", out)
+		f.up()
+		f.must("plugin", "enable", sessionManagerID, "--json")
+		hostListed(f, f.operator())
+	})
+	t.Run("member that links to a file", func(t *testing.T) {
+		f := newFixture(t)
+		bundle, entry := f.sessionManagerBundle()
+		notices := filepath.Join(bundle, "THIRD_PARTY_NOTICES.txt")
+		elsewhere := filepath.Join(f.root, "notices-of-mine.txt")
+		if err := os.Rename(notices, elsewhere); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(elsewhere, notices); err != nil {
+			t.Fatal(err)
+		}
+		out, err := entryOut(f, entry, "install", bundle)
+		if err != nil {
+			t.Fatalf("install with a linked member failed: %v\n%s", err, out)
+		}
+		noOwnerWords(t, "install", out)
+		var installed string
+		_ = filepath.WalkDir(filepath.Join(f.teamup(), "programs", "plugins"), func(path string, d fs.DirEntry, err error) error {
+			if err == nil && d.Name() == "THIRD_PARTY_NOTICES.txt" {
+				installed = path
+			}
+			return nil
+		})
+		want, _ := os.ReadFile(elsewhere)
+		if got, err := os.ReadFile(installed); installed == "" || err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("the member was not copied from its target: %q %v", installed, err)
+		}
+	})
+	t.Run("linked core program", func(t *testing.T) {
+		f := newFixture(t)
+		_, entry := f.sessionManagerBundle()
+		program := filepath.Join(f.root, "my-core")
+		if data, err := os.ReadFile(binary); err != nil || os.WriteFile(program, data, 0o755) != nil {
+			t.Fatalf("copy the core program: %v", err)
+		}
+		linked := filepath.Join(f.root, "core-link")
+		if err := os.Symlink(program, linked); err != nil {
+			t.Fatal(err)
+		}
+		out, err := entryOut(f, entry, "install", linked)
+		if err != nil {
+			t.Fatalf("install of a linked core program failed: %v\n%s", err, out)
+		}
+		noOwnerWords(t, "install", out)
+		f.up()
+	})
+	t.Run("member whose link leads nowhere", func(t *testing.T) {
+		f := newFixture(t)
+		bundle, entry := f.sessionManagerBundle()
+		notices := filepath.Join(bundle, "THIRD_PARTY_NOTICES.txt")
+		if err := os.Remove(notices); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(f.root, "nothing-here"), notices); err != nil {
+			t.Fatal(err)
+		}
+		out, err := entryOut(f, entry, "install", bundle)
+		if err == nil {
+			t.Fatalf("a member that links to nothing was accepted:\n%s", out)
+		}
+		if !strings.Contains(out, "THIRD_PARTY_NOTICES.txt") {
+			t.Fatalf("the refusal does not name the member:\n%s", out)
+		}
+		noOwnerWords(t, "refusal", out)
+		t.Logf("refused: %s", out)
+	})
+}
+
+// Deleting a project does not look at the core program's bytes: one that no
+// longer matches its recorded digest does not stop the delete.
+func TestDeleteWithCoreDifferentFromItsPin(t *testing.T) {
+	f := newFixture(t)
+	f.up()
+	f.down()
+	record := filepath.Join(f.teamup(), "toolchain.json")
+	data, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	core, _ := doc["core"].(map[string]any)
+	digest := regexp.MustCompile(`^[0-9a-f]{64}$`)
+	changed := 0
+	for key, value := range core {
+		if text, ok := value.(string); ok && digest.MatchString(text) {
+			core[key] = strings.Repeat("0", 64)
+			changed++
+		}
+	}
+	if changed == 0 {
+		t.Fatalf("fixture precondition: toolchain.json records no core digest:\n%s", data)
+	}
+	edited, _ := json.Marshal(doc)
+	if err := os.WriteFile(record, edited, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, errOut, code := f.run("delete", "--yes")
+	if code != 0 {
+		t.Fatalf("delete with a core that differs from its pin exited %d\n%s\n%s", code, out, errOut)
+	}
+	noOwnerWords(t, "delete", out+errOut)
+	if _, err := os.Lstat(filepath.Join(f.teamup(), "data", "room.sqlite3")); err == nil {
+		t.Fatal("the room database was not removed")
 	}
 }
