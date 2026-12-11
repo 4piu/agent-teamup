@@ -84,15 +84,15 @@ func InspectBootstrap(projectRoot string) InstallState {
 }
 
 func safeBootstrapTree(projectRoot string) bool {
-	root, err := os.Lstat(projectRoot)
-	if err != nil || !root.IsDir() || root.Mode()&os.ModeSymlink != 0 {
+	root, err := os.Stat(projectRoot)
+	if err != nil || !root.IsDir() {
 		return false
 	}
-	directory, err := os.Lstat(filepath.Join(projectRoot, ".codex"))
+	directory, err := os.Stat(filepath.Join(projectRoot, ".codex"))
 	if os.IsNotExist(err) {
 		return true
 	}
-	return err == nil && directory.IsDir() && directory.Mode()&os.ModeSymlink == 0
+	return err == nil && directory.IsDir()
 }
 
 func inspectManagedConfig(projectRoot, path string) InstallState {

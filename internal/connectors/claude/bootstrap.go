@@ -211,15 +211,15 @@ func readBootstrapFile(projectRoot, path string) ([]byte, os.FileMode, bool, err
 	if err := validateBootstrapParents(projectRoot, path); err != nil {
 		return nil, 0, false, err
 	}
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, 0o644, false, nil
-	}
+	info, exists, err := connectorchat.ConfigFileInfo(path)
 	if err != nil {
 		return nil, 0, false, err
 	}
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-		return nil, 0, false, errors.New("refusing to modify a non-regular or symlinked Claude project config")
+	if !exists {
+		return nil, 0o644, false, nil
+	}
+	if !info.Mode().IsRegular() {
+		return nil, 0, false, fmt.Errorf("%s isn't a regular file; move it aside so Teamup can set up the connector", path)
 	}
 	if info.Size() > maximumConfigBytes {
 		return nil, 0, false, errors.New("Claude project config exceeds 1 MiB")
@@ -229,12 +229,8 @@ func readBootstrapFile(projectRoot, path string) ([]byte, os.FileMode, bool, err
 }
 
 func validateBootstrapParents(projectRoot, path string) error {
-	root, err := os.Lstat(projectRoot)
-	if err != nil {
+	if _, err := connectorchat.ConfigFolder(projectRoot); err != nil {
 		return err
-	}
-	if !root.IsDir() || root.Mode()&os.ModeSymlink != 0 {
-		return errors.New("project root must be a non-symlinked directory")
 	}
 	relative, err := filepath.Rel(projectRoot, path)
 	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
@@ -246,15 +242,9 @@ func validateBootstrapParents(projectRoot, path string) error {
 			continue
 		}
 		current = filepath.Join(current, name)
-		info, statErr := os.Lstat(current)
-		if errors.Is(statErr, os.ErrNotExist) {
-			return nil
-		}
-		if statErr != nil {
-			return statErr
-		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return errors.New("refusing unsafe Claude project configuration directory")
+		exists, folderErr := connectorchat.ConfigFolder(current)
+		if folderErr != nil || !exists {
+			return folderErr
 		}
 	}
 	return nil
@@ -693,6 +683,7 @@ func inspectHookBootstrap(projectRoot string) InstallState {
 }
 
 func atomicWriteBootstrap(path string, data []byte, mode os.FileMode) error {
+	path = connectorchat.FollowConfigLink(path)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}

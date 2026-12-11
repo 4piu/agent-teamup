@@ -68,25 +68,6 @@ func TestInspectBootstrapClassifiesCodexOwnership(t *testing.T) {
 		"oversized": func(t *testing.T, root string) {
 			writeCodexDiagnosticFile(t, root, "config.toml", make([]byte, (1<<20)+1))
 		},
-		"symlinked target": func(t *testing.T, root string) {
-			directory := filepath.Join(root, ".codex")
-			if err := os.MkdirAll(directory, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			target := filepath.Join(root, "outside")
-			if err := os.WriteFile(target, []byte("model = \"foreign\"\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(target, filepath.Join(directory, "config.toml")); err != nil {
-				t.Fatal(err)
-			}
-		},
-		"symlinked directory": func(t *testing.T, root string) {
-			outside := t.TempDir()
-			if err := os.Symlink(outside, filepath.Join(root, ".codex")); err != nil {
-				t.Fatal(err)
-			}
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()

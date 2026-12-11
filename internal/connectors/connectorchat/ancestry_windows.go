@@ -106,21 +106,3 @@ func ConnectorParentProgram() (string, bool) {
 	}
 	return program, ok
 }
-
-// BridgeParentMatches accepts the native app itself or the app behind the
-// Teamup launcher hop.
-func BridgeParentMatches(pid int) bool {
-	parent, ok := connectorParentIdentity()
-	if !ok {
-		return false
-	}
-	if parent.pid == pid {
-		return true
-	}
-	program, ok := processProgram(parent)
-	if !ok || !isLauncherProgram(program) {
-		return false
-	}
-	grandparent, ok := parentIdentity(parent)
-	return ok && grandparent.pid == pid
-}

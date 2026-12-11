@@ -193,8 +193,34 @@ func TestInstallLocalDetectsExistingBundleDrift(t *testing.T) {
 	if err := os.WriteFile(managedExecutable, []byte("changed"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := InstallLocal(context.Background(), root, bundle); err == nil {
-		t.Fatal("accepted changed managed bundle")
+	again, err := InstallLocal(context.Background(), root, bundle)
+	if err != nil {
+		t.Fatalf("reinstall over an edited bundle failed: %v", err)
+	}
+	if again.Digest != selected.Digest {
+		t.Fatalf("reinstall digest = %s, want %s", again.Digest, selected.Digest)
+	}
+	restored, err := os.ReadFile(managedExecutable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.ReadFile(filepath.Join(bundle, toolchain.ProgramName("fixture-service")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(restored) != string(original) {
+		t.Fatalf("edited file was not restored: %q", restored)
+	}
+}
+
+func TestInstallLocalAcceptsLinkedBundleMember(t *testing.T) {
+	root := testProject(t)
+	bundle := testBundle(t, "1.0.0")
+	if err := os.Link(filepath.Join(bundle, "LICENSE"), filepath.Join(bundle, "LICENSE-copy")); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	if _, err := InstallLocal(context.Background(), root, bundle); err != nil {
+		t.Fatalf("install with a second link to a member: %v", err)
 	}
 }
 

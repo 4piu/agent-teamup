@@ -78,11 +78,6 @@ func TestInspectBootstrapClassifiesCopilotOwnership(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
-		"symlinked parent": func(t *testing.T, root string) {
-			if err := os.Symlink(t.TempDir(), filepath.Join(root, ".github")); err != nil {
-				t.Fatal(err)
-			}
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()

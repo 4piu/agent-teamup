@@ -13,7 +13,6 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/project"
-	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
 func stageStateDirectory(_ context.Context, source, destination string) error {
@@ -85,9 +84,6 @@ func ownedDirectory(path string) error {
 	if !ok || stat.Uid != uint32(os.Geteuid()) {
 		return errors.New("not owned by current user")
 	}
-	if info.Mode().Perm()&0o022 != 0 {
-		return errors.New("directory is writable by group or others")
-	}
 	return nil
 }
 
@@ -95,15 +91,7 @@ func snapshotPath(path string, info fs.FileInfo) (snapshot, error) {
 	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
 		return snapshot{}, errors.New("not a regular file")
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o022 != 0 {
-		return snapshot{}, errors.New("file has unsafe ownership or permissions")
-	}
-	hash, err := toolchain.SHA256File(path)
-	if err != nil {
-		return snapshot{}, err
-	}
-	return snapshot{path: path, mode: info.Mode(), size: info.Size(), hash: hash, dev: uint64(stat.Dev), ino: stat.Ino}, nil
+	return snapshot{path: path}, nil
 }
 
 func unboundEndpoint(err error) bool {

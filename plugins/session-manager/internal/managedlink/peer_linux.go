@@ -2,27 +2,8 @@
 
 package managedlink
 
-import (
-	"errors"
-	"net"
-	"os"
-	"syscall"
-)
+import "net"
 
-func validatePeerUID(connection *net.UnixConn) error {
-	raw, err := connection.SyscallConn()
-	if err != nil {
-		return errors.New("inspect Claude driver peer")
-	}
-	var credentials *syscall.Ucred
-	var socketError error
-	if err = raw.Control(func(descriptor uintptr) {
-		credentials, socketError = syscall.GetsockoptUcred(int(descriptor), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
-	}); err != nil || socketError != nil || credentials == nil {
-		return errors.New("inspect Claude driver peer credentials")
-	}
-	if credentials.Uid != uint32(os.Getuid()) {
-		return errors.New("Claude driver peer uid mismatch")
-	}
-	return nil
-}
+// The link socket sits inside the project's private state folder, so reaching
+// it already means being the account that owns the project; no peer check.
+func validatePeerUID(*net.UnixConn) error { return nil }

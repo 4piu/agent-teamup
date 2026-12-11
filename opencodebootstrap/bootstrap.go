@@ -127,15 +127,15 @@ func readPlugin(projectRoot, path string) ([]byte, os.FileMode, bool, error) {
 	if err := validatePluginTree(projectRoot); err != nil {
 		return nil, 0, false, err
 	}
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, 0o644, false, nil
-	}
+	info, exists, err := configFileInfo(path)
 	if err != nil {
 		return nil, 0, false, err
 	}
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-		return nil, 0, false, errors.New("refusing to modify a non-regular or symlinked OpenCode plugin")
+	if !exists {
+		return nil, 0o644, false, nil
+	}
+	if !info.Mode().IsRegular() {
+		return nil, 0, false, fmt.Errorf("%s isn't a regular file; move it aside so Teamup can set up the connector", path)
 	}
 	if info.Size() > maximumPluginBytes {
 		return nil, 0, false, errors.New("OpenCode plugin exceeds 1 MiB")
@@ -145,25 +145,15 @@ func readPlugin(projectRoot, path string) ([]byte, os.FileMode, bool, error) {
 }
 
 func validatePluginTree(projectRoot string) error {
-	root, err := os.Lstat(projectRoot)
-	if err != nil {
+	if _, err := configFolder(projectRoot); err != nil {
 		return err
-	}
-	if !root.IsDir() || root.Mode()&os.ModeSymlink != 0 {
-		return errors.New("project root must be a non-symlinked directory")
 	}
 	current := projectRoot
 	for _, name := range []string{".opencode", "plugins"} {
 		current = filepath.Join(current, name)
-		info, statErr := os.Lstat(current)
-		if errors.Is(statErr, os.ErrNotExist) {
-			return nil
-		}
-		if statErr != nil {
-			return statErr
-		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("refusing unsafe OpenCode plugin directory %s", current)
+		exists, err := configFolder(current)
+		if err != nil || !exists {
+			return err
 		}
 	}
 	return nil
@@ -308,6 +298,7 @@ func ApplyBootstrap(projectRoot string, plan BootstrapPlan) error {
 }
 
 func atomicWrite(path string, data []byte, mode os.FileMode) error {
+	path = followConfigLink(path)
 	temporary, err := os.CreateTemp(filepath.Dir(path), ".teamup-opencode-*")
 	if err != nil {
 		return err

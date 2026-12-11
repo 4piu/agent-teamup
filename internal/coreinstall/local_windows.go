@@ -11,9 +11,9 @@ import (
 
 func ownedExecutable(path string, info os.FileInfo) error {
 	if !info.Mode().IsRegular() || !strings.EqualFold(filepath.Ext(path), ".exe") {
-		return errors.New("must be a regular .exe file")
+		return errors.New("isn't a regular .exe file; point --binary at the program itself")
 	}
-	return project.CheckPrivatePath(path, false)
+	return nil
 }
 
 func secureBinDir(path string) error {

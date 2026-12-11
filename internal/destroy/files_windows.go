@@ -2,11 +2,8 @@ package destroy
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -172,23 +169,9 @@ func removeProjectLocks(dir string, keepDirectory bool) error {
 	}
 }
 
-func snapshotPath(path string, _ fs.FileInfo) (snapshot, error) {
-	file, err := project.OpenPrivatePath(path, windows.GENERIC_READ, windows.OPEN_EXISTING, false)
-	if err != nil {
-		return snapshot{}, err
+func snapshotPath(path string, info fs.FileInfo) (snapshot, error) {
+	if !info.Mode().IsRegular() {
+		return snapshot{}, errors.New("not a regular file")
 	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return snapshot{}, err
-	}
-	var id windows.ByHandleFileInformation
-	if err := windows.GetFileInformationByHandle(windows.Handle(file.Fd()), &id); err != nil {
-		return snapshot{}, err
-	}
-	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
-		return snapshot{}, err
-	}
-	return snapshot{path: path, mode: info.Mode(), size: info.Size(), hash: hex.EncodeToString(hash.Sum(nil)), dev: uint64(id.VolumeSerialNumber), ino: uint64(id.FileIndexHigh)<<32 | uint64(id.FileIndexLow)}, nil
+	return snapshot{path: path}, nil
 }

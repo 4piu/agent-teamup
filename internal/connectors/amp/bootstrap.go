@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/identity"
 )
 
@@ -214,40 +215,33 @@ func readPlugin(projectRoot, target string) ([]byte, os.FileMode, bool, error) {
 	if err := validatePluginTree(projectRoot); err != nil {
 		return nil, 0, false, err
 	}
-	info, err := os.Lstat(target)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, 0o644, false, nil
-	}
+	info, exists, err := connectorchat.ConfigFileInfo(target)
 	if err != nil {
 		return nil, 0, false, err
 	}
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() > maximumPluginBytes {
-		return nil, 0, false, errors.New("refusing unsafe Amp plugin file")
+	if !exists {
+		return nil, 0o644, false, nil
+	}
+	if !info.Mode().IsRegular() {
+		return nil, 0, false, fmt.Errorf("%s isn't a regular file; move it aside so Teamup can set up the connector", target)
+	}
+	if info.Size() > maximumPluginBytes {
+		return nil, 0, false, errors.New("the Amp plugin file is larger than Teamup will read")
 	}
 	data, err := os.ReadFile(target)
 	return data, info.Mode().Perm(), true, err
 }
 
 func validatePluginTree(projectRoot string) error {
-	root, err := os.Lstat(projectRoot)
-	if err != nil {
+	if _, err := connectorchat.ConfigFolder(projectRoot); err != nil {
 		return err
-	}
-	if !root.IsDir() || root.Mode()&os.ModeSymlink != 0 {
-		return errors.New("project root must be a non-symlinked directory")
 	}
 	current := projectRoot
 	for _, name := range []string{".amp", "plugins"} {
 		current = filepath.Join(current, name)
-		info, statErr := os.Lstat(current)
-		if errors.Is(statErr, os.ErrNotExist) {
-			return nil
-		}
-		if statErr != nil {
-			return statErr
-		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("refusing unsafe Amp plugin directory %s", current)
+		exists, err := connectorchat.ConfigFolder(current)
+		if err != nil || !exists {
+			return err
 		}
 	}
 	return nil
@@ -260,15 +254,15 @@ func createPluginDirectories(projectRoot string) error {
 		if err := os.Mkdir(current, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
 			return err
 		}
-		info, err := os.Lstat(current)
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("refusing unsafe Amp plugin directory %s", current)
+		if _, err := connectorchat.ConfigFolder(current); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
 func atomicWrite(path string, data []byte, mode os.FileMode) error {
+	path = connectorchat.FollowConfigLink(path)
 	temporary, err := os.CreateTemp(filepath.Dir(path), ".teamup-amp-*")
 	if err != nil {
 		return err

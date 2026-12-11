@@ -194,15 +194,15 @@ func readSetupFile(base, path string) (setupFile, error) {
 	if err := validateSetupParents(base, path); err != nil {
 		return setupFile{}, err
 	}
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return setupFile{mode: 0o644}, nil
-	}
+	info, exists, err := connectorchat.ConfigFileInfo(path)
 	if err != nil {
 		return setupFile{}, err
 	}
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-		return setupFile{}, fmt.Errorf("refusing to modify a non-regular or symlinked Antigravity setup file: %s", path)
+	if !exists {
+		return setupFile{mode: 0o644}, nil
+	}
+	if !info.Mode().IsRegular() {
+		return setupFile{}, fmt.Errorf("%s isn't a regular file; move it aside so Teamup can set up the connector", path)
 	}
 	if info.Size() > maximumSetupBytes {
 		return setupFile{}, fmt.Errorf("Antigravity setup file exceeds 1 MiB: %s", path)
@@ -212,12 +212,8 @@ func readSetupFile(base, path string) (setupFile, error) {
 }
 
 func validateSetupParents(base, path string) error {
-	root, err := os.Lstat(base)
-	if err != nil {
+	if _, err := connectorchat.ConfigFolder(base); err != nil {
 		return err
-	}
-	if !root.IsDir() || root.Mode()&os.ModeSymlink != 0 {
-		return errors.New("setup base folder must be a non-symlinked directory")
 	}
 	relative, err := filepath.Rel(base, path)
 	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
@@ -229,15 +225,9 @@ func validateSetupParents(base, path string) error {
 			continue
 		}
 		current = filepath.Join(current, name)
-		info, statErr := os.Lstat(current)
-		if errors.Is(statErr, os.ErrNotExist) {
-			return nil
-		}
-		if statErr != nil {
-			return statErr
-		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return errors.New("refusing unsafe Antigravity setup folder")
+		exists, folderErr := connectorchat.ConfigFolder(current)
+		if folderErr != nil || !exists {
+			return folderErr
 		}
 	}
 	return nil
@@ -566,6 +556,7 @@ func rollbackSetup(changes []SetupChange) error {
 }
 
 func atomicWriteSetup(path string, data []byte, mode, dirMode os.FileMode) error {
+	path = connectorchat.FollowConfigLink(path)
 	if dirMode == 0 {
 		dirMode = 0o755
 	}

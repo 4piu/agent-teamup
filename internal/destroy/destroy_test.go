@@ -451,7 +451,7 @@ func TestDestroyRejectsAcquisitionStageDriftAfterPreview(t *testing.T) {
 	}
 }
 
-func TestExecuteRejectsDriftBeforeConnectorOrStateMutation(t *testing.T) {
+func TestExecuteRejectsKnownFileReplacedByAnotherTypeBeforeStateMutation(t *testing.T) {
 	root := testRoot(t)
 	owned := filepath.Join(root, ".teamup", "config.json")
 	writeTestFile(t, owned, "one")
@@ -459,12 +459,37 @@ func TestExecuteRejectsDriftBeforeConnectorOrStateMutation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeTestFile(t, owned, "two")
-	if err := Execute(context.Background(), plan); err == nil || !strings.Contains(err.Error(), "changed after preview") {
-		t.Fatalf("state drift accepted: %v", err)
+	if err := os.Remove(owned); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "elsewhere"), owned); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := Execute(context.Background(), plan); err == nil {
+		t.Fatalf("replaced file accepted: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, ".teamup", "project.json")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDestroyRemovesKnownFileWhateverItsModeOrContents(t *testing.T) {
+	root := testRoot(t)
+	owned := filepath.Join(root, ".teamup", "config.json")
+	writeTestFile(t, owned, "one")
+	if err := os.Chmod(owned, 0o664); err != nil {
+		t.Skipf("modes unavailable: %v", err)
+	}
+	plan, err := Preview(context.Background(), root)
+	if err != nil {
+		t.Fatalf("group-writable state file refused: %v", err)
+	}
+	writeTestFile(t, owned, "two")
+	if err := Execute(context.Background(), plan); err != nil {
+		t.Fatalf("edited state file refused: %v", err)
+	}
+	if _, err := os.Lstat(owned); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("state file remains: %v", err)
 	}
 }
 

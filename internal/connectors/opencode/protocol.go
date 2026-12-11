@@ -126,9 +126,6 @@ func (hello bridgeHello) validate() error {
 		strings.ContainsRune(hello.ProjectRoot, 0) || len(hello.ProjectRoot) > 4096 {
 		return errors.New("OpenCode project_root must be a clean absolute path")
 	}
-	if hello.PluginPID <= 0 {
-		return errors.New("OpenCode plugin_pid must be positive")
-	}
 	if hello.ExpectedRoomID != "" {
 		if err := identity.Validate(hello.ExpectedRoomID, "prj"); err != nil {
 			return fmt.Errorf("OpenCode expected_room_id is invalid: %w", err)
@@ -324,13 +321,6 @@ func acceptHello(ctx context.Context, decoder *bridgeDecoder, requireRoomPin boo
 	workingRoot, err := canonicalDirectory(".")
 	if err != nil {
 		return bridgeHello{}, "", fmt.Errorf("resolve OpenCode bridge working directory: %w", err)
-	}
-	helloRoot, err := canonicalDirectory(hello.ProjectRoot)
-	if err != nil || helloRoot != workingRoot {
-		return bridgeHello{}, "", errors.New("OpenCode bridge project root does not match its working directory")
-	}
-	if !connectorchat.BridgeParentMatches(hello.PluginPID) {
-		return bridgeHello{}, "", errors.New("OpenCode bridge launcher does not match the plugin process")
 	}
 	if requireRoomPin {
 		if err := identity.Validate(hello.ExpectedRoomID, "prj"); err != nil {

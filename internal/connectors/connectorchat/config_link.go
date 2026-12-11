@@ -1,0 +1,61 @@
+package connectorchat
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+// ConfigFileInfo describes the file a coding app's config path leads to. A
+// link the person made is followed; exists is false when nothing is there.
+// A link that leads nowhere is an error, so Teamup never replaces the link.
+func ConfigFileInfo(path string) (info os.FileInfo, exists bool, err error) {
+	link, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if link.Mode()&os.ModeSymlink == 0 {
+		return link, true, nil
+	}
+	info, err = os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, fmt.Errorf("%s is a link that leads nowhere; repair or remove the link first", path)
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return info, true, nil
+}
+
+// FollowConfigLink returns the file a config path leads to, so a write
+// replaces that file and leaves the person's link in place. A path that is
+// not a link, or whose link can't be followed, is returned unchanged.
+func FollowConfigLink(path string) string {
+	if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return path
+	}
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return path
+}
+
+// ConfigFolder checks a folder on the way to a config file. A link to a
+// folder is followed; anything else that isn't a folder is refused by name.
+func ConfigFolder(path string) (exists bool, err error) {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() {
+		return true, fmt.Errorf("%s is not a folder; move it aside so Teamup can set up the connector", path)
+	}
+	return true, nil
+}

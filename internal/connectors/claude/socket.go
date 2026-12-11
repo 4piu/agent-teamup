@@ -11,8 +11,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
 
 // SocketSubmitter writes one native user message to the exact per-session
@@ -65,8 +63,8 @@ func (submitter *SocketSubmitter) Submit(ctx context.Context, prompt string) err
 		return &DriverError{Operation: "verify-peer", DefiniteNoEffect: true, Cause: errors.New("Claude messaging connection is not Unix-domain")}
 	}
 	peer, err := unixPeerCredentials(unixConnection)
-	if err != nil || peer.uid != uint32(os.Geteuid()) || !connectorchat.ProcessDescendsFrom(os.Getpid(), peer.pid) {
-		return &DriverError{Operation: "verify-peer", DefiniteNoEffect: true, Cause: errors.New("Claude messaging peer is not the owning ancestor")}
+	if err != nil || peer.uid != uint32(os.Geteuid()) {
+		return &DriverError{Operation: "verify-peer", DefiniteNoEffect: true, Cause: errors.New("Claude messaging socket answers as another user")}
 	}
 	deadline := time.Now().Add(socketSubmitTimeout)
 	if callerDeadline, ok := ctx.Deadline(); ok && callerDeadline.Before(deadline) {

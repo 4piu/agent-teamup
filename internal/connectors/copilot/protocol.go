@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -147,9 +146,6 @@ func (hello Hello) Validate() error {
 	if !filepath.IsAbs(hello.ProjectRoot) || filepath.Clean(hello.ProjectRoot) != hello.ProjectRoot ||
 		strings.ContainsRune(hello.ProjectRoot, 0) || len(hello.ProjectRoot) > 4096 {
 		return errors.New("Copilot project_root must be a clean absolute path")
-	}
-	if hello.ExtensionPID <= 0 {
-		return errors.New("Copilot extension_pid must be positive")
 	}
 	if err := identity.Validate(hello.ExpectedRoomID, "prj"); err != nil {
 		return fmt.Errorf("Copilot expected_room_id is invalid: %w", err)
@@ -410,17 +406,10 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) (resultEr
 	if err != nil {
 		return fmt.Errorf("resolve Copilot bridge project root: %w", err)
 	}
-	helloRoot, err := filepath.EvalSymlinks(hello.ProjectRoot)
-	if err != nil || !bridgeDirectoriesMatch(helloRoot, workingDirectory) {
-		return errors.New("Copilot bridge project root does not match its working directory")
-	}
-	if !connectorchat.BridgeParentMatches(hello.ExtensionPID) {
-		return errors.New("Copilot bridge launcher does not match the extension process")
-	}
 	bridgeCtx, cancelBridge := context.WithCancel(ctx)
 	defer cancelBridge()
 	intentCtx, cancelIntent := context.WithTimeout(bridgeCtx, 2*time.Second)
-	err = verifyCopilotRoomIntent(intentCtx, helloRoot, hello.ExpectedRoomID)
+	err = verifyCopilotRoomIntent(intentCtx, workingDirectory, hello.ExpectedRoomID)
 	cancelIntent()
 	if err != nil {
 		return err
@@ -662,12 +651,4 @@ func passiveBridgeOperation(method string) bool {
 		return true
 	}
 	return false
-}
-
-func bridgeDirectoriesMatch(left, right string) bool {
-	left, right = filepath.Clean(left), filepath.Clean(right)
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(left, right)
-	}
-	return left == right
 }

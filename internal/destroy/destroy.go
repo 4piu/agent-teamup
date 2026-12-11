@@ -64,13 +64,10 @@ type Plan struct {
 	acquisitionStages packageacquire.StageInventory
 }
 
+// snapshot records that a recognized file was seen; destroy checks the type
+// of each file it removes, not its owner, mode or contents.
 type snapshot struct {
 	path string
-	mode fs.FileMode
-	size int64
-	hash string
-	dev  uint64
-	ino  uint64
 }
 
 type connectorPlans struct {
@@ -476,7 +473,7 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		// stopped even the preview. Alternative: delete everything under
 		// .teamup, which removes files Teamup never wrote. Cost: .teamup
 		// survives with the kept entries and its ignore file. Recognized
-		// names that are unsafe (symlinks, wrong owner) still stop destroy.
+		// names of another type or owner still stop destroy.
 		// Classify by name first: a recognized name must have its expected
 		// type, so owned state replaced by another type stops destroy.
 		knownDir := allowedDirs[rel]
@@ -494,7 +491,7 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		}
 		if entry.IsDir() {
 			if err := ownedDirectory(path); err != nil {
-				return fmt.Errorf("unsafe directory %s: %w", path, err)
+				return fmt.Errorf("%s belongs to another account or isn't a folder; Teamup won't delete it", path)
 			}
 			dirs = append(dirs, path)
 			return nil
@@ -505,7 +502,7 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		}
 		snap, err := snapshotPath(path, info)
 		if err != nil {
-			return fmt.Errorf("unsafe file %s: %w", path, err)
+			return fmt.Errorf("%s isn't a regular file; move it aside and try again", path)
 		}
 		if rel == ".gitignore" {
 			data, err := os.ReadFile(path)
@@ -531,10 +528,16 @@ func (plan *Plan) inventory(ctx context.Context) error {
 	}
 	if pin != nil {
 		corePath := filepath.Join(state, "programs", "core", toolchain.ProgramName("teamup-core"))
-		if hash := fileHash(plan.snapshots, corePath); hash != "" && hash != pin.Core.ExecutableSHA256 {
-			return errors.New("destroy: selected core executable does not match toolchain")
+		if hasFile(plan.snapshots, corePath) {
+			hash, err := toolchain.SHA256File(corePath)
+			if err != nil {
+				return fmt.Errorf("destroy: read core executable: %w", err)
+			}
+			if hash != pin.Core.ExecutableSHA256 {
+				return errors.New("destroy: selected core executable does not match toolchain")
+			}
 		}
-	} else if fileHash(plan.snapshots, filepath.Join(state, "programs", "core", toolchain.ProgramName("teamup-core"))) != "" {
+	} else if hasFile(plan.snapshots, filepath.Join(state, "programs", "core", toolchain.ProgramName("teamup-core"))) {
 		return errors.New("destroy: installed core has no toolchain ownership record")
 	}
 	// Core replacement artifacts still require installer recovery. The only
@@ -584,20 +587,20 @@ func (plan *Plan) inventory(ctx context.Context) error {
 			plan.Targets = append(plan.Targets, Target{Path: path, Action: "remove", Kind: "project_state"})
 		}
 	}
-	if fileHash(plan.snapshots, toolchainPath) != "" {
+	if hasFile(plan.snapshots, toolchainPath) {
 		plan.Targets = append(plan.Targets, Target{Path: toolchainPath, Action: "remove", Kind: "project_state"})
 	}
-	if fileHash(plan.snapshots, ledgerPath) != "" {
+	if hasFile(plan.snapshots, ledgerPath) {
 		plan.Targets = append(plan.Targets, Target{Path: ledgerPath, Action: "remove", Kind: "project_state"})
 	}
 	plan.Targets = append(plan.Targets, Target{Path: tombstonePath(plan.Root, plan.ProjectID), Action: "stage", Kind: "runtime"})
-	if fileHash(plan.snapshots, toolchainLockPath) != "" {
+	if hasFile(plan.snapshots, toolchainLockPath) {
 		plan.Targets = append(plan.Targets, Target{Path: toolchainLockPath, Action: "remove", Kind: "project_state"})
 	}
-	if fileHash(plan.snapshots, lockPath) != "" {
+	if hasFile(plan.snapshots, lockPath) {
 		plan.Targets = append(plan.Targets, Target{Path: lockPath, Action: "remove", Kind: "project_state"})
 	}
-	if fileHash(plan.snapshots, acquisitionLockPath) != "" {
+	if hasFile(plan.snapshots, acquisitionLockPath) {
 		plan.Targets = append(plan.Targets, Target{Path: acquisitionLockPath, Action: "remove", Kind: "project_state"})
 	}
 	for _, path := range dirs {
@@ -614,13 +617,8 @@ func (plan *Plan) inventory(ctx context.Context) error {
 	return nil
 }
 
-func fileHash(snapshots []snapshot, path string) string {
-	for _, item := range snapshots {
-		if item.path == path {
-			return item.hash
-		}
-	}
-	return ""
+func hasFile(snapshots []snapshot, path string) bool {
+	return slices.ContainsFunc(snapshots, func(item snapshot) bool { return item.path == path })
 }
 
 func removeState(ctx context.Context, plan Plan) (returnErr error) {
@@ -710,14 +708,8 @@ func removeState(ctx context.Context, plan Plan) (returnErr error) {
 				}
 			}
 		} else {
-			got, err := snapshotPath(path, info)
-			if err != nil {
+			if _, err := snapshotPath(path, info); err != nil {
 				return fmt.Errorf("destroy: target changed %s: %w", target.Path, err)
-			}
-			expected := findSnapshot(plan.snapshots, target.Path)
-			expected.path = path
-			if !reflect.DeepEqual(got, expected) {
-				return fmt.Errorf("destroy: target changed %s", target.Path)
 			}
 		}
 		if err := os.Remove(path); err != nil {
@@ -738,15 +730,6 @@ func removeState(ctx context.Context, plan Plan) (returnErr error) {
 		return errors.New("destroy: staged state directory remains")
 	}
 	return nil
-}
-
-func findSnapshot(items []snapshot, path string) snapshot {
-	for _, item := range items {
-		if item.path == path {
-			return item
-		}
-	}
-	return snapshot{}
 }
 
 // claimOwnedTree marks every entry under .teamup/<folder> as Teamup's own.

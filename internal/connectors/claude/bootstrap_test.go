@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
@@ -131,8 +132,8 @@ func TestBootstrapRejectsForeignOrUnsafeTeamupEntry(t *testing.T) {
 	if err := os.Symlink(t.TempDir(), filepath.Join(unsafeRoot, ".claude")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PlanBootstrap(unsafeRoot, connectortest.NativeFixturePath("/opt/teamup/bin/teamup"), "prj_00000000000000000000000000"); err == nil {
-		t.Fatal("symlinked Claude settings directory unexpectedly accepted")
+	if _, err := PlanBootstrap(unsafeRoot, connectortest.NativeFixturePath("/opt/teamup/bin/teamup"), "prj_00000000000000000000000000"); err != nil {
+		t.Fatalf("symlinked Claude settings directory refused: %v", err)
 	}
 }
 
@@ -472,5 +473,33 @@ func TestBootstrapDeleteIsRolledBack(t *testing.T) {
 	}
 	if restored, err := os.ReadFile(victim); err != nil || string(restored) != joinCommandContent {
 		t.Fatalf("deleted file not restored by rollback: %q, %v", restored, err)
+	}
+}
+
+func TestBootstrapUpdatesSymlinkedConfigThroughItsLink(t *testing.T) {
+	root := t.TempDir()
+	dotfiles := t.TempDir()
+	target := filepath.Join(dotfiles, "mcp.json")
+	if err := os.WriteFile(target, []byte(`{"mcpServers":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, ".mcp.json")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanBootstrap(root, connectortest.NativeFixturePath("/opt/teamup/bin/teamup"), "prj_00000000000000000000000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyBootstrap(plan); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(link)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("the link was replaced: %v, %v", info, err)
+	}
+	data, err := os.ReadFile(target)
+	if err != nil || !strings.Contains(string(data), "teamup") {
+		t.Fatalf("the linked file was not updated: %q, %v", data, err)
 	}
 }

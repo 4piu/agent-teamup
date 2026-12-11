@@ -230,7 +230,19 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 		if err := syncDirectory(pluginsRoot); err != nil {
 			return err
 		}
-		if _, err := os.Lstat(finalDir); errors.Is(err, os.ErrNotExist) {
+		_, existsErr := os.Lstat(finalDir)
+		if existsErr == nil {
+			// A copy that no longer matches its digest is the package's own
+			// files gone wrong; installing the same version again puts them
+			// back instead of refusing.
+			if verifyErr := verifyExistingBundle(finalDir, digest, manifestSHA, executableRel, executableSHA); verifyErr != nil {
+				if err := removeBundle(finalDir); err != nil {
+					return fmt.Errorf("restore the plugin files: %w", err)
+				}
+				existsErr = os.ErrNotExist
+			}
+		}
+		if errors.Is(existsErr, os.ErrNotExist) {
 			stage := bundleStagePath(projectRoot, receipt)
 			if err := project.CreatePrivateDirectory(stage); err != nil {
 				return err
@@ -255,10 +267,8 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 			if err := syncDirectory(filepath.Dir(finalDir)); err != nil {
 				return err
 			}
-		} else if err != nil {
-			return err
-		} else if err := verifyExistingBundle(finalDir, digest, manifestSHA, executableRel, executableSHA); err != nil {
-			return err
+		} else if existsErr != nil {
+			return existsErr
 		}
 		if err := installConfigDefaults(ctx, projectRoot, finalDir, receipt); err != nil {
 			return err
@@ -343,8 +353,8 @@ func validateBundleSource(ctx context.Context, source string) error {
 			}
 			return nil
 		}
-		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || !singleLink(path, info) {
-			return fmt.Errorf("bundle member %q must be a single-link regular file", rel)
+		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%q in the plugin folder isn't a regular file; replace the link or folder with the file itself", rel)
 		}
 		files++
 		total += info.Size()
@@ -395,8 +405,8 @@ func copyBundle(ctx context.Context, source, stage, executableRel string) error 
 			}
 			return os.Mkdir(target, 0o700)
 		}
-		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || !singleLink(path, info) {
-			return fmt.Errorf("bundle member %q must be a single-link regular file", rel)
+		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%q in the plugin folder isn't a regular file; replace the link or folder with the file itself", rel)
 		}
 		files++
 		total += info.Size()
@@ -430,6 +440,23 @@ func copyBundle(ctx context.Context, source, stage, executableRel string) error 
 
 func bundleDigest(root string) (string, error) {
 	return toolchain.BundleDigest(root)
+}
+
+// removeBundle deletes a published bundle, whose files are read-only.
+func removeBundle(root string) error {
+	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr == nil {
+			if entry.IsDir() {
+				_ = os.Chmod(path, 0o700)
+			} else if !entry.Type().IsRegular() {
+				return nil
+			} else {
+				_ = os.Chmod(path, 0o600)
+			}
+		}
+		return nil
+	})
+	return os.RemoveAll(root)
 }
 
 func makeReadOnly(root string) error {

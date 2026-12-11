@@ -246,3 +246,21 @@ func TestNoNewlineChunksBeforeClose(t *testing.T) {
 		}
 	}
 }
+
+func TestLogWriterWorksUnderSymlinkedHome(t *testing.T) {
+	real := privateTempDir(t)
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(real, home); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	path := filepath.Join(home, ".teamup", "logs", "server.log")
+	w := New(path, func() Policy { return Policy{1 << 20, 3} }, os.Stderr)
+	defer w.Close()
+	if _, err := w.Write([]byte("line\n")); err != nil {
+		t.Fatalf("write under a symlinked home: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(real, ".teamup", "logs", "server.log"))
+	if err != nil || string(got) != "line\n" {
+		t.Fatalf("log = %q, %v", got, err)
+	}
+}

@@ -195,7 +195,7 @@ func TestDecodePayloadIsStrict(t *testing.T) {
 	}
 }
 
-func TestRunBridgeRejectsHelloProjectMismatch(t *testing.T) {
+func TestRunBridgeIgnoresReportedProjectRoot(t *testing.T) {
 	var input bytes.Buffer
 	inputEncoder := NewEncoder(&input)
 	helloPayload, _ := json.Marshal(Hello{ChildGeneration: 1,
@@ -206,15 +206,15 @@ func TestRunBridgeRejectsHelloProjectMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
-	if err := RunBridge(context.Background(), &input, &output); err == nil || !strings.Contains(err.Error(), "project root does not match") {
-		t.Fatalf("mismatched project error = %v", err)
+	if err := RunBridge(context.Background(), &input, &output); err == nil || !strings.Contains(err.Error(), "discover Copilot Teamup room") {
+		t.Fatalf("reported root should not be compared; error = %v", err)
 	}
 	if output.Len() != 0 {
 		t.Fatalf("mismatched project emitted a ready frame: %q", output.Bytes())
 	}
 }
 
-func TestRunBridgeRejectsNonParentLauncher(t *testing.T) {
+func TestRunBridgeIgnoresReportedLauncherPID(t *testing.T) {
 	root, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -231,8 +231,8 @@ func TestRunBridgeRejectsNonParentLauncher(t *testing.T) {
 	if err := NewEncoder(&input).Encode(Frame{Version: 2, Kind: "hello", Payload: payload}); err != nil {
 		t.Fatal(err)
 	}
-	if err := RunBridge(context.Background(), &input, io.Discard); err == nil || !strings.Contains(err.Error(), "launcher does not match") {
-		t.Fatalf("forged launcher error = %v", err)
+	if err := RunBridge(context.Background(), &input, io.Discard); err == nil || !strings.Contains(err.Error(), "discover Copilot Teamup room") {
+		t.Fatalf("reported launcher pid should not be compared; error = %v", err)
 	}
 }
 
@@ -270,8 +270,8 @@ func TestRunBridgeEOFAndCancellation(t *testing.T) {
 	if err := NewEncoder(&input).Encode(Frame{Version: 2, Kind: "hello", Payload: helloPayload}); err != nil {
 		t.Fatal(err)
 	}
-	if err := RunBridge(context.Background(), &input, io.Discard); err == nil || !strings.Contains(err.Error(), "project root does not match") {
-		t.Fatalf("wrong-project hello = %v", err)
+	if err := RunBridge(context.Background(), &input, io.Discard); err == nil || !strings.Contains(err.Error(), "discover Copilot Teamup room") {
+		t.Fatalf("hello for another root = %v", err)
 	}
 
 	input.Reset()

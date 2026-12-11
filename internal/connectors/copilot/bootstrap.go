@@ -104,15 +104,15 @@ func readExtension(projectRoot, path string) ([]byte, os.FileMode, bool, error) 
 	if err := validateExtensionTree(projectRoot); err != nil {
 		return nil, 0, false, err
 	}
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, 0o644, false, nil
-	}
+	info, exists, err := connectorchat.ConfigFileInfo(path)
 	if err != nil {
 		return nil, 0, false, err
 	}
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-		return nil, 0, false, errors.New("refusing to modify a non-regular or symlinked Copilot extension")
+	if !exists {
+		return nil, 0o644, false, nil
+	}
+	if !info.Mode().IsRegular() {
+		return nil, 0, false, fmt.Errorf("%s isn't a regular file; move it aside so Teamup can set up the connector", path)
 	}
 	if info.Size() > maxExtensionBytes {
 		return nil, 0, false, errors.New("Copilot extension exceeds 1 MiB")
@@ -125,25 +125,15 @@ func readExtension(projectRoot, path string) ([]byte, os.FileMode, bool, error) 
 }
 
 func validateExtensionTree(projectRoot string) error {
-	rootInfo, err := os.Lstat(projectRoot)
-	if err != nil {
+	if _, err := connectorchat.ConfigFolder(projectRoot); err != nil {
 		return err
-	}
-	if !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
-		return errors.New("project root must be a non-symlinked directory")
 	}
 	current := projectRoot
 	for _, name := range []string{".github", "extensions", "teamup"} {
 		current = filepath.Join(current, name)
-		info, statErr := os.Lstat(current)
-		if errors.Is(statErr, os.ErrNotExist) {
-			return nil
-		}
-		if statErr != nil {
-			return statErr
-		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("refusing unsafe Copilot extension directory %s", current)
+		exists, folderErr := connectorchat.ConfigFolder(current)
+		if folderErr != nil || !exists {
+			return folderErr
 		}
 	}
 	return nil
@@ -751,24 +741,21 @@ func ensureExtensionDirectories(projectRoot string) error {
 	current := projectRoot
 	for _, name := range strings.Split(filepath.ToSlash(filepath.Dir(extensionRelativePath)), "/") {
 		current = filepath.Join(current, name)
-		info, err := os.Lstat(current)
-		if errors.Is(err, os.ErrNotExist) {
-			if err := os.Mkdir(current, 0o755); err != nil {
-				return err
-			}
-			continue
-		}
+		exists, err := connectorchat.ConfigFolder(current)
 		if err != nil {
 			return err
 		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("refusing unsafe Copilot extension directory %s", current)
+		if !exists {
+			if err := os.Mkdir(current, 0o755); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
 func atomicWriteExtension(path string, data []byte, mode os.FileMode) error {
+	path = connectorchat.FollowConfigLink(path)
 	temporary, err := os.CreateTemp(filepath.Dir(path), ".teamup-copilot-*")
 	if err != nil {
 		return err

@@ -105,13 +105,13 @@ func TestBootstrapRejectsForeignUnsafeAndStaleFiles(t *testing.T) {
 			t.Fatalf("state = %s", InspectBootstrap(root))
 		}
 	})
-	t.Run("symlink parent", func(t *testing.T) {
+	t.Run("file where a folder belongs", func(t *testing.T) {
 		root := t.TempDir()
-		if err := os.Symlink(t.TempDir(), filepath.Join(root, ".opencode")); err != nil {
+		if err := os.WriteFile(filepath.Join(root, ".opencode"), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := PlanBootstrap(root, "/teamup", "prj_00000000000000000000000000"); err == nil {
-			t.Fatal("unsafe parent accepted")
+		if _, err := PlanBootstrap(root, "/teamup", "prj_00000000000000000000000000"); err == nil || !strings.Contains(err.Error(), "is not a folder") {
+			t.Fatalf("file parent accepted: %v", err)
 		}
 	})
 	t.Run("stale", func(t *testing.T) {

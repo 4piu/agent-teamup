@@ -138,26 +138,10 @@ func (w *Writer) Close() error {
 	return nil
 }
 func (w *Writer) open() error {
-	// Inspect existing ancestors before mkdir so a symlink cannot redirect even
-	// directory creation outside the log tree.
-	first := filepath.Dir(w.path)
-	for dir := first; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
-		if strings.EqualFold(filepath.Base(dir), ".teamup") {
-			first = filepath.Dir(dir)
-			break
-		}
-	}
-	for dir := first; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
-		info, err := os.Lstat(dir)
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("log path uses %s; choose a project path without a linked ancestor", dir)
-		}
+	// Only the log's own folder is looked at: it may be a link the person made
+	// (as may any folder above it), but must lead to a folder.
+	if info, err := os.Stat(filepath.Dir(w.path)); err == nil && !info.IsDir() {
+		return fmt.Errorf("the log folder %s is a file; move it aside", filepath.Dir(w.path))
 	}
 	if err := makeLogDirectory(filepath.Dir(w.path)); err != nil {
 		return err

@@ -3,11 +3,9 @@ package claude
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"time"
 
-	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 )
 
@@ -31,20 +29,13 @@ func NewSocketSubmitterFromEnvironment(getenv func(string) string) (*SocketSubmi
 	return &SocketSubmitter{path: path, token: token}, nil
 }
 
-func verifyClaudePipeAncestor(pid uint32) error {
-	if int(pid) == os.Getpid() || !connectorchat.ProcessDescendsFrom(os.Getpid(), int(pid)) {
-		return errors.New("Claude messaging peer is not the owning ancestor")
-	}
-	return nil
-}
-
 func (submitter *SocketSubmitter) Submit(ctx context.Context, prompt string) error {
 	if prompt == "" || strings.IndexByte(prompt, 0) >= 0 {
 		return &DriverError{Operation: "validate-socket-input", DefiniteNoEffect: true, Cause: errors.New("invalid bounded native prompt")}
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, socketSubmitTimeout)
 	defer cancel()
-	connection, pid, err := localruntime.DialUserPipe(dialCtx, submitter.path)
+	connection, _, err := localruntime.DialUserPipe(dialCtx, submitter.path)
 	if err != nil {
 		var peer *localruntime.PipePeerError
 		operation := "connect-socket"
@@ -54,9 +45,6 @@ func (submitter *SocketSubmitter) Submit(ctx context.Context, prompt string) err
 		return &DriverError{Operation: operation, DefiniteNoEffect: true, Cause: err}
 	}
 	defer connection.Close()
-	if err := verifyClaudePipeAncestor(pid); err != nil {
-		return &DriverError{Operation: "verify-peer", DefiniteNoEffect: true, Cause: err}
-	}
 	deadline := time.Now().Add(socketSubmitTimeout)
 	if callerDeadline, ok := ctx.Deadline(); ok && callerDeadline.Before(deadline) {
 		deadline = callerDeadline

@@ -113,15 +113,15 @@ func PlanUnbootstrap(projectRoot string) (BootstrapPlan, error) {
 }
 
 func readBootstrapFile(path string) ([]byte, os.FileMode, bool, error) {
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, 0o644, false, nil
-	}
+	info, exists, err := connectorchat.ConfigFileInfo(path)
 	if err != nil {
 		return nil, 0, false, err
 	}
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-		return nil, 0, false, errors.New("refusing to modify a non-regular or symlinked Codex config file")
+	if !exists {
+		return nil, 0o644, false, nil
+	}
+	if !info.Mode().IsRegular() {
+		return nil, 0, false, fmt.Errorf("%s isn't a regular file; move it aside so Teamup can set up the connector", path)
 	}
 	if info.Size() > 1<<20 {
 		return nil, 0, false, errors.New("Codex config file exceeds 1 MiB")
@@ -389,6 +389,7 @@ func rollbackBootstrap(changes []BootstrapChange) error {
 }
 
 func atomicWriteBootstrap(path string, data []byte, mode os.FileMode) error {
+	path = connectorchat.FollowConfigLink(path)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}

@@ -178,14 +178,14 @@ func TestCopilotBootstrapRecognizesOnlyExactGeneratedArtifact(t *testing.T) {
 }
 
 func TestCopilotBootstrapRejectsUnsafeTreeEntries(t *testing.T) {
-	t.Run("symlinked parent", func(t *testing.T) {
+	t.Run("symlinked parent is followed", func(t *testing.T) {
 		root := t.TempDir()
 		outside := t.TempDir()
 		if err := os.Symlink(outside, filepath.Join(root, ".github")); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := PlanBootstrap(root, "/teamup", "prj_00000000000000000000000000"); err == nil || !strings.Contains(err.Error(), "unsafe") {
-			t.Fatalf("symlinked parent accepted: %v", err)
+		if _, err := PlanBootstrap(root, "/teamup", "prj_00000000000000000000000000"); err != nil {
+			t.Fatalf("symlinked parent refused: %v", err)
 		}
 	})
 
@@ -194,7 +194,7 @@ func TestCopilotBootstrapRejectsUnsafeTreeEntries(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(root, ".github"), []byte("collision"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := PlanBootstrap(root, "/teamup", "prj_00000000000000000000000000"); err == nil || !strings.Contains(err.Error(), "unsafe") {
+		if _, err := PlanBootstrap(root, "/teamup", "prj_00000000000000000000000000"); err == nil || !strings.Contains(err.Error(), "is not a folder") {
 			t.Fatalf("file parent accepted: %v", err)
 		}
 	})
@@ -212,7 +212,7 @@ func TestCopilotBootstrapRejectsUnsafeTreeEntries(t *testing.T) {
 		if err := os.Symlink(target, path); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := PlanBootstrap(root, "/teamup", "prj_00000000000000000000000000"); err == nil || !strings.Contains(err.Error(), "non-regular or symlinked") {
+		if _, err := PlanBootstrap(root, "/teamup", "prj_00000000000000000000000000"); err == nil || !strings.Contains(err.Error(), "non-Teamup Copilot extension") {
 			t.Fatalf("symlinked target accepted: %v", err)
 		}
 	})
@@ -223,7 +223,7 @@ func TestCopilotBootstrapRejectsUnsafeTreeEntries(t *testing.T) {
 		if err := os.MkdirAll(path, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := PlanBootstrap(root, "/teamup", "prj_00000000000000000000000000"); err == nil || !strings.Contains(err.Error(), "non-regular") {
+		if _, err := PlanBootstrap(root, "/teamup", "prj_00000000000000000000000000"); err == nil || !strings.Contains(err.Error(), "isn't a regular file") {
 			t.Fatalf("directory target accepted: %v", err)
 		}
 	})
