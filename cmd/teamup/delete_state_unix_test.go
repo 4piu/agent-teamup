@@ -31,17 +31,39 @@ func TestDeleteRemovesUpdateCheckAndWebServerState(t *testing.T) {
 	if _, err := os.Stat(updateCheckPath(root)); err != nil {
 		t.Fatal(err)
 	}
-	// What `web start` and `web stop` leave in the page server's data folder.
+	// What `web start` and `web stop` leave in the page server's data folder,
+	// written by the page server's own functions: its status, a stop request,
+	// and its status lock.
 	data := webserver.DataDirectory(root)
 	if err := os.MkdirAll(data, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := webserver.RequestStop(data, webserver.Generation{PID: 1, StartedAt: time.Now().UTC()}); err != nil {
+	started := time.Now().UTC()
+	generation := webserver.Generation{PID: os.Getpid(), StartedAt: started}
+	lock, err := webserver.AcquireStatusLock(context.Background(), data)
+	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{webserver.StatusFile, "stop-request.json.claimed", "webui-server.lock", "webui-status.lock"} {
-		if err := os.WriteFile(filepath.Join(data, name), []byte("{}\n"), 0o600); err != nil {
-			t.Fatal(err)
+	if err := webserver.WriteStatus(data, webserver.Document{FormatVersion: 1, PID: generation.PID, Listen: "127.0.0.1:0",
+		Address: "http://127.0.0.1:1/", StartedAt: started, Pairing: webserver.Pairing{State: "paired", Until: started}}); err != nil {
+		t.Fatal(err)
+	}
+	// A stop that the server consumed, then one it never got to.
+	if err := webserver.RequestStop(data, generation); err != nil {
+		t.Fatal(err)
+	}
+	if stopped, err := webserver.ConsumeStop(data, generation); err != nil || !stopped {
+		t.Fatalf("stop request consumed = %v, %v", stopped, err)
+	}
+	if err := webserver.RequestStop(data, generation); err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Release(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{webserver.StatusFile, "stop-request.json", "webui-status.lock"} {
+		if _, err := os.Stat(filepath.Join(data, name)); err != nil {
+			t.Fatalf("the page server left no %s: %v", name, err)
 		}
 	}
 
