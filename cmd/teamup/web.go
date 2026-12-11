@@ -249,6 +249,9 @@ func startWebServer(ctx context.Context, output io.Writer, selected project.Proj
 		if status != nil && status.PID == client.PID() {
 			fmt.Fprintln(output, "Web page server started.")
 			writeWebAddress(output, status)
+			if client.JobBound() {
+				fmt.Fprintln(output, "It stops when the program that started this command ends, because Windows keeps them together here.")
+			}
 			explicitListen, publicScheme := webListenOptions(args)
 			for _, line := range webserver.AccessLines(status.Listen, explicitListen, publicScheme) {
 				fmt.Fprintln(output, line)

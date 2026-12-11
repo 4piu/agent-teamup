@@ -51,9 +51,10 @@ type clientBootstrapDocument struct {
 }
 
 type clientProcess struct {
-	command *exec.Cmd
-	done    chan struct{}
-	waitErr error
+	command  *exec.Cmd
+	done     chan struct{}
+	waitErr  error
+	jobBound bool
 }
 
 // RunRegisteredClient rereads and starts one registered client while holding
@@ -91,6 +92,7 @@ type DetachedClient struct{ process *clientProcess }
 
 func (client DetachedClient) PID() int              { return client.process.command.Process.Pid }
 func (client DetachedClient) Done() <-chan struct{} { return client.process.done }
+func (client DetachedClient) JobBound() bool        { return client.process.jobBound }
 
 // Abort kills only the child this invocation started and waits for it to exit.
 func (client DetachedClient) Abort() error {
@@ -198,10 +200,13 @@ func startClientProcess(
 		return nil, err
 	}
 	var parentPipe *parentexit.Pipe
+	var jobBound bool
 	if detached {
 		command.Env = append(command.Env, "TEAMUP_WEBUI_NO_BROWSER=1", "TEAMUP_WEBUI_BACKGROUND=1")
-		configureDetachedClient(command)
-		err = command.Start()
+		jobBound, err = configureDetachedClient(command)
+		if err == nil {
+			err = command.Start()
+		}
 	} else {
 		configureOwnedProcess(command)
 		parentPipe, err = parentexit.Attach(command)
@@ -216,7 +221,7 @@ func startClientProcess(
 	}
 	readPipe.Close()
 	parentPipe.Started()
-	process := &clientProcess{command: command, done: make(chan struct{})}
+	process := &clientProcess{command: command, done: make(chan struct{}), jobBound: jobBound}
 	go func() {
 		process.waitErr = parentexit.WaitOwned(command)
 		parentPipe.Close()
