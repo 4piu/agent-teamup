@@ -107,3 +107,11 @@ teamup agent model MEMBER_ID --model MODEL_ID
 3. The builder replies with the saved change, checks run, and any open issue.
 4. The reviewer sends findings directly to the builder and copies the person.
 5. The builder replies with the fix or blocker.
+
+## Keep a queue of ready work
+
+**What you see** — Builders finish their tasks and sit idle while the planner writes the next one.
+
+**Why** — Nobody noticed that the queue of work ready to start had run out.
+
+**What to do** — Keep a few tasks fully described and ready to start. The person running the team can coordinate assignments. When the coordinator assigns the last ready task, they tell the planner in that same message that the queue is empty. The planner prepares the next task before a builder needs it.
