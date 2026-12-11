@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/storage"
@@ -167,10 +168,73 @@ func hostSchema(ctx context.Context, db schemaQueryer) ([][4]string, error) {
 		if err := rows.Scan(&row[0], &row[1], &row[2], &row[3]); err != nil {
 			return nil, err
 		}
+		row[3] = normalizeSchemaSQL(row[3])
 		result = append(result, row)
 	}
 	return result, rows.Err()
 }
+
+// normalizeSchemaSQL reduces a stored table definition to what it defines: it
+// drops comments and collapses spaces, so a store whose tables, columns and
+// constraints match is accepted whatever comments or layout its definitions
+// were created with. Quoted text is kept exactly.
+func normalizeSchemaSQL(definition string) string {
+	var out strings.Builder
+	space := false
+	flush := func(next byte) {
+		if space && out.Len() > 0 && !strings.ContainsRune("(),;", rune(next)) && !strings.ContainsRune("(,", rune(out.String()[out.Len()-1])) {
+			out.WriteByte(' ')
+		}
+		space = false
+	}
+	for i := 0; i < len(definition); {
+		c := definition[i]
+		switch {
+		case c == '-' && i+1 < len(definition) && definition[i+1] == '-':
+			for i < len(definition) && definition[i] != '\n' {
+				i++
+			}
+			space = true
+		case c == '/' && i+1 < len(definition) && definition[i+1] == '*':
+			end := strings.Index(definition[i+2:], "*/")
+			if end < 0 {
+				i = len(definition)
+			} else {
+				i += 2 + end + 2
+			}
+			space = true
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			space = true
+			i++
+		case c == '\'' || c == '"' || c == '`' || c == '[':
+			closing := c
+			if c == '[' {
+				closing = ']'
+			}
+			flush(c)
+			j := i + 1
+			for j < len(definition) {
+				if definition[j] == closing {
+					if closing != ']' && j+1 < len(definition) && definition[j+1] == closing {
+						j += 2
+						continue
+					}
+					j++
+					break
+				}
+				j++
+			}
+			out.WriteString(definition[i:j])
+			i = j
+		default:
+			flush(c)
+			out.WriteByte(c)
+			i++
+		}
+	}
+	return out.String()
+}
+
 func (s *HostStore) Close() error { return s.db.Close() }
 
 const workerColumns = `member_id,adapter,subject_namespace,subject_value,folder,template_id,template_json,model,effort,autocompact,launch_autocompact,run_switch,state,sub_state,reason,recovering_since_us,resumes_at_us,launch_nonce,created_at_us,updated_at_us,app_version`

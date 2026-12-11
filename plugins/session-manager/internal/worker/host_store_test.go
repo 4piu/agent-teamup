@@ -130,3 +130,77 @@ func TestHostStoreForeignKeysSurviveConnectionReplacement(t *testing.T) {
 		t.Fatal("connection replacement lost cascade", err)
 	}
 }
+
+// storeCreatedWith opens a store file whose tables were created from ddl, with
+// the meta row of room "room" and host "host".
+func storeCreatedWith(t *testing.T, ddl string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "host.sqlite3")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ddl + `; INSERT INTO meta VALUES(1,4,'room','host',1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// A store created before the comments inside its table definitions were
+// reworded still opens, because only the tables, columns and constraints are
+// compared.
+func TestHostStoreAcceptsDefinitionsThatDifferOnlyInCommentsAndSpacing(t *testing.T) {
+	older := hostDDL
+	for _, change := range [][2]string{
+		{"NULL when no app is running", "NULL when no app is running (older wording)"},
+		{"-- At most one operation in progress per worker.", "-- At most one operation in progress per worker (older wording)."},
+		{"a committed operation never undoes", "a committed operation never undoes (older wording)"},
+		{"RemoveResult or UndoResult", "RemoveResult or UndoResult (older wording)"},
+	} {
+		if !strings.Contains(older, change[0]) {
+			t.Fatalf("the schema has no comment %q to reword", change[0])
+		}
+		older = strings.Replace(older, change[0], change[1], 1)
+	}
+	spaced := strings.Replace(older, "CREATE TABLE workers (", "CREATE   TABLE\tworkers  (\n\n", 1)
+	for name, ddl := range map[string]string{"older comments": older, "extra spacing": spaced} {
+		path := storeCreatedWith(t, ddl)
+		store, err := OpenHostStore(context.Background(), path, "room", "host")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		_ = store.Close()
+	}
+}
+
+// A store whose tables really differ is still refused, whatever its comments.
+func TestHostStoreRefusesRealDefinitionDifferencesDespiteMatchingComments(t *testing.T) {
+	for name, change := range map[string][2]string{
+		"column type":   {"  reason              TEXT,", "  reason              INTEGER,"},
+		"constraint":    {"CHECK (phase = 'forward' OR commit_state <> 'committed')", "CHECK (phase = 'forward')"},
+		"default value": {"acked_at_us    INTEGER", "acked_at_us    INTEGER DEFAULT 0"},
+	} {
+		if !strings.Contains(hostDDL, change[0]) {
+			t.Fatalf("%s: the schema has no %q to change", name, change[0])
+		}
+		path := storeCreatedWith(t, strings.Replace(hostDDL, change[0], change[1], 1))
+		_, err := OpenHostStore(context.Background(), path, "room", "host")
+		if err == nil || err.Error() != "The worker store is from an older Teamup. Run the release upgrade first. ("+path+")" {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestNormalizeSchemaSQLKeepsQuotedText(t *testing.T) {
+	got := normalizeSchemaSQL("CREATE TABLE t (\n  a TEXT DEFAULT '-- not a  comment',  -- real comment\n  b TEXT /* block */ CHECK (b IN ('x',  'y'))\n)")
+	want := "CREATE TABLE t(a TEXT DEFAULT '-- not a  comment',b TEXT CHECK(b IN('x','y')))"
+	if got != want {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+}
