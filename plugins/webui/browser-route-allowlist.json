@@ -1,11 +1,15 @@
 {
-  "comment": "The browser's allowed (method, path) pairs under /v1. This file is the web UI proxy's route rule: the proxy embeds it and allows nothing else. A segment {} matches one non-empty segment; {}:verb matches a non-empty name, a colon and exactly that verb. The browser tests' mock server refuses (404) any /api/v1 route that is not listed. The catalogs list contains exact launcher-local GET paths served without proxying to the room.",
+  "comment": "The browser's allowed (method, path) pairs under /v1. This file is the web UI proxy's route rule: the proxy embeds it and allows nothing else. A segment {} matches one non-empty segment; {}:verb matches a non-empty name, a colon and exactly that verb. The browser tests' mock server refuses (404) any /api/v1 route that is not listed. The catalogs and icons lists contain exact launcher-local GET paths served without proxying to the room.",
   "catalogs": [
     "/locales/zh.json",
     "/locales/fr.json",
     "/locales/ru.json",
     "/locales/es.json",
     "/locales/ar.json"
+  ],
+  "icons": [
+    "/favicon.png",
+    "/apple-touch-icon.png"
   ],
   "allowed": [
     ["GET", "/v1/plugin-releases"],

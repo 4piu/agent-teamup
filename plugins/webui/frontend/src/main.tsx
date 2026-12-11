@@ -9,6 +9,7 @@ import {createBrowserTransport, RoomController} from "./state";
 import {HTTPError, TransportResponseLostError} from "./transport";
 import {authMessage, BrowserStorageUnavailableError, browserStorage, locatorKey, proveLocator, readLocator, resolveEntry, storageNotice} from "./browser-entry";
 import {BrowserAccess} from "./browser-session";
+import {pageIcon} from "./page-icon";
 import {installThemeRepaint} from "./theme-repaint";
 import {installInputMode} from "./input-mode";
 import {applyMotion} from "./motion";
@@ -137,6 +138,16 @@ function bootAuthenticated(react: Root, access: BrowserAccess, notice: Text) {
   };
   document.addEventListener("keydown", repairKeys, true);
   const controller = new RoomController(createBrowserTransport(access, access.path));
+  const iconLink = document.head.querySelector<HTMLLinkElement>('link[rel="icon"]');
+  const updateIcon = iconLink && pageIcon(iconLink);
+  const syncIcon = () => {
+    const view = controller.current();
+    const signedIn = view.snapshot && access.state !== "denied" && view.blocked !== "replaced";
+    updateIcon?.(signedIn ? preferences.read("accent") : undefined, view.inbox?.unreadTotal);
+  };
+  const stopIconRoom = controller.subscribe(syncIcon);
+  const stopIconAccess = access.subscribe(syncIcon);
+  const stopIconPreferences = preferences.subscribe(syncIcon);
   setErrorReportSender(access, access.path);
   controller.startChannel = memberID => readLastChannel(access.entry, memberID);
   let remembered: string | undefined;
@@ -161,6 +172,7 @@ function bootAuthenticated(react: Root, access: BrowserAccess, notice: Text) {
   window.addEventListener("pageshow", event => {if (event.persisted) visibility();});
   window.addEventListener("pagehide", event => {
     if (event.persisted) {access.visibility(false);return;}
+    stopIconRoom();stopIconAccess();stopIconPreferences();
     access.dispose();document.removeEventListener("visibilitychange", visibility, true);document.removeEventListener("keydown", repairKeys, true);window.removeEventListener("storage", storage);controller.stop();
   });
 }

@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
 
 type allowlistFile struct {
 	Allowed [][2]string `json:"allowed"`
+	Icons   []string    `json:"icons"`
 }
 
 // routeInFile applies the file's pattern language: {} is one non-empty segment, and {}:verb is a non-empty name, a colon
@@ -65,6 +67,13 @@ func readAllowlist(t *testing.T) allowlistFile {
 		t.Fatal("the allowlist file lists nothing")
 	}
 	return file
+}
+
+func TestBrowserRouteAllowlistPageIcons(t *testing.T) {
+	want := []string{"/favicon.png", "/apple-touch-icon.png"}
+	if got := readAllowlist(t).Icons; !slices.Equal(got, want) {
+		t.Fatalf("launcher icons = %q, want %q", got, want)
+	}
 }
 
 func TestBrowserRouteAllowlistEveryEntryAllowed(t *testing.T) {
@@ -244,6 +253,8 @@ func TestBrowserRouteAllowlistRejectsInvalidFiles(t *testing.T) {
 		{"missing pattern", `{"allowed":[["GET"]]}`, "entry 1|expected [method, pattern]"},
 		{"extra field", `{"allowed":[["GET","/v1/members","extra"]]}`, "entry 1|expected [method, pattern]"},
 		{"duplicate", `{"allowed":[["GET","/v1/members"],["GET","/v1/members"]]}`, "entry 2|duplicate method and pattern"},
+		{"unknown icon", `{"allowed":[["GET","/v1/members"]],"icons":["/app.png"]}`, "invalid icon path"},
+		{"duplicate icon", `{"allowed":[["GET","/v1/members"]],"icons":["/favicon.png","/favicon.png"]}`, "duplicate icon path"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defer func() {

@@ -11,7 +11,7 @@ import (
 //go:embed browser-route-allowlist.json
 var browserRouteAllowlistJSON []byte
 
-var browserRoutes, browserCatalogs = parseBrowserRouteAllowlist(browserRouteAllowlistJSON)
+var browserRoutes, browserCatalogs, browserIcons = parseBrowserRouteAllowlist(browserRouteAllowlistJSON)
 
 type browserRoute struct {
 	method   string
@@ -20,7 +20,7 @@ type browserRoute struct {
 
 // Parse once at package initialization. A malformed rule must fail the build's
 // unit tests rather than silently granting or denying browser access.
-func parseBrowserRouteAllowlist(data []byte) ([]browserRoute, map[string]bool) {
+func parseBrowserRouteAllowlist(data []byte) ([]browserRoute, map[string]bool, map[string]bool) {
 	refuse := func(reason string, args ...any) {
 		panic("browser-route-allowlist.json: " + fmt.Sprintf(reason, args...))
 	}
@@ -28,6 +28,7 @@ func parseBrowserRouteAllowlist(data []byte) ([]browserRoute, map[string]bool) {
 		Comment  string     `json:"comment"`
 		Allowed  [][]string `json:"allowed"`
 		Catalogs []string   `json:"catalogs"`
+		Icons    []string   `json:"icons"`
 	}
 	if err := json.Unmarshal(data, &file); err != nil {
 		refuse("invalid JSON: %v", err)
@@ -85,5 +86,15 @@ func parseBrowserRouteAllowlist(data []byte) ([]browserRoute, map[string]bool) {
 		}
 		catalogs[route] = true
 	}
-	return routes, catalogs
+	icons := make(map[string]bool, len(file.Icons))
+	for _, route := range file.Icons {
+		if route != "/favicon.png" && route != "/apple-touch-icon.png" {
+			refuse("invalid icon path %q", route)
+		}
+		if icons[route] {
+			refuse("duplicate icon path %q", route)
+		}
+		icons[route] = true
+	}
+	return routes, catalogs, icons
 }

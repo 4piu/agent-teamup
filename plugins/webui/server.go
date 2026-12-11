@@ -432,6 +432,8 @@ func (launcher *launcher) ServeHTTP(writer http.ResponseWriter, request *http.Re
 		launcher.serveAsset(writer, "assets/app.css", "text/css; charset=utf-8")
 	case request.Method == http.MethodGet && browserCatalogs[localPath] && query:
 		launcher.serveAsset(writer, "frontend/src"+localPath, "application/json")
+	case request.Method == http.MethodGet && browserIcons[localPath] && query:
+		launcher.serveAsset(writer, "assets"+localPath, "image/png")
 	case request.Method == http.MethodGet && localPath == "/entry" && query:
 		writeBrowserJSON(writer, map[string]string{"project_id": launcher.bootstrap.ProjectID, "public_prefix": launcher.entryPath})
 	case request.Method == http.MethodPost && localPath == "/pair" && query:
@@ -452,6 +454,8 @@ func (launcher *launcher) serveAuthenticated(writer http.ResponseWriter, request
 		launcher.serveAsset(writer, "assets/app.css", "text/css; charset=utf-8")
 	case request.Method == http.MethodGet && browserCatalogs[localPath] && query:
 		launcher.serveAsset(writer, "frontend/src"+localPath, "application/json")
+	case request.Method == http.MethodGet && browserIcons[localPath] && query:
+		launcher.serveAsset(writer, "assets"+localPath, "image/png")
 	case request.Method == http.MethodGet && localPath == "/browser-session" && query:
 		launcher.browserSession(writer, request)
 	case request.Method == http.MethodPost && localPath == "/error-reports" && query:
@@ -476,7 +480,7 @@ func (launcher *launcher) serveAuthenticated(writer http.ResponseWriter, request
 }
 
 func setBrowserSecurityHeaders(header http.Header) {
-	// data: images are the generated member avatars; message Markdown renders no images.
+	// data: images are generated member avatars and the tab icon; message Markdown renders no images.
 	header.Set("Cache-Control", "no-store")
 	header.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; worker-src 'none'")
 	header.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")

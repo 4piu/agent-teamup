@@ -97,7 +97,7 @@ func TestEmbeddedRoomShellBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 3 {
-		t.Fatalf("deterministic build contains %d assets, want 3", len(entries))
+	if len(entries) != 5 {
+		t.Fatalf("deterministic build contains %d assets, want 5", len(entries))
 	}
 }
