@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
@@ -52,40 +53,106 @@ func TestSetupOptionsAndUsageErrors(t *testing.T) {
 	}
 }
 
-func TestSetupQuestionsFollowOrderAndSkipInstalledParts(t *testing.T) {
-	pin := map[string]toolchain.Plugin{"teamup.webui": {}}
-	installed := func(id string) bool { return id == "codex" }
-	onPath := func(id string) bool { return id != "copilot" }
-	input := bufio.NewReader(strings.NewReader("maybe\n NO \nYeS\n n \n"))
-	var out bytes.Buffer
+func TestSetupChecklistDefaultsKeysAndResults(t *testing.T) {
 	var options setupOptions
-	options.choose(input, &out, true, pin, installed, onPath)
-	want := "Install the Agent manager (starts and runs agents for you)? [Y/n]\n" +
-		"Install the Agent manager (starts and runs agents for you)? [Y/n]\n" +
-		"Connect Claude Code? [Y/n]\nConnect OpenCode? [Y/n]\nConnect Antigravity? [Y/n]\n"
-	if out.String() != want {
-		t.Fatalf("questions = %q, want %q", out.String(), want)
+	var result, screen bytes.Buffer
+	available := func(string) bool { return true }
+	notInstalled := func(string) bool { return false }
+	labels := []string{
+		"Web UI (the page you use in a browser)",
+		"Agent manager (starts and runs agents for you)",
+		"Connect Claude Code", "Connect Codex", "Connect OpenCode",
+		"Connect Copilot", "Connect Antigravity",
 	}
-	if !slices.Equal(options.plugins, []string{"webui"}) || !slices.Equal(options.connectors, []string{"claude", "codex", "antigravity"}) {
-		t.Fatalf("choices = %+v", options)
+	err := options.choose(&result, true, nil, notInstalled, available, func(rows []setupChoice) error {
+		if len(rows) != len(labels) {
+			t.Fatalf("rows = %v", rows)
+		}
+		for i, row := range rows {
+			if row.label != labels[i] || !row.selected {
+				t.Fatalf("default row %d = %+v", i, row)
+			}
+		}
+		// Up wraps to Antigravity, down wraps to Web UI. Then move with j/k.
+		keys := "\x1b[A \x1b[B j  jj k \r"
+		return readSetupChecklist(bufio.NewReader(strings.NewReader(keys)), &screen, 80, rows)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _, _ := strings.Cut(screen.String(), "\x1b[")
+	wantFirst := "Choose what to set up:\r\n"
+	for i, label := range labels {
+		prefix := "  "
+		if i == 0 {
+			prefix = "> "
+		}
+		wantFirst += prefix + "[x] " + label + "\r\n"
+	}
+	wantFirst += "↑↓ move · Space select · Enter confirm"
+	if first != wantFirst || !strings.HasSuffix(screen.String(), "\r\x1b[J") {
+		t.Errorf("checklist screen = %q", screen.String())
+	}
+	want := "– " + labels[0] + " (not chosen)\n✓ " + labels[1] +
+		"\n– Connect Claude Code (not chosen)\n– Connect Codex (not chosen)\n" +
+		"✓ Connect OpenCode\n✓ Connect Copilot\n– Connect Antigravity (not chosen)\n"
+	if result.String() != want || !slices.Equal(options.plugins, []string{"agents"}) ||
+		!slices.Equal(options.connectors, []string{"opencode", "copilot"}) {
+		t.Errorf("result = %q, choices = %+v", result.String(), options)
 	}
 }
 
-func TestSetupAsksAboutEachAvailablePartInOrder(t *testing.T) {
+func TestSetupChecklistFiltersInstalledAndUnavailableRows(t *testing.T) {
 	var options setupOptions
+	pin := map[string]toolchain.Plugin{"teamup.webui": {}}
+	installed := func(id string) bool { return id == "codex" }
+	onPath := func(id string) bool { return id != "copilot" }
 	var out bytes.Buffer
-	options.choose(bufio.NewReader(strings.NewReader("")), &out, true, nil,
-		func(string) bool { return false }, func(string) bool { return true })
-	want := "Install the Web UI (the page you use in a browser)? [Y/n]\n" +
-		"Install the Agent manager (starts and runs agents for you)? [Y/n]\n" +
-		"Connect Claude Code? [Y/n]\nConnect Codex? [Y/n]\nConnect OpenCode? [Y/n]\n" +
-		"Connect Copilot? [Y/n]\nConnect Antigravity? [Y/n]\n"
-	if out.String() != want {
-		t.Fatalf("questions = %q, want %q", out.String(), want)
+	err := options.choose(&out, true, pin, installed, onPath, func(rows []setupChoice) error {
+		var labels []string
+		for _, row := range rows {
+			labels = append(labels, row.label)
+		}
+		if want := []string{"Agent manager (starts and runs agents for you)", "Connect Claude Code", "Connect OpenCode", "Connect Antigravity"}; !slices.Equal(labels, want) {
+			t.Fatalf("rows = %q, want %q", labels, want)
+		}
+		for i := range rows {
+			rows[i].selected = false
+		}
+		return nil
+	})
+	if err != nil || !slices.Equal(options.plugins, []string{"webui"}) || !slices.Equal(options.connectors, []string{"codex"}) {
+		t.Fatalf("choices = %+v, err = %v", options, err)
 	}
-	if !slices.Equal(options.plugins, []string{"webui", "agents"}) ||
-		!slices.Equal(options.connectors, []string{"claude", "codex", "opencode", "copilot", "antigravity"}) {
-		t.Fatalf("EOF defaults = %+v", options)
+}
+
+func TestSetupChecklistOnlyAsksForUnspecifiedCategory(t *testing.T) {
+	for _, tc := range []struct {
+		args   []string
+		labels []string
+	}{
+		{[]string{"--plugins", "none"}, []string{"Connect Claude Code"}},
+		{[]string{"--connect", "none"}, []string{"Web UI (the page you use in a browser)", "Agent manager (starts and runs agents for you)"}},
+	} {
+		options, err := parseSetup(tc.args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := 0
+		err = options.choose(&bytes.Buffer{}, true, nil, func(string) bool { return false }, func(id string) bool { return id == "claude" }, func(rows []setupChoice) error {
+			calls++
+			var labels []string
+			for _, row := range rows {
+				labels = append(labels, row.label)
+			}
+			if !slices.Equal(labels, tc.labels) {
+				t.Errorf("rows = %q, want %q", labels, tc.labels)
+			}
+			return nil
+		})
+		if err != nil || calls != 1 {
+			t.Fatalf("checklist ran %d times, err = %v", calls, err)
+		}
 	}
 }
 
@@ -94,11 +161,13 @@ func TestSetupDefaultsAndExplicitChoicesDoNotPrompt(t *testing.T) {
 		name                string
 		args                []string
 		interactive         bool
+		pin                 map[string]toolchain.Plugin
 		plugins, connectors []string
 	}{
-		{"yes", []string{"--yes"}, true, []string{"webui", "agents"}, []string{"claude", "copilot"}},
-		{"without terminal", nil, false, []string{"webui", "agents"}, []string{"claude", "copilot"}},
-		{"explicit", []string{"--plugins", "none", "--connect", "antigravity"}, true, nil, []string{"antigravity"}},
+		{"yes", []string{"--yes"}, true, nil, []string{"webui", "agents"}, []string{"claude", "copilot"}},
+		{"without terminal", nil, false, nil, []string{"webui", "agents"}, []string{"claude", "copilot"}},
+		{"explicit", []string{"--plugins", "none", "--connect", "antigravity"}, true, nil, nil, []string{"antigravity"}},
+		{"all installed", nil, true, map[string]toolchain.Plugin{"teamup.webui": {}, "teamup.session-manager": {}}, []string{"webui", "agents"}, []string{"claude", "copilot"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			options, err := parseSetup(tc.args)
@@ -106,12 +175,28 @@ func TestSetupDefaultsAndExplicitChoicesDoNotPrompt(t *testing.T) {
 				t.Fatal(err)
 			}
 			var out bytes.Buffer
-			options.choose(bufio.NewReader(strings.NewReader("no\n")), &out, tc.interactive, nil,
-				func(string) bool { return false }, func(id string) bool { return id == "claude" || id == "copilot" })
-			if out.Len() != 0 || !slices.Equal(options.plugins, tc.plugins) || !slices.Equal(options.connectors, tc.connectors) {
-				t.Fatalf("questions %q, choices %+v", out.String(), options)
+			err = options.choose(&out, tc.interactive, tc.pin,
+				func(string) bool { return tc.pin != nil }, func(id string) bool { return id == "claude" || id == "copilot" },
+				func([]setupChoice) error {
+					t.Fatal("unexpected checklist")
+					return nil
+				})
+			if err != nil || out.Len() != 0 || !slices.Equal(options.plugins, tc.plugins) || !slices.Equal(options.connectors, tc.connectors) {
+				t.Fatalf("questions %q, choices %+v, err = %v", out.String(), options, err)
 			}
 		})
+	}
+}
+
+func TestSetupChecklistCancelsOnEndOfInput(t *testing.T) {
+	var options setupOptions
+	var result, screen bytes.Buffer
+	err := options.choose(&result, true, nil, func(string) bool { return false }, func(string) bool { return false }, func(rows []setupChoice) error {
+		return readSetupChecklist(bufio.NewReader(strings.NewReader(" ")), &screen, 80, rows)
+	})
+	if !errors.Is(err, errSetupCancelled) || result.Len() != 0 || options.plugins != nil ||
+		!strings.HasSuffix(screen.String(), "\r\x1b[J") {
+		t.Fatalf("EOF: err = %v, result = %q, choices = %+v, screen = %q", err, result.String(), options, screen.String())
 	}
 }
 
@@ -147,7 +232,12 @@ func TestSetupPluginSteps(t *testing.T) {
 		{true, true, false, nil, "– Install Web UI (already done)\n"},
 		{false, false, false, nil, "– Install Web UI (skipped)\n"},
 		{false, true, true, nil, "✓ Install Web UI\n"},
-		{false, true, true, errors.New("release not found"), "✗ Install Web UI: release not found\n"},
+		{false, true, true, errors.New("release not found"), "✗ Install Web UI: release not found\nSetup stopped here. Run teamup again to continue.\n"},
+		{false, true, true, &plugins.PathPermissionError{Folder: "/room with spaces/.teamup"},
+			"✗ Install Web UI: /room with spaces/.teamup can be changed by other users on this computer.\n" +
+				"Fix it with: chmod go-w /room with spaces/.teamup\nSetup stopped here. Run teamup again to continue.\n"},
+		{false, true, true, &plugins.PathPermissionError{Folder: "/room/.teamup", ForeignOwner: true},
+			"✗ Install Web UI: /room/.teamup belongs to another user.\nSetup stopped here. Run teamup again to continue.\n"},
 	} {
 		var out bytes.Buffer
 		var argv []string

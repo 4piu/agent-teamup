@@ -53,7 +53,7 @@ func checkManifestExecutable(path string) error {
 	return project.CheckPrivatePath(path, false)
 }
 
-func validateTrustedPathAncestors(path string) error {
+func validateTrustedPathAncestors(_, path string) error {
 	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
 		if strings.EqualFold(filepath.Base(dir), ".teamup") {
 			return project.CheckPrivatePath(dir, true)

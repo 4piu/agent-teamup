@@ -70,29 +70,43 @@ func trustedExecutableOwner(owner, effectiveUser uint32) bool {
 	return owner == effectiveUser || owner == 0
 }
 
-// validateTrustedPathAncestors prevents another OS user from replacing a
-// checked manifest or executable through a directory they control. A sticky
-// writable ancestor such as /tmp is safe only because every child component
-// below it is independently required to be owned by this user or root.
-func validateTrustedPathAncestors(filePath string) error {
+// Check the requested path to detect linked directories inside .teamup,
+// then also check the resolved path if it points inside plugin state.
+func validateTrustedPathAncestors(requested, resolved string) error {
+	if err := validatePluginStateAncestors(requested); err != nil || requested == resolved {
+		return err
+	}
+	return validatePluginStateAncestors(resolved)
+}
+
+func validatePluginStateAncestors(path string) error {
+	start := filepath.Dir(path)
+	boundary := start
+	for filepath.Base(boundary) != ".teamup" {
+		parent := filepath.Dir(boundary)
+		if parent == boundary {
+			return nil
+		}
+		boundary = parent
+	}
+
 	effectiveUser := uint32(os.Geteuid())
-	for directory := filepath.Dir(filePath); ; directory = filepath.Dir(directory) {
+	for directory := start; ; directory = filepath.Dir(directory) {
 		info, err := os.Lstat(directory)
 		if err != nil {
 			return fmt.Errorf("inspect ancestor %q: %w", directory, err)
 		}
 		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		if !ok || !info.IsDir() {
 			return fmt.Errorf("ancestor %q is not a real directory", directory)
 		}
 		if !trustedExecutableOwner(stat.Uid, effectiveUser) {
-			return fmt.Errorf("ancestor %q is not owned by the effective user or root", directory)
+			return &PathPermissionError{Folder: directory, ForeignOwner: true}
 		}
 		if info.Mode().Perm()&0o022 != 0 && info.Mode()&os.ModeSticky == 0 {
-			return fmt.Errorf("ancestor %q is writable by another OS user", directory)
+			return &PathPermissionError{Folder: directory}
 		}
-		parent := filepath.Dir(directory)
-		if parent == directory {
+		if directory == boundary {
 			return nil
 		}
 	}

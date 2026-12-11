@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/4piu/agent-teamup/internal/cli"
+	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 	"github.com/4piu/agent-teamup/internal/toolchain"
@@ -28,10 +29,10 @@ var setupConnectorNames = map[string]string{
 }
 
 var setupPlugins = []struct {
-	option, name, step, question string
+	option, name, step, label string
 }{
-	{"webui", "webui", "Install Web UI", "Install the Web UI (the page you use in a browser)? [Y/n]"},
-	{"agents", "session-manager", "Install Agent manager", "Install the Agent manager (starts and runs agents for you)? [Y/n]"},
+	{"webui", "webui", "Install Web UI", "Web UI (the page you use in a browser)"},
+	{"agents", "session-manager", "Install Agent manager", "Agent manager (starts and runs agents for you)"},
 }
 
 type setupOptions struct {
@@ -116,23 +117,53 @@ func askSetupQuestion(input *bufio.Reader, out io.Writer, question string, defau
 	}
 }
 
-func (o *setupOptions) choose(input *bufio.Reader, out io.Writer, interactive bool, installedPlugins map[string]toolchain.Plugin, installedConnector, onPath func(string) bool) {
-	ask := interactive && !o.yes
+func (o *setupOptions) choose(out io.Writer, interactive bool, installedPlugins map[string]toolchain.Plugin, installedConnector, onPath func(string) bool, check func([]setupChoice) error) error {
+	type candidate struct {
+		id     string
+		target *[]string
+		row    int
+	}
+	var candidates []candidate
+	var rows []setupChoice
+	add := func(id, label string, target *[]string, installed bool) {
+		row := -1
+		if interactive && !o.yes && !installed {
+			row = len(rows)
+			rows = append(rows, setupChoice{label: label, selected: true})
+		}
+		candidates = append(candidates, candidate{id: id, target: target, row: row})
+	}
 	if o.plugins == nil {
 		for _, plugin := range setupPlugins {
 			_, installed := installedPlugins["teamup."+plugin.name]
-			if installed || !ask || askSetupQuestion(input, out, plugin.question, true) {
-				o.plugins = append(o.plugins, plugin.option)
-			}
+			add(plugin.option, plugin.label, &o.plugins, installed)
 		}
 	}
 	if o.connectors == nil {
 		for _, id := range setupConnectors {
-			if onPath(id) && (installedConnector(id) || !ask || askSetupQuestion(input, out, "Connect "+setupConnectorNames[id]+"? [Y/n]", true)) {
-				o.connectors = append(o.connectors, id)
+			if onPath(id) {
+				add(id, "Connect "+setupConnectorNames[id], &o.connectors, installedConnector(id))
 			}
 		}
 	}
+	if len(rows) != 0 {
+		if err := check(rows); err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if row.selected {
+				fmt.Fprintf(out, "✓ %s\n", row.label)
+			} else {
+				fmt.Fprintf(out, "– %s (not chosen)\n", row.label)
+			}
+		}
+	}
+	for _, item := range candidates {
+		if item.row < 0 || rows[item.row].selected {
+			*item.target = append(*item.target, item.id)
+		}
+	}
+	return nil
 }
 
 type setupFailure struct{ error }
@@ -163,13 +194,22 @@ func runSetupWithInput(args []string, input *bufio.Reader, interactive bool) err
 	connectorInstalled := func(id string) bool {
 		return launcherErr == nil && selected.Root != "" && cli.ConnectorInstalled(selected, id, launcher)
 	}
-	options.choose(input, out, interactive, doc.Plugins, connectorInstalled, func(id string) bool {
+	err = options.choose(out, interactive, doc.Plugins, connectorInstalled, func(id string) bool {
 		if id == "antigravity" {
 			id = "agy"
 		}
 		_, err := exec.LookPath(id)
 		return err == nil
+	}, func(rows []setupChoice) error {
+		return runSetupChecklist(os.Stdin, out, input, rows)
 	})
+	if errors.Is(err, errSetupCancelled) {
+		fmt.Fprintln(out, "Nothing changed.")
+		return setupFailure{err}
+	}
+	if err != nil {
+		return printSetupResult(out, "Choose what to set up", false, err)
+	}
 
 	if !initialized {
 		selected, projectErr = project.Init(ctx, ".")
@@ -187,7 +227,7 @@ func runSetupWithInput(args []string, input *bufio.Reader, interactive bool) err
 	for _, plugin := range setupPlugins {
 		_, installed := doc.Plugins["teamup."+plugin.name]
 		chosen := slices.Contains(options.plugins, plugin.option)
-		if err := runSetupPlugin(out, plugin.step, plugin.name, installed, chosen, setupChild); err != nil {
+		if err := runSetupPlugin(out, plugin.step, plugin.name, installed, chosen, setupInstallPlugin); err != nil {
 			return err
 		}
 	}
@@ -254,10 +294,23 @@ func setupCore(selected project.Project, options setupOptions, installed bool, p
 		return setupChild(options.install...)
 	}
 
-	savedOut, savedReport := installOut, installReport
-	installOut, installReport = io.Discard, io.Discard
-	defer func() { installOut, installReport = savedOut, savedReport }()
-	return installWithChannel(options.install[1:], options.channel)
+	return setupInstall(options.install[1:], options.channel)
+}
+
+func setupInstallPlugin(args ...string) error {
+	err := setupInstall(args[1:], "")
+	if err != nil {
+		// Preserve the install command's usual diagnostic for other failures.
+		return fmt.Errorf("teamup: %w", err)
+	}
+	return nil
+}
+
+func setupInstall(args []string, channel string) error {
+	savedOut, savedReport, savedWarnings := installOut, installReport, installWarnings
+	installOut, installReport, installWarnings = io.Discard, io.Discard, io.Discard
+	defer func() { installOut, installReport, installWarnings = savedOut, savedReport, savedWarnings }()
+	return installWithChannel(args, channel)
 }
 
 func runSetupPlugin(out io.Writer, step, name string, installed, chosen bool, run func(...string) error) error {
@@ -275,7 +328,16 @@ func runSetupPlugin(out io.Writer, step, name string, installed, chosen bool, ru
 func printSetupResult(out io.Writer, step string, alreadyDone bool, err error) error {
 	switch {
 	case err != nil:
-		fmt.Fprintf(out, "✗ %s: %s\n", step, strings.Join(strings.Fields(err.Error()), " "))
+		var permission *plugins.PathPermissionError
+		if errors.As(err, &permission) {
+			fmt.Fprintf(out, "✗ %s: %s\n", step, permission)
+			if !permission.ForeignOwner {
+				fmt.Fprintf(out, "Fix it with: chmod go-w %s\n", permission.Folder)
+			}
+		} else {
+			fmt.Fprintf(out, "✗ %s: %s\n", step, strings.Join(strings.Fields(err.Error()), " "))
+		}
+		fmt.Fprintln(out, "Setup stopped here. Run teamup again to continue.")
 		return setupFailure{err}
 	case alreadyDone:
 		fmt.Fprintf(out, "– %s (already done)\n", step)

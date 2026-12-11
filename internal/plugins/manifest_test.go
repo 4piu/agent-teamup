@@ -4,10 +4,10 @@ package plugins
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -121,36 +121,36 @@ func TestTrustedExecutableOwner(t *testing.T) {
 }
 
 func TestTrustedPathAncestorsStickyAndOwnershipBoundaries(t *testing.T) {
-	t.Run("root-owned sticky ancestor with trusted children", func(t *testing.T) {
-		temporary, err := os.Stat("/tmp")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !temporary.IsDir() || temporary.Mode()&os.ModeSticky == 0 {
-			t.Skip("/tmp is not the root-owned sticky boundary required by the Linux profile")
-		}
-		stat, ok := temporary.Sys().(*syscall.Stat_t)
-		if !ok || stat.Uid != 0 {
-			t.Skip("/tmp is not owned by root")
-		}
-		root, err := os.MkdirTemp("/tmp", "teamup-plugin-sticky-")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.RemoveAll(root) })
-		executable := filepath.Join(root, "bin", "plugin")
-		writeExecutable(t, executable, filepath.Join(root, "marker"))
-		manifestPath := filepath.Join(root, "plugin.json")
-		writeManifest(t, manifestPath, marshalManifest(t, validManifestValue("bin/plugin")))
-		if _, err := LoadManifest(manifestPath); err != nil {
-			t.Fatalf("trusted children below sticky /tmp were rejected: %v", err)
-		}
-	})
+	for _, tc := range []struct {
+		name, location string
+	}{
+		{"shared project", "room/.teamup/programs/plugins/teamup.webui"},
+		{"shared source", "room/source"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			shared := t.TempDir()
+			room := filepath.Join(shared, "room")
+			bundle := filepath.Join(shared, tc.location)
+			writeExecutable(t, filepath.Join(bundle, "plugin"), filepath.Join(room, "marker"))
+			manifestPath := filepath.Join(bundle, "manifest.json")
+			manifest := validManifestValue("plugin")
+			manifest["plugin_id"] = "teamup.webui"
+			writeManifest(t, manifestPath, marshalManifest(t, manifest))
+			for _, directory := range []string{shared, room} {
+				if err := os.Chmod(directory, 0o775); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := LoadManifest(manifestPath); err != nil {
+				t.Fatalf("Web UI manifest rejected in %s: %v", tc.name, err)
+			}
+		})
+	}
 
 	t.Run("non-sticky writable ancestor", func(t *testing.T) {
 		root := t.TempDir()
-		shared := filepath.Join(root, "shared")
-		if err := os.Mkdir(shared, 0o700); err != nil {
+		shared := filepath.Join(root, ".teamup", "programs", "plugins", "teamup.webui")
+		if err := os.MkdirAll(shared, 0o700); err != nil {
 			t.Fatal(err)
 		}
 		executable := filepath.Join(shared, "plugin")
@@ -160,8 +160,17 @@ func TestTrustedPathAncestorsStickyAndOwnershipBoundaries(t *testing.T) {
 		if err := os.Chmod(shared, 0o777); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := LoadManifest(manifestPath); err == nil || !strings.Contains(err.Error(), "writable by another OS user") {
+		_, err := LoadManifest(manifestPath)
+		var refused *PathPermissionError
+		if !errors.As(err, &refused) || refused.Folder != shared || refused.ForeignOwner {
 			t.Fatalf("non-sticky writable ancestor error=%v", err)
+		}
+
+		if err := os.Chmod(shared, 0o775|os.ModeSticky); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadManifest(manifestPath); err != nil {
+			t.Fatalf("sticky ancestor was refused: %v", err)
 		}
 	})
 
@@ -170,8 +179,8 @@ func TestTrustedPathAncestorsStickyAndOwnershipBoundaries(t *testing.T) {
 			t.Skip("changing fixture ownership requires root")
 		}
 		root := t.TempDir()
-		foreign := filepath.Join(root, "foreign")
-		if err := os.Mkdir(foreign, 0o755); err != nil {
+		foreign := filepath.Join(root, ".teamup", "foreign")
+		if err := os.MkdirAll(foreign, 0o755); err != nil {
 			t.Fatal(err)
 		}
 		executable := filepath.Join(foreign, "plugin")
@@ -181,10 +190,60 @@ func TestTrustedPathAncestorsStickyAndOwnershipBoundaries(t *testing.T) {
 		if err := os.Chown(foreign, 65534, 65534); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := LoadManifest(manifestPath); err == nil || !strings.Contains(err.Error(), "not owned by the effective user or root") {
+		_, err := LoadManifest(manifestPath)
+		var refused *PathPermissionError
+		if !errors.As(err, &refused) || refused.Folder != foreign || !refused.ForeignOwner {
 			t.Fatalf("foreign-owned ancestor error=%v", err)
 		}
 	})
+}
+
+func TestPluginPathChecksManifestAndProgramDirectories(t *testing.T) {
+	root := t.TempDir()
+	state := filepath.Join(root, ".teamup")
+	bundle := filepath.Join(state, "bundle")
+	bin := filepath.Join(bundle, "bin")
+	writeExecutable(t, filepath.Join(bin, "plugin"), filepath.Join(root, "marker"))
+	manifest := filepath.Join(bundle, "manifest.json")
+	writeManifest(t, manifest, marshalManifest(t, validManifestValue("bin/plugin")))
+
+	for _, folder := range []string{state, bin} {
+		t.Run(filepath.Base(folder), func(t *testing.T) {
+			info, err := os.Stat(folder)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(folder, 0o775); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := os.Chmod(folder, info.Mode()); err != nil {
+					t.Error(err)
+				}
+			})
+			_, err = LoadManifest(manifest)
+			var refused *PathPermissionError
+			if !errors.As(err, &refused) || refused.Folder != folder || refused.ForeignOwner {
+				t.Errorf("LoadManifest with writable %s = %v", folder, err)
+			}
+		})
+	}
+
+	link := filepath.Join(state, "alias")
+	if err := os.Symlink(bundle, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadManifest(filepath.Join(link, "manifest.json")); err == nil || !strings.Contains(err.Error(), "is not a real directory") {
+		t.Errorf("manifest through a linked directory inside .teamup returned %v", err)
+	}
+	link = filepath.Join(bundle, "bin-alias")
+	if err := os.Symlink(bin, link); err != nil {
+		t.Fatal(err)
+	}
+	writeManifest(t, manifest, marshalManifest(t, validManifestValue("bin-alias/plugin")))
+	if _, err := LoadManifest(manifest); err == nil || !strings.Contains(err.Error(), "is not a real directory") {
+		t.Errorf("executable through a linked directory inside .teamup returned %v", err)
+	}
 }
 
 func TestLoadManifestRejectsUnsafeFilesAndEntrypoints(t *testing.T) {
@@ -205,16 +264,17 @@ func TestLoadManifestRejectsUnsafeFilesAndEntrypoints(t *testing.T) {
 	})
 
 	t.Run("writable manifest ancestor", func(t *testing.T) {
-		directory := filepath.Join(root, "shared-manifest")
-		if err := os.Mkdir(directory, 0o700); err != nil {
-			t.Fatal(err)
-		}
+		directory := filepath.Join(root, ".teamup", "shared-manifest")
+		writeExecutable(t, filepath.Join(directory, "plugin"), filepath.Join(root, "manifest-marker"))
+		path := filepath.Join(directory, "plugin.json")
+		writeManifest(t, path, valid)
 		if err := os.Chmod(directory, 0o770); err != nil {
 			t.Fatal(err)
 		}
-		path := filepath.Join(directory, "plugin.json")
-		writeManifest(t, path, valid)
-		if _, err := LoadManifest(path); err == nil || !strings.Contains(err.Error(), "ancestor") {
+		_, err := LoadManifest(path)
+		var refused *PathPermissionError
+		if !errors.As(err, &refused) || refused.Folder != directory || refused.ForeignOwner ||
+			!strings.Contains(err.Error(), "plugin manifest path:") {
 			t.Fatalf("error=%v", err)
 		}
 	})
@@ -253,10 +313,7 @@ func TestLoadManifestRejectsUnsafeFilesAndEntrypoints(t *testing.T) {
 	})
 
 	t.Run("writable executable ancestor", func(t *testing.T) {
-		directory := filepath.Join(root, "shared-executable")
-		if err := os.Mkdir(directory, 0o700); err != nil {
-			t.Fatal(err)
-		}
+		directory := filepath.Join(root, ".teamup", "shared-executable")
 		path := filepath.Join(directory, "plugin")
 		writeExecutable(t, path, filepath.Join(root, "shared-marker"))
 		if err := os.Chmod(directory, 0o770); err != nil {
@@ -264,7 +321,10 @@ func TestLoadManifestRejectsUnsafeFilesAndEntrypoints(t *testing.T) {
 		}
 		manifestPath := filepath.Join(root, "shared-executable.json")
 		writeManifest(t, manifestPath, marshalManifest(t, validManifestValue(path)))
-		if _, err := LoadManifest(manifestPath); err == nil || !strings.Contains(err.Error(), "ancestor") {
+		_, err := LoadManifest(manifestPath)
+		var refused *PathPermissionError
+		if !errors.As(err, &refused) || refused.Folder != directory || refused.ForeignOwner ||
+			!strings.Contains(err.Error(), "executable path:") {
 			t.Fatalf("error=%v", err)
 		}
 	})

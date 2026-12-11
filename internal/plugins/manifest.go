@@ -45,6 +45,19 @@ func LoadManifest(path string) (Manifest, error) {
 	return manifest, nil
 }
 
+// PathPermissionError identifies the folder that prevented use of a plugin.
+type PathPermissionError struct {
+	Folder       string
+	ForeignOwner bool
+}
+
+func (e *PathPermissionError) Error() string {
+	if e.ForeignOwner {
+		return e.Folder + " belongs to another user."
+	}
+	return e.Folder + " can be changed by other users on this computer."
+}
+
 func readManifest(path string) (string, []byte, error) {
 	if path == "" || strings.IndexByte(path, 0) >= 0 {
 		return "", nil, errors.New("plugin manifest path is required")
@@ -58,7 +71,7 @@ func readManifest(path string) (string, []byte, error) {
 		return "", nil, fmt.Errorf("resolve plugin manifest path: %w", err)
 	}
 	canonical = filepath.Clean(canonical)
-	if err := validateTrustedPathAncestors(canonical); err != nil {
+	if err := validateTrustedPathAncestors(absolute, canonical); err != nil {
 		return "", nil, fmt.Errorf("plugin manifest path: %w", err)
 	}
 	file, err := openManifest(canonical)
@@ -471,7 +484,7 @@ func resolveExecutable(manifestPath, declared string) (string, error) {
 		return "", fmt.Errorf("resolve executable: %w", err)
 	}
 	canonical = filepath.Clean(canonical)
-	if err := validateTrustedPathAncestors(canonical); err != nil {
+	if err := validateTrustedPathAncestors(candidate, canonical); err != nil {
 		return "", fmt.Errorf("executable path: %w", err)
 	}
 	if relative {
