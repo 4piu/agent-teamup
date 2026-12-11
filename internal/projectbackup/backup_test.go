@@ -181,7 +181,7 @@ func TestBKHostStores(t *testing.T) {
 			}
 			want := ""
 			if scenario == "stores" {
-				want = "data/host/svc_a.sqlite3,data/host/svc_z.sqlite3"
+				want = "data/host/link.sqlite3,data/host/svc_a.sqlite3,data/host/svc_z.sqlite3"
 			}
 			if got := strings.Join(hosts, ","); got != want {
 				t.Errorf("host manifest = %q, want %q", got, want)
