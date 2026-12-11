@@ -103,4 +103,36 @@ export async function topAligned(page: Page, id: string) {
     return Math.max(-offset, offset - padding - 4);
   }).toBeLessThanOrEqual(0);
 }
+/** The first unread sits at the inset or, if the tail is shorter than the viewport, at the natural end. */
+export async function firstUnreadPlacement(page: Page, id: string, newestID: string, {fillsViewport = false} = {}) {
+  const scroller = pane(page);
+  const article = scroller.locator(`[data-message-id="${id}"] article`);
+  await expect(article).toBeInViewport();
+  await expect.poll(() => scroller.evaluate((element, ids) => {
+    const find = (messageID: string) => element.querySelector(`[data-message-id="${CSS.escape(messageID)}"]`);
+    const target = find(ids.id)?.querySelector("article")?.getBoundingClientRect();
+    if (!target) return Number.POSITIVE_INFINITY;
+    const top = element.getBoundingClientRect().top + element.clientTop;
+    const offset = target.top - top;
+    const inset = parseFloat(getComputedStyle(element).scrollPaddingTop);
+    const newestRow = find(ids.newestID);
+    if (!newestRow || !newestRow.parentElement) return Math.abs(offset - inset);
+
+    // Measure the regular spacing outside the scroller so the probe cannot
+    // affect its range or be mistaken for unread padding.
+    const probe = document.createElement("div");
+    probe.style.cssText = "position:fixed; left:0; top:0; visibility:hidden; height:var(--space-4);";
+    document.body.append(probe);
+    const bottomPadding = probe.getBoundingClientRect().height;
+    probe.remove();
+    const listMargin = parseFloat(getComputedStyle(newestRow.parentElement).marginBottom);
+    const newestBottom = newestRow.getBoundingClientRect().bottom;
+    const bottom = top + element.clientHeight - bottomPadding - listMargin;
+    const naturalOffset = bottom - (newestBottom - target.top);
+    if (naturalOffset <= inset + 1) return Math.abs(offset - inset);
+    const remaining = element.scrollHeight - element.clientHeight - element.scrollTop;
+    const short = !ids.fillsViewport && element.scrollHeight <= element.clientHeight;
+    return Math.max(inset - offset, Math.abs(remaining), short ? 0 : Math.abs(newestBottom - bottom));
+  }, {id, newestID, fillsViewport}), "unread target at its inset or the natural end").toBeLessThanOrEqual(4);
+}
 export {expect, navigation};

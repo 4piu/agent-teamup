@@ -118,6 +118,7 @@ test("hidden system sender is labelled Teamup", async ({page, request}) => {
   await load(page, privateID, [mailID]);
   const row = await openMail(page);
   await expect(row.locator(".sender")).toHaveText("Teamup");
+  await expect(row.locator(".sender").getByRole("button")).toHaveCount(0);
   await expect(row.getByRole("article", {name: "Message from Teamup", exact: true})).toBeVisible();
 });
 

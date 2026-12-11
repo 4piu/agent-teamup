@@ -263,13 +263,14 @@ test("same-sender messages to different people show a fresh header; reordered id
   await expect(first.locator(".recipients")).toBeVisible();
   await expect(first.locator(".recipients")).toContainText("Codex 01a0b89d");
   await expect(second.locator("article")).toHaveAttribute("data-continued", "false");
-  await expect(second.locator(".sender")).toBeVisible();
+  await expect(second.locator(".sender").getByRole("button")).toBeVisible();
   await expect(second.locator(".message-avatar img")).toHaveCount(1);
   await expect(second.locator(".recipients")).toBeVisible();
   for (const member of audience) await expect(second.locator(".recipients")).toContainText(member.display_name);
   await expect(third.locator("article")).toHaveAttribute("data-continued", "true");
   // The sender remains accessible but is visually clipped on continuations.
   expect(await third.locator(".sender").evaluate((element) => getComputedStyle(element).clip)).toBe("rect(0px, 0px, 0px, 0px)");
+  await expect(third.locator(".sender").getByRole("button")).toHaveCount(0);
   await expect(third.locator(".recipients")).toBeHidden();
   await expect(third.locator(".message-avatar img")).toHaveCount(0);
 });

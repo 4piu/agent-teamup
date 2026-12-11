@@ -1,5 +1,5 @@
 import {readMessageEnd, settleSeen} from "./seen-helpers";
-import {topAligned} from "./readscroll-fixture";
+import {firstUnreadPlacement} from "./readscroll-fixture";
 import {personScroll} from "./readscroll-test-setup";
 const unreadURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/unread");
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
@@ -397,7 +397,7 @@ test("a failed cross-channel unread open stays here and Retry repeats the whole 
   expect(box.y).toBeGreaterThanOrEqual(viewport.y);
   expect(box.x + box.width).toBeLessThanOrEqual(viewport.x + viewport.width);
   expect(box.y + box.height).toBeLessThanOrEqual(viewport.y + viewport.height);
-  await topAligned(page, target); // the first unread sits at the top of the scroller, never centred.
+  await firstUnreadPlacement(page, target, "older_ops_180", {fillsViewport: true});
   expect({targetReads, olderReads, newerReads}).toEqual({targetReads: 2, olderReads: 2, newerReads: 2});
   await expect(error).toHaveCount(0); await expect(retry).toHaveCount(0);
 });

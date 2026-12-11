@@ -1,6 +1,6 @@
 import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
-import {topAligned} from "./readscroll-fixture";
+import {firstUnreadPlacement} from "./readscroll-fixture";
 import {receiptList, receiptsTrigger, touchDevice} from "./message-actions";
 import {batchReadsMessage} from "./message-batch-route";
 
@@ -346,8 +346,8 @@ for (const leave of [false, true]) test(`late inbox ${leave ? "cannot capture af
     await expect(page.getByRole("button", {name: /^Jump to first unread:/})).toHaveCount(0);
   } else {
     // Rulings : a late capture with a first unread and no scroll since entering opens the channel there, which
-    // consumes the bar; the target is at the top and still unread.
-    await topAligned(page, target.id);
+    // consumes the bar; the target is as high as the history allows and still unread.
+    await firstUnreadPlacement(page, target.id, "msg_receipt_late_space_38", {fillsViewport: true});
     await expect(page.getByRole("button", {name: /^Jump to first unread:/})).toHaveCount(0);
   }
   expect(calls.flat()).not.toContain(target.id);
@@ -411,7 +411,7 @@ test("a click on a message before the late capture still opens at the first unre
   await row(page, "msg_receipt_late_space_30").locator("article").click();
   release();
   await expect.poll(() => answered, {timeout: 5000}).toBe(true);
-  await topAligned(page, target.id);
+  await firstUnreadPlacement(page, target.id, "msg_receipt_late_space_38", {fillsViewport: true});
   await expect(page.getByRole("button", {name: /^Jump to first unread:/})).toHaveCount(0);
   expect(calls.flat()).not.toContain(target.id);
 });
