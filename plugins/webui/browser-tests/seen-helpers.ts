@@ -26,7 +26,9 @@ export async function readMessageEnd(page: Page, row: Locator, pausedClock = fal
     ? page.clock.runFor(100)
     : page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   await page.mouse.move(viewport.x + viewport.width / 2, viewport.y + viewport.height / 2);
-  for (let step = 0; step < 20 && !(await reached()).branch; step++) {
+  // Virtual rows can finish measuring after scrollIntoViewIfNeeded, increasing the remaining distance.
+  const maxWheelSteps = 40;
+  for (let step = 0; step < maxWheelSteps && !(await reached()).branch; step++) {
     await page.mouse.wheel(0, 48);
     await settle();
   }
