@@ -183,3 +183,89 @@ func TestMenuCancelAndConfirmKeys(t *testing.T) {
 		t.Fatal("q didn't quit")
 	}
 }
+
+func TestMenuWideFrameJoinsHelpAtBothRules(t *testing.T) {
+	m := menuFixture(t)
+	for tab := range tabNames {
+		m.tab = tuiTab(tab)
+		lines := strings.Split(m.View(), "\n")
+		const divider = 79
+		for i, line := range lines {
+			switch {
+			case i == 3:
+				if []rune(line)[divider] != '┬' {
+					t.Errorf("%s top rule: %q", tabNames[tab], line)
+				}
+			case i == len(lines)-2:
+				if []rune(line)[divider] != '┴' {
+					t.Errorf("%s bottom rule: %q", tabNames[tab], line)
+				}
+			case i > 3 && i < len(lines)-2:
+				if []rune(line)[divider] != '│' {
+					t.Errorf("%s body row %d: %q", tabNames[tab], i, line)
+				}
+			default:
+				if strings.ContainsRune(line, '│') {
+					t.Errorf("%s divider outside body on row %d: %q", tabNames[tab], i, line)
+				}
+			}
+		}
+	}
+}
+
+func TestMenuAlignsValuesAfterTheLongestName(t *testing.T) {
+	m := menuFixture(t)
+	m.tab = helpTab
+	for _, width := range []int{120, 80, 60} {
+		m.width = width
+		listWidth := width
+		if side := m.helpWidth(); side > 0 {
+			listWidth -= side + 1
+		}
+		const longest = "Remove Teamup from this folder"
+		valueColumn := min(4+len(longest), listWidth/2)
+		for _, label := range []string{"Save a diagnostics report", longest} {
+			name := ansi.Truncate(label, valueColumn-4, "…")
+			want := tuiFit(name, valueColumn-4) + "  ▸"
+			menuContains(t, m.View(), want)
+		}
+	}
+}
+
+func TestMenuColoursOnlyStateWordsAndKeepsEnabledRowsPlain(t *testing.T) {
+	m := menuFixture(t)
+	m.noColor = false
+	menuAgentFixture(m)
+	m.data.agents[0].MailPaused = true
+	m.tab = agentsTab
+	menuContains(t, m.View(), "\x1b[32mIdle\x1b[0m · messages paused  one")
+
+	for _, width := range []int{120, 80} {
+		m.width, m.height = width, 36
+		m.tab = roomTab
+		m.data.config = menuConfigFixture(t)
+		for i := range m.data.config.Entries {
+			if m.data.config.Entries[i].Key == "display_name" {
+				m.data.config.Entries[i].Saved = ""
+				if width == 80 {
+					m.data.config.Entries[i].Saved = nil
+					m.height = 24
+				}
+			}
+		}
+		view := m.View()
+		menuContains(t, view, "\x1b[32m● Running\x1b[0m  [Stop]", "\x1b[2mNot set\x1b[0m")
+		for _, line := range strings.Split(view, "\n") {
+			if !strings.HasSuffix(line, "\x1b[0m") {
+				t.Errorf("width %d, row leaves terminal style active: %q", width, line)
+			}
+			for _, label := range []string{"Auto start and stop", "Stop the room after"} {
+				if strings.Contains(line, label) && strings.Contains(strings.Split(line, "│")[0], "\x1b[2m") {
+					t.Errorf("width %d, enabled setting is dimmed: %q", width, line)
+				}
+			}
+		}
+		m.tab = settingsTab
+		menuContains(t, ansi.Strip(m.View()), "Enter opens or folds this group.")
+	}
+}

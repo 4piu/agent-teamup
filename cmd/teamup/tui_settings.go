@@ -64,16 +64,13 @@ func tuiDisplayUnit(value int64, unit string) tuiUnit {
 func tuiFormatValue(value any, unit string, never *int64) string {
 	switch value := value.(type) {
 	case nil:
-		return "None"
+		return ""
 	case bool:
 		if value {
 			return "On"
 		}
 		return "Off"
 	case string:
-		if value == "" {
-			return "None"
-		}
 		if unit == "choice" {
 			for _, choice := range tuiResumeChoices {
 				if choice.value == value {

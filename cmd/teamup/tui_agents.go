@@ -224,13 +224,14 @@ func (m *tuiModel) agentRows() []tuiRow {
 	rows := make([]tuiRow, 0, len(m.data.agents)+2)
 	for _, agent := range m.data.agents {
 		badge, colour := m.agentBadge(agent)
+		suffix := ""
 		if agent.MailPaused {
-			badge += " · messages paused"
+			suffix = " · messages paused"
 		}
 		if agent.Worker != nil && tuiText(agent.Worker.Model) != "" {
-			badge += "  " + *agent.Worker.Model
+			suffix += "  " + *agent.Worker.Model
 		}
-		rows = append(rows, tuiRow{id: agent.ID, name: agent.Name, value: badge, colour: colour, meaning: "See this agent's controls.", enter: func() tea.Cmd {
+		rows = append(rows, tuiRow{id: agent.ID, name: agent.Name, value: badge, suffix: suffix, colour: colour, meaning: "See this agent's controls.", enter: func() tea.Cmd {
 			m.agentID, m.agentRow = agent.ID, ""
 			m.offset[agentsTab] = 0
 			return nil

@@ -66,10 +66,10 @@ func (m *tuiModel) roomRows() []tuiRow {
 	room := tuiRow{id: "room", name: "Room", value: state, colour: colour, meaning: "Start or stop the room."}
 	switch m.roomState() {
 	case "running":
-		room.value += "  [Stop]"
+		room.suffix = "  [Stop]"
 		room.enter = func() tea.Cmd { return m.invoke("Stop the room", "Room stopped.", "stop") }
 	case "stopped", "not_running":
-		room.value += "  [Start]"
+		room.suffix = "  [Start]"
 		room.enter = func() tea.Cmd { return m.invoke("Start the room", "Room started.", "start") }
 	}
 
@@ -81,10 +81,10 @@ func (m *tuiModel) roomRows() []tuiRow {
 	webRow := tuiRow{id: "web", name: "Web page server", value: webState, colour: webColour, meaning: "Start or stop the web page server."}
 	switch web.State {
 	case "running":
-		webRow.value += "  [Stop]"
+		webRow.suffix = "  [Stop]"
 		webRow.enter = func() tea.Cmd { return m.invoke("Stop the web page server", "Web page server stopped.", "web", "stop") }
 	case "stopped":
-		webRow.value += "  [Start]"
+		webRow.suffix = "  [Start]"
 		webRow.enter = func() tea.Cmd {
 			return m.invoke("Start the web page server", "Web page server started.", "web", "start")
 		}

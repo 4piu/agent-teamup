@@ -27,11 +27,11 @@ const (
 var tabNames = [...]string{"Room", "Agents", "Settings", "Plugins", "Help"}
 
 type tuiRow struct {
-	id, name, value, meaning, allowed, defaultValue, disabled, colour string
-	action, nextStart, heading                                        bool
-	enter                                                             func() tea.Cmd
-	alternate                                                         func() tea.Cmd
-	alternateLabel                                                    string
+	id, name, value, suffix, meaning, allowed, defaultValue, disabled, colour string
+	action, nextStart, heading                                                bool
+	enter                                                                     func() tea.Cmd
+	alternate                                                                 func() tea.Cmd
+	alternateLabel                                                            string
 }
 
 type tuiCommand struct {

@@ -29,7 +29,7 @@ func TestMenuUsesAgentAndConnectorNames(t *testing.T) {
 	]}`, Hosts: `{"hosts":[]}`})
 	m.tab = agentsTab
 	rows := m.rows()
-	if rows[0].id != "own" || rows[0].value != "Idle · messages paused" || rows[1].id != "worker" || rows[1].value != "Agent manager offline" || len(rows) != 4 {
+	if rows[0].id != "own" || rows[0].value+rows[0].suffix != "Idle · messages paused" || rows[1].id != "worker" || rows[1].value != "Agent manager offline" || len(rows) != 4 {
 		t.Fatalf("agent list: %#v", rows)
 	}
 }
