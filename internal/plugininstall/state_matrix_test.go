@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
@@ -447,4 +448,139 @@ func TestSourceLinkCopyKeepsEveryMemberKindsBits(t *testing.T) {
 			t.Errorf("%s (%s): mode %v, want %v", rel, kind, info.Mode().Perm(), want)
 		}
 	}
+}
+
+// An unrelated link must not make an unreadable or oversized manifest hang or
+// be read before it is judged: the install refuses it as it does without the
+// link.
+func TestLinkedSourceRefusesInvalidManifestsPromptly(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		prepare func(t *testing.T, manifest string)
+	}{
+		{"pipe", func(t *testing.T, manifest string) {
+			if err := syscall.Mkfifo(manifest, 0o600); err != nil {
+				t.Skipf("pipes unavailable: %v", err)
+			}
+		}},
+		{"oversized", func(t *testing.T, manifest string) {
+			writeTestFile(t, manifest, strings.Repeat(" ", 300*1024))
+		}},
+	} {
+		for _, withLink := range []bool{false, true} {
+			name := c.name + " without a link"
+			if withLink {
+				name = c.name + " with an unrelated link"
+			}
+			t.Run(name, func(t *testing.T) {
+				root := testProject(t)
+				bundle := testBundle(t, "1.0.0")
+				manifest := filepath.Join(bundle, "manifest.json")
+				if err := os.Remove(manifest); err != nil {
+					t.Fatal(err)
+				}
+				c.prepare(t, manifest)
+				if withLink {
+					moveOutAndLink(t, filepath.Join(bundle, "LICENSE"))
+				}
+				done := make(chan error, 1)
+				go func() {
+					_, err := InstallLocal(context.Background(), root, bundle)
+					done <- err
+				}()
+				select {
+				case err := <-done:
+					if err == nil {
+						t.Fatal("install accepted an invalid manifest")
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("install did not return")
+				}
+			})
+		}
+	}
+}
+
+// With an unrelated link present, no member kind is read, opened or copied
+// before its type and size are judged: each is refused promptly.
+func TestLinkedSourceJudgesEveryMemberKindBeforeReadingIt(t *testing.T) {
+	cases := []struct {
+		name    string
+		prepare func(t *testing.T, bundle string)
+	}{
+		{"pipe member", func(t *testing.T, bundle string) {
+			if err := syscall.Mkfifo(filepath.Join(bundle, "pipe"), 0o600); err != nil {
+				t.Skipf("pipes unavailable: %v", err)
+			}
+		}},
+		{"link to a pipe", func(t *testing.T, bundle string) {
+			pipe := filepath.Join(t.TempDir(), "pipe")
+			if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+				t.Skipf("pipes unavailable: %v", err)
+			}
+			symlinkTest(t, pipe, filepath.Join(bundle, "extra"))
+		}},
+		{"link to a device", func(t *testing.T, bundle string) {
+			symlinkTest(t, "/dev/null", filepath.Join(bundle, "extra"))
+		}},
+		{"file over the size limit", func(t *testing.T, bundle string) {
+			file, err := os.Create(filepath.Join(bundle, "big"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			if err := file.Truncate(maxBundleBytes + 1); err != nil {
+				t.Skipf("sparse files unavailable: %v", err)
+			}
+		}},
+		{"too many files", func(t *testing.T, bundle string) {
+			for i := 0; i <= maxBundleFiles; i++ {
+				writeTestFile(t, filepath.Join(bundle, "many", strings.Repeat("a", 1)+string(rune('a'+i%26))+string(rune('a'+i/26%26))), "x")
+			}
+		}},
+		{"folders too deep", func(t *testing.T, bundle string) {
+			deep := bundle
+			for i := 0; i < 20; i++ {
+				deep = filepath.Join(deep, "d")
+			}
+			writeTestFile(t, filepath.Join(deep, "x"), "x")
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			scratch := t.TempDir()
+			t.Setenv("TMPDIR", scratch)
+			root := testProject(t)
+			bundle := testBundle(t, "1.0.0")
+			moveOutAndLink(t, filepath.Join(bundle, "LICENSE"))
+			c.prepare(t, bundle)
+			done := make(chan error, 1)
+			go func() {
+				_, err := InstallLocal(context.Background(), root, bundle)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Fatal("install accepted it")
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("install did not return")
+			}
+			for _, e := range readDirNames(scratch) {
+				if strings.HasPrefix(e, "teamup-plugin-source-") {
+					t.Fatalf("scratch copy left behind: %s", e)
+				}
+			}
+		})
+	}
+}
+
+func readDirNames(dir string) []string {
+	entries, _ := os.ReadDir(dir)
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
 }

@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/plugins"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // followSourceLinks lets a person's plugin folder use links: a link to the
@@ -26,9 +28,13 @@ func followSourceLinks(bundlePath, pluginsRoot string) (source string, cleanup f
 		return "", noop, errors.New("plugin bundle cannot contain the project plugin store")
 	}
 	hasLink := false
+	entries := 0
 	err = filepath.WalkDir(resolved, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
+		}
+		if err := checkSourceShape(resolved, path, &entries); err != nil {
+			return err
 		}
 		if entry.Type()&os.ModeSymlink == 0 {
 			return nil
@@ -70,7 +76,14 @@ func checkSourceLink(root, path string) error {
 // manifest can't say; every other check of the manifest is left to the normal
 // bundle check.
 func declaredEntrypoint(source string) string {
-	data, err := os.ReadFile(filepath.Join(source, "manifest.json"))
+	path := filepath.Join(source, "manifest.json")
+	// Only a regular file within the manifest size limit is read; anything
+	// else is left for the normal bundle check to refuse.
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > plugins.MaxManifestBytes {
+		return ""
+	}
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return ""
 	}
@@ -83,6 +96,21 @@ func declaredEntrypoint(source string) string {
 		return ""
 	}
 	return filepath.Join(source, filepath.FromSlash(manifest.Entrypoint.Executable))
+}
+
+// checkSourceShape applies the bounds on how many entries and how deep a
+// plugin folder may be before anything is read or copied, as the check of a
+// folder without links does.
+func checkSourceShape(root, path string, entries *int) error {
+	*entries++
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return err
+	}
+	if *entries > 2*maxBundleFiles || strings.Count(rel, string(filepath.Separator)) >= 16 {
+		return errors.New("local plugin bundle exceeds directory-count or depth limit")
+	}
+	return nil
 }
 
 func copyFollowingLinks(source, target, entrypoint string) error {
