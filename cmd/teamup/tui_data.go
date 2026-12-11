@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"sync"
@@ -34,7 +35,9 @@ func tuiRead(executable, dir string, target any, argv ...string) error {
 	if err != nil {
 		return err
 	}
-	if err := json.Unmarshal(data, target); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(target); err != nil || !atEnd(decoder) {
 		return errors.New("The response was not valid JSON.")
 	}
 	return nil
