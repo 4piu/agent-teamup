@@ -398,6 +398,9 @@ mode=plain
 # Setup in a folder other users can write to, answered through the checklist,
 # with the terminal's settings compared before and after.
 stty_wrapper='stty -g >"$1/stty-before"; "${@:2}"; status=$?; stty -g >"$1/stty-after"; exit $status'
+expect_mode_775() { # the folder's mode, read with Python so it is the same on every platform
+  expect "$1 has mode 0775" "$py" -I -c 'import os, stat, sys; sys.exit(stat.S_IMODE(os.stat(sys.argv[1]).st_mode) != 0o775)' "$2"
+}
 expect_terminal_restored() {
   expect "terminal settings restored" bash -c '[[ -s $1/stty-before ]] && cmp -s "$1/stty-before" "$1/stty-after"' _ "$work/case-$case_name"
 }
@@ -405,22 +408,27 @@ expect_terminal_restored() {
 new_case installer-shared-folder
 mkdir -p "$proj"
 chmod 775 "$proj" "$work/case-$case_name"
+expect_mode_775 "project folder" "$proj"
+expect_mode_775 "its parent" "$work/case-$case_name"
 dialogue=("$channel_question" stable "$(setup_question)" y
   "$checklist_help" key:j "$checklist_help" "key: " "$checklist_help" $'key:\r')
 mode=tty
-run_install sh
+run_child bash -c "$stty_wrapper" bash "$work/case-$case_name" bash -c 'cat "$1" | sh -s -- "${@:2}"' bash "$script"
 expect_rc 0
 expect_order "$(setup_question)" "$checklist_title" "✓ $webui_row" "– $agents_row (not chosen)" \
   "✓ Install Web UI" "– Install Agent manager (skipped)" "✓ Start the room" "Room running."
 expect "Web UI installed in the shared folder" test "$(toolchain 'd["plugins"]["teamup.webui"]["version"]')" = "$stable1"
 expect "Agent manager not chosen" test "$(toolchain '"teamup.session-manager" in d["plugins"]')" = False
-expect "folder is still group-writable" test "$(stat -c %a "$proj")" = 775
+expect_mode_775 "project folder after setup" "$proj"
+expect_terminal_restored
 stop_rooms
 mode=plain
 
 new_case launcher-shared-folder
 mkdir -p "$proj" "$home/.local/bin"
 chmod 775 "$proj" "$work/case-$case_name"
+expect_mode_775 "project folder" "$proj"
+expect_mode_775 "its parent" "$work/case-$case_name"
 tar -xzf "$work/r-$stable1/teamup_${stable1}_${platform}.tar.gz" -C "$home/.local/bin" teamup
 app_path=$work/case-$case_name/bin
 mkdir -p "$app_path"
@@ -433,6 +441,7 @@ expect_rc 0
 expect_order "$(setup_question)" "$checklist_title" "✓ $webui_row" "✓ $agents_row" "– Connect Codex (not chosen)" \
   "✓ Install Web UI" "✓ Install Agent manager" "– Connect coding tools (skipped)" "✓ Start the room" "Room running."
 expect "Web UI installed in the shared folder" test "$(toolchain 'd["plugins"]["teamup.webui"]["version"]')" = "$stable1"
+expect "unchosen app has no connector config in the project" test ! -e "$proj/.codex/config.toml" -a ! -e "$proj/.codex/hooks.json"
 expect_terminal_restored
 stop_rooms
 mode=plain
