@@ -1,3 +1,4 @@
+import {createHash} from "node:crypto";
 import {fileURLToPath} from "node:url";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "./axe";
@@ -16,6 +17,16 @@ const targets = [
 const prior = ["Claude 98d7fe32", "Codex 01a0b89d"];
 const draftText = "Draft for the member on this card";
 const fileText = "Draft attachment from the channel";
+const expectedFile = {
+  file_name: "notes.txt",
+  size_bytes: Buffer.byteLength(fileText),
+  sha256: createHash("sha256").update(fileText).digest("hex"),
+};
+
+function messageActions(card: Locator) {
+  return card.getByRole("button", {name: /^Message(?: |$)/})
+    .or(card.locator("button").filter({hasText: /^\s*Message\s*$/}));
+}
 
 async function audit(page: Page, scope: Locator, info: TestInfo, stage: string) {
   await expect.poll(() => scope.evaluate(element => (
@@ -100,9 +111,11 @@ for (const width of [1440, 900, 390]) {
             if (phone) await page.getByRole("button", {name: "Members", exact: true}).click();
             const card = await openMemberCard(page, personRow(page, target.name));
             await expect(card).toContainClass(phone ? "member-sheet" : "member-card");
-            const message = card.getByRole("button", {name: `Message ${target.name}`, exact: true});
+            const foot = card.locator(".member-card-footer");
+            await expect(foot).toHaveCount(1);
+            const message = foot.getByRole("button", {name: `Message ${target.name}`, exact: true});
             await expect(message).toHaveText("Message");
-            await expectFootRow(message.locator(".."), target.conversation);
+            await expectFootRow(foot, target.conversation);
             await audit(page, card, info, "member-card");
 
             await message.click();
@@ -122,7 +135,7 @@ for (const width of [1440, 900, 390]) {
             await expect.poll(attempts).toMatchObject({
               admissions: 1,
               attempts: [{body: {channel_id: "chn_global", recipient_member_ids: [target.id], content: {text: draftText}},
-                files: [{file_name: "notes.txt", size_bytes: Buffer.byteLength(fileText)}]}],
+                files: [expectedFile]}],
             });
 
             // A phone's virtual list can stay in history after admission. Open its latest window to read the sent row.
@@ -137,8 +150,10 @@ for (const width of [1440, 900, 390]) {
             await expect(sent).toContainText(draftText);
             await expect(sent).toContainText("notes.txt");
             await sent.locator(".sender-button").click();
-            await expect(memberCard(page)).toBeVisible();
-            await expect(memberCard(page).getByRole("button", {name: /^Message /})).toHaveCount(0);
+            const viewerCard = memberCard(page);
+            await expect(viewerCard).toBeVisible();
+            await expect(viewerCard.locator(".member-card-name")).toHaveText("Owner");
+            await expect(messageActions(viewerCard)).toHaveCount(0);
             await closeMemberCard(page);
 
             if (phone) await page.getByRole("button", {name: "Channels", exact: true}).click();
@@ -147,7 +162,7 @@ for (const width of [1440, 900, 390]) {
             await expect(composer).toHaveCount(0);
             if (phone) await page.getByRole("button", {name: "Members", exact: true}).click();
             const withoutComposer = await openMemberCard(page, personRow(page, target.name));
-            await expect(withoutComposer.getByRole("button", {name: /^Message /})).toHaveCount(0);
+            await expect(messageActions(withoutComposer)).toHaveCount(0);
           });
         }
       });
@@ -199,7 +214,7 @@ test("the scratch room admits the addressed draft with its file", async ({page},
     expect(message).toMatchObject({
       recipient_member_ids: [target.member],
       content: {text: draftText},
-      attachments: [{file_name: "notes.txt", size_bytes: Buffer.byteLength(fileText)}],
+      attachments: [expectedFile],
     });
     const sent = page.locator(`[data-message-id="${message.id}"]`);
     await expect(sent).toContainText(draftText);
