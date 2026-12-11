@@ -1,6 +1,7 @@
 package plugininstall
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -46,7 +47,7 @@ func followSourceLinks(bundlePath, pluginsRoot string) (source string, cleanup f
 		return "", noop, err
 	}
 	cleanup = func() { _ = os.RemoveAll(scratch) }
-	if err := copyFollowingLinks(resolved, scratch); err != nil {
+	if err := copyFollowingLinks(resolved, scratch, declaredEntrypoint(resolved)); err != nil {
 		cleanup()
 		return "", noop, err
 	}
@@ -65,7 +66,26 @@ func checkSourceLink(root, path string) error {
 	return nil
 }
 
-func copyFollowingLinks(source, target string) error {
+// declaredEntrypoint names the program the manifest points at, or "" when the
+// manifest can't say; every other check of the manifest is left to the normal
+// bundle check.
+func declaredEntrypoint(source string) string {
+	data, err := os.ReadFile(filepath.Join(source, "manifest.json"))
+	if err != nil {
+		return ""
+	}
+	var manifest struct {
+		Entrypoint struct {
+			Executable string `json:"executable"`
+		} `json:"entrypoint"`
+	}
+	if json.Unmarshal(data, &manifest) != nil || manifest.Entrypoint.Executable == "" {
+		return ""
+	}
+	return filepath.Join(source, filepath.FromSlash(manifest.Entrypoint.Executable))
+}
+
+func copyFollowingLinks(source, target, entrypoint string) error {
 	files, total := 0, int64(0)
 	return filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -110,12 +130,18 @@ func copyFollowingLinks(source, target string) error {
 		if err := output.Close(); err != nil {
 			return err
 		}
-		// The copy belongs to the installer, so a source file's own owner
-		// and group bits would apply differently. Carry what the installer
-		// could do with the original: run it or not.
-		mode := os.FileMode(0o600)
-		if executableByInstaller(path, info) {
-			mode = 0o700
+		// Every member keeps the permission bits it has: they are part of the
+		// bundle's identity and of its settings check. The copy belongs to
+		// the installer, so owner read and write are added to let it be read
+		// back. Only the entrypoint's execute bit is replaced by what the
+		// installer could do with the original file, because the copy has
+		// another owner and group.
+		mode := info.Mode().Perm() | 0o600
+		if path == entrypoint {
+			mode &^= 0o111
+			if executableByInstaller(path, info) {
+				mode |= 0o700
+			}
 		}
 		return os.Chmod(destination, mode)
 	})

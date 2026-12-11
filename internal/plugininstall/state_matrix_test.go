@@ -323,17 +323,17 @@ func TestReinstallLeavesPermissionsOfLinkedFilesAlone(t *testing.T) {
 	}
 }
 
-// The installer's own right to run a source file decides the copy's execute
-// bit, in both directions, whatever the file's mode bits say.
+// The installer's own right to run the entrypoint decides the copy's execute
+// bit, in both directions, whatever its mode bits say; every other member
+// keeps the bits it has.
 func TestSourceLinkCopyCarriesInstallerExecuteAccess(t *testing.T) {
 	for _, c := range []struct {
 		name       string
 		mode       os.FileMode
 		executable bool
-		want       os.FileMode
 	}{
-		{"mode says no, installer can run it", 0o650, true, 0o700},
-		{"mode says yes, installer cannot run it", 0o740, false, 0o600},
+		{"mode says no, installer can run it", 0o650, true},
+		{"mode says yes, installer cannot run it", 0o740, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			saved := executableByInstaller
@@ -341,18 +341,110 @@ func TestSourceLinkCopyCarriesInstallerExecuteAccess(t *testing.T) {
 			defer func() { executableByInstaller = saved }()
 			source := t.TempDir()
 			program := filepath.Join(source, "program")
-			writeTestFile(t, program, "x")
-			if err := os.Chmod(program, c.mode); err != nil {
-				t.Fatal(err)
+			other := filepath.Join(source, "other")
+			for _, path := range []string{program, other} {
+				writeTestFile(t, path, "x")
+				if err := os.Chmod(path, c.mode); err != nil {
+					t.Fatal(err)
+				}
 			}
 			copyDir := t.TempDir()
-			if err := copyFollowingLinks(source, copyDir); err != nil {
+			if err := copyFollowingLinks(source, copyDir, program); err != nil {
 				t.Fatal(err)
 			}
 			info, err := os.Stat(filepath.Join(copyDir, "program"))
-			if err != nil || info.Mode().Perm() != c.want {
-				t.Fatalf("copy mode = %v, %v; want %v", info, err, c.want)
+			wantProgram := (c.mode | 0o600) &^ 0o111
+			if c.executable {
+				wantProgram |= 0o700
+			}
+			if err != nil || info.Mode().Perm() != wantProgram {
+				t.Fatalf("entrypoint mode = %v, %v; want %v", info, err, wantProgram)
+			}
+			info, err = os.Stat(filepath.Join(copyDir, "other"))
+			if err != nil || info.Mode().Perm() != c.mode|0o600 {
+				t.Fatalf("other member mode = %v, %v; want %v", info, err, c.mode|0o600)
 			}
 		})
+	}
+}
+
+// Following a link in the source changes neither the bundle's identity nor how
+// its settings file is judged.
+func TestSourceLinkKeepsDigestAndSettingsCheck(t *testing.T) {
+	install := func(t *testing.T, withLink bool, manifestMode, settingsMode os.FileMode) (Result, error) {
+		root := testProject(t)
+		bundle := testBundle(t, "1.0.0")
+		defaults := filepath.Join(bundle, defaultsDirectory)
+		writeTestFile(t, filepath.Join(defaults, defaultsFile), "{}")
+		if err := os.Chmod(filepath.Join(defaults, defaultsFile), settingsMode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(filepath.Join(bundle, "manifest.json"), manifestMode); err != nil {
+			t.Fatal(err)
+		}
+		if withLink {
+			moveOutAndLink(t, filepath.Join(bundle, "LICENSE"))
+		}
+		return InstallLocal(context.Background(), root, bundle)
+	}
+	t.Run("same digest with and without a link", func(t *testing.T) {
+		plain, err := install(t, false, 0o650, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		linked, err := install(t, true, 0o650, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plain.Digest != linked.Digest {
+			t.Fatalf("a link changed the digest: %s vs %s", plain.Digest, linked.Digest)
+		}
+	})
+	t.Run("an executable settings file is refused with and without a link", func(t *testing.T) {
+		for _, withLink := range []bool{false, true} {
+			if _, err := install(t, withLink, 0o600, 0o650); err == nil || !strings.Contains(err.Error(), "nonexecutable") {
+				t.Fatalf("link=%v: error = %v", withLink, err)
+			}
+		}
+	})
+}
+
+// One cell per kind of member: following a link in the source leaves each
+// member's permission bits as they are, apart from owner read and write, and
+// changes only the entrypoint's execute bit.
+func TestSourceLinkCopyKeepsEveryMemberKindsBits(t *testing.T) {
+	source := t.TempDir()
+	members := map[string]string{
+		"program":                       "entrypoint",
+		"manifest.json":                 "manifest",
+		"config-defaults/settings.json": "default config",
+		"data/ordinary":                 "ordinary file",
+		"THIRD_PARTY_NOTICES.txt":       "notices",
+	}
+	for rel := range members {
+		writeTestFile(t, filepath.Join(source, rel), "x")
+		if err := os.Chmod(filepath.Join(source, rel), 0o650); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved := executableByInstaller
+	executableByInstaller = func(string, os.FileInfo) bool { return false }
+	defer func() { executableByInstaller = saved }()
+	copyDir := t.TempDir()
+	if err := copyFollowingLinks(source, copyDir, filepath.Join(source, "program")); err != nil {
+		t.Fatal(err)
+	}
+	for rel, kind := range members {
+		info, err := os.Stat(filepath.Join(copyDir, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := os.FileMode(0o650 | 0o600)
+		if kind == "entrypoint" {
+			want = 0o600 | 0o040 // installer cannot run it: no execute bits
+		}
+		if info.Mode().Perm() != want {
+			t.Errorf("%s (%s): mode %v, want %v", rel, kind, info.Mode().Perm(), want)
+		}
 	}
 }
