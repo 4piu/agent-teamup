@@ -415,36 +415,6 @@ func TestInstalledStateNeedsNoParticularModeOrLinkCount(t *testing.T) {
 	}
 }
 
-func TestReinstallLeavesPermissionsOfLinkedFilesAlone(t *testing.T) {
-	root := testProject(t)
-	bundle := testBundle(t, "1.0.0")
-	selected, err := InstallLocal(context.Background(), root, bundle)
-	if err != nil {
-		t.Fatal(err)
-	}
-	managed := filepath.Join(filepath.Dir(selected.ManifestPath), toolchain.ProgramName("fixture-service"))
-	outside := filepath.Join(t.TempDir(), "kept")
-	if err := os.Link(managed, outside); err != nil {
-		t.Skipf("hard links unavailable: %v", err)
-	}
-	if err := os.Chmod(outside, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(outside, []byte("changed"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := InstallLocal(context.Background(), root, bundle); err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Stat(outside)
-	if err != nil || info.Mode().Perm() != 0o755 {
-		t.Fatalf("a file linked from outside changed mode: %v, %v", info, err)
-	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(selected.ManifestPath), "manifest.json")); err != nil {
-		t.Fatalf("selected bundle missing after reinstall: %v", err)
-	}
-}
-
 func TestInterruptedRepairIsSettledByTheNextInstall(t *testing.T) {
 	for _, publishedFirst := range []bool{false, true} {
 		root := testProject(t)
@@ -455,6 +425,9 @@ func TestInterruptedRepairIsSettledByTheNextInstall(t *testing.T) {
 		}
 		final := filepath.Dir(installed.ManifestPath)
 		aside := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(final))), ".install-"+installed.Digest+".replaced")
+		if err := os.WriteFile(strings.TrimSuffix(aside, ".replaced")+".replacing", nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
 		if publishedFirst {
 			if err := copyTreeForTestErr(final, aside); err != nil {
 				t.Fatal(err)

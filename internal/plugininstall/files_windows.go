@@ -77,3 +77,8 @@ func removeBundleFiles(root string) error {
 		return nil
 	})
 }
+
+// executableByInstaller reports whether a source file is a program.
+var executableByInstaller = func(path string, info os.FileInfo) bool {
+	return bundleExecutable(path, info)
+}

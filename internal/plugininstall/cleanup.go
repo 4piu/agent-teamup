@@ -404,29 +404,44 @@ func removeReceiptTree(root string, files map[string]bundleFile, dirs []string) 
 	return nil
 }
 
+// replacedPaths names the marker that records a repair has begun and the
+// folder the old copy is set aside in. The marker is written before the old
+// copy moves, so a folder at the aside name without it is not Teamup's.
+func replacedPaths(root string, receipt bundleReceipt) (marker, aside string) {
+	stage := bundleStagePath(root, receipt)
+	return stage + ".replacing", stage + ".replaced"
+}
+
 // settleReplacedBundles finishes a same-version repair that was interrupted
 // while the old copy was set aside. If the bundle is missing from its place,
 // the old copy goes back; otherwise the replacement is in place and the old
-// copy is removed.
+// copy is removed. Only a repair that left its marker is settled.
 func settleReplacedBundles(root string, ledger bundleLedger) error {
 	for _, receipt := range ledger.Bundles {
-		aside := bundleStagePath(root, receipt) + ".replaced"
-		if _, err := os.Lstat(aside); errors.Is(err, os.ErrNotExist) {
+		marker, aside := replacedPaths(root, receipt)
+		if info, err := os.Lstat(marker); errors.Is(err, os.ErrNotExist) {
 			continue
 		} else if err != nil {
 			return err
+		} else if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s isn't a file Teamup wrote; move it aside and try again", marker)
 		}
-		final := filepath.Join(root, ".teamup", bundleKey(receipt))
-		if _, err := os.Lstat(final); errors.Is(err, os.ErrNotExist) {
-			if err := os.Rename(aside, final); err != nil {
-				return fmt.Errorf("put the plugin files back from %s: %w", aside, err)
+		if _, err := os.Lstat(aside); err == nil {
+			final := filepath.Join(root, ".teamup", bundleKey(receipt))
+			if _, err := os.Lstat(final); errors.Is(err, os.ErrNotExist) {
+				if err := os.Rename(aside, final); err != nil {
+					return fmt.Errorf("put the plugin files back from %s: %w", aside, err)
+				}
+			} else if err != nil {
+				return err
+			} else if err := removeBundle(aside); err != nil {
+				return fmt.Errorf("remove the replaced plugin files at %s: %w", aside, err)
 			}
-			continue
-		} else if err != nil {
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if err := removeBundle(aside); err != nil {
-			return fmt.Errorf("remove the replaced plugin files at %s: %w", aside, err)
+		if err := os.Remove(marker); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
 	}
 	return nil

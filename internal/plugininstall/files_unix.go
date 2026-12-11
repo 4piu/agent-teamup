@@ -58,3 +58,9 @@ func ensurePrivateDirectory(path string) error { return project.MakePrivateDirec
 // removeBundleFiles has nothing to do here: removing a file by name needs no
 // change to the file.
 func removeBundleFiles(string) error { return nil }
+
+// executableByInstaller reports whether the account installing can run the
+// file, judged on the file itself with the owner and group it really has.
+var executableByInstaller = func(path string, _ os.FileInfo) bool {
+	return syscall.Access(path, 1) == nil
+}

@@ -110,8 +110,13 @@ func copyFollowingLinks(source, target string) error {
 		if err := output.Close(); err != nil {
 			return err
 		}
-		// Keep the permissions the source file has, so the entrypoint's
-		// execute access is judged as it would be without the link.
-		return os.Chmod(destination, info.Mode().Perm())
+		// The copy belongs to the installer, so a source file's own owner
+		// and group bits would apply differently. Carry what the installer
+		// could do with the original: run it or not.
+		mode := os.FileMode(0o600)
+		if executableByInstaller(path, info) {
+			mode = 0o700
+		}
+		return os.Chmod(destination, mode)
 	})
 }

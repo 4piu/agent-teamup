@@ -271,6 +271,30 @@ func InspectOwnedBundles(projectRoot string) (OwnedInventory, error) {
 			absolute := filepath.Join(bundle, rel)
 			result.Files[absolute] = file.SHA256
 		}
+		// A repair in progress owns its marker and the old copy set aside.
+		marker, aside := replacedPaths(projectRoot, receipt)
+		if info, err := os.Lstat(marker); err == nil && info.Mode().IsRegular() {
+			result.Files[marker] = ""
+			stageMembers[marker] = true
+			if info, err := os.Lstat(aside); err == nil && info.IsDir() {
+				allowedDirs[aside] = true
+				stageMembers[aside] = true
+				if err := filepath.WalkDir(aside, func(path string, entry os.DirEntry, walkErr error) error {
+					if walkErr != nil || path == aside {
+						return walkErr
+					}
+					stageMembers[path] = true
+					if entry.IsDir() {
+						allowedDirs[path] = true
+					} else {
+						result.Files[path] = ""
+					}
+					return nil
+				}); err != nil {
+					return OwnedInventory{}, err
+				}
+			}
+		}
 		stage := ownedStage{path: bundleStagePath(projectRoot, receipt), files: receipt.Files, dirs: receipt.Directories}
 		inspected, present, err := inspectOwnedStage(stage, false)
 		if err != nil {

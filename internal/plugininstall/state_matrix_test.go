@@ -65,11 +65,13 @@ func TestReinstallEveryPublishedCopyState(t *testing.T) {
 			}
 		}, ""},
 		{"interrupted: old copy set aside, nothing published", func(t *testing.T, final, stage, aside string) {
+			writeTestFile(t, stage+".replacing", "")
 			if err := os.Rename(final, aside); err != nil {
 				t.Fatal(err)
 			}
 		}, ""},
 		{"interrupted: replacement published, old copy still aside", func(t *testing.T, final, stage, aside string) {
+			writeTestFile(t, stage+".replacing", "")
 			copyTreeForTest(t, final, aside)
 		}, ""},
 		{"interrupted: complete stage left behind", func(t *testing.T, final, stage, aside string) {
@@ -79,6 +81,12 @@ func TestReinstallEveryPublishedCopyState(t *testing.T) {
 			copyTreeForTest(t, final, stage)
 			writeTestFile(t, filepath.Join(stage, "LICENSE"), "edited")
 		}, "content changed"},
+		{"interrupted: marker written, nothing moved", func(t *testing.T, final, stage, aside string) {
+			writeTestFile(t, stage+".replacing", "")
+		}, ""},
+		{"someone else's folder at the set-aside name", func(t *testing.T, final, stage, aside string) {
+			writeTestFile(t, filepath.Join(aside, "my-notes"), "keep me")
+		}, "unrecorded publication stage"},
 		{"set-aside folder Teamup never recorded", func(t *testing.T, final, stage, aside string) {
 			unknown := filepath.Join(filepath.Dir(stage), ".install-"+strings.Repeat("f", 64)+".replaced")
 			writeTestFile(t, filepath.Join(unknown, "x"), "x")
@@ -94,11 +102,15 @@ func TestReinstallEveryPublishedCopyState(t *testing.T) {
 			}
 			final := filepath.Dir(installed.ManifestPath)
 			stage := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(final))), ".install-"+installed.Digest)
-			c.prepare(t, final, stage, stage+".replaced")
+			aside := stage + ".replaced"
+			c.prepare(t, final, stage, aside)
 			_, err = InstallLocal(context.Background(), root, bundle)
 			if c.refused != "" {
 				if err == nil || !strings.Contains(err.Error(), c.refused) {
 					t.Fatalf("error = %v, want it to contain %q", err, c.refused)
+				}
+				if _, statErr := os.Stat(filepath.Join(aside, "my-notes")); strings.Contains(c.name, "someone else's") && statErr != nil {
+					t.Fatalf("an unrelated file was removed: %v", statErr)
 				}
 				return
 			}
@@ -277,5 +289,90 @@ func copyTreeForTest(t *testing.T, source, target string) {
 	t.Helper()
 	if err := copyTreeForTestErr(source, target); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDeleteInventoryAcceptsAnInterruptedRepair(t *testing.T) {
+	root := testProject(t)
+	installed, err := InstallLocal(context.Background(), root, testBundle(t, "1.0.0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	final := filepath.Dir(installed.ManifestPath)
+	stage := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(final))), ".install-"+installed.Digest)
+	writeTestFile(t, stage+".replacing", "")
+	if err := os.Rename(final, stage+".replaced"); err != nil {
+		t.Fatal(err)
+	}
+	inventory, err := InspectOwnedBundles(root)
+	if err != nil {
+		t.Fatalf("a genuine interrupted repair refused: %v", err)
+	}
+	if _, ok := inventory.Files[filepath.Join(stage+".replaced", "LICENSE")]; !ok {
+		t.Fatalf("set-aside files not in the inventory: %v", inventory.Files)
+	}
+}
+
+func TestReinstallLeavesPermissionsOfLinkedFilesAlone(t *testing.T) {
+	root := testProject(t)
+	bundle := testBundle(t, "1.0.0")
+	selected, err := InstallLocal(context.Background(), root, bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	managed := filepath.Join(filepath.Dir(selected.ManifestPath), toolchain.ProgramName("fixture-service"))
+	outside := filepath.Join(t.TempDir(), "kept")
+	if err := os.Link(managed, outside); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	if err := os.Chmod(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outside, []byte("changed"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallLocal(context.Background(), root, bundle); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(outside)
+	if err != nil || info.Mode().Perm() != 0o755 {
+		t.Fatalf("a file linked from outside changed mode: %v, %v", info, err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(selected.ManifestPath), "manifest.json")); err != nil {
+		t.Fatalf("selected bundle missing after reinstall: %v", err)
+	}
+}
+
+// The installer's own right to run a source file decides the copy's execute
+// bit, in both directions, whatever the file's mode bits say.
+func TestSourceLinkCopyCarriesInstallerExecuteAccess(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		mode       os.FileMode
+		executable bool
+		want       os.FileMode
+	}{
+		{"mode says no, installer can run it", 0o650, true, 0o700},
+		{"mode says yes, installer cannot run it", 0o740, false, 0o600},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			saved := executableByInstaller
+			executableByInstaller = func(string, os.FileInfo) bool { return c.executable }
+			defer func() { executableByInstaller = saved }()
+			source := t.TempDir()
+			program := filepath.Join(source, "program")
+			writeTestFile(t, program, "x")
+			if err := os.Chmod(program, c.mode); err != nil {
+				t.Fatal(err)
+			}
+			copyDir := t.TempDir()
+			if err := copyFollowingLinks(source, copyDir); err != nil {
+				t.Fatal(err)
+			}
+			info, err := os.Stat(filepath.Join(copyDir, "program"))
+			if err != nil || info.Mode().Perm() != c.want {
+				t.Fatalf("copy mode = %v, %v; want %v", info, err, c.want)
+			}
+		})
 	}
 }

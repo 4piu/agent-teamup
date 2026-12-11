@@ -266,18 +266,26 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 			if repair {
 				// The replacement is complete and verified; only now is the
 				// old copy moved aside, and it returns if the swap fails.
-				aside := stage + ".replaced"
+				marker, aside := replacedPaths(projectRoot, receipt)
+				if err := os.WriteFile(marker, nil, 0o600); err != nil {
+					return fmt.Errorf("restore the plugin files: %w", err)
+				}
 				if err := os.Rename(finalDir, aside); err != nil {
+					_ = os.Remove(marker)
 					return fmt.Errorf("restore the plugin files: %w", err)
 				}
 				if err := os.Rename(stage, finalDir); err != nil {
 					if restoreErr := os.Rename(aside, finalDir); restoreErr != nil {
 						return fmt.Errorf("restore the plugin files: %w; the previous copy is kept at %s: %v", err, aside, restoreErr)
 					}
+					_ = os.Remove(marker)
 					return fmt.Errorf("restore the plugin files: %w", err)
 				}
 				if err := removeBundle(aside); err != nil {
 					return fmt.Errorf("remove the replaced plugin files: %w", err)
+				}
+				if err := os.Remove(marker); err != nil {
+					return err
 				}
 			} else if err := localruntime.RenameExclusive(stage, finalDir); err != nil {
 				return err
