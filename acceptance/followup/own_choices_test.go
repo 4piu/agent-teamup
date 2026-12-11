@@ -5,6 +5,7 @@ package followup
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"net/http"
 	"os"
@@ -58,9 +59,9 @@ func hostListed(f *fixture, owner string) {
 func TestChosenPluginFolderInstalls(t *testing.T) {
 	f := newFixture(t)
 	bundle, entry := f.sessionManagerBundle()
-	_ = filepath.WalkDir(bundle, func(path string, d fs.DirEntry, err error) error {
+	if err := filepath.WalkDir(bundle, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			return err
 		}
 		if d.IsDir() {
 			return os.Chmod(path, 0o775)
@@ -69,7 +70,11 @@ func TestChosenPluginFolderInstalls(t *testing.T) {
 			return os.Chmod(path, 0o775) // the program stays runnable
 		}
 		return os.Chmod(path, 0o664)
-	})
+	}); err != nil {
+		t.Fatalf("fixture precondition: make the plugin folder group-writable: %v", err)
+	}
+	mustMode(t, bundle, 0o775)
+	mustMode(t, filepath.Join(bundle, "THIRD_PARTY_NOTICES.txt"), 0o664)
 	notices := filepath.Join(bundle, "THIRD_PARTY_NOTICES.txt")
 	linked := filepath.Join(bundle, "schemas", "linked-notices.txt")
 	if err := os.MkdirAll(filepath.Dir(linked), 0o775); err != nil {
@@ -278,11 +283,12 @@ func TestDeleteProjectWithOddModes(t *testing.T) {
 	for _, o := range odd {
 		path := filepath.Join(f.teamup(), filepath.FromSlash(o.rel))
 		if _, err := os.Lstat(path); err != nil {
-			continue
+			t.Fatalf("fixture precondition: %s must exist before the delete: %v", o.rel, err)
 		}
 		if err := os.Chmod(path, o.mode); err != nil {
 			t.Fatal(err)
 		}
+		mustMode(t, path, o.mode)
 	}
 	unknown := filepath.Join(f.teamup(), "notes-of-mine.txt")
 	if err := os.WriteFile(unknown, []byte("keep me\n"), 0o666); err != nil {
@@ -300,9 +306,7 @@ func TestDeleteProjectWithOddModes(t *testing.T) {
 	if !strings.Contains(out+errOut, "notes-of-mine.txt") {
 		t.Fatalf("delete did not say it kept notes-of-mine.txt:\n%s\n%s", out, errOut)
 	}
-	if _, err := os.Lstat(filepath.Join(f.teamup(), "data", "room.sqlite3")); err == nil {
-		t.Fatal("the room database was not removed")
-	}
+	mustBeGone(t, filepath.Join(f.teamup(), "data", "room.sqlite3"), "the room database")
 }
 
 func TestDeleteRefusesWrongTypeInPlainWords(t *testing.T) {
@@ -455,9 +459,7 @@ func TestDeleteWithCoreDifferentFromItsPin(t *testing.T) {
 		t.Fatalf("delete with a core that differs from its pin exited %d\n%s\n%s", code, out, errOut)
 	}
 	noOwnerWords(t, "delete", out+errOut)
-	if _, err := os.Lstat(filepath.Join(f.teamup(), "data", "room.sqlite3")); err == nil {
-		t.Fatal("the room database was not removed")
-	}
+	mustBeGone(t, filepath.Join(f.teamup(), "data", "room.sqlite3"), "the room database")
 }
 
 // A member whose links loop is refused in plain words naming it.
@@ -508,8 +510,10 @@ func TestSameVersionReinstallKeepsOutsideHardLinkMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The person's own file has bytes of its own, not the package's.
+	mine := append(append([]byte(nil), data...), []byte("\n# the person's own build\n")...)
 	outside := filepath.Join(f.root, "my-own-copy")
-	if err := os.WriteFile(outside, data, 0o750); err != nil {
+	if err := os.WriteFile(outside, mine, 0o750); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(outside, 0o750); err != nil {
@@ -521,6 +525,11 @@ func TestSameVersionReinstallKeepsOutsideHardLinkMode(t *testing.T) {
 	if err := os.Link(outside, program); err != nil {
 		t.Fatal(err)
 	}
+	linkedBefore, err1 := os.Stat(program)
+	outsideBefore, err2 := os.Stat(outside)
+	if err1 != nil || err2 != nil || !os.SameFile(linkedBefore, outsideBefore) || bytes.Equal(mine, data) {
+		t.Fatalf("fixture precondition: the installed program and the person's file are one file with other bytes: %v %v", err1, err2)
+	}
 	out, err := entryOut(f, entry, "install", bundle)
 	if err != nil {
 		t.Fatalf("reinstall over a hard-linked program failed: %v\n%s", err, out)
@@ -529,6 +538,13 @@ func TestSameVersionReinstallKeepsOutsideHardLinkMode(t *testing.T) {
 	info, err := os.Stat(outside)
 	if err != nil || info.Mode().Perm() != 0o750 {
 		t.Fatalf("the person's own file changed mode: %v %v", info, err)
+	}
+	if got, err := os.ReadFile(outside); err != nil || !bytes.Equal(got, mine) {
+		t.Fatalf("the person's own file was changed by the reinstall: %v", err)
+	}
+	restored, err := os.Stat(program)
+	if err != nil || os.SameFile(restored, info) {
+		t.Fatalf("the program is still the person's file, not a copy of the package's: %v", err)
 	}
 	if got, err := os.ReadFile(program); err != nil || !bytes.Equal(got, data) {
 		t.Fatalf("the program is not the package's: %v", err)
@@ -546,21 +562,32 @@ func TestDeleteWithEditedPluginFiles(t *testing.T) {
 	f.up()
 	f.down()
 	edited := 0
-	_ = filepath.WalkDir(filepath.Join(f.teamup(), "programs", "plugins"), func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+	if err := filepath.WalkDir(filepath.Join(f.teamup(), "programs", "plugins"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
 			return nil
 		}
-		if d.Name() == "THIRD_PARTY_NOTICES.txt" {
-			_ = os.Chmod(path, 0o666)
-			_ = os.WriteFile(path, []byte("edited by hand\n"), 0o666)
+		switch d.Name() {
+		case "THIRD_PARTY_NOTICES.txt":
+			if err := os.Chmod(path, 0o666); err != nil {
+				return err
+			}
+			if err := os.WriteFile(path, []byte("edited by hand\n"), 0o666); err != nil {
+				return err
+			}
 			edited++
-		}
-		if d.Name() == "manifest.json" {
-			_ = os.Chmod(path, 0o600)
+		case "manifest.json":
+			if err := os.Chmod(path, 0o600); err != nil {
+				return err
+			}
 			edited++
 		}
 		return nil
-	})
+	}); err != nil {
+		t.Fatalf("fixture precondition: edit the installed plugin files: %v", err)
+	}
 	if edited < 2 {
 		t.Fatalf("fixture precondition: edited %d plugin files", edited)
 	}
@@ -569,7 +596,20 @@ func TestDeleteWithEditedPluginFiles(t *testing.T) {
 		t.Fatalf("delete with edited plugin files exited %d\n%s\n%s", code, out, errOut)
 	}
 	noOwnerWords(t, "delete", out+errOut)
-	if _, err := os.Lstat(filepath.Join(f.teamup(), "programs", "plugins", sessionManagerID)); err == nil {
-		t.Fatal("the plugin's folder was not removed")
+	mustBeGone(t, filepath.Join(f.teamup(), "programs", "plugins"), "the plugins folder")
+}
+
+func mustMode(t *testing.T, path string, want os.FileMode) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != want {
+		t.Fatalf("fixture precondition: %s is %v (%v), want mode %v", path, info, err, want)
+	}
+}
+
+func mustBeGone(t *testing.T, path, what string) {
+	t.Helper()
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("%s was not removed (%s): %v", what, path, err)
 	}
 }
