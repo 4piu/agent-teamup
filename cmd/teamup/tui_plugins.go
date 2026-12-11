@@ -7,41 +7,58 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-func readTUIPlugins(executable, dir string, snapshot *tuiSnapshot) {
+func readTUIPluginList(executable, dir string, snapshot *tuiSnapshot) {
 	var registered struct{ Plugins []plugins.Registration }
 	snapshot.pluginsErr = tuiRead(executable, dir, &registered, "plugin", "list", "--json")
-	if snapshot.pluginsErr != nil || len(registered.Plugins) == 0 {
+	if snapshot.pluginsErr != nil {
 		return
 	}
-
-	var status struct{ Plugins []plugins.PluginStatus }
-	if snapshot.room.State == "running" {
-		snapshot.pluginsErr = tuiRead(executable, dir, &status, "plugin", "status", "--json")
-		if snapshot.pluginsErr != nil {
-			if !tuiRoomStopped(dir) {
-				return
-			}
-			snapshot.pluginsErr = nil
-			snapshot.room.State = "not_running"
-			status.Plugins = nil
+	for _, registration := range registered.Plugins {
+		plugin := plugins.PluginStatus{
+			PluginID: registration.PluginID, ObservedVersion: registration.ObservedVersion,
+			SourceKind: registration.SourceKind,
 		}
+		if manifest, err := plugins.LoadManifest(registration.ManifestPath); err == nil {
+			plugin.DisplayName = manifest.DisplayName
+		}
+		snapshot.plugins = append(snapshot.plugins, plugin)
+	}
+}
+
+func readTUIPluginStatus(executable, dir string, snapshot *tuiSnapshot) {
+	if snapshot.room.State != "running" || len(snapshot.plugins) == 0 {
+		return
+	}
+	var status struct{ Plugins []plugins.PluginStatus }
+	snapshot.pluginStatusErr = tuiRead(executable, dir, &status, "plugin", "status", "--json")
+	if snapshot.pluginStatusErr != nil {
+		if tuiRoomStopped(dir) {
+			snapshot.pluginStatusErr = nil
+			snapshot.room.State = "not_running"
+		}
+		return
 	}
 	byID := make(map[string]plugins.PluginStatus, len(status.Plugins))
 	for _, plugin := range status.Plugins {
 		byID[plugin.PluginID] = plugin
 	}
-	for _, registration := range registered.Plugins {
-		plugin := byID[registration.PluginID]
-		plugin.PluginID = registration.PluginID
-		plugin.ObservedVersion = registration.ObservedVersion
-		plugin.SourceKind = registration.SourceKind
-		if plugin.DisplayName == "" {
-			if manifest, err := plugins.LoadManifest(registration.ManifestPath); err == nil {
-				plugin.DisplayName = manifest.DisplayName
-			}
+	for i, registered := range snapshot.plugins {
+		plugin, ok := byID[registered.PluginID]
+		if !ok {
+			continue
 		}
-		snapshot.plugins = append(snapshot.plugins, plugin)
+		plugin.ObservedVersion = registered.ObservedVersion
+		plugin.SourceKind = registered.SourceKind
+		if plugin.DisplayName == "" {
+			plugin.DisplayName = registered.DisplayName
+		}
+		snapshot.plugins[i] = plugin
 	}
+}
+
+func readTUIPlugins(executable, dir string, snapshot *tuiSnapshot) {
+	readTUIPluginList(executable, dir, snapshot)
+	readTUIPluginStatus(executable, dir, snapshot)
 }
 
 func (m *tuiModel) pluginRows() []tuiRow {
@@ -77,7 +94,13 @@ func (m *tuiModel) pluginRows() []tuiRow {
 			}
 			return m.invoke("Turn "+result+" "+name, name+" turned "+result+".", args...)
 		}
-		if m.roomState() != "running" {
+		switch {
+		case m.firstReads&tuiReadPluginStatus != 0:
+			row.value, row.enter = "…  "+plugin.ObservedVersion, nil
+		case m.data.pluginStatusErr != nil:
+			row.value = tuiReadFailure("plugin status", m.data.pluginStatusErr)[0].value + "  " + plugin.ObservedVersion
+			row.enter = nil
+		case m.roomState() != "running":
 			row.value = "—  " + plugin.ObservedVersion
 			row.disabled = "Start the room first."
 		}

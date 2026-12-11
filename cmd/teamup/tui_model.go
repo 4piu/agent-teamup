@@ -83,6 +83,7 @@ type tuiModel struct {
 	generation                                 uint64
 	refreshing, refreshAgain                   bool
 	firstReads                                 tuiReadSection
+	firstHistories                             int
 	awaitingSettingsRefresh                    bool
 	settingsProblems                           []string
 	spinner, busyUntil                         int
@@ -95,7 +96,7 @@ func newTUIModel(executable string) *tuiModel {
 	return &tuiModel{
 		executable: executable, cwd: status.ProjectPath, status: status,
 		width: 100, height: 30, input: textinput.New(),
-		firstReads:  tuiReadRoom | tuiReadWeb | tuiReadConfig | tuiReadAgents | tuiReadPlugins | tuiReadVersion,
+		firstReads:  tuiReadRoom | tuiReadWeb | tuiReadConfig | tuiReadAgents | tuiReadPlugins | tuiReadVersion | tuiReadHosts | tuiReadPluginStatus,
 		noColor:     noColor || colorprofile.Detect(os.Stdout, os.Environ()) == colorprofile.NoTTY,
 		hideBrowser: tuiHideBrowser(), groups: map[string]bool{"Room": true},
 	}
@@ -125,6 +126,7 @@ func (m *tuiModel) Init() tea.Cmd {
 		m.firstRead(tuiReadWeb, tuiSnapshot{}, readTUIWeb),
 		m.firstRead(tuiReadConfig, tuiSnapshot{}, readTUIConfig),
 		m.firstRead(tuiReadVersion, tuiSnapshot{}, readTUIVersion),
+		m.firstRead(tuiReadPlugins, tuiSnapshot{}, readTUIPluginList),
 		tuiTick(),
 	)
 }
@@ -144,6 +146,8 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tuiTick()
 	case tuiFirstRead:
 		return m, m.applyFirstRead(msg)
+	case tuiFirstHistory:
+		return m, m.applyFirstHistory(msg)
 	case tuiSnapshot:
 		m.refreshing = false
 		m.data = msg

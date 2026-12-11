@@ -110,3 +110,79 @@ func TestMenuKeepsPluginRegistrationsWhenRoomStopsDuringRefresh(t *testing.T) {
 	}
 	menuContains(t, m.View(), "○ Stopped", "Web UI", "—  1.2.3", "Start the room first.")
 }
+
+func TestMenuFirstListsPublishBeforeSecondaryReads(t *testing.T) {
+	t.Chdir(t.TempDir())
+	m := newTUIModel(testCommand(t, commandFixture{
+		Exit: 1, Hosts: `{"hosts":[{"host_id":"host"}]}`,
+		History: `{"items":[{"state":"pending","kind":"create"}]}`,
+		Cases: []commandFixtureCase{
+			{Contains: "plugin list --json", Output: `{"plugins":[{"plugin_id":"teamup.webui","observed_version":"1.2.3"}]}`},
+			{Contains: "plugin status --json", Output: `{"plugins":[{"plugin_id":"teamup.webui","enabled":true}]}`},
+			{Contains: "agent list --json", Output: `{"members":[{"id":"worker","kind":"agent","display_name":"Managed Worker","control_mode":"managed","worker":{"state":"running","host_id":"host","model":"worker-model"}},{"id":"own","kind":"agent","display_name":"Own Agent","presence":"online"},{"id":"new","kind":"agent","display_name":"New Agent","control_mode":"managed"}]}`},
+			{Contains: "agent hosts --json"},
+			{Contains: "agent history new --limit 1 --json"},
+			{Contains: "status --json", Output: `{"state":"running"}`},
+		}}))
+	initial := m.Init()().(tea.BatchMsg)
+	if len(initial) != 6 {
+		t.Fatal("plugin list was not started independently of room status")
+	}
+	m.tab = pluginsTab
+	if _, cmd := m.Update(initial[4]()); cmd != nil {
+		t.Fatal("plugin status started before the room status result")
+	}
+	checkPluginPending := func() {
+		t.Helper()
+		row := menuRow(t, m, "teamup.webui")
+		if row.name != "Web UI" || row.value != "…  1.2.3" || menuEnter(t, m, row.id) != nil {
+			t.Fatalf("plugin list result while status is pending: %+v", row)
+		}
+	}
+	checkPluginPending()
+
+	_, cmd := m.Update(initial[0]())
+	reads := cmd().(tea.BatchMsg)
+	// Deliver only the agent list. Hold back hosts and plugin status.
+	_, history := m.Update(reads[0]())
+	m.tab = agentsTab
+	for _, want := range []struct{ id, name, value, suffix string }{
+		{"worker", "Managed Worker", "…", "  worker-model"},
+		{"own", "Own Agent", "Online", ""},
+		{"new", "New Agent", "…", ""},
+	} {
+		row := menuRow(t, m, want.id)
+		if row.name != want.name || row.value != want.value || row.suffix != want.suffix {
+			t.Errorf("agent list result while hosts are pending: %+v", row)
+		}
+	}
+	if cmd := menuEnter(t, m, "add"); cmd != nil || m.creation != nil {
+		t.Fatal("Add an agent was available while hosts were pending")
+	}
+	if cmd := menuEnter(t, m, "worker"); cmd != nil || m.agentID != "" {
+		t.Fatal("managed worker controls were offered while hosts were pending")
+	}
+	m.Update(history())
+	if row := menuRow(t, m, "new"); row.value != "Creating…" {
+		t.Fatalf("history did not resolve the agent state while hosts were pending: %+v", row)
+	}
+	if row := menuRow(t, m, "worker"); row.value != "…" {
+		t.Fatalf("history changed the worker state before hosts returned: %+v", row)
+	}
+	m.Update(reads[1]())
+	if row := menuRow(t, m, "worker"); row.value != "Idle" {
+		t.Fatalf("hosts did not resolve the worker state: %+v", row)
+	}
+
+	m.tab = pluginsTab
+	checkPluginPending()
+	m.Update(reads[2]())
+	if row := menuRow(t, m, "teamup.webui"); row.value != "On  1.2.3" {
+		t.Fatalf("status did not resolve the plugin state: %+v", row)
+	}
+	cmd = menuEnter(t, m, "teamup.webui")
+	if cmd == nil || strings.Join(m.command.args, " ") != "plugin disable teamup.webui" {
+		t.Fatal("plugin status did not enable the toggle")
+	}
+	t.Cleanup(m.cancel)
+}

@@ -23,7 +23,8 @@ type tuiAgent struct {
 	MailPaused                     bool   `json:"mail_paused"`
 	Activity                       *struct{ Status string }
 	Worker                         *chat.Worker
-	creating                       bool
+	creating, historyPending       bool
+	historyErr                     error
 }
 
 type tuiHost struct {
@@ -43,50 +44,87 @@ var tuiApps = [...]tuiApp{
 	{"antigravity", "Antigravity", "antigravity-acp", "agy"},
 }
 
-func readTUIAgents(executable, dir string, snapshot *tuiSnapshot) {
+func readTUIAgentList(executable, dir string, snapshot *tuiSnapshot) {
 	if snapshot.roomErr != nil || snapshot.room.State != "running" {
 		return
 	}
-	var agents struct{ Members []tuiAgent }
-	var hosts struct{ Hosts []tuiHost }
-	snapshot.agentsErr = tuiRead(executable, dir, &agents, "agent", "list", "--json")
+	var response struct{ Members []tuiAgent }
+	snapshot.agentsErr = tuiRead(executable, dir, &response, "agent", "list", "--json")
 	if snapshot.agentsErr != nil {
+		if tuiRoomStopped(dir) {
+			snapshot.agentsErr = nil
+			snapshot.room.State = "not_running"
+		}
 		return
 	}
-	snapshot.agentsErr = tuiRead(executable, dir, &hosts, "agent", "hosts", "--json")
-	if snapshot.agentsErr != nil {
-		return
-	}
-	snapshot.hosts = hosts.Hosts
-	for _, agent := range agents.Members {
-		if agent.Kind != "agent" || agent.Membership == "dismissed" {
-			continue
+	for _, agent := range response.Members {
+		if agent.Kind == "agent" && agent.Membership != "dismissed" {
+			snapshot.agents = append(snapshot.agents, agent)
 		}
-		if agent.ControlMode == "managed" && agent.Worker == nil {
-			var history struct {
-				Items []struct{ State, Kind string }
-			}
-			err := tuiRead(executable, dir, &history, "agent", "history", agent.ID, "--limit", "1", "--json")
-			if err != nil {
-				snapshot.agentsErr = err
-				return
-			}
-			if len(history.Items) > 0 {
-				first := history.Items[0]
-				agent.creating = first.State == "pending" && (first.Kind == "create" || first.Kind == "add_existing")
-			}
-		}
-		snapshot.agents = append(snapshot.agents, agent)
 	}
 	sort.SliceStable(snapshot.agents, func(i, j int) bool {
 		return strings.ToLower(snapshot.agents[i].Name) < strings.ToLower(snapshot.agents[j].Name)
 	})
 }
 
+func readTUIAgentHosts(executable, dir string, snapshot *tuiSnapshot) {
+	if snapshot.roomErr != nil || snapshot.room.State != "running" {
+		return
+	}
+	var response struct{ Hosts []tuiHost }
+	snapshot.hostsErr = tuiRead(executable, dir, &response, "agent", "hosts", "--json")
+	if snapshot.hostsErr != nil && tuiRoomStopped(dir) {
+		snapshot.hostsErr = nil
+		snapshot.room.State = "not_running"
+	}
+	snapshot.hosts = response.Hosts
+}
+
+func readTUIAgentHistory(executable, dir, id string) (bool, error) {
+	var history struct {
+		Items []struct{ State, Kind string }
+	}
+	if err := tuiRead(executable, dir, &history, "agent", "history", id, "--limit", "1", "--json"); err != nil {
+		return false, err
+	}
+	if len(history.Items) == 0 {
+		return false, nil
+	}
+	first := history.Items[0]
+	return first.State == "pending" && (first.Kind == "create" || first.Kind == "add_existing"), nil
+}
+
+func readTUIAgents(executable, dir string, snapshot *tuiSnapshot) {
+	readTUIAgentList(executable, dir, snapshot)
+	if snapshot.agentsErr != nil {
+		return
+	}
+	readTUIAgentHosts(executable, dir, snapshot)
+	if snapshot.hostsErr != nil {
+		snapshot.agentsErr = snapshot.hostsErr
+		return
+	}
+	for i := range snapshot.agents {
+		agent := &snapshot.agents[i]
+		if agent.ControlMode == "managed" && agent.Worker == nil {
+			agent.creating, snapshot.agentsErr = readTUIAgentHistory(executable, dir, agent.ID)
+			if snapshot.agentsErr != nil {
+				return
+			}
+		}
+	}
+}
+
 func (m *tuiModel) agentBadge(agent tuiAgent) (string, string) {
 	var badge string
 	switch {
 	case agent.Worker != nil:
+		if m.firstReads&tuiReadHosts != 0 {
+			return "…", ""
+		}
+		if m.data.hostsErr != nil {
+			return tuiReadFailure("agent hosts", m.data.hostsErr)[0].value, ""
+		}
 		switch agent.Worker.State {
 		case "starting":
 			badge = "Starting"
@@ -109,6 +147,10 @@ func (m *tuiModel) agentBadge(agent tuiAgent) (string, string) {
 		if m.agentHost(agent.Worker.HostID) == nil {
 			badge = "Agent manager offline"
 		}
+	case agent.historyPending:
+		return "…", ""
+	case agent.historyErr != nil:
+		return tuiReadFailure("agent history", agent.historyErr)[0].value, ""
 	case agent.creating:
 		badge = "Creating…"
 	case agent.ControlMode == "managed":
@@ -234,18 +276,27 @@ func (m *tuiModel) agentRows() []tuiRow {
 		if agent.Worker != nil && tuiText(agent.Worker.Model) != "" {
 			suffix += "  " + *agent.Worker.Model
 		}
-		rows = append(rows, tuiRow{id: agent.ID, name: agent.Name, value: badge, suffix: suffix, colour: colour, meaning: "See this agent's controls.", enter: func() tea.Cmd {
+		row := tuiRow{id: agent.ID, name: agent.Name, value: badge, suffix: suffix, colour: colour, meaning: "See this agent's controls.", enter: func() tea.Cmd {
 			m.agentID, m.agentRow = agent.ID, ""
 			m.offset[agentsTab] = 0
 			return nil
-		}})
+		}}
+		if agent.historyPending || agent.historyErr != nil || (agent.Worker != nil && (m.firstReads&tuiReadHosts != 0 || m.data.hostsErr != nil)) {
+			row.enter = nil
+		}
+		rows = append(rows, row)
 	}
 	add := tuiRow{id: "add", name: "+ Add an agent", action: true, meaning: "Create an agent managed by this room.", enter: func() tea.Cmd {
 		m.creation = &tuiCreation{}
 		m.agentRow = "app"
 		return m.chooseApp()
 	}}
-	if len(m.data.hosts) == 0 {
+	switch {
+	case m.firstReads&(tuiReadHosts|tuiReadConfig) != 0:
+		add.value, add.enter = "…", nil
+	case m.data.hostsErr != nil:
+		add.value, add.enter = tuiReadFailure("agent hosts", m.data.hostsErr)[0].value, nil
+	case len(m.data.hosts) == 0:
 		add.disabled = "Turn on the Agent manager in Plugins first."
 	}
 	connect := tuiRow{id: "connect", name: "+ Connect a coding app", action: true, meaning: "Connect a coding app on this computer.", enter: func() tea.Cmd {

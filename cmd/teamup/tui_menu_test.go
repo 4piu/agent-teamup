@@ -141,6 +141,12 @@ func TestMenuFirstFrameWaitsForReadValues(t *testing.T) {
 	for tab, names := range [][]string{roomRows, {""}, {""}, {""}, {"Version", "Release channel"}} {
 		m.tab = tuiTab(tab)
 		frame := m.View()
+		if names[0] == "" {
+			rows := m.rows()
+			if len(rows) != 1 || rows[0].name != "" || rows[0].value != "…" {
+				t.Errorf("%s: want one unnamed pending row, got %+v", tabNames[tab], rows)
+			}
+		}
 		for _, name := range names {
 			hasPendingValue := false
 			for _, line := range strings.Split(frame, "\n") {
@@ -185,7 +191,7 @@ func TestMenuFirstFrameWaitsForReadValues(t *testing.T) {
 		t.Fatal("running web server did not offer Stop")
 	}
 	t.Cleanup(m.cancel)
-	for _, section := range []tuiReadSection{tuiReadAgents, tuiReadConfig, tuiReadPlugins, tuiReadVersion} {
+	for _, section := range []tuiReadSection{tuiReadAgents, tuiReadConfig, tuiReadPlugins, tuiReadVersion, tuiReadHosts} {
 		m.Update(tuiFirstRead{section: section})
 	}
 	before := m.View()

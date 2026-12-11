@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -29,13 +30,14 @@ type tuiSnapshot struct {
 	version                               tuiVersion
 	versionErr                            error
 	plugins                               []plugins.PluginStatus
-	pluginsErr                            error
+	pluginsErr, pluginStatusErr           error
 	room                                  tuiRoomStatus
 	web                                   tuiWebStatus
 	config                                httpapi.ConfigDocument
 	roomErr, webErr, configErr, agentsErr error
 	agents                                []tuiAgent
 	hosts                                 []tuiHost
+	hostsErr                              error
 	afterSettingsSave                     bool
 }
 
@@ -48,6 +50,8 @@ const (
 	tuiReadAgents
 	tuiReadPlugins
 	tuiReadVersion
+	tuiReadHosts
+	tuiReadPluginStatus
 )
 
 type tuiFirstRead struct {
@@ -66,14 +70,14 @@ func (m *tuiModel) firstRead(section tuiReadSection, snapshot tuiSnapshot, read 
 func (m *tuiModel) applyFirstRead(read tuiFirstRead) tea.Cmd {
 	m.firstReads &^= read.section
 	next := read.snapshot
+	var commands []tea.Cmd
 	switch read.section {
 	case tuiReadRoom:
 		m.data.room, m.data.roomErr = next.room, next.roomErr
-		// Agent and plugin reads use the returned room state to decide
-		// whether to query the running room.
-		return tea.Batch(
-			m.firstRead(tuiReadAgents, next, readTUIAgentsAndCheckRoom),
-			m.firstRead(tuiReadPlugins, next, readTUIPlugins),
+		commands = append(commands,
+			m.firstRead(tuiReadAgents, next, readTUIAgentList),
+			m.firstRead(tuiReadHosts, next, readTUIAgentHosts),
+			m.firstPluginStatus(),
 		)
 	case tuiReadWeb:
 		m.data.web, m.data.webErr = next.web, next.webErr
@@ -82,18 +86,78 @@ func (m *tuiModel) applyFirstRead(read tuiFirstRead) tea.Cmd {
 	case tuiReadVersion:
 		m.data.version, m.data.versionErr = next.version, next.versionErr
 	case tuiReadAgents:
-		m.data.agents, m.data.hosts, m.data.agentsErr = next.agents, next.hosts, next.agentsErr
+		m.data.agents, m.data.agentsErr = next.agents, next.agentsErr
+		for i := range m.data.agents {
+			agent := &m.data.agents[i]
+			if agent.ControlMode == "managed" && agent.Worker == nil {
+				agent.historyPending = true
+				m.firstHistories++
+				executable, dir, id := m.executable, m.cwd, agent.ID
+				commands = append(commands, func() tea.Msg {
+					creating, err := readTUIAgentHistory(executable, dir, id)
+					return tuiFirstHistory{id: id, creating: creating, err: err, roomStopped: err != nil && tuiRoomStopped(dir)}
+				})
+			}
+		}
+		m.noteFirstReadRoomStop(next.room)
+	case tuiReadHosts:
+		m.data.hosts, m.data.hostsErr = next.hosts, next.hostsErr
 		m.noteFirstReadRoomStop(next.room)
 	case tuiReadPlugins:
 		m.data.plugins, m.data.pluginsErr = next.plugins, next.pluginsErr
+		commands = append(commands, m.firstPluginStatus())
+	case tuiReadPluginStatus:
+		m.data.plugins, m.data.pluginStatusErr = next.plugins, next.pluginStatusErr
 		m.noteFirstReadRoomStop(next.room)
 	}
-	if m.firstReads == 0 {
-		m.refreshing = false
-		if m.refreshAgain {
-			m.refreshAgain = false
-			return m.requestRefresh()
+	return tea.Batch(append(commands, m.finishFirstReads())...)
+}
+
+// The local list is independent of room status. Only the status query needs
+// both the registrations and confirmation that the room is running.
+func (m *tuiModel) firstPluginStatus() tea.Cmd {
+	if m.firstReads&(tuiReadRoom|tuiReadPlugins) != 0 {
+		return nil
+	}
+	if m.data.room.State != "running" || len(m.data.plugins) == 0 {
+		m.firstReads &^= tuiReadPluginStatus
+		return nil
+	}
+	return m.firstRead(tuiReadPluginStatus, tuiSnapshot{
+		room: m.data.room, plugins: slices.Clone(m.data.plugins),
+	}, readTUIPluginStatus)
+}
+
+type tuiFirstHistory struct {
+	id                    string
+	creating, roomStopped bool
+	err                   error
+}
+
+func (m *tuiModel) applyFirstHistory(read tuiFirstHistory) tea.Cmd {
+	if read.roomStopped {
+		m.data.room.State = "not_running"
+		read.err = nil
+	}
+	for i := range m.data.agents {
+		agent := &m.data.agents[i]
+		if agent.ID == read.id && agent.historyPending {
+			agent.creating, agent.historyErr, agent.historyPending = read.creating, read.err, false
+			m.firstHistories--
+			break
 		}
+	}
+	return m.finishFirstReads()
+}
+
+func (m *tuiModel) finishFirstReads() tea.Cmd {
+	if m.firstReads != 0 || m.firstHistories != 0 {
+		return nil
+	}
+	m.refreshing = false
+	if m.refreshAgain {
+		m.refreshAgain = false
+		return m.requestRefresh()
 	}
 	return nil
 }
