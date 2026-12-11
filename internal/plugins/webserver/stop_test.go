@@ -121,3 +121,61 @@ func TestConsumeStopKeepsRequestPublishedWhileReading(t *testing.T) {
 		t.Fatalf("current request was not consumed: %v, %v", stop, err)
 	}
 }
+
+func TestConsumeStopDiscardsInvalidFileBeforeCurrentRequest(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		mode          os.FileMode
+		withDirectory bool
+	}{
+		{name: "public file", mode: 0o644},
+		{name: "unreadable file", mode: 0o000},
+		{name: "directory with contents", withDirectory: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			directory := t.TempDir()
+			current := Generation{PID: os.Getpid(), StartedAt: time.Now().UTC()}
+			path := filepath.Join(directory, stopRequestFile)
+			if test.withDirectory {
+				if err := os.Mkdir(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(path, "keep"), []byte("preserve me"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if runtime.GOOS == "windows" {
+					t.Skip("Unix file modes")
+				}
+				if err := RequestStop(directory, current); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(path, test.mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stop, err := ConsumeStop(directory, current)
+			if stop {
+				t.Error("invalid file stopped the server")
+			}
+			if err != nil {
+				t.Errorf("invalid file returned an error: %v", err)
+			}
+			if err := RequestStop(directory, current); err != nil {
+				t.Fatal(err)
+			}
+			if stop, err := ConsumeStop(directory, current); !stop || err != nil {
+				t.Fatalf("invalid file blocked the current request: %v, %v", stop, err)
+			}
+			if test.withDirectory {
+				paths, err := filepath.Glob(filepath.Join(directory, "*", "*", "keep"))
+				if err != nil || len(paths) != 1 {
+					t.Fatalf("discarded directory contents = %v, %v", paths, err)
+				}
+				if data, err := os.ReadFile(paths[0]); string(data) != "preserve me" || err != nil {
+					t.Fatalf("discarded directory contents = %q, %v", data, err)
+				}
+			}
+		})
+	}
+}

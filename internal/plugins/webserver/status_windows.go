@@ -22,6 +22,15 @@ func trySharedLock(file *os.File) error {
 	return localruntime.UnlockFile(file)
 }
 
+func invalidStatusFile(err error) bool {
+	var refusal *project.PathAccessRefusal
+	return errors.As(err, &refusal)
+}
+
+func directoryNotEmpty(err error) bool {
+	return errors.Is(err, windows.ERROR_DIR_NOT_EMPTY)
+}
+
 func openStatus(path string) (*os.File, error) {
 	return project.OpenPrivatePath(path, windows.GENERIC_READ, windows.OPEN_EXISTING, false)
 }

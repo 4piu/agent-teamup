@@ -46,28 +46,62 @@ func consumeStop(directory string, generation Generation, read func(string) (sto
 	// Only the lock-owning server consumes requests. Move the current file
 	// aside before reading it so cleanup cannot unlink a later publication.
 	// An unfinished claim must be retried before it can be replaced.
-	if _, err := os.Lstat(claimed); errors.Is(err, os.ErrNotExist) {
+	info, err := os.Lstat(claimed)
+	if errors.Is(err, os.ErrNotExist) {
 		if err := os.Rename(path, claimed); errors.Is(err, os.ErrNotExist) {
 			return false, nil
 		} else if err != nil {
 			return false, err
 		}
-	} else if err != nil {
-		return false, err
+		info, err = os.Lstat(claimed)
 	}
-	request, valid, err := read(claimed)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
-	if err := os.Remove(claimed); err != nil && !errors.Is(err, os.ErrNotExist) {
+
+	var matches bool
+	if info.Mode().IsRegular() {
+		request, valid, err := read(claimed)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+		matches = err == nil && valid && request.FormatVersion == 1 && request.Equal(generation)
+	}
+	if err := removeStopClaim(claimed, info.IsDir()); err != nil {
 		return false, err
 	}
-	return valid && request.FormatVersion == 1 && request.Equal(generation), nil
+	return matches, nil
+}
+
+func removeStopClaim(path string, directory bool) error {
+	err := os.Remove(path)
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if !directory || !directoryNotEmpty(err) {
+		return err
+	}
+	// Preserve unknown files inside an invalid directory while clearing the claim.
+	parent, err := os.MkdirTemp(filepath.Dir(path), ".discarded-stop-*")
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(path, filepath.Join(parent, filepath.Base(path))); err != nil {
+		_ = os.Remove(parent)
+		return err
+	}
+	return nil
 }
 
 func readStopRequest(path string) (stopRequest, bool, error) {
 	var request stopRequest
 	file, err := openStatus(path)
+	if invalidStatusFile(err) {
+		return request, false, nil
+	}
 	if err != nil {
 		return request, false, err
 	}

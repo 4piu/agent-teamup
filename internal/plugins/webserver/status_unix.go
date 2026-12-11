@@ -19,9 +19,27 @@ func trySharedLock(file *os.File) error {
 	return unix.Flock(int(file.Fd()), unix.LOCK_SH|unix.LOCK_NB)
 }
 
+var errStatusNotPrivate = errors.New("Web UI server status is not private")
+
+func invalidStatusFile(err error) bool {
+	return errors.Is(err, errStatusNotPrivate) || errors.Is(err, unix.ELOOP)
+}
+
+func directoryNotEmpty(err error) bool {
+	return errors.Is(err, unix.ENOTEMPTY) || errors.Is(err, unix.EEXIST)
+}
+
+func privateStatus(stat unix.Stat_t) bool {
+	return stat.Uid == uint32(os.Geteuid()) && stat.Mode&0o777 == 0o600 && stat.Mode&unix.S_IFMT == unix.S_IFREG
+}
+
 func openStatus(path string) (*os.File, error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
+		var stat unix.Stat_t
+		if errors.Is(err, unix.EACCES) && unix.Lstat(path, &stat) == nil && !privateStatus(stat) {
+			return nil, errStatusNotPrivate
+		}
 		return nil, err
 	}
 	file := os.NewFile(uintptr(fd), path)
@@ -30,9 +48,9 @@ func openStatus(path string) (*os.File, error) {
 		_ = file.Close()
 		return nil, err
 	}
-	if stat.Uid != uint32(os.Geteuid()) || stat.Mode&0o777 != 0o600 || stat.Mode&unix.S_IFMT != unix.S_IFREG {
+	if !privateStatus(stat) {
 		_ = file.Close()
-		return nil, errors.New("Web UI server status is not private")
+		return nil, errStatusNotPrivate
 	}
 	return file, nil
 }
