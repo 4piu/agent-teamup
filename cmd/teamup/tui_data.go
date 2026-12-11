@@ -23,6 +23,8 @@ type tuiWebStatus struct {
 }
 
 type tuiSnapshot struct {
+	version                               tuiVersion
+	versionErr                            error
 	plugins                               []plugins.PluginStatus
 	pluginsErr                            error
 	room                                  tuiRoomStatus
@@ -72,6 +74,7 @@ func readTUISnapshot(executable, dir string) tuiSnapshot {
 		snapshot.config = document.Configuration
 	})
 	work.Go(func() { readTUIPlugins(executable, dir, &snapshot) })
+	work.Go(func() { readTUIVersion(executable, dir, &snapshot) })
 	work.Wait()
 	return snapshot
 }
