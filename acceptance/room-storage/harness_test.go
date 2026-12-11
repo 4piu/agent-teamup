@@ -64,7 +64,11 @@ type fixture struct {
 	sockCache     string
 }
 
-func newFixture(t *testing.T) *fixture {
+func newFixture(t *testing.T) *fixture { return newFixtureMode(t, 0o700) }
+
+// newFixtureMode is newFixture with the case folder and the project folder
+// created at folderMode (0775 gives the shared-folder setup people use).
+func newFixtureMode(t *testing.T, folderMode os.FileMode) *fixture {
 	t.Helper()
 	if err := os.MkdirAll(scratchParent(), 0o700); err != nil {
 		t.Fatal(err)
@@ -73,9 +77,19 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(root, folderMode); err != nil {
+		t.Fatal(err)
+	}
 	f := &fixture{t: t, root: root, project: filepath.Join(root, "project")}
 	for _, path := range []string{f.project, filepath.Join(root, "home"), filepath.Join(root, "run")} {
-		if err := os.Mkdir(path, 0o700); err != nil {
+		mode := os.FileMode(0o700)
+		if path == f.project {
+			mode = folderMode
+		}
+		if err := os.Mkdir(path, mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, mode); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -367,7 +381,7 @@ func (f *fixture) sendCLI(channel, to, text string) (string, int) {
 // --- scripted agent connection ----------------------------------------------
 
 // protocolField adds connector_protocol, the JSON integer 1 in this release
-//. STORAGE_FIXTURE_CONNECTOR_PROTOCOL=none sends no field, which the baseline
+// . STORAGE_FIXTURE_CONNECTOR_PROTOCOL=none sends no field, which the baseline
 // build needs because it rejects unknown fields.
 func protocolField(body map[string]any) map[string]any {
 	if os.Getenv("STORAGE_FIXTURE_CONNECTOR_PROTOCOL") != "none" {

@@ -401,6 +401,7 @@ stty_wrapper='stty -g >"$1/stty-before"; "${@:2}"; status=$?; stty -g >"$1/stty-
 expect_mode_775() { # the folder's mode, read with Python so it is the same on every platform
   expect "$1 has mode 0775" "$py" -I -c 'import os, stat, sys; sys.exit(stat.S_IMODE(os.stat(sys.argv[1]).st_mode) != 0o775)' "$2"
 }
+stat_mode() { "$py" -I -c 'import os, stat, sys; print(format(stat.S_IMODE(os.stat(sys.argv[1]).st_mode), "o"))' "$1"; }
 expect_terminal_restored() {
   expect "terminal settings restored" bash -c '[[ -s $1/stty-before ]] && cmp -s "$1/stty-before" "$1/stty-after"' _ "$work/case-$case_name"
 }
@@ -445,6 +446,30 @@ expect "unchosen app has no connector config in the project" test ! -e "$proj/.c
 expect_terminal_restored
 stop_rooms
 mode=plain
+
+# A person who opens up their own state folder (chmod -R go+rX .teamup) keeps
+# the plugins they installed before: after a restart the Web UI page answers and
+# the diagnostics run, and nothing refuses for a folder's mode or owner.
+new_case launcher-opened-state-folder
+mkdir -p "$proj" "$home/.local/bin"
+chmod 775 "$proj" "$work/case-$case_name"
+tar -xzf "$work/r-$stable1/teamup_${stable1}_${platform}.tar.gz" -C "$home/.local/bin" teamup
+mode=tty
+dialogue=("$(setup_question)" y "$checklist_help" $'key:\r' "Stop the room" key:q)
+run_child "$home/.local/bin/teamup"
+expect_rc 0
+expect_order "$(setup_question)" "$checklist_title" "✓ Install Web UI" "✓ Install Agent manager" "✓ Start the room" "Room running."
+mode=plain
+expect "Web UI installed before the chmod" test "$(toolchain 'd["plugins"]["teamup.webui"]["version"]')" = "$stable1"
+expect "state folder opened up" chmod -R go+rX "$proj/.teamup"
+expect "state folder is now group- and world-readable" test "$(stat_mode "$proj/.teamup")" = 755 -a "$(stat_mode "$proj/.teamup/project.json")" = 644
+expect "stop the room" teamup stop
+expect "start the room again" teamup start
+expect "start the web page server again" teamup web start
+expect "web page server answers after the restart" bash -c 'for _ in $(seq 40); do url=$(cd "$1" && env -i HOME="$2" PATH="$3" "$2/.local/bin/teamup" web status 2>/dev/null | sed -n "s/^Address: //p"); [[ -n $url ]] && curl -fsS -o /dev/null "$url" && exit 0; sleep 0.5; done; exit 1' _ "$proj" "$home" "$work/bin"
+if teamup check >"$out.check" 2>&1; then ok; else bad "teamup check exited non-zero"; sed 's/^/    | /' "$out.check"; fi
+expect "diagnostics make no mode or owner complaint" bash -c '! grep -Eqi "unsafe|group-writable|world-writable|owned by" "$1"' _ "$out.check"
+stop_rooms
 
 new_case launcher-checklist-cancelled
 mkdir -p "$proj" "$home/.local/bin"
