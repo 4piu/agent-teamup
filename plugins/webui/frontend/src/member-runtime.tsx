@@ -1,4 +1,5 @@
 import {Icon} from "./icons";
+import {useMessageFromCard} from "./message-from-card";
 import {memberContext} from "./composition";
 import {adapterName, newestPendingCommand, PendingWorkerStatus} from "./worker-ui";
 import {MemberPresence} from "./member-presence";
@@ -34,7 +35,7 @@ export function appName(member: Pick<Member, "runtime">): string | undefined {
  * A member's profile card (artboards 1 and 6): who they are and how they are doing, from what Teamup observed, with the
  * actions at the foot. A popover on a wide screen and a sheet below 640 px put the same content in front of the person.
  */
-export type CardAction = "model" | "autocompact" | "conversation" | "commands";
+export type CardAction = "model" | "autocompact" | "conversation" | "commands" | "message";
 export function cardOffers(member: Member, operator: boolean, hostsLoaded: boolean, hosts: WorkerHost[]) {
   const online = hostsLoaded && !hostOffline(member, hosts);
   const offer = adapterOffer(member, hosts);
@@ -54,6 +55,8 @@ export function BoundMemberCard({member, controller, titleID, onClose, onAction,
   const operator = room.snapshot?.caller.role === "operator";
   const project = useSyncExternalStore(useCallback(listener => controller.project.subscribe(listener), [controller]), useCallback(() => controller.project.current(), [controller]), useCallback(() => controller.project.current(), [controller]));
   const offers = cardOffers(member, operator, workers.hostsLoaded, workers.hosts);
+  const messaging = useMessageFromCard();
+  const canMessage = Boolean(onAction && messaging?.canMessage(member.id));
   const retry = operator && ownerLimitHold(member);
   const [retrying, setRetrying] = useState(false), [retryError, setRetryError] = useState<Text>();
   const tryNow = async () => {
@@ -70,7 +73,10 @@ export function BoundMemberCard({member, controller, titleID, onClose, onAction,
       <MemberCardBody member={member} managerOffline={workers.hostsLoaded && hostOffline(member, workers.hosts)} changes={{[t("memberCard.fact.model")]: offers.model ? change("model") : undefined, [t("memberCard.fact.autocompact")]: offers.autocompact ? change("autocompact") : undefined}}/>
       {retryError && <Alert tone="error" title={say(retryError)}/>}
       {retry && <div className="member-card-footer"><Button size="sm" disabled={retrying} onClick={()=>void tryNow()}>{t("member.tryNow")}</Button></div>}
-      {(offers.conversation || offers.commands) && <div className="member-card-footer"><Button size="sm" onClick={() => onAction?.(offers.conversation ? "conversation" : "commands")}>{offers.conversation ? t("memberCard.conversation") : t("memberCard.actions")}</Button></div>}</>}</>;
+      {(offers.conversation || offers.commands || canMessage) && <div className="member-card-footer">
+        {(offers.conversation || offers.commands) && <Button size="sm" onClick={() => onAction?.(offers.conversation ? "conversation" : "commands")}>{offers.conversation ? t("memberCard.conversation") : t("memberCard.actions")}</Button>}
+        {canMessage && <Button size="sm" variant="outline" aria-label={t("memberCard.messageName", {name: member.display_name})} onClick={() => onAction?.("message")}>{t("memberCard.message")}</Button>}
+      </div>}</>}</>;
 }
 
 function commandKind(kind: string): string | undefined {

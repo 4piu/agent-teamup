@@ -6,6 +6,7 @@ import {useComposerSendFocus} from "./compose-focus";
 import {createTextMirror, keepCaretInView, oneOrdinaryCharacter} from "./caret-view";
 import {cancelReply, rememberAddressing} from "./reply-cancel";
 import {RecipientPicker} from "./recipient-picker";
+import {MessageFromCardContext} from "./message-from-card";
 import {observeRecipientStrip} from "./recipient-strip";
 import {memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject} from "react";
 import {useConversationFocus, useConversationVirtual} from "./conversation-virtual";
@@ -763,6 +764,17 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
     setRosterOpen(false);
     requestAnimationFrame(() => composerRef.current?.focus());
   };
+  // A member card starts a message from the same recipient eligibility as the picker; it exists only while the composer does.
+  const messageFromCard = (target: Member) => {
+    editDraft({recipients: [target.id], everyone: false});
+    setRosterOpen(false);
+    const focusEnd = () => { const box = composerRef.current; if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); } };
+    requestAnimationFrame(() => { focusEnd(); window.setTimeout(focusEnd, 0); });
+  };
+  const messageFromCardNow = useRef(messageFromCard);
+  messageFromCardNow.current = messageFromCard;
+  const composerOpen = Boolean(snapshot && selected && selected.kind !== "private_mail" && !crossView);
+  const messageFromCardValue = useMemo(() => composerOpen ? {canMessage: (id: string) => rosterMembers.some(member => member.id === id), message: (target: Member) => messageFromCardNow.current(target)} : null, [composerOpen, rosterMembers]);
   // The roster rows compare their actions by identity, so this one is stable and calls the current handler.
   const messageMemberNow = useRef(messageMember);
   messageMemberNow.current = messageMember;
@@ -797,7 +809,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
     };
   });
 
-  return <AvatarContext.Provider value={rowMembers.map}><div className="app-shell" data-phone-search-open={phone && searchOpen ? "true" : undefined} data-drawer-open={channelsOpen || rosterOpen ? "true" : undefined} style={panels.style}>
+  return <AvatarContext.Provider value={rowMembers.map}><MessageFromCardContext.Provider value={messageFromCardValue}><div className="app-shell" data-phone-search-open={phone && searchOpen ? "true" : undefined} data-drawer-open={channelsOpen || rosterOpen ? "true" : undefined} style={panels.style}>
     <TooltipLayer />
     <nav className="skip-links" aria-label={t("app.skipLinks")}>
       <a href="#message-scroller">{t("app.skipMessages")}</a>
@@ -1090,7 +1102,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
             theme={theme} accent={accent} motion={motion} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll} markReadOnScroll={markReadOnScroll} errorReports={errorReports} />}
           access={browserAccess && <TrustedClientSettings access={browserAccess} />} />}</Presence>
   {removal.dialog}
-  </div></AvatarContext.Provider>;
+  </div></MessageFromCardContext.Provider></AvatarContext.Provider>;
 }
 
 function restoreFocus(target: React.RefObject<HTMLElement | null>): void {

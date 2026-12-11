@@ -675,6 +675,8 @@
   "memberCard.limitsNotReported": "non signalé par {{adapter}}",
   "memberCard.loadActionsFailed": "Impossible de charger les actions. {{error}}",
   "memberCard.managerOfflineReported": "Gestionnaire d'agents hors ligne · dernier signalement",
+  "memberCard.message": "Message",
+  "memberCard.messageName": "Envoyer un message à {{name}}",
   "memberCard.noActions": "Aucune action pour l'instant.",
   "memberCard.noneLeft": "Aucun restant",
   "memberCard.notReported": "Non signalé",

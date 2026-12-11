@@ -675,6 +675,8 @@
   "memberCard.limitsNotReported": "no informado por {{adapter}}",
   "memberCard.loadActionsFailed": "No se pudieron cargar las acciones. {{error}}",
   "memberCard.managerOfflineReported": "Gestor de agentes sin conexión · último informe",
+  "memberCard.message": "Mensaje",
+  "memberCard.messageName": "Enviar mensaje a {{name}}",
   "memberCard.noActions": "Aún no hay acciones.",
   "memberCard.noneLeft": "No queda ninguno",
   "memberCard.notReported": "No informado",

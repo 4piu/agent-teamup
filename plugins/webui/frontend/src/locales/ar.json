@@ -738,6 +738,8 @@
   "memberCard.limitsNotReported": "لم يبلغ {{adapter}} عنها",
   "memberCard.loadActionsFailed": "تعذر تحميل الإجراءات. {{error}}",
   "memberCard.managerOfflineReported": "مدير الوكلاء غير متصل · آخر ما تم الإبلاغ عنه",
+  "memberCard.message": "مراسلة",
+  "memberCard.messageName": "مراسلة {{name}}",
   "memberCard.noActions": "لا توجد إجراءات بعد.",
   "memberCard.noneLeft": "لم يتبق شيء",
   "memberCard.notReported": "لم يتم الإبلاغ",

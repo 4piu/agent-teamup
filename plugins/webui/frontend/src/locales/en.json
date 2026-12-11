@@ -654,6 +654,8 @@
   "memberCard.limitsNotReported": "not reported by {{adapter}}",
   "memberCard.loadActionsFailed": "Couldn't load the actions. {{error}}",
   "memberCard.managerOfflineReported": "Agent manager offline · last reported",
+  "memberCard.message": "Message",
+  "memberCard.messageName": "Message {{name}}",
   "memberCard.noActions": "No actions yet.",
   "memberCard.noneLeft": "None left",
   "memberCard.notReported": "Not reported",

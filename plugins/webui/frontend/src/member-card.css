@@ -52,7 +52,9 @@
 .member-card-footer { display: flex; justify-content: flex-end; align-items: center; }
 .member-card-content:empty, .member-facts:empty, .member-card-footer:empty { display: none; }
 .member-card-footer .conversation-button { margin-top: 0; }
-.member-sheet .member-card-footer .ui-button { min-height: 2.75rem; width: 100%; }
+.member-card-footer .ui-button { flex: none; white-space: nowrap; }
+/* On the sheet one button fills the row; two share it, neither below its text. */
+.member-sheet .member-card-footer .ui-button { min-height: 2.75rem; flex: 1 0 auto; }
 .member-sheet .ui-sheet-body { display: grid; gap: var(--space-2_5); }
 .member-card-name-line{min-width:0}
 .member-card-head[data-managed] > .member-avatar,

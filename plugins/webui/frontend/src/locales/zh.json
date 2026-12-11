@@ -633,6 +633,8 @@
   "memberCard.limitsNotReported": "{{adapter}} 未上报",
   "memberCard.loadActionsFailed": "无法加载操作。{{error}}",
   "memberCard.managerOfflineReported": "智能体管理器离线 · 上次上报",
+  "memberCard.message": "发消息",
+  "memberCard.messageName": "给 {{name}} 发消息",
   "memberCard.noActions": "暂无操作。",
   "memberCard.noneLeft": "已用完",
   "memberCard.notReported": "未上报",

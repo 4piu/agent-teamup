@@ -696,6 +696,8 @@
   "memberCard.limitsNotReported": "не сообщено ({{adapter}})",
   "memberCard.loadActionsFailed": "Не удалось загрузить действия. {{error}}",
   "memberCard.managerOfflineReported": "Менеджер агентов не в сети · последние данные",
+  "memberCard.message": "Написать",
+  "memberCard.messageName": "Написать {{name}}",
   "memberCard.noActions": "Действий пока нет.",
   "memberCard.noneLeft": "Не осталось",
   "memberCard.notReported": "Не сообщено",
