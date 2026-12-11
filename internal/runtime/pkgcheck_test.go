@@ -251,9 +251,10 @@ func pkgcheckConfigEvents(t *testing.T, server *childServer) int {
 }
 
 func TestRoomStartsWithReadableProjectState(t *testing.T) {
-	bundle := pkgcheckRuntimeBundle(t, "1.0.0", "", "", filepath.Join(t.TempDir(), "launch"))
+	capture := filepath.Join(t.TempDir(), "launch")
+	bundle := pkgcheckRuntimeBundle(t, "1.0.0", "", "", capture)
 	modes := map[string]os.FileMode{"": 0o755, "config/settings.json": 0o644, "data/room.sqlite3": 0o644}
-	server, _ := pkgcheckRunningRoom(t, bundle, func(root string) {
+	server, actor := pkgcheckRunningRoom(t, bundle, func(root string) {
 		state := filepath.Join(root, ".teamup")
 		config := filepath.Join(state, "config")
 		if err := os.MkdirAll(config, 0o700); err != nil {
@@ -277,6 +278,10 @@ func TestRoomStartsWithReadableProjectState(t *testing.T) {
 			}
 		}
 	})
+	if result, err := server.pluginHost.Enable(context.Background(), actor, "fixture.pkgcheck", plugins.EnableRequest{}); err != nil || result.StartFailure != "" {
+		t.Fatalf("enable plugin: %+v, %v", result, err)
+	}
+	pkgcheckReadLaunch(t, capture)
 	for name, mode := range modes {
 		path := filepath.Join(server.projectRoot, ".teamup", name)
 		info, err := os.Stat(path)
