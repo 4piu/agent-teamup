@@ -17,6 +17,8 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/packageacquire"
 	"github.com/4piu/agent-teamup/internal/toolchain"
+
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 // Update notice. The bounds are internal and documented in
@@ -229,10 +231,10 @@ func writeUpdateCache(root string, cached updateCheckFile) {
 		return
 	}
 	path := updateCheckPath(root)
-	if os.MkdirAll(filepath.Dir(path), 0o700) != nil {
+	if project.MakePrivateDirectoryTree(filepath.Dir(path)) != nil {
 		return
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".update-check-")
+	tmp, err := project.CreatePrivateTemp(filepath.Dir(path), ".update-check-")
 	if err != nil {
 		return
 	}

@@ -87,7 +87,7 @@ func removeStopClaim(path string, directory bool) error {
 		return err
 	}
 	// Preserve unknown files inside an invalid directory while clearing the claim.
-	parent, err := os.MkdirTemp(filepath.Dir(path), ".discarded-stop-*")
+	parent, err := project.CreatePrivateTempDirectory(filepath.Dir(path), ".discarded-stop-")
 	if err != nil {
 		return err
 	}

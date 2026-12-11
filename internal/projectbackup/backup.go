@@ -23,6 +23,8 @@ import (
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/storage"
 	_ "modernc.org/sqlite"
+
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 // DefaultFolder is absolute on Windows and relative to the user's home elsewhere.
@@ -159,7 +161,7 @@ func CreateWithSettings(ctx context.Context, projectRoot, projectID, target stri
 	if err := makeBackupParent(parent, isDefault); err != nil {
 		return result, fmt.Errorf("%s can't be written.", target)
 	}
-	staging, err := os.MkdirTemp(parent, ".teamup-backup-")
+	staging, err := project.CreatePrivateTempDirectory(parent, ".teamup-backup-")
 	if err != nil {
 		return result, fmt.Errorf("%s can't be written.", target)
 	}

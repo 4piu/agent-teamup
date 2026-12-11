@@ -15,6 +15,8 @@ import (
 	"regexp"
 	"sync"
 	"syscall"
+
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 const attachDescriptorFormatVersion = 1
@@ -123,10 +125,7 @@ func (registry *AttachRegistry) descriptorPath(bindingID string) string {
 }
 
 func (registry *AttachRegistry) ensureRoot() error {
-	if err := os.Mkdir(registry.root, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return errors.New("create private attach registry")
-	}
-	return registry.validateRoot()
+	return project.MakePrivateDirectoryIfAbsent(registry.root)
 }
 
 func (registry *AttachRegistry) validateRoot() error {
@@ -169,7 +168,7 @@ func writeAttachDescriptor(path string, descriptor AttachDescriptor) error {
 		return err
 	}
 	data = append(data, '\n')
-	temporary, err := os.CreateTemp(filepath.Dir(path), ".attach-*")
+	temporary, err := project.CreatePrivateTemp(filepath.Dir(path), ".attach-*")
 	if err != nil {
 		return errors.New("create temporary attach descriptor")
 	}

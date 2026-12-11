@@ -42,7 +42,7 @@ type stageIdentity struct {
 	hash   string
 }
 
-// InspectStages recognizes only private, bounded acquisition stages with the
+// InspectStages recognizes bounded acquisition stages with the
 // random names and file types created by Download and Unpack. An altered or
 // unrecognized stage is retained and reported, never guessed from its age.
 func InspectStages(stateDir string) (StageInventory, error) {

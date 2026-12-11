@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"github.com/4piu/agent-teamup/internal/toolchain"
+
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 const maxArchiveBytes = 128 << 20
@@ -37,7 +39,7 @@ func Unpack(archivePath, stateDir string) (kind, artifact, digest string, cleanu
 	if err != nil {
 		return
 	}
-	stage, err := os.MkdirTemp(stateDir, ".package-")
+	stage, err := project.CreatePrivateTempDirectory(stateDir, ".package-")
 	if err != nil {
 		return
 	}

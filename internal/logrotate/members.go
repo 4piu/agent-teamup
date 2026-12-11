@@ -1,10 +1,13 @@
 package logrotate
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 // A zero-byte fence is in run/, not the retained log tree. Member IDs are never
@@ -19,12 +22,16 @@ func RemoveMember(root, id string, warnings interface{ Write([]byte) (int, error
 		return
 	}
 	dir := filepath.Join(root, ".teamup", "run", "dismissed-connector-logs")
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := project.MakePrivateDirectoryTree(dir); err != nil {
 		fmt.Fprintf(warnings, "Couldn't remove %s: %v.\n", id, err)
 		return
 	}
 	fence := filepath.Join(dir, id)
-	if err := os.WriteFile(fence, nil, 0600); err != nil {
+	file, err := project.CreatePrivateFile(fence)
+	if err == nil {
+		err = file.Close()
+	}
+	if err != nil && !errors.Is(err, os.ErrExist) {
 		fmt.Fprintf(warnings, "Couldn't remove %s: %v.\n", id, err)
 		return
 	}

@@ -50,9 +50,9 @@ func ensureProjectIgnore(directory string) error {
 		return &InvalidError{Path: directory, Err: err}
 	}
 	path := filepath.Join(directory, ".gitignore")
-	info, err := os.Lstat(path)
+	info, err := os.Stat(path)
 	if err == nil {
-		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		if !info.Mode().IsRegular() {
 			return &InvalidError{Path: path, Err: errors.New("project ignore path is not a regular file")}
 		}
 		return nil
@@ -61,7 +61,7 @@ func ensureProjectIgnore(directory string) error {
 		return &InvalidError{Path: path, Err: err}
 	}
 
-	temporary, err := os.CreateTemp(directory, ".gitignore.tmp-")
+	temporary, err := CreatePrivateTemp(directory, ".gitignore.tmp-")
 	if err != nil {
 		return &InvalidError{Path: directory, Err: err}
 	}

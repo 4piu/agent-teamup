@@ -205,6 +205,10 @@ func checkPathAccess(path string, handle windows.Handle, directory, sharedAncest
 // OpenStateFile opens an existing file normally and supplies a private ACL
 // when the call creates a file. Existing access lists are left in place.
 func OpenStateFile(path string, access, disposition uint32) (*os.File, error) {
+	return openStatePath(path, access, disposition, windows.FILE_ATTRIBUTE_NORMAL)
+}
+
+func openStatePath(path string, access, disposition, flags uint32) (*os.File, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, err
@@ -216,7 +220,7 @@ func OpenStateFile(path string, access, disposition uint32) (*os.File, error) {
 			return nil, err
 		}
 	}
-	handle, err := windows.CreateFile(name, access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, attributes, disposition, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	handle, err := windows.CreateFile(name, access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, attributes, disposition, flags, 0)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
@@ -224,7 +228,7 @@ func OpenStateFile(path string, access, disposition uint32) (*os.File, error) {
 }
 
 func openBinding(path string) (*os.File, error) {
-	return OpenStateFile(path, windows.GENERIC_READ|windows.READ_CONTROL, windows.OPEN_EXISTING)
+	return openStatePath(path, windows.GENERIC_READ|windows.READ_CONTROL, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT)
 }
 
 func validateBindingMetadata(path string, file *os.File, _ fs.FileInfo) error {
@@ -257,4 +261,9 @@ func CheckPrivatePath(path string, directory bool) error {
 		return err
 	}
 	return file.Close()
+}
+
+// CreatePrivateFile exclusively creates a new private file for writing.
+func CreatePrivateFile(path string) (*os.File, error) {
+	return OpenStateFile(path, windows.GENERIC_WRITE, windows.CREATE_NEW)
 }

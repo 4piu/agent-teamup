@@ -105,7 +105,7 @@ func installConfigDefaults(ctx context.Context, projectRoot, bundle string, rece
 	if err := os.Remove(temporary); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	file, err := os.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	file, err := project.CreatePrivateFile(temporary)
 	if err != nil {
 		return err
 	}

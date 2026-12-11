@@ -23,6 +23,8 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/messagewire"
+
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 // Attachment is one file of a message. Its bytes live in the attachments
@@ -151,7 +153,7 @@ func (r *Repository) StageAttachment(body io.Reader, fileName, mediaType string,
 		if err := r.ensureAttachmentsDir(); err != nil {
 			return StagedAttachment{}, false, err
 		}
-		if file, err = os.CreateTemp(r.AttachmentsDir(), incomingPrefix+"*"); err != nil {
+		if file, err = project.CreatePrivateTemp(r.AttachmentsDir(), incomingPrefix+"*"); err != nil {
 			return StagedAttachment{}, false, fmt.Errorf("create incoming attachment: %w", err)
 		}
 		sink = io.MultiWriter(file, digest)
@@ -265,7 +267,7 @@ VALUES(?, ?, ?, ?, ?, ?, ?, (SELECT accepted_sequence FROM messages WHERE messag
 // upload costs little.
 func (r *Repository) ensureAttachmentsDir() error {
 	dir := r.AttachmentsDir()
-	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := project.MakePrivateDirectoryIfAbsent(dir); err != nil {
 		return fmt.Errorf("create attachments directory: %w", err)
 	}
 	return syncDir(filepath.Dir(dir))

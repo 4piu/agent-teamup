@@ -12,6 +12,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 // Download fetches one explicit HTTPS artifact into project-local temporary
@@ -55,7 +57,7 @@ func download(ctx context.Context, client *http.Client, source, stateDir, expect
 		return
 	}
 	servedBy = response.Request.URL.Host
-	file, createErr := os.CreateTemp(stateDir, ".download-")
+	file, createErr := project.CreatePrivateTemp(stateDir, ".download-")
 	if createErr != nil {
 		err = createErr
 		return

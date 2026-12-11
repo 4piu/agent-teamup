@@ -66,7 +66,7 @@ func writeConfigDocument(path string, document any) error {
 func (launcher *launcher) lockConfig() (func(), error) {
 	launcher.configMu.Lock()
 	directory := *launcher.bootstrap.ConfigPath
-	if err := os.MkdirAll(directory, 0o700); err != nil {
+	if err := project.MakePrivateDirectoryTree(directory); err != nil {
 		launcher.configMu.Unlock()
 		return nil, fmt.Errorf("cannot create %s: %w", directory, err)
 	}

@@ -16,6 +16,8 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/storage"
 	_ "modernc.org/sqlite"
+
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 // hostDDL is the schema, version 4.
@@ -68,7 +70,7 @@ func OpenHostStore(ctx context.Context, path, roomID, hostID string) (*HostStore
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || roomID == "" || hostID == "" {
 		return nil, errors.New("absolute host store path and room/host identity are required")
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err := project.MakePrivateDirectoryTree(filepath.Dir(path)); err != nil {
 		return nil, err
 	}
 	if err := prepareHostStore(path); err != nil {

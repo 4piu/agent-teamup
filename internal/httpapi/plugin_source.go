@@ -26,6 +26,8 @@ import (
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/toolchain"
+
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 const packageByteLimit = 128 << 20
@@ -78,7 +80,7 @@ func (p *PluginPackages) Start() error {
 	p.stageMu.Lock()
 	p.staged = nil
 	p.stageMu.Unlock()
-	return os.MkdirAll(p.stageDir(), 0700)
+	return project.MakePrivateDirectoryTree(p.stageDir())
 }
 
 // Close is called after the HTTP server has drained admitted requests.
@@ -192,7 +194,7 @@ func (p *PluginPackages) stage(w http.ResponseWriter, r *http.Request) (value *s
 	p.checking = true
 	p.stageMu.Unlock()
 	defer func() { p.stageMu.Lock(); p.checking = false; p.stageMu.Unlock() }()
-	if err := os.MkdirAll(p.stageDir(), 0700); err != nil {
+	if err := project.MakePrivateDirectoryTree(p.stageDir()); err != nil {
 		e := sourceMapError(err)
 		return nil, &e
 	}
@@ -258,7 +260,7 @@ func (p *PluginPackages) stage(w http.ResponseWriter, r *http.Request) (value *s
 			e := invalidSourceRequest(errors.New("expected one package part with a valid filename"))
 			return nil, &e
 		}
-		file, err := os.CreateTemp(p.stageDir(), ".upload-")
+		file, err := project.CreatePrivateTemp(p.stageDir(), ".upload-")
 		if err != nil {
 			e := sourceMapError(err)
 			return nil, &e
@@ -355,7 +357,7 @@ func (p *PluginPackages) installStaged(ctx context.Context, actor session.Sessio
 		return nil, sourceFailure("package_not_found", errors.New("no staged package with that ID"))
 	}
 	staged := *p.staged
-	pin, err := os.CreateTemp(p.stageDir(), ".install-")
+	pin, err := project.CreatePrivateTemp(p.stageDir(), ".install-")
 	if err != nil {
 		p.stageMu.Unlock()
 		e := sourceMapError(err)

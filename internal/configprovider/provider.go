@@ -653,7 +653,7 @@ func (p *Provider) hook(stage string) error {
 func (p *Provider) writeFileLocked(name string, data []byte) error {
 	full := filepath.Join(p.root, filepath.FromSlash(name))
 	dir := filepath.Dir(full)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := project.MakePrivateDirectoryTree(dir); err != nil {
 		return err
 	}
 	if len(data) == 0 {

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 // BuiltInRoomInstructions is the room instructions text Teamup ships. `teamup
@@ -31,11 +33,11 @@ const BuiltInRoomInstructions = `A message can reach each agent you address and 
 // lifecycle lock.
 func WriteBuiltInRoomInstructions(root string) error {
 	for _, dir := range []string{root, filepath.Join(root, "instructions")} {
-		if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		if err := project.MakePrivateDirectoryIfAbsent(dir); err != nil {
 			return err
 		}
 	}
-	file, err := os.OpenFile(filepath.Join(root, filepath.FromSlash(roomInstrFile)), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	file, err := project.CreatePrivateFile(filepath.Join(root, filepath.FromSlash(roomInstrFile)))
 	if errors.Is(err, os.ErrExist) {
 		return nil
 	}

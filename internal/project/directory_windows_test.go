@@ -110,3 +110,53 @@ func TestWindowsPathOwnerSID(t *testing.T) {
 		})
 	}
 }
+
+func TestNewStateUsesPrivateAccessUnderSharedDirectory(t *testing.T) {
+	user, err := CurrentUserSID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Join(t.TempDir(), "state")
+	name, err := windows.UTF16PtrFromString(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sddl := fmt.Sprintf("O:%sD:P(A;OICI;FA;;;%s)(A;OICI;GR;;;WD)", user, user)
+	descriptor, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attributes := windows.SecurityAttributes{
+		Length:             uint32(unsafe.Sizeof(windows.SecurityAttributes{})),
+		SecurityDescriptor: descriptor,
+	}
+	if err := windows.CreateDirectory(name, &attributes); err != nil {
+		t.Fatal(err)
+	}
+	child := filepath.Join(parent, "new", "nested")
+	if err := MakePrivateDirectoryTree(child); err != nil {
+		t.Fatal(err)
+	}
+	temporary, err := CreatePrivateTempDirectory(parent, "stage-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, directory := range []string{filepath.Dir(child), child, temporary} {
+		if err := CheckPrivatePath(directory, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file, err := CreatePrivateFile(filepath.Join(parent, "new.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckPrivatePath(file.Name(), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckPrivatePath(parent, true); err == nil {
+		t.Fatal("using the existing shared directory changed its access list")
+	}
+}

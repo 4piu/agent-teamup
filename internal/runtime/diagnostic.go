@@ -4,13 +4,15 @@ package runtime
 
 import (
 	"fmt"
-	"github.com/4piu/agent-teamup/internal/configprovider"
-	"github.com/4piu/agent-teamup/internal/logrotate"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/configprovider"
+	"github.com/4piu/agent-teamup/internal/logrotate"
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 const (
@@ -20,7 +22,7 @@ const (
 
 // openServerLog appends to the current private log and removes retired names.
 func openServerLog(logDir string) (*os.File, error) {
-	if err := os.MkdirAll(logDir, 0700); err != nil {
+	if err := project.MakePrivateDirectoryTree(logDir); err != nil {
 		return nil, err
 	}
 	for _, legacy := range []string{"server.stderr.log", "latest-startup.json", serverPreviousLog} {
