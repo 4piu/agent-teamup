@@ -384,6 +384,38 @@ func TestChosenSourcesThroughLinks(t *testing.T) {
 			t.Fatalf("the member was not copied from its target: %q %v", installed, err)
 		}
 	})
+	// The manifest and the program it names are members too: each installs from
+	// its target when it is the person's link, and the installed copy matches it.
+	for _, member := range []string{"manifest.json", "teamup-session-manager"} {
+		t.Run("the "+member+" member links to a file", func(t *testing.T) {
+			f := newFixture(t)
+			bundle, entry := f.sessionManagerBundle()
+			own := filepath.Join(bundle, member)
+			elsewhere := filepath.Join(f.root, "my-"+member)
+			if err := os.Rename(own, elsewhere); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(elsewhere, own); err != nil {
+				t.Fatal(err)
+			}
+			out, err := entryOut(f, entry, "install", bundle)
+			if err != nil {
+				t.Fatalf("install with the %s linked failed: %v\n%s", member, err, out)
+			}
+			noOwnerWords(t, "install", out)
+			want, err := os.ReadFile(elsewhere)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(filepath.Join(installedBundleDir(t, f), member))
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("the installed %s is not its target's content: %v", member, err)
+			}
+			f.up()
+			f.must("plugin", "enable", sessionManagerID, "--json")
+			hostListed(f, f.operator())
+		})
+	}
 	t.Run("linked core program", func(t *testing.T) {
 		f := newFixture(t)
 		_, entry := f.sessionManagerBundle()
