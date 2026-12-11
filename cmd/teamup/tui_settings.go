@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/4piu/agent-teamup/internal/cli"
 	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	tea "github.com/charmbracelet/bubbletea"
@@ -211,13 +212,14 @@ func (m *tuiModel) settingRow(entry httpapi.ConfigEntry) tuiRow {
 }
 
 func (m *tuiModel) editSetting(entry httpapi.ConfigEntry) tea.Cmd {
+	revision := m.data.config.Revision
 	save := func(value string) tea.Cmd {
 		result := "Saved."
 		if entry.StartOnly {
 			result = "Saved. Applies at next start."
 		}
-		return m.start(tuiCommand{verb: "Save " + entry.Label, result: result, args: []string{"config", "set", entry.Key, value}, fail: func(reason string) string {
-			if reason == configprovider.ErrEdited.Error() || strings.Contains(reason, "config_edited") || strings.Contains(reason, configprovider.ErrEdited.Error()) {
+		return m.start(tuiCommand{verb: "Save " + entry.Label, result: result, args: []string{"config", "set", entry.Key, value}, env: []string{cli.ConfigMenuRevision + "=" + revision}, fail: func(reason string) string {
+			if strings.Contains(reason, configprovider.ErrEdited.Error()) || strings.Contains(reason, configprovider.ErrStale.Error()) {
 				return "The settings were changed elsewhere. Showing the current values."
 			}
 			return "Couldn't save " + entry.Label + ": " + reason

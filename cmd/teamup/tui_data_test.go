@@ -85,3 +85,28 @@ func TestMenuStoppedPluginsKeepInstalledSelections(t *testing.T) {
 	menuSpecial(m, tea.KeyDown)
 	menuContains(t, m.View(), "▸ update to 2.0.0", "Install the available plugin update.")
 }
+
+func TestMenuKeepsPluginRegistrationsWhenRoomStopsDuringRefresh(t *testing.T) {
+	m := menuFixture(t)
+	if _, err := project.Init(context.Background(), m.cwd); err != nil {
+		t.Fatal(err)
+	}
+	m.executable = testCommand(t, commandFixture{
+		Exit:  1,
+		Hosts: `{"hosts":[]}`,
+		Cases: []commandFixtureCase{
+			{Contains: "plugin status --json", Exit: 4},
+			{Contains: "web status --json", Output: `{"state":"not_running"}`},
+			{Contains: "status --json", Output: `{"state":"running"}`},
+			{Contains: "agent list --json", Output: `{"members":[{"id":"own-agent","kind":"agent","display_name":"Own agent","membership":"active"}]}`},
+			{Contains: "agent hosts --json"},
+			{Contains: "plugin list --json", Output: `{"plugins":[{"plugin_id":"teamup.webui","observed_version":"1.2.3"}]}`},
+		},
+	})
+	m.Update(readTUISnapshot(m.executable, m.cwd))
+	m.tab = pluginsTab
+	if m.data.room.State != "not_running" || m.data.agentsErr != nil || len(m.data.agents) != 1 || m.data.pluginsErr != nil {
+		t.Fatalf("idle stop lost the snapshot: %+v", m.data)
+	}
+	menuContains(t, m.View(), "○ Stopped", "Web UI", "—  1.2.3", "Start the room first.")
+}

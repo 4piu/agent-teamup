@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 
@@ -15,6 +16,10 @@ import (
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
+
+// ConfigMenuRevision carries the revision displayed by the terminal menu
+// without changing the shell command's arguments.
+const ConfigMenuRevision = "TEAMUP_CONFIG_MENU_REVISION"
 
 const configUsage = "usage: teamup config show [--json] | set <key> <value> | reload | path"
 
@@ -200,25 +205,33 @@ func parseConfigValue(text string) json.RawMessage {
 }
 
 func configSet(ctx context.Context, key, text string, stdout, stderr io.Writer) int {
+	revision, fromMenu := os.LookupEnv(ConfigMenuRevision)
+	if fromMenu && revision == "" {
+		_, _ = fmt.Fprintln(stderr, configprovider.ErrStale)
+		return ExitFailure
+	}
 	values := map[string]json.RawMessage{key: parseConfigValue(text)}
 	client, handle, err := runningClient(ctx)
 	if err != nil {
 		return commandError(stderr, "set configuration", err)
 	}
 	if client == nil {
-		return configSetStopped(ctx, values, stdout, stderr)
+		return configSetStopped(ctx, revision, values, stdout, stderr)
 	}
 	defer client.close()
-	data, _, err := client.request(ctx, http.MethodGet, "/v1/config", nil, handle, nil)
-	if err != nil {
-		return commandError(stderr, "set configuration", err)
+	if !fromMenu {
+		data, _, err := client.request(ctx, http.MethodGet, "/v1/config", nil, handle, nil)
+		if err != nil {
+			return commandError(stderr, "set configuration", err)
+		}
+		var document httpapi.ConfigDocument
+		if json.Unmarshal(data, &document) != nil {
+			return commandError(stderr, "set configuration", errors.New("invalid configuration response"))
+		}
+		revision = document.Revision
 	}
-	var document httpapi.ConfigDocument
-	if json.Unmarshal(data, &document) != nil {
-		return commandError(stderr, "set configuration", errors.New("invalid configuration response"))
-	}
-	body, _ := json.Marshal(map[string]any{"expected_revision": document.Revision, "values": values})
-	data, _, err = client.request(ctx, http.MethodPut, "/v1/config/settings", body, handle, nil)
+	body, _ := json.Marshal(map[string]any{"expected_revision": revision, "values": values})
+	data, _, err := client.request(ctx, http.MethodPut, "/v1/config/settings", body, handle, nil)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err.Error())
 		return ExitFailure
@@ -231,13 +244,13 @@ func configSet(ctx context.Context, key, text string, stdout, stderr io.Writer) 
 	return ExitOK
 }
 
-func configSetStopped(ctx context.Context, values map[string]json.RawMessage, stdout, stderr io.Writer) int {
+func configSetStopped(ctx context.Context, revision string, values map[string]json.RawMessage, stdout, stderr io.Writer) int {
 	paths, lock, err := stoppedConfigLock(ctx)
 	if err != nil {
 		return commandError(stderr, "set configuration", err)
 	}
 	defer lock.Release()
-	change, err := runtimecore.WriteStoppedConfig(paths.ConfigDir, "settings", values)
+	change, err := runtimecore.WriteStoppedConfig(paths.ConfigDir, "settings", revision, values)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err.Error())
 		return ExitFailure

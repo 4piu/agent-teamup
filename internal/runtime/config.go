@@ -93,12 +93,15 @@ func ProjectPaths(ctx context.Context, start string) (localruntime.Paths, error)
 
 // WriteStoppedConfig validates and writes one section's values with the room
 // stopped, through the provider's writer. The caller holds the lifecycle lock.
-func WriteStoppedConfig(configDir, section string, values map[string]json.RawMessage) (configprovider.Change, error) {
+func WriteStoppedConfig(configDir, section, expectedRevision string, values map[string]json.RawMessage) (configprovider.Change, error) {
 	provider, problems := configprovider.Open(configFolder(configDir), hostSchemaOptions(configFolder(configDir)))
 	if len(problems) > 0 {
 		return configprovider.Change{}, ConfigProblems(problems)
 	}
-	change, problems, err := provider.WriteSection(section, provider.Current().Revision, values)
+	if expectedRevision == "" {
+		expectedRevision = provider.Current().Revision
+	}
+	change, problems, err := provider.WriteSection(section, expectedRevision, values)
 	if len(problems) > 0 {
 		return configprovider.Change{}, ConfigProblems(problems)
 	}
@@ -152,7 +155,7 @@ func setStoppedValue(ctx context.Context, start, key string, value any) (project
 	if err != nil {
 		return projectConfig{}, localruntime.Paths{}, err
 	}
-	if _, err := WriteStoppedConfig(resolved.paths.ConfigDir, "settings", map[string]json.RawMessage{key: encoded}); err != nil {
+	if _, err := WriteStoppedConfig(resolved.paths.ConfigDir, "settings", "", map[string]json.RawMessage{key: encoded}); err != nil {
 		return projectConfig{}, localruntime.Paths{}, err
 	}
 	config, err := readConfig(resolved.paths.ConfigDir)

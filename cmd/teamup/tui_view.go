@@ -52,7 +52,10 @@ func (m *tuiModel) View() string {
 		case "pick":
 			keys = "Enter choose · Esc cancel"
 		case "confirm":
-			keys = "←→ select · Enter choose · Esc back"
+			keys = "Esc back"
+			if m.confirmationFits(m.dialog.title) {
+				keys = "←→ select · Enter choose · Esc back"
+			}
 		case "details":
 			keys = "↑↓ scroll · Esc back"
 		}
@@ -125,17 +128,24 @@ func (m *tuiModel) tabsLine() string {
 	return strings.Join(tabs[:], "   ")
 }
 
+func (m *tuiModel) confirmationLines(title string) []string {
+	return tuiWrap(tuiSingleLine(title), min(65, m.width)-4)
+}
+
+func (m *tuiModel) confirmationFits(title string) bool {
+	return m.width >= 40 && m.height >= 10 && len(m.confirmationLines(title))+3 <= m.bodyHeight()
+}
+
 func (m *tuiModel) body() []string {
 	height := m.bodyHeight()
 	if m.dialog != nil {
 		switch m.dialog.kind {
 		case "confirm":
-			width := min(65, m.width)
-			text := tuiWrap(tuiSingleLine(m.dialog.title), width-4)
-			if len(text) > height-3 {
-				text = text[:height-3]
-				text[len(text)-1] = ansi.Truncate(text[len(text)-1]+"…", width-4, "…")
+			if !m.confirmationFits(m.dialog.title) {
+				return []string{"Make the terminal larger."}
 			}
+			width := min(65, m.width)
+			text := m.confirmationLines(m.dialog.title)
 			no, yes := "[No]", "[Yes]"
 			if m.dialog.index == 0 {
 				no = "▸ " + no

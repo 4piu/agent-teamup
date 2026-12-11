@@ -36,7 +36,7 @@ type tuiRow struct {
 
 type tuiCommand struct {
 	verb, result string
-	args         []string
+	args, env    []string
 	run          func(context.Context) tuiCommandResult
 	finish       func()
 	fail         func(string) string
@@ -77,7 +77,7 @@ type tuiModel struct {
 	width, height                              int
 	generation                                 uint64
 	refreshing, refreshAgain                   bool
-	spinner                                    int
+	spinner, busyUntil                         int
 }
 
 func newTUIModel(executable string) *tuiModel {
@@ -113,6 +113,9 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		if m.dialog != nil && m.dialog.kind == "confirm" && !m.confirmationFits(m.dialog.title) {
+			m.dialog.index = 0
+		}
 		m.resizeInput()
 	case tuiRefreshTick:
 		if m.tab == roomTab || m.tab == agentsTab {
@@ -137,6 +140,9 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tuiSpinnerTick:
 		if m.cancel != nil && uint64(msg) == m.generation {
 			m.spinner++
+			if m.spinner >= m.busyUntil {
+				m.result = ""
+			}
 			return m, tuiSpin(m.generation)
 		}
 	case tuiCommandResult:
@@ -174,6 +180,9 @@ func (m *tuiModel) key(key tea.KeyMsg) tea.Cmd {
 	if m.dialog != nil {
 		return m.dialogKey(key)
 	}
+	if m.width < 40 || m.height < 10 {
+		return nil
+	}
 	if k == "d" && m.details != "" {
 		m.dialog = &tuiDialog{kind: "details"}
 		m.detailOffset = 0
@@ -209,7 +218,7 @@ func (m *tuiModel) key(key tea.KeyMsg) tea.Cmd {
 		}
 	case "enter":
 		if m.cancel != nil {
-			m.result = "Still working on the last change."
+			m.showBusyNotice()
 			return nil
 		}
 		if index >= 0 {
@@ -318,6 +327,9 @@ func (m *tuiModel) dialogKey(key tea.KeyMsg) tea.Cmd {
 			}
 		}
 	case "confirm":
+		if !m.confirmationFits(d.title) {
+			return nil
+		}
 		switch key.String() {
 		case "left":
 			d.index = 0
@@ -340,32 +352,42 @@ func (m *tuiModel) dialogKey(key tea.KeyMsg) tea.Cmd {
 	return nil
 }
 
+func (m *tuiModel) showBusyNotice() {
+	m.result = "Still working on the last change."
+	m.busyUntil = m.spinner + 8
+}
+
 func (m *tuiModel) invoke(verb, result string, args ...string) tea.Cmd {
 	return m.start(tuiCommand{verb: verb, result: result, args: args})
 }
 
 func (m *tuiModel) start(command tuiCommand) tea.Cmd {
 	if m.cancel != nil {
-		m.result = "Still working on the last change."
+		m.showBusyNotice()
 		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.command, m.cancel = command, cancel
-	m.cancelled, m.result, m.details, m.spinner = false, "", "", 0
+	m.cancelled, m.result, m.details, m.spinner, m.busyUntil = false, "", "", 0, 0
 	m.generation++
 	executable, dir := m.executable, m.cwd
 	return tea.Batch(tuiSpin(m.generation), func() tea.Msg {
 		run := command.run
 		if run == nil {
-			run = func(ctx context.Context) tuiCommandResult { return tuiRun(ctx, executable, dir, command.args) }
+			run = func(ctx context.Context) tuiCommandResult {
+				return tuiRun(ctx, executable, dir, command.args, command.env...)
+			}
 		}
 		return run(ctx)
 	})
 }
 
-func tuiRun(ctx context.Context, executable, dir string, args []string) tuiCommandResult {
+func tuiRun(ctx context.Context, executable, dir string, args []string, env ...string) tuiCommandResult {
 	child := exec.CommandContext(ctx, executable, args...)
 	child.Dir, child.WaitDelay = dir, 2*time.Second
+	if len(env) != 0 {
+		child.Env = append(child.Environ(), env...)
+	}
 	prepareTUIChild(child)
 	var output, diagnostic bytes.Buffer
 	child.Stdout, child.Stderr = &output, &diagnostic
@@ -405,7 +427,7 @@ func (m *tuiModel) completed(result tuiCommandResult) tea.Cmd {
 	}
 	m.cancel = nil
 	switch {
-	case m.cancelled:
+	case m.cancelled && result.err != nil:
 		m.result = "Cancelled."
 	case result.err != nil:
 		reason := result.reason

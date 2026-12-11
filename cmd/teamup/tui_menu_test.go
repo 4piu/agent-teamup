@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -139,6 +140,15 @@ func TestMenuFeedbackAndFailureDetails(t *testing.T) {
 	if cmd := menuSpecial(m, tea.KeyEnter); cmd != nil || m.result != "Still working on the last change." {
 		t.Fatal("second action was not blocked")
 	}
+	m.Update(tuiSpinnerTick(m.generation))
+	menuContains(t, m.View(), "Still working on the last change.")
+	for range 7 {
+		m.Update(tuiSpinnerTick(m.generation))
+	}
+	menuContains(t, m.View(), "◐ Stop the room…")
+	if m.cancel == nil || m.result != "" {
+		t.Fatal("second action hid the progress of the running command")
+	}
 	m.Update(tuiCommandResult{output: "private stdout\n", stderr: "private first error\nteamup: second error\n\n", err: errors.New("failed")})
 	menuContains(t, m.View(), "Couldn't stop the room: second error", "d details")
 	for _, secret := range []string{"private-launcher-path", "private stdout", "private first error", "teamup: second error"} {
@@ -267,5 +277,43 @@ func TestMenuColoursOnlyStateWordsAndKeepsEnabledRowsPlain(t *testing.T) {
 		}
 		m.tab = settingsTab
 		menuContains(t, ansi.Strip(m.View()), "Enter opens or folds this group.")
+	}
+}
+
+func TestMenuCannotConfirmWhenConsequencesDoNotFit(t *testing.T) {
+	for _, width := range []int{39, 40} {
+		t.Run(strconv.Itoa(width), func(t *testing.T) {
+			m := menuFixture(t)
+			m.tab = helpTab
+			menuEnter(t, m, "remove-project")
+			menuSpecial(m, tea.KeyRight)
+			m.Update(tea.WindowSizeMsg{Width: width, Height: 10})
+			menuContains(t, m.View(), "Make the terminal larger")
+			if strings.Contains(m.View(), "[Yes]") {
+				t.Fatal("confirmation shows Yes without room for the consequences")
+			}
+			menuSpecial(m, tea.KeyRight)
+			if cmd := menuSpecial(m, tea.KeyEnter); cmd != nil || m.cancel != nil {
+				t.Fatal("hidden confirmation ran the command")
+			}
+			m.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
+			menuContains(t, m.View(), "Remove Teamup from this folder?", "▸ [No]", "[Yes]")
+		})
+	}
+}
+
+func TestMenuReportsSuccessfulDeleteWhenCancellationArrivesFirst(t *testing.T) {
+	m := menuFixture(t)
+	m.tab = helpTab
+	menuEnter(t, m, "remove-project")
+	menuSpecial(m, tea.KeyRight)
+	menuSpecial(m, tea.KeyEnter)
+	menuSpecial(m, tea.KeyCtrlC)
+	_, quit := m.Update(tuiCommandResult{})
+	if !m.destroyed || quit == nil {
+		t.Fatalf("successful delete didn't quit: result %q", m.result)
+	}
+	if _, ok := quit().(tea.QuitMsg); !ok {
+		t.Fatal("successful delete returned a command other than quit")
 	}
 }

@@ -18,7 +18,12 @@ func readTUIPlugins(executable, dir string, snapshot *tuiSnapshot) {
 	if snapshot.room.State == "running" {
 		snapshot.pluginsErr = tuiRead(executable, dir, &status, "plugin", "status", "--json")
 		if snapshot.pluginsErr != nil {
-			return
+			if !tuiRoomStopped(dir) {
+				return
+			}
+			snapshot.pluginsErr = nil
+			snapshot.room.State = "not_running"
+			status.Plugins = nil
 		}
 	}
 	byID := make(map[string]plugins.PluginStatus, len(status.Plugins))

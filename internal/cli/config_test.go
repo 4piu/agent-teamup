@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 	"github.com/4piu/agent-teamup/testenv"
@@ -161,5 +162,35 @@ func TestConfigRunningOutputWording(t *testing.T) {
 		if code := writeReloadResult(&out, test.result); code != test.code || out.String() != test.want {
 			t.Errorf("%s: exit %d, out %q", test.result.Outcome, code, out.String())
 		}
+	}
+}
+
+func TestConfigSetRefusesDisplayedRevisionAfterExternalWrite(t *testing.T) {
+	file, run := stoppedProject(t)
+	revision := func() string {
+		t.Helper()
+		code, out, diagnostic := run("show", "--json")
+		var result struct{ Configuration httpapi.ConfigDocument }
+		if code != ExitOK || json.Unmarshal([]byte(out), &result) != nil || result.Configuration.Revision == "" {
+			t.Fatalf("show: exit %d, stdout %q, stderr %q", code, out, diagnostic)
+		}
+		return result.Configuration.Revision
+	}
+	shown := revision()
+	edited := []byte(`{"format_version":2,"excerpt_bytes":520}`)
+	if err := os.WriteFile(file, edited, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(ConfigMenuRevision, shown)
+	if code, _, diagnostic := run("set", "excerpt_bytes", "640"); code != ExitFailure ||
+		strings.TrimSpace(diagnostic) != configprovider.ErrStale.Error() {
+		t.Fatalf("stale set: exit %d, stderr %q", code, diagnostic)
+	}
+	if contents, err := os.ReadFile(file); err != nil || !bytes.Equal(contents, edited) {
+		t.Fatalf("external edit changed: %s, %v", contents, err)
+	}
+	t.Setenv(ConfigMenuRevision, revision())
+	if code, out, diagnostic := run("set", "excerpt_bytes", "640"); code != ExitOK || !strings.HasPrefix(out, "Saved configuration ") || diagnostic != "" {
+		t.Fatalf("refreshed set: exit %d, stdout %q, stderr %q", code, out, diagnostic)
 	}
 }

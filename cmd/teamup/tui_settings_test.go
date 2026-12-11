@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/4piu/agent-teamup/internal/cli"
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -101,4 +102,21 @@ func TestMenuNumberFormatsAndParsing(t *testing.T) {
 			t.Errorf("accepted %q", input)
 		}
 	}
+}
+
+func TestMenuSavesTheRevisionThatWasShownAtEditStart(t *testing.T) {
+	m := menuFixture(t)
+	m.data.config = menuConfigFixture(t)
+	m.data.config.Revision = "0123456789ab"
+	menuEnter(t, m, "display_name")
+	m.input.SetValue("New name")
+	snapshot := m.data
+	snapshot.config.Revision = "123456789abc"
+	m.Update(snapshot)
+	menuSpecial(m, tea.KeyEnter)
+	if !slices.Equal(m.command.args, []string{"config", "set", "display_name", "New name"}) ||
+		!slices.Equal(m.command.env, []string{cli.ConfigMenuRevision + "=0123456789ab"}) {
+		t.Fatalf("save should use the revision seen before the refresh: %#v", m.command)
+	}
+	m.cancel()
 }

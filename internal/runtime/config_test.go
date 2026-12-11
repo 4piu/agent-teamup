@@ -108,7 +108,7 @@ func TestReadConfigDefaultsStrictnessAndEveryProblemLine(t *testing.T) {
 func TestWriteStoppedConfigValidatesWritesPrivatelyAndKeepsOtherKeys(t *testing.T) {
 	configDir := t.TempDir()
 	writeConfigFile(t, configDir, "settings.json", `{"format_version":2,"excerpt_bytes":300}`)
-	change, err := WriteStoppedConfig(configDir, "settings", map[string]json.RawMessage{"normal_delay_ms": json.RawMessage("1000")})
+	change, err := WriteStoppedConfig(configDir, "settings", "", map[string]json.RawMessage{"normal_delay_ms": json.RawMessage("1000")})
 	if err != nil || len(change.Revision) != 12 {
 		t.Fatalf("write = %+v, %v", change, err)
 	}
@@ -121,14 +121,14 @@ func TestWriteStoppedConfigValidatesWritesPrivatelyAndKeepsOtherKeys(t *testing.
 		t.Fatalf("after write = %+v, %v", config, err)
 	}
 	before, _ := os.ReadFile(filepath.Join(configFolder(configDir), "settings.json"))
-	if _, err := WriteStoppedConfig(configDir, "settings", map[string]json.RawMessage{"excerpt_bytes": json.RawMessage("1"), "normal_delay_ms": json.RawMessage("2000")}); err == nil || !strings.Contains(err.Error(), "settings.json: excerpt_bytes: must be between 64 and 16384") {
+	if _, err := WriteStoppedConfig(configDir, "settings", "", map[string]json.RawMessage{"excerpt_bytes": json.RawMessage("1"), "normal_delay_ms": json.RawMessage("2000")}); err == nil || !strings.Contains(err.Error(), "settings.json: excerpt_bytes: must be between 64 and 16384") {
 		t.Fatalf("invalid write = %v", err)
 	}
 	after, _ := os.ReadFile(filepath.Join(configFolder(configDir), "settings.json"))
 	if string(before) != string(after) {
 		t.Fatal("a refused write changed the file")
 	}
-	if _, err := WriteStoppedConfig(configDir, "settings", map[string]json.RawMessage{"nope": json.RawMessage("1")}); err == nil || !strings.Contains(err.Error(), "settings.json: nope: unknown key") {
+	if _, err := WriteStoppedConfig(configDir, "settings", "", map[string]json.RawMessage{"nope": json.RawMessage("1")}); err == nil || !strings.Contains(err.Error(), "settings.json: nope: unknown key") {
 		t.Fatalf("unknown key = %v", err)
 	}
 }

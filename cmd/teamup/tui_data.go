@@ -67,16 +67,9 @@ func readTUISnapshot(executable, dir string) tuiSnapshot {
 	work.Go(func() {
 		snapshot.roomErr = tuiRead(executable, dir, &snapshot.room, "status", "--json")
 		readTUIAgents(executable, dir, &snapshot)
-		if snapshot.agentsErr != nil {
-			// A passive read can race with an idle stop after the status
-			// query. A fresh observation distinguishes a stop from an error.
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-			_, state, _ := runtimecore.InspectPassive(ctx, dir)
-			cancel()
-			if state == runtimecore.PassiveServerAbsent {
-				snapshot.agentsErr = nil
-				snapshot.room.State = "not_running"
-			}
+		if snapshot.agentsErr != nil && tuiRoomStopped(dir) {
+			snapshot.agentsErr = nil
+			snapshot.room.State = "not_running"
 		}
 		readTUIPlugins(executable, dir, &snapshot)
 	})
@@ -91,6 +84,14 @@ func readTUISnapshot(executable, dir string) tuiSnapshot {
 	work.Go(func() { readTUIVersion(executable, dir, &snapshot) })
 	work.Wait()
 	return snapshot
+}
+
+// A passive read can race with an idle stop after the status query.
+func tuiRoomStopped(dir string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, state, _ := runtimecore.InspectPassive(ctx, dir)
+	return state == runtimecore.PassiveServerAbsent
 }
 
 func tuiReadFailure(what string, err error) []tuiRow {

@@ -84,7 +84,7 @@ func (m *tuiModel) saveDiagnostics() tea.Cmd {
 }
 
 func saveTUIReport(path, text string) error {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	file, err := createTUIReport(path)
 	if err != nil {
 		return fmt.Errorf("could not create the report file: %w", err)
 	}
@@ -137,8 +137,10 @@ func runTUIUpdate(ctx context.Context, running bool, child func(context.Context,
 		}
 	}
 	run(ctx, []string{"stop"})
-	if first.err == nil && ctx.Err() == nil {
-		run(ctx, args)
+	if first.err == nil {
+		if first.err = ctx.Err(); first.err == nil {
+			run(ctx, args)
+		}
 	}
 	// Restore a room that was running even when the update failed or was
 	// cancelled. Recovery has its own bound so quitting cannot leave it waiting.
