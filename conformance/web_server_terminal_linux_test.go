@@ -538,6 +538,11 @@ func (terminal *webTerminal) finish(t *testing.T) string {
 // on the workstation's SSH daemon, keys, agent or known_hosts.
 func webSSHStartCommand(t *testing.T, harness *conformanceHarness, project string) *exec.Cmd {
 	t.Helper()
+	return privateSSHCommand(t, harness, project, false, "web", "start")
+}
+
+func privateSSHCommand(t *testing.T, harness *conformanceHarness, project string, terminal bool, arguments ...string) *exec.Cmd {
+	t.Helper()
 	for _, name := range []string{"ssh", "sshd", "ssh-keygen", "bwrap"} {
 		if _, err := exec.LookPath(name); err != nil {
 			t.Fatalf("localhost SSH fixture requires %s: %v", name, err)
@@ -625,10 +630,17 @@ func webSSHStartCommand(t *testing.T, harness *conformanceHarness, project strin
 		"TEAMUP_ENABLE_TEST_COMMANDS", "TEAMUP_TEST_EFFECT_DRAIN", "TEAMUP_TEST_IDLE_TIMEOUT", "TEAMUP_TEST_SHUTDOWN_BUDGET"} {
 		remote += " " + quote(name+"="+environmentValue(harness.env, name))
 	}
-	remote += " " + quote(harness.manager) + " web start"
+	remote += " " + quote(harness.manager)
+	for _, argument := range arguments {
+		remote += " " + quote(argument)
+	}
+	terminalOption := "-T"
+	if terminal {
+		terminalOption = "-tt"
+	}
 	// The Linux PTY arm covers terminal hangup. Use a normal SSH remote
 	// command here so the private non-root daemon needs no login records.
-	command := exec.Command("ssh", "-4", "-T", "-F", "/dev/null", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+	command := exec.Command("ssh", "-4", terminalOption, "-F", "/dev/null", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
 		"-o", "IdentityAgent=none", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+knownHosts,
 		"-o", "GlobalKnownHostsFile=/dev/null", "-o", "ConnectTimeout=5", "-i", clientKey, "-p", port, "localhost", remote)
 	command.Env = harness.env
