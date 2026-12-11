@@ -344,6 +344,7 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		"run/acquisition.lock":     true,
 		"run/runtime.json":         true,
 		"run/toolchain.lock":       true, "run/backup.lock": true,
+		"run/update-check.json": true,
 	}
 	for _, entries := range []map[string]bool{allowedDirs, allowedFiles} {
 		for key := range entries {
