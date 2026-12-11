@@ -93,7 +93,7 @@ Use `--plugins agents`, `--plugins webui,agents`, or `--plugins none` for Agent 
 
 ### Details
 
-On a remote machine, such as over SSH, run `teamup web start` from the project folder. The Web UI server runs in the background without opening a browser and stays running after you disconnect. Run `teamup web status` to see the address and current pairing code.
+Over SSH, run `teamup web start` from the project folder to keep the Web UI running after you disconnect. Run `teamup web status` for the address and current pairing code. For a `127.0.0.1` address, run `ssh -L <port>:127.0.0.1:<port> <host>` on your computer using the port from the address, then open that address in your local browser. Run `teamup web stop` from the remote project folder to stop the server.
 
 ## 3. Connect one coding app
 
