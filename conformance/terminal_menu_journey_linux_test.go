@@ -166,6 +166,12 @@ func runLocalMenuJourney(t *testing.T, h *conformanceHarness, web, manager strin
 	menu.wait("Model", "fixture-model")
 	menu.selectRow("fixture-model", "")
 	menu.keys("Enter")
+	menu.wait("Reasoning effort", "medium")
+	// Codex reports no adapter default, so the picker should already have
+	// the fixture model's first effort selected.
+	selectedEffort := regexp.MustCompile(`(?m)^│[ \t]+▸[ \t]+low(?:[ \t]+●)?[ \t]+│`)
+	menu.waitForScreen(12*time.Second, "low selected in the Reasoning effort picker", selectedEffort.MatchString)
+	menu.keys("Enter")
 	menu.wait("Name", "Codex agent")
 	menu.replaceInput("Menu Worker")
 	menu.keys("Enter")
