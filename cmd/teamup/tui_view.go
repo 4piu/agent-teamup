@@ -1,39 +1,57 @@
 package main
 
 import (
-	"fmt"
 	"path/filepath"
-	"sort"
 	"strings"
 	"unicode"
-
-	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/charmbracelet/x/ansi"
 )
 
-const menuKeys = "↑↓ move · Enter choose · Tab next tab · ? keys · q quit"
+const tuiKeys = "↑↓ select   Enter change   ←→ tabs   Esc back   q quit"
+
+func (m *tuiModel) bodyHeight() int { return max(1, m.height-6) }
 
 func (m *tuiModel) View() string {
 	if m.status.RootRefusal != nil {
 		return m.status.RootRefusal.Error() + "\n"
 	}
 	if m.width < 40 || m.height < 10 {
-		return ansi.Truncate("Make the terminal larger (40×10)", m.width, "")
-	}
-
-	bodyHeight := m.height - 6
-	body := m.body(bodyHeight)
-	for len(body) < bodyHeight {
-		body = append(body, "")
+		return ansi.Truncate("Make the terminal larger (40×10)", max(0, m.width), "…")
 	}
 	rule := strings.Repeat("─", m.width)
 	lines := []string{m.statusLine(), rule, m.tabsLine(), rule}
-	lines = append(lines, body[:bodyHeight]...)
-	keys := menuKeys
-	if m.width < 80 {
-		keys = "? keys · q quit"
+	body := m.body()
+	for len(body) < m.bodyHeight() {
+		body = append(body, "")
 	}
+	keys := tuiKeys
+	if m.width < 60 {
+		keys = "Enter change · q quit"
+	}
+	if m.details != "" {
+		keys += "   d details"
+	}
+	if m.dialog != nil {
+		switch m.dialog.kind {
+		case "edit":
+			keys = "Enter save · Esc cancel"
+		case "pick":
+			keys = "Enter choose · Esc cancel"
+		case "confirm":
+			keys = "←→ select · Enter choose · Esc back"
+		case "details":
+			keys = "↑↓ scroll · Esc back"
+		}
+	} else if m.result != "" {
+		keys = m.result
+		if m.details != "" {
+			keys += "   d details"
+		}
+	} else if m.cancel != nil {
+		keys = []string{"◐", "◓", "◑", "◒"}[m.spinner%4] + " " + m.command.verb + "…"
+	}
+	lines = append(lines, body[:m.bodyHeight()]...)
 	lines = append(lines, rule, keys)
 	for i, line := range lines {
 		lines[i] = ansi.Truncate(line, m.width, "…")
@@ -61,34 +79,22 @@ func tuiSingleLine(s string) string {
 }
 
 func tuiFit(s string, width int) string {
+	if width <= 0 {
+		return ""
+	}
 	s = ansi.Truncate(s, width, "…")
 	return s + strings.Repeat(" ", max(0, width-ansi.StringWidth(s)))
 }
 
 func (m *tuiModel) statusLine() string {
-	left := "Teamup · " + tuiSingleLine(filepath.Base(m.status.ProjectPath))
-	state, color := "? Can't tell if the room is running", ""
-	address := ""
-	switch {
-	case !m.status.setUp():
-		state = "Not set up"
-	case m.status.Server == "running":
-		state, color = "● Running", "32"
-		if host, ok := strings.CutPrefix(m.status.WebUI, "http://"); ok {
-			address = "   " + strings.TrimSuffix(host, "/")
-		}
-	case m.status.Server == "stopped":
-		state, color = "○ Stopped", "33"
-	case m.status.Server == "starting":
-		state, color = "◌ Starting…", "33"
-	case m.status.Server == "stopping":
-		state = "◌ Stopping…"
+	state, colour := tuiState(m.roomState())
+	right := m.style(state, colour)
+	if m.data.web.State == "running" {
+		right += "  " + tuiSingleLine(m.data.web.Address)
 	}
-	if m.width < 80 && ansi.StringWidth(left+state+address)+2 > m.width {
-		address = ""
-	}
-	left = tuiFit(left, max(0, m.width-2-ansi.StringWidth(state+address)))
-	return left + "  " + m.style(state, color) + address
+	right = ansi.Truncate(right, max(1, m.width-9), "…")
+	left := tuiFit("Teamup · "+tuiSingleLine(filepath.Base(m.cwd)), m.width-ansi.StringWidth(right)-1)
+	return left + " " + right
 }
 
 func (m *tuiModel) tabsLine() string {
@@ -100,394 +106,193 @@ func (m *tuiModel) tabsLine() string {
 	return strings.Join(tabs[:], "   ")
 }
 
-func (m *tuiModel) body(height int) []string {
-	if m.showHelp {
-		if height < 9 {
-			return []string{
-				"Tab/⇧Tab/←→ tabs · 1–4 go to a tab",
-				"↑↓/kj move · Enter choose · Space toggle",
-				"o open · a add · s start/stop",
-				"Esc back · ? keys · q quit · Ctrl+C cancel",
+func (m *tuiModel) body() []string {
+	height := m.bodyHeight()
+	if m.dialog != nil {
+		switch m.dialog.kind {
+		case "confirm":
+			width := min(65, m.width)
+			text := tuiWrap(m.dialog.title, width-4)
+			no, yes := "[No]", "[Yes]"
+			if m.dialog.index == 0 {
+				no = "▸ " + no
+			} else {
+				yes = "▸ " + yes
 			}
-		}
-		return []string{
-			"Tab / Shift+Tab, → / ←   change tabs",
-			"1–4   Home, Agents, Plugins, Help",
-			"↑ / ↓, k / j   move",
-			"Enter   choose",
-			"Space   toggle a plugin",
-			"o / a / s   open, add, start or stop",
-			"Esc   close panel, form or output",
-			"?   keys   ·   q   quit outside forms",
-			"Ctrl+C   cancel command or quit",
+			box := tuiBox(append(text, "", no+"  "+yes), width)
+			pad := strings.Repeat(" ", (m.width-width)/2)
+			lines := make([]string, max(0, (height-len(box))/2))
+			for _, line := range box {
+				lines = append(lines, pad+line)
+			}
+			return lines
+		case "details":
+			lines := m.detailLines()
+			return lines[min(m.detailOffset, len(lines)):]
 		}
 	}
-	switch m.screen {
-	case screenSelect:
-		return m.panelLines(height)
-	case screenForm, screenTypedConfirm:
-		prompt := m.input.Placeholder
-		if m.screen == screenTypedConfirm {
-			prompt = "This removes Teamup from this project. Type yes to continue."
-			if m.action.ID == "plugin-disable" {
-				prompt = "Disabling the agent manager stops its managed agents. Type yes to continue."
+	rows := m.rows()
+	index := m.rowIndex(rows)
+	var selected tuiRow
+	if index >= 0 {
+		selected = rows[index]
+	}
+	help := m.rowHelp(selected)
+	width := m.width
+	side := 0
+	if width >= 100 {
+		side = max(30, width/3)
+		width -= side + 1
+	}
+	var bottom []string
+	if m.dialog != nil {
+		bottom = m.inlineDialog(width, height)
+	} else if side == 0 && len(help) != 0 {
+		bottom = tuiWrap(strings.Join(help, " · "), width)
+		if len(bottom) > 2 {
+			bottom = bottom[:2]
+			bottom[1] = ansi.Truncate(bottom[1]+"…", width, "…")
+		}
+	}
+	title := m.pageTitle()
+	space := height - len(bottom)
+	if title != "" && space > 1 {
+		space--
+	}
+	space = max(1, space)
+	offset := max(0, min(m.offset[m.tab], len(rows)-space))
+	if index < offset {
+		offset = max(0, index)
+	}
+	if index >= offset+space {
+		offset = index - space + 1
+	}
+	m.offset[m.tab] = offset
+	labelWidth := 0
+	for _, row := range rows {
+		labelWidth = max(labelWidth, min(26, ansi.StringWidth(tuiSingleLine(row.name))))
+	}
+	labelWidth = min(labelWidth, width/2)
+	lines := make([]string, 0, height)
+	if title != "" && height-len(bottom) > 1 {
+		lines = append(lines, m.style(tuiSingleLine(title), "1"))
+	}
+	for i := offset; i < min(len(rows), offset+space); i++ {
+		lines = append(lines, m.rowLine(rows[i], i == index, labelWidth, width))
+	}
+	for len(lines) < height-len(bottom) {
+		lines = append(lines, "")
+	}
+	lines = append(lines, bottom...)
+	if side > 0 {
+		help = tuiWrap(strings.Join(help, "\n"), side-2)
+		for i, line := range lines {
+			lines[i] = tuiFit(line, width) + "│"
+			if i < len(help) {
+				lines[i] += " " + help[i]
 			}
 		}
-		lines := tuiWrap(prompt, m.width-4)
-		n := min(len(lines), max(0, height-1))
-		input := m.input.View()
-		if m.noColor {
-			input = ansi.Strip(input)
-		}
-		return append(lines[:n], input)
-	case screenConfirm, screenOutput, screenResult:
-		heading, lines := m.commandLines()
-		return append([]string{heading}, lines[m.outputOffset:]...)
 	}
-	return m.tabLines(m.width, height)
+	return lines
 }
 
-func (m *tuiModel) tabLines(width, height int) []string {
-	offset := m.offset[m.tab]
-	switch m.tab {
-	case homeTab:
-		lines, _ := m.homeLines()
-		return lines[offset:]
-	case agentsTab:
-		if m.status.Server != "running" {
-			return []string{"Agents show while the room is running.", marker(true) + addAgentRow}
-		}
-		if m.agentsError != "" {
-			return []string{tuiSingleLine(m.agentsError)}
-		}
-		rows, _ := m.agentLines(width)
-		heading := m.agentLine("", "Name", "State", "Model", width, false)
-		if len(m.agents) == 0 {
-			heading = "No agents yet."
-		}
-		return append([]string{heading}, rows[offset:min(len(rows), offset+height-1)]...)
-	case pluginsTab:
-		if m.pluginsError != "" {
-			return []string{tuiSingleLine(m.pluginsError)}
-		}
-		if len(m.plugins) == 0 {
-			return []string{"No plugins installed."}
-		}
-		var lines []string
-		for i, plugin := range m.plugins {
-			state := "Off"
-			if plugin.Enabled {
-				state = "On"
-			}
-			lines = append(lines, marker(i == m.index[pluginsTab])+tuiFit(tuiSingleLine(plugin.Label), min(42, width-9))+"   "+state)
-		}
-		return lines[offset:]
-	case helpTab:
-		lines, _ := m.helpLines()
-		return lines[offset:]
-	}
-	return nil
-}
-
-func marker(selected bool) string {
+func (m *tuiModel) rowLine(row tuiRow, selected bool, nameWidth, width int) string {
+	marker := "  "
 	if selected {
-		return "▸ "
+		marker = "▸ "
 	}
-	return "  "
+	name, value := tuiSingleLine(row.name), tuiSingleLine(row.value)
+	if row.action {
+		if value != "" {
+			value += " "
+		}
+		value += "▸"
+	}
+	if row.heading || name == "" {
+		return marker + m.style(name+value, row.colour)
+	}
+	name = tuiFit(name, nameWidth)
+	if row.disabled != "" {
+		return marker + m.style(name+"  "+value, "2")
+	}
+	value = m.style(value, row.colour)
+	if row.alternate != nil && selected && m.alternate {
+		value = strings.Replace(value, "update to ", "▸ update to ", 1)
+	}
+	return marker + name + "  " + ansi.Truncate(value, max(1, width-nameWidth-4), "…")
 }
 
-func (m *tuiModel) actionLines(a tuiAction, selected bool, shortcut string, width int) []string {
-	label := tuiSingleLine(a.Label)
-	if a.Destructive && a.ID == "destroy" {
-		label = m.style(label, "31")
+func (m *tuiModel) rowHelp(row tuiRow) []string {
+	if row.name == "" {
+		return nil
 	}
-	label = marker(selected) + label
-	reason := tuiSingleLine(a.DisabledReason)
-	if reason == "" {
-		reason = tuiSingleLine(a.Detail)
+	help := []string{m.style(tuiSingleLine(row.name), "1")}
+	extra := []string{row.meaning, row.allowed}
+	if row.defaultValue != "" {
+		extra = append(extra, "Default: "+row.defaultValue)
 	}
-	if reason != "" && (m.width < 80 || ansi.StringWidth(label+reason+shortcut)+5 > width) {
-		return []string{actionShortcut(label, shortcut, width), "    " + m.style(reason, "2")}
+	if row.nextStart {
+		extra = append(extra, "Applies at next start")
 	}
-	if reason != "" {
-		label += "   " + m.style(reason, "2")
+	extra = append(extra, row.disabled)
+	for _, line := range extra {
+		if line != "" {
+			help = append(help, m.style(tuiSingleLine(line), "2"))
+		}
 	}
-	return []string{actionShortcut(label, shortcut, width)}
+	return help
 }
 
-func actionShortcut(label, shortcut string, width int) string {
-	if shortcut == "" {
-		return label
-	}
-	col := min(width, max(42, ansi.StringWidth(label)+3))
-	return tuiFit(label, col-2) + " " + shortcut
-}
-
-func agentCountLine(online, needs int) string {
-	summary := fmt.Sprintf("Agents   %d online", online)
-	switch {
-	case needs == 1:
-		summary += " · 1 needs you"
-	case needs > 1:
-		summary += fmt.Sprintf(" · %d need you", needs)
-	}
-	return summary
-}
-
-func (m *tuiModel) homeLines() ([]string, int) {
-	if !m.status.setUp() {
-		return tuiWrap("This folder isn't set up. Press q, then run teamup to set it up.", m.width), 0
-	}
-	lines := []string{}
-	selected := 0
-	for i, a := range homeActions(m.status) {
-		if i == m.index[homeTab] {
-			selected = len(lines)
+func (m *tuiModel) inlineDialog(width, height int) []string {
+	switch d := m.dialog; d.kind {
+	case "edit":
+		return []string{tuiFit("["+m.input.View()+"]", width)}
+	case "pick":
+		count := max(1, min(len(d.options), height-3))
+		start := max(0, min(d.index-count+1, len(d.options)-count))
+		lines := []string{}
+		for i := start; i < min(start+count, len(d.options)); i++ {
+			marker := "  "
+			if i == d.index {
+				marker = "▸ "
+			}
+			label := d.options[i].label
+			if i == d.current {
+				label += "  ●"
+			}
+			if d.options[i].hint != "" {
+				label += "  " + m.style(d.options[i].hint, "2")
+			}
+			lines = append(lines, marker+label)
 		}
-		lines = append(lines, m.actionLines(a, i == m.index[homeTab], "oas"[i:i+1], m.width)...)
-	}
-	lines = append(lines, "")
-	if m.status.Server != "running" {
-		return append(lines, "Agents   Shown while the room is running."), selected
-	}
-	if m.agentsError != "" {
-		return append(lines, tuiSingleLine(m.agentsError)), selected
-	}
-	online, needs := 0, 0
-	for _, a := range m.agents {
-		if a.Online {
-			online++
-		}
-		if a.State == "Needs you" {
-			needs++
-		}
-	}
-
-	lines = append(lines, agentCountLine(online, needs))
-	if m.height < 20 {
-		return lines, selected
-	}
-	if len(m.agents) == 0 {
-		return append(lines, "  No agents yet. Add one with a."), selected
-	}
-	ranked := append([]tuiAction(nil), m.agents...)
-	rank := func(a tuiAction) int {
-		switch a.State {
-		case "Needs you":
-			return 0
-		case "Working":
-			return 1
-		default:
-			return 2
-		}
-	}
-	sort.SliceStable(ranked, func(i, j int) bool {
-		if rank(ranked[i]) != rank(ranked[j]) {
-			return rank(ranked[i]) < rank(ranked[j])
-		}
-		return strings.ToLower(ranked[i].Label) < strings.ToLower(ranked[j].Label)
-	})
-	for _, a := range ranked[:min(len(ranked), 5)] {
-		lines = append(lines, m.agentLine("  ", a.Label, a.Detail, a.Model, m.width, true))
-	}
-	if len(ranked) > 5 {
-		lines = append(lines, fmt.Sprintf("  … %d more in Agents", len(ranked)-5))
-	}
-	return lines, selected
-}
-
-func (m *tuiModel) helpLines() ([]string, int) {
-	var lines []string
-	selected := 0
-	for i, a := range m.normalActions() {
-		if a.Destructive {
-			lines = append(lines, "")
-		}
-		if i == m.index[helpTab] {
-			selected = len(lines)
-		}
-		lines = append(lines, m.actionLines(a, i == m.index[helpTab], "", m.width)...)
-	}
-	return lines, selected
-}
-
-func (m *tuiModel) agentLine(prefix, name, state, model string, width int, data bool) string {
-	if prefix == "" {
-		prefix = "  "
-	}
-	nameWidth, stateWidth := min(27, width/3), min(20, width/3)
-	line := prefix + tuiFit(tuiSingleLine(name), nameWidth) + "  "
-	state = ansi.Truncate(tuiSingleLine(state), stateWidth, "…")
-	if m.width >= 80 {
-		state = tuiFit(state, stateWidth)
-	}
-	if data && strings.HasPrefix(state, "Needs you") {
-		state = m.style(state, "31")
-	}
-	line += state
-	if m.width >= 80 && model != "" {
-		model = ansi.Truncate(tuiSingleLine(model), min(19, width/4), "…")
-		if data {
-			model = m.style(model, "2")
-		}
-		line += "  " + model
-	}
-	return line
-}
-
-func (m *tuiModel) agentLines(width int) ([]string, int) {
-	lines := make([]string, 0, len(m.agents)+1)
-	for i, a := range m.agents {
-		lines = append(lines, m.agentLine(marker(i == m.index[agentsTab]), a.Label, a.Detail, a.Model, width, true))
-	}
-	lines = append(lines, marker(m.index[agentsTab] == len(m.agents))+addAgentRow)
-	return lines, m.index[agentsTab]
-}
-
-func (m *tuiModel) sidePanel() bool {
-	return m.width >= 100 && m.tab == agentsTab && len(m.panels) > 0 && m.panels[0].purpose == "worker-action"
-}
-
-func (m *tuiModel) panelWidth() int { return max(33, m.width/3) }
-
-func (m *tuiModel) panelContent(width int) ([]string, int) {
-	panel := m.panels[len(m.panels)-1]
-	var rows []string
-	selected := 0
-	for i, a := range panel.actions {
-		if i == panel.index {
-			selected = len(rows)
-		}
-		rows = append(rows, m.actionLines(a, i == panel.index, "", width)...)
-	}
-	return rows, selected
-}
-
-func (m *tuiModel) panelLines(height int) []string {
-	panel := m.panels[len(m.panels)-1]
-	if !m.sidePanel() {
-		lines, _ := m.panelContent(m.width)
-		return append([]string{tuiSingleLine(panel.title)}, lines[panel.offset:]...)
-	}
-	right := m.panelWidth()
-	left := m.width - right - 1
-	table := m.tabLines(left, height)
-	lines, _ := m.panelContent(right - 4)
-	border := strings.Repeat("─", right-2)
-	framedRow := func(content string) string {
-		return "│ " + tuiFit(content, right-4) + " │"
-	}
-	frame := []string{"┌" + border + "┐", framedRow(tuiSingleLine(panel.title))}
-	for _, line := range lines[panel.offset:min(len(lines), panel.offset+height-3)] {
-		frame = append(frame, framedRow(line))
-	}
-	frame = append(frame, "└"+border+"┘")
-
-	rows := max(len(table), len(frame))
-	out := make([]string, 0, rows)
-	for i := range rows {
-		row := ""
-		if i < len(table) {
-			row = table[i]
-		}
-		if i < len(frame) {
-			row = tuiFit(row, left) + " " + frame[i]
-		}
-		out = append(out, row)
-	}
-	return out
-}
-
-func tuiWrap(text string, width int) []string {
-	text = strings.ReplaceAll(ansi.Strip(text), "\r\n", "\n")
-	text = strings.Map(func(r rune) rune {
-		switch r {
-		case '\t':
-			return ' '
-		case '\n':
-			return r
-		}
-		if unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, text)
-	return strings.Split(ansi.Hardwrap(ansi.Wordwrap(text, width, ""), width, true), "\n")
-}
-
-func (m *tuiModel) commandLines() (string, []string) {
-	heading, text := "Running — Ctrl+C cancels", m.output.String()
-	switch m.screen {
-	case screenConfirm:
-		heading = "Confirm command"
-		text = quoteArgv(m.executable, m.action.Argv) + "\n\nEnter or y: run · Esc: back"
-	case screenResult:
-		heading = m.result
-	}
-	return heading, tuiWrap(text, max(1, m.width))
-}
-
-func keepTUIVisible(offset, selected, count, capacity int) int {
-	capacity = max(1, capacity)
-	offset = min(max(0, count-capacity), offset)
-	if selected < offset {
-		return selected
-	}
-	if selected >= offset+capacity {
-		return selected - capacity + 1
-	}
-	return offset
-}
-
-func (m *tuiModel) keepSelectionVisible() {
-	if m.height < 10 || m.width < 40 {
-		return
-	}
-	height := m.height - 6
-	i := m.index[m.tab]
-	switch m.tab {
-	case homeTab:
-		lines, row := m.homeLines()
-		if i == len(homeActions(m.status))-1 {
-			m.offset[m.tab] = min(row, max(m.offset[m.tab], len(lines)-height))
-		}
-		m.offset[m.tab] = keepTUIVisible(m.offset[m.tab], row, len(lines), height)
-	case agentsTab:
-		m.offset[m.tab] = keepTUIVisible(m.offset[m.tab], i, len(m.agents)+1, height-1)
-	case pluginsTab:
-		m.offset[m.tab] = keepTUIVisible(m.offset[m.tab], i, len(m.plugins), height)
-	case helpTab:
-		lines, row := m.helpLines()
-		m.offset[m.tab] = keepTUIVisible(m.offset[m.tab], row, len(lines), height)
-	}
-	switch m.screen {
-	case screenSelect:
-		panel := &m.panels[len(m.panels)-1]
-		width, slots := m.width, height-1
-		if m.sidePanel() {
-			width, slots = m.panelWidth()-4, height-3
-		}
-		lines, row := m.panelContent(width)
-		panel.offset = keepTUIVisible(panel.offset, row, len(lines), slots)
-	case screenConfirm, screenOutput, screenResult:
-		_, lines := m.commandLines()
-		last := max(0, len(lines)-height+1)
-		if m.screen != screenConfirm && m.followOutput {
-			m.outputOffset = last
-		} else {
-			m.outputOffset = min(m.outputOffset, last)
-		}
-	}
-}
-
-func (m *tuiModel) scrollOutput(key string) tea.Cmd {
-	switch key {
-	case "up", "k":
-		m.followOutput = false
-		m.outputOffset = max(0, m.outputOffset-1)
-	case "down", "j":
-		m.followOutput = false
-		m.outputOffset++
+		return tuiBox(lines, min(width, 58))
 	}
 	return nil
+}
+
+func tuiBox(lines []string, width int) []string {
+	box := []string{"┌" + strings.Repeat("─", width-2) + "┐"}
+	for _, line := range lines {
+		box = append(box, "│ "+tuiFit(line, width-4)+" │")
+	}
+	return append(box, "└"+strings.Repeat("─", width-2)+"┘")
+}
+
+func tuiWrap(s string, width int) []string {
+	if s == "" {
+		return nil
+	}
+	return strings.Split(ansi.Hardwrap(ansi.Wordwrap(s, width, ""), width, true), "\n")
+}
+
+func (m *tuiModel) detailLines() []string {
+	var lines []string
+	for _, line := range strings.Split(m.details, "\n") {
+		if line == "" {
+			lines = append(lines, "")
+			continue
+		}
+		lines = append(lines, tuiWrap(m.style(tuiSingleLine(line), "2"), m.width)...)
+	}
+	return lines
 }

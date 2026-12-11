@@ -1,0 +1,151 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"os"
+	"runtime"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/plugins/webserver"
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+func (m *tuiModel) roomState() string {
+	if m.cancel != nil && len(m.command.args) == 1 {
+		switch m.command.args[0] {
+		case "start":
+			return "starting"
+		case "stop":
+			return "stopping"
+		}
+	}
+	if m.data.roomErr != nil {
+		return ""
+	}
+	if m.data.room.State != "" {
+		return m.data.room.State
+	}
+	return m.status.Server
+}
+
+func tuiState(state string) (string, string) {
+	switch state {
+	case "running":
+		return "● Running", "32"
+	case "stopped", "not_running":
+		return "○ Stopped", "33"
+	case "starting":
+		return "◌ Starting…", "33"
+	case "stopping":
+		return "◌ Stopping…", "33"
+	default:
+		return "? Can't tell if the room is running", ""
+	}
+}
+
+func tuiHideBrowser() bool {
+	return os.Getenv("SSH_CONNECTION") != "" &&
+		(runtime.GOOS != "linux" || (os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == ""))
+}
+
+func (m *tuiModel) roomRows() []tuiRow {
+	if m.data.roomErr != nil {
+		return tuiReadFailure("room status", m.data.roomErr)
+	}
+	if m.data.webErr != nil {
+		return tuiReadFailure("web page server status", m.data.webErr)
+	}
+	if m.data.configErr != nil {
+		return tuiReadFailure("settings", m.data.configErr)
+	}
+
+	state, colour := tuiState(m.roomState())
+	running := m.roomState() == "running"
+	room := tuiRow{id: "room", name: "Room", value: state, colour: colour, meaning: "Start or stop the room."}
+	switch m.roomState() {
+	case "running":
+		room.value += "  [Stop]"
+		room.enter = func() tea.Cmd { return m.invoke("Stop the room", "Room stopped.", "stop") }
+	case "stopped", "not_running":
+		room.value += "  [Start]"
+		room.enter = func() tea.Cmd { return m.invoke("Start the room", "Room started.", "start") }
+	}
+
+	web := m.data.web
+	if web.State == "" {
+		web.State = "stopped"
+	}
+	webState, webColour := tuiState(web.State)
+	webRow := tuiRow{id: "web", name: "Web page server", value: webState, colour: webColour, meaning: "Start or stop the web page server."}
+	switch web.State {
+	case "running":
+		webRow.value += "  [Stop]"
+		webRow.enter = func() tea.Cmd { return m.invoke("Stop the web page server", "Web page server stopped.", "web", "stop") }
+	case "stopped":
+		webRow.value += "  [Start]"
+		webRow.enter = func() tea.Cmd {
+			return m.invoke("Start the web page server", "Web page server started.", "web", "start")
+		}
+	}
+	address := tuiRow{id: "address", name: "Address", value: web.Address, meaning: "The address of the web page server."}
+	pair := tuiRow{id: "pairing", name: "Pairing code", value: tuiPairing(web.Pairing, time.Now()), meaning: "Enter this code to pair a browser with the room."}
+	open := tuiRow{id: "open", name: "Open in browser", action: true, meaning: "Open the room page in your default browser."}
+	open.enter = func() tea.Cmd {
+		return m.start(tuiCommand{verb: "Open in browser", result: "Opened in your browser.", run: func(ctx context.Context) (string, string, error) {
+			if os.Getenv("TEAMUP_WEBUI_NO_BROWSER") == "1" {
+				return "", "Browser opening is disabled.", fmt.Errorf("browser opening is disabled")
+			}
+			err := webserver.OpenBrowser(ctx, web.Address)
+			if err != nil {
+				return "", "Open " + web.Address + " in your browser.", err
+			}
+			return "", "", nil
+		}})
+	}
+	if web.State != "running" {
+		address.value, pair.value = "—", "—"
+		address.disabled, pair.disabled, open.disabled = "Start the web page server first.", "Start the web page server first.", "Start the web page server first."
+	}
+	rows := []tuiRow{room, webRow, address, pair}
+	if !m.hideBrowser {
+		rows = append(rows, open)
+	}
+	for _, key := range []string{"display_name", "on_demand", "idle_timeout_ms"} {
+		for _, entry := range m.data.config.Entries {
+			if entry.Key == key {
+				rows = append(rows, m.settingRow(entry))
+			}
+		}
+	}
+	agents := tuiRow{id: "agents", name: "Agents", value: m.agentSummary(), action: true, meaning: "See the agents in this room.", enter: func() tea.Cmd { m.tab = agentsTab; return nil }}
+	if !running {
+		agents.value = "—"
+	}
+	return append(rows, agents)
+}
+
+func tuiPairing(pair *webserver.Pairing, now time.Time) string {
+	if pair == nil {
+		return "—"
+	}
+	switch pair.State {
+	case "code":
+		return fmt.Sprintf("%s  (new code in %d min)", pair.Code, max(0, int(math.Ceil(pair.Until.Sub(now).Minutes()))))
+	case "locked", "unavailable":
+		return pair.State + " until " + pair.Until.Local().Format("15:04")
+	default:
+		return "—"
+	}
+}
+func agentCountLine(online, needs int) string {
+	summary := fmt.Sprintf("Agents   %d online", online)
+	switch {
+	case needs == 1:
+		summary += " · 1 needs you"
+	case needs > 1:
+		summary += fmt.Sprintf(" · %d need you", needs)
+	}
+	return summary
+}
