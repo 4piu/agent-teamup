@@ -20,6 +20,8 @@ func TestCodexConnectorForegroundRecoveryBlackBox(t *testing.T) {
 		t.Skip("skipping connector process fixture in short mode")
 	}
 	harness := newRuntimeHarness(t)
+	// Keep the on-demand room alive for the passive member check after recovery.
+	harness.env = append(harness.env, "TEAMUP_TEST_IDLE_TIMEOUT=30s")
 	// Setup files point at the absolute launcher that was invoked; name it so the output does not depend on the machine.
 	manager := testTeamupManager(t)
 	harness.env = append(harness.env, "TEAMUP_MANAGER_EXECUTABLE="+manager)
