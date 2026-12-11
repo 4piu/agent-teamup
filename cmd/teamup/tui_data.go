@@ -87,7 +87,13 @@ func readTUISnapshot(executable, dir string) tuiSnapshot {
 	work.Go(func() {
 		var document struct{ Configuration httpapi.ConfigDocument }
 		snapshot.configErr = tuiRead(executable, dir, &document, "config", "show", "--json")
-		snapshot.config = document.Configuration
+		if snapshot.configErr == nil {
+			if document.Configuration.Revision == "" {
+				snapshot.configErr = errors.New("The response did not include a configuration revision.")
+			} else {
+				snapshot.config = document.Configuration
+			}
+		}
 	})
 	work.Go(func() { readTUIVersion(executable, dir, &snapshot) })
 	work.Wait()

@@ -35,12 +35,12 @@ type tuiRow struct {
 }
 
 type tuiCommand struct {
-	verb, result         string
-	args, env            []string
-	run                  func(context.Context) tuiCommandResult
-	finish               func()
-	fail                 func(string) string
-	refreshBeforeSuccess bool
+	verb, result   string
+	args, env      []string
+	run            func(context.Context) tuiCommandResult
+	finish         func()
+	fail           func(string) string
+	refreshFailure string
 }
 
 type tuiChoice struct {
@@ -99,6 +99,7 @@ type tuiRefreshTick struct{}
 type tuiSpinnerTick uint64
 type tuiCommandResult struct {
 	output, stderr, reason string
+	notice                 string
 	settingsProblems       []string
 	err                    error
 }
@@ -135,6 +136,10 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.afterSettingsSave {
 			m.awaitingSettingsRefresh = false
 			m.finishCommand(tuiCommandResult{})
+			if msg.configErr != nil {
+				m.result = m.command.refreshFailure + ": " + tuiReason(msg.configErr.Error(), msg.configErr)
+				m.details = msg.configErr.Error()
+			}
 			if m.quitAfterCommand {
 				return m, tea.Quit
 			}
@@ -438,7 +443,7 @@ func (result tuiCommandResult) details() string {
 }
 
 func (m *tuiModel) completed(result tuiCommandResult) tea.Cmd {
-	if result.err == nil && m.command.refreshBeforeSuccess {
+	if result.err == nil && result.notice == "" && m.command.refreshFailure != "" {
 		m.awaitingSettingsRefresh = true
 		return m.requestRefresh()
 	}
@@ -474,6 +479,8 @@ func (m *tuiModel) finishCommand(result tuiCommandResult) {
 		if m.details == "" {
 			m.details = reason
 		}
+	case result.notice != "":
+		m.result = result.notice
 	default:
 		m.result = command.result
 		if command.finish != nil {

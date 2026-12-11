@@ -29,7 +29,7 @@ func TestMenuRendersCommandJSON(t *testing.T) {
 			{Contains: "plugin status --json", Output: `{"plugins":[{"plugin_id":"teamup.webui","enabled":true}]}`},
 			{Contains: "web status --json", Output: `{"state":"running","address":"http://web.example.test:8123","pairing":{"state":"code","code":"JS0N-TEST","until":"2100-01-01T00:00:00Z"}}`},
 			{Contains: "status --json", Output: `{"state":"running","updates":[{"part":"teamup.webui","installed":"1.0.0","newest":"2.0.0"},{"part":"core","installed":"1.0.0","newest":"2.0.0"}]}`},
-			{Contains: "config show --json", Output: `{"configuration":{"entries":[{"key":"display_name","label":"Room name","saved":"JSON room","default":"","group":"room","unit":"text","meaning":"The room name."}]}}`},
+			{Contains: "config show --json", Output: `{"configuration":{"revision":"0123456789ab","entries":[{"key":"display_name","label":"Room name","saved":"JSON room","default":"","group":"room","unit":"text","meaning":"The room name."}]}}`},
 			{Contains: "agent list --json", Output: `{"members":[{"id":"member","kind":"agent","display_name":"JSON Agent","control_mode":"managed","membership":"active","presence":"online","worker":{"state":"running","host_id":"host","adapter":"codex-app-server","model":"fixture-model","effort":"low"}},{"id":"pending","kind":"agent","display_name":"Pending Helper","control_mode":"managed","membership":"active","presence":"offline"}]}`},
 			{Contains: "agent history pending --limit 1 --json"},
 			{Contains: "agent hosts --json"},

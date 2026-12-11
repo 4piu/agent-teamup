@@ -76,7 +76,7 @@ func TestMenuActionsRunExactArgumentsWithoutTerminal(t *testing.T) {
 			if test.tab == agentsTab {
 				m.agentID = "member"
 			}
-			m.data.config.Entries = menuConfigFixture(t).Entries
+			m.data.config = menuConfigFixture(t)
 			m.data.plugins = []plugins.PluginStatus{{PluginID: "teamup.webui"}, {PluginID: plugins.SessionManagerPluginID, Enabled: true}}
 			m.data.version.channel = "stable"
 			m.data.room.Updates = []updateNotice{{Part: "teamup", Installed: "1.0.0", Newest: "2.0.0"}, {Part: "teamup.webui", Newest: "2.0.0"}, {Part: plugins.SessionManagerPluginID, Newest: "2.0.0"}}
@@ -131,6 +131,9 @@ func TestMenuActionsRunExactArgumentsWithoutTerminal(t *testing.T) {
 				if strings.Contains(before, secret) && secret != "start" && secret != "stop" && secret != "update" {
 					t.Fatalf("pending action leaked %q", secret)
 				}
+			}
+			if want[0] == "config" {
+				m.executable = menuConfigCommand(t, m.data.config)
 			}
 			_, next := m.Update(result)
 			if want[0] == "config" {

@@ -14,7 +14,7 @@ import (
 func menuConfigFixture(t *testing.T) httpapi.ConfigDocument {
 	t.Helper()
 	var fixture httpapi.ConfigDocument
-	raw := `{"entries":[
+	raw := `{"revision":"0123456789ab","entries":[
 		{"key":"display_name","label":"Room name","saved":"Sample room","default":"","unit":"text","group":"room","meaning":"The name shown at the top of the page."},
 		{"key":"on_demand","label":"Auto start and stop","saved":false,"default":true,"unit":"boolean","start_only":true,"group":"room","meaning":"Control automatic starts."},
 		{"key":"idle_timeout_ms","label":"Stop the room after","saved":600000,"default":600000,"unit":"duration_ms","minimum":10000,"maximum":86400000,"shown_with":"on_demand","group":"room"},
@@ -177,6 +177,105 @@ func TestMenuAcknowledgesSettingsSaveAfterFreshRevision(t *testing.T) {
 		t.Fatalf("second save sent the wrong revision: %q", m.command.env)
 	}
 	t.Cleanup(m.cancel)
+}
+
+func TestMenuReportsCommittedSaveWhenRefreshingSettingsFails(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		read commandFixtureCase
+	}{
+		{"read error", commandFixtureCase{Contains: "config show --json", Output: "settings unavailable\n", Exit: 1}},
+		{"missing revision", commandFixtureCase{Contains: "config show --json", Output: `{"configuration":{}}`}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			m := menuFixture(t)
+			m.tab = settingsTab
+			m.data.config = menuConfigFixture(t)
+			m.executable = testCommand(t, commandFixture{Exit: 1, Cases: []commandFixtureCase{
+				{Contains: "config set on_demand true"},
+				test.read,
+			}})
+			result := runMenuCommand(t, menuEnter(t, m, "on_demand"))
+			if result.err != nil {
+				t.Fatalf("fixture write failed: %v", result.err)
+			}
+			_, refresh := m.Update(result)
+			m.Update(refresh())
+			if m.cancel != nil || m.awaitingSettingsRefresh || m.data.config.Revision != "" {
+				t.Fatal("read failure left a pending save or a usable revision")
+			}
+			if strings.Contains(m.View(), "Couldn't save") || !strings.HasPrefix(m.result, "Saved. Couldn't read the settings again: ") {
+				t.Fatalf("the write and read outcomes were conflated: %q", m.result)
+			}
+			menuContains(t, m.View(), "Couldn't read settings", "d details")
+			detail := m.data.configErr.Error()
+			menuKey(m, 'd')
+			menuContains(t, m.View(), detail, "Esc back")
+			menuSpecial(m, tea.KeyEscape)
+			if rows := m.rows(); len(rows) != 1 || rows[0].enter != nil {
+				t.Fatal("settings were editable without a current revision")
+			}
+			refreshed := menuConfigFixture(t)
+			refreshed.Revision = "123456789abc"
+			m.executable = menuConfigCommand(t, refreshed)
+			m.Update(m.requestRefresh()())
+			menuEnter(t, m, "on_demand")
+			if !slices.Equal(m.command.env, []string{cli.ConfigMenuRevision + "=" + refreshed.Revision}) {
+				t.Fatalf("edit after recovery used revision environment %q", m.command.env)
+			}
+			t.Cleanup(m.cancel)
+		})
+	}
+}
+
+func TestMenuApplyReportsRoomStoppedBeforeReload(t *testing.T) {
+	m := menuFixture(t)
+	m.tab = settingsTab
+	m.data.room.State = "running"
+	m.data.config = menuConfigFixture(t)
+	edited := true
+	m.data.config.FilesEdited = &edited
+	const stopped = "The room isn't running. Changes apply when it starts."
+	m.executable = testCommand(t, commandFixture{Exit: 1, Cases: []commandFixtureCase{
+		{Contains: "config reload", Output: stopped + "\n"},
+		{Contains: "config show --json", Output: `{"configuration":{"revision":"abcdef012345"}}`},
+		{Contains: "status --json", Output: `{"state":"not_running"}`},
+	}})
+	result := runMenuCommand(t, menuEnter(t, m, "apply-edited-settings"))
+	if result.err != nil {
+		t.Fatalf("the stopped-room command should exit successfully: %v", result.err)
+	}
+	_, refresh := m.Update(result)
+	if refresh == nil {
+		t.Fatal("the stopped-room result didn't refresh the menu")
+	}
+	m.Update(refresh())
+	menuContains(t, m.View(), "Stopped", stopped)
+	if m.data.room.State != "not_running" || strings.Contains(m.View(), "Applied the edited settings.") || strings.Contains(m.View(), "[Apply]") {
+		t.Fatalf("Apply didn't return to the stopped view: %s", m.View())
+	}
+}
+
+func TestMenuReportsAppliedSettingsWhenRefreshingFails(t *testing.T) {
+	m := menuFixture(t)
+	m.tab = settingsTab
+	m.data.config = menuConfigFixture(t)
+	edited := true
+	m.data.config.FilesEdited = &edited
+	m.settingsProblems = []string{"previous refusal"}
+	m.executable = testCommand(t, commandFixture{Exit: 1, Cases: []commandFixtureCase{
+		{Contains: "config reload", Output: "Applied configuration 123456789abc.\n"},
+	}})
+	result := runMenuCommand(t, menuEnter(t, m, "apply-edited-settings"))
+	if result.err != nil {
+		t.Fatalf("fixture reload failed: %v", result.err)
+	}
+	_, refresh := m.Update(result)
+	m.Update(refresh())
+	menuContains(t, m.View(), "Applied the edited settings. Couldn't read them again:", "d details")
+	if len(m.settingsProblems) != 0 {
+		t.Fatal("successful Apply retained the old refusal")
+	}
 }
 
 func TestMenuCannotSubmitHiddenSettingDialogs(t *testing.T) {

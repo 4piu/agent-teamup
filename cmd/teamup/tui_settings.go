@@ -224,10 +224,14 @@ func (m *tuiModel) applyEditedSettings() tea.Cmd {
 	args := []string{"config", "reload"}
 	return m.start(tuiCommand{
 		verb: "Apply the edited settings", result: "Applied the edited settings.",
-		args: args, refreshBeforeSuccess: true,
+		args: args, refreshFailure: "Applied the edited settings. Couldn't read them again",
 		finish: func() { m.settingsProblems = nil },
 		run: func(ctx context.Context) tuiCommandResult {
 			result := tuiRun(ctx, executable, dir, args)
+			const roomStopped = "The room isn't running. Changes apply when it starts."
+			if result.err == nil && strings.TrimSpace(result.output) == roomStopped {
+				result.notice = roomStopped
+			}
 			// Configuration validation writes its refusal to stdout.
 			if result.err != nil && strings.TrimSpace(result.stderr) == "" {
 				if problems, ok := strings.CutPrefix(result.output, "Nothing applied.\n"); ok {
@@ -271,7 +275,7 @@ func (m *tuiModel) editSetting(entry httpapi.ConfigEntry) tea.Cmd {
 		if entry.StartOnly {
 			result = "Saved. Applies at next start."
 		}
-		return m.start(tuiCommand{verb: "Save " + entry.Label, result: result, args: []string{"config", "set", entry.Key, value}, env: []string{cli.ConfigMenuRevision + "=" + revision}, refreshBeforeSuccess: true, fail: func(reason string) string {
+		return m.start(tuiCommand{verb: "Save " + entry.Label, result: result, args: []string{"config", "set", entry.Key, value}, env: []string{cli.ConfigMenuRevision + "=" + revision}, refreshFailure: "Saved. Couldn't read the settings again", fail: func(reason string) string {
 			if strings.Contains(reason, configprovider.ErrEdited.Error()) {
 				return "The settings files were edited by hand. Apply them first."
 			}
