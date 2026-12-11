@@ -10,6 +10,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 // The runtime record is a Claude session's last runtime observations (model,
@@ -47,7 +48,7 @@ func writeRuntimeRecord(projectRoot, sessionID string, patch connectorchat.Runti
 // set, a held lock skips fn and returns nil.
 func withSessionLock(projectRoot, sessionID string, wait bool, fn func() error) error {
 	directory := eventRecordDirectory(projectRoot)
-	if err := os.MkdirAll(directory, 0o700); err != nil {
+	if err := project.MakePrivateDirectoryTree(directory); err != nil {
 		return err
 	}
 	unlock, err := lockSessionRecord(filepath.Join(directory, sessionID+".lock"), wait)
@@ -87,7 +88,7 @@ func mergeRuntimeRecordLocked(projectRoot, sessionID string, patch connectorchat
 
 // replaceFileAtomically writes data beside path and renames it into place.
 func replaceFileAtomically(path string, data []byte) error {
-	temporary, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	temporary, err := project.CreatePrivateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
 	if err != nil {
 		return err
 	}

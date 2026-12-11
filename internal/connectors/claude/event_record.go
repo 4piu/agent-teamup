@@ -11,6 +11,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 // eventRecord is a Claude session's last turn-level lifecycle observation,
@@ -51,7 +52,7 @@ func eventRecordPath(projectRoot, sessionID string) string {
 // atomic rename prevent torn files; they do not order the hooks themselves.
 func writeEventRecord(projectRoot, sessionID string, record eventRecord) error {
 	directory := eventRecordDirectory(projectRoot)
-	if err := os.MkdirAll(directory, 0o700); err != nil {
+	if err := project.MakePrivateDirectoryTree(directory); err != nil {
 		return err
 	}
 	unlock, err := lockSessionRecord(filepath.Join(directory, sessionID+".lock"), true)
@@ -72,7 +73,7 @@ func writeEventRecord(projectRoot, sessionID string, record eventRecord) error {
 	if err != nil {
 		return err
 	}
-	temporary, err := os.CreateTemp(directory, sessionID+".*.tmp")
+	temporary, err := project.CreatePrivateTemp(directory, sessionID+".*.tmp")
 	if err != nil {
 		return err
 	}

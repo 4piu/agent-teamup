@@ -5,25 +5,19 @@ import (
 	"os"
 
 	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/project"
 	"golang.org/x/sys/windows"
 )
 
 func lockSessionRecord(path string, wait bool) (func(), error) {
-	name, err := windows.UTF16PtrFromString(path)
+	file, err := project.OpenStateFile(path, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.OPEN_ALWAYS)
 	if err != nil {
 		return nil, err
 	}
-	handle, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
-		nil, windows.OPEN_ALWAYS, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
-	if err != nil {
-		return nil, err
-	}
-	file := os.NewFile(uintptr(handle), path)
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		file.Close()
-		return nil, errors.Join(err, errors.New("Claude session lock must be a regular file"))
+		return nil, errors.Join(err, errors.New("Claude session lock must be a regular file; move the current item aside"))
 	}
 	if err := localruntime.LockFile(file, true, !wait); err != nil {
 		file.Close()

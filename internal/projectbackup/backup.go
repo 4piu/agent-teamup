@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -247,7 +246,14 @@ func CreateWithSettings(ctx context.Context, projectRoot, projectID, target stri
 		return result, err
 	}
 	for _, entry := range hostEntries {
-		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".sqlite3") {
+		if !strings.HasSuffix(entry.Name(), ".sqlite3") {
+			continue
+		}
+		info, err := os.Stat(filepath.Join(hostRoot, entry.Name()))
+		if err != nil {
+			return result, err
+		}
+		if !info.Mode().IsRegular() {
 			continue
 		}
 		rel := filepath.Join("data", "host", entry.Name())
@@ -326,37 +332,54 @@ func referencedAttachments(ctx context.Context, snapshot string) ([]string, erro
 }
 
 func copyTree(ctx context.Context, sourceRoot, targetRoot, rel string, files *[]File) error {
-	source := filepath.Join(sourceRoot, rel)
-	info, err := os.Lstat(source)
+	info, err := os.Stat(filepath.Join(sourceRoot, rel))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
+	return copyTreeEntry(ctx, sourceRoot, targetRoot, rel, info, nil, files)
+}
+
+func copyTreeEntry(ctx context.Context, sourceRoot, targetRoot, rel string, info os.FileInfo, parents []os.FileInfo, files *[]File) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	source, target := filepath.Join(sourceRoot, rel), filepath.Join(targetRoot, rel)
 	if !info.IsDir() {
-		if err := copyFile(source, filepath.Join(targetRoot, rel)); err != nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("backup requires a regular file at %s; move the current item aside", rel)
+		}
+		if err := copyFile(source, target); err != nil {
 			return err
 		}
 		return addFile(targetRoot, filepath.ToSlash(rel), files)
 	}
-	return filepath.WalkDir(source, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
+	for _, parent := range parents {
+		if os.SameFile(info, parent) {
+			return fmt.Errorf("backup found a directory loop at %s; change the path to point outside the loop", rel)
 		}
-		child, _ := filepath.Rel(sourceRoot, path)
-		if entry.IsDir() {
-			return os.MkdirAll(filepath.Join(targetRoot, child), 0o700)
-		}
-		if entry.Type()&os.ModeSymlink != 0 || !entry.Type().IsRegular() {
-			return fmt.Errorf("backup refuses non-regular project file %s", child)
-		}
-		target := filepath.Join(targetRoot, child)
-		if err := copyFile(path, target); err != nil {
+	}
+	parents = append(parents, info)
+	entries, err := os.ReadDir(source)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		child := filepath.Join(rel, entry.Name())
+		info, err := os.Stat(filepath.Join(sourceRoot, child))
+		if err != nil {
 			return err
 		}
-		return addFile(targetRoot, filepath.ToSlash(child), files)
-	})
+		if err := copyTreeEntry(ctx, sourceRoot, targetRoot, child, info, parents, files); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func snapshotPluginDatabase(ctx context.Context, source, target string) error {
@@ -428,11 +451,6 @@ func hashFile(path string) (string, int64, error) {
 }
 func ownedBackups(folder, id string) ([]string, error) {
 	paths := []string{}
-	if runtime.GOOS == "windows" {
-		if info, err := os.Lstat(folder); err == nil && !info.IsDir() {
-			return nil, fmt.Errorf("%s is not a directory", folder)
-		}
-	}
 	entries, err := os.ReadDir(folder)
 	if os.IsNotExist(err) {
 		return paths, nil

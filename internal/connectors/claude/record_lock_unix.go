@@ -9,9 +9,14 @@ import (
 )
 
 func lockSessionRecord(path string, wait bool) (func(), error) {
-	lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
+	}
+	info, err := lock.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		lock.Close()
+		return nil, errors.Join(err, errors.New("Claude session lock must be a regular file; move the current item aside"))
 	}
 	how := syscall.LOCK_EX
 	if !wait {

@@ -8,16 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/storage"
 	_ "modernc.org/sqlite"
-
-	"github.com/4piu/agent-teamup/internal/project"
 )
 
 // hostDDL is the schema, version 4.
