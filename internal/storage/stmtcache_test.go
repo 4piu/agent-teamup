@@ -471,6 +471,9 @@ func TestCacheUnderConcurrentUse(t *testing.T) {
 	if _, err := db.Exec(`CREATE TABLE t(a INTEGER)`); err != nil {
 		t.Fatal(err)
 	}
+	// SQLite allows one writer at a time. The cache has no writer queue,
+	// so the fixture serializes its INSERT calls.
+	var writes sync.Mutex
 	var wg sync.WaitGroup
 	errs := make(chan error, 16)
 	for g := 0; g < 16; g++ {
@@ -480,7 +483,10 @@ func TestCacheUnderConcurrentUse(t *testing.T) {
 			for i := 0; i < 200; i++ {
 				switch i % 3 {
 				case 0:
-					if _, err := db.Exec(`INSERT INTO t(a) VALUES(?)`, g); err != nil {
+					writes.Lock()
+					_, err := db.Exec(`INSERT INTO t(a) VALUES(?)`, g)
+					writes.Unlock()
+					if err != nil {
 						errs <- err
 						return
 					}
