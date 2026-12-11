@@ -407,6 +407,7 @@ func TestInstalledStateNeedsNoParticularModeOrLinkCount(t *testing.T) {
 	if err := os.Link(installed.ManifestPath, filepath.Join(t.TempDir(), "second-link")); err != nil {
 		t.Skipf("hard links unavailable: %v", err)
 	}
+	clearReadOnlyMark(t, installed.ManifestPath)
 	if err := os.WriteFile(installed.ManifestPath, []byte("edited"), 0o664); err != nil {
 		t.Fatal(err)
 	}
