@@ -5,12 +5,14 @@ package conformance
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -23,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/packageacquire"
 	"golang.org/x/sys/unix"
 )
 
@@ -182,6 +185,76 @@ func TestWebServerTerminalLifecycle(t *testing.T) {
 		}
 		if fileErr == nil {
 			assertWebServerClosed(t, project, file.PID)
+		}
+	})
+
+	t.Run("delete after checking updates and stopping the web server", func(t *testing.T) {
+		project := harness.project(t, "delete-after-web-stop")
+		harness.installBundle(t, project, manifest)
+		state := filepath.Join(project, ".teamup")
+		cache := filepath.Join(state, "run", "update-check.json")
+		if _, err := os.Lstat(cache); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("before checking updates, update cache lstat: %v", err)
+		}
+
+		const releaseVersion = "1.2.3"
+		releases := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.URL.Path != "/releases" {
+				http.NotFound(w, r)
+				return
+			}
+			archive := "teamup-core_" + releaseVersion + "_" + packageacquire.Platform() + ".tar.gz"
+			origin := "https://" + r.Host
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `[{"tag_name":%q,"assets":[{"name":%q,"browser_download_url":%q},{"name":"SHA256SUMS","browser_download_url":%q}]}]`,
+				"v"+releaseVersion, archive, origin+"/"+archive, origin+"/SHA256SUMS")
+		}))
+		t.Cleanup(releases.Close)
+		certificate := filepath.Join(harness.root, "release-test-ca.pem")
+		if err := os.WriteFile(certificate, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: releases.Certificate().Raw}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		releaseHarness := *harness
+		releaseHarness.env = replaceEnvironment(harness.env, "TEAMUP_RELEASE_API_BASE="+releases.URL+"/releases", "SSL_CERT_FILE="+certificate)
+		run := webProjectCommand(&releaseHarness, project, 20*time.Second)
+
+		output, err := run("status", "--json")
+		if err != nil {
+			t.Fatalf("teamup status --json: %v\n%s", err, output)
+		}
+		data, err := os.ReadFile(cache)
+		if err != nil {
+			t.Fatalf("read cache after teamup status --json: %v\n%s", err, output)
+		}
+		var checked struct {
+			Newest map[string]string `json:"newest"`
+		}
+		if err := json.Unmarshal(data, &checked); err != nil || checked.Newest["core"] != releaseVersion {
+			t.Fatalf("update check did not cache core %s: %s (%v)", releaseVersion, data, err)
+		}
+		t.Logf("teamup status cached core release %s", releaseVersion)
+
+		output, err = run("web", "start", "--listen", "127.0.0.1:0")
+		if err != nil || !webStartLines.Match(output) {
+			t.Fatalf("teamup web start: %v\n%s", err, output)
+		}
+		t.Cleanup(func() {
+			if _, err := os.Lstat(state); err == nil {
+				_, _ = run("web", "stop")
+			}
+		})
+		statusFile := readWebServerFile(t, project)
+		expectWebCommand(t, run, "Web page server stopped.\n", false, "web", "stop")
+		assertWebServerClosed(t, project, statusFile.PID)
+		t.Log("teamup web start and web stop completed")
+
+		output, err = run("delete", "--yes")
+		if err != nil {
+			t.Fatalf("teamup delete --yes: %v\n%s", err, output)
+		}
+		if _, err := os.Lstat(state); !errors.Is(err, os.ErrNotExist) {
+			_, cacheErr := os.Lstat(cache)
+			t.Fatalf("teamup delete --yes left .teamup (lstat: %v, update cache lstat: %v)\n%s", err, cacheErr, output)
 		}
 	})
 }
