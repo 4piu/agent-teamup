@@ -805,6 +805,10 @@ func TestUnrelatedLinkDoesNotChangeBundleIdentity(t *testing.T) {
 func TestNonRegularManifestRefusedPromptlyWithAndWithoutLink(t *testing.T) {
 	for _, kind := range []string{"named pipe", "link to a named pipe", "oversized file"} {
 		t.Run(kind, func(t *testing.T) {
+			want := "plugin manifest is not a regular file"
+			if kind == "oversized file" {
+				want = "plugin manifest size must be between 1 and 262144 bytes"
+			}
 			refusal := func(withLink bool) (string, time.Duration) {
 				f := newFixture(t)
 				bundle, entry := f.sessionManagerBundle()
@@ -849,6 +853,9 @@ func TestNonRegularManifestRefusedPromptlyWithAndWithoutLink(t *testing.T) {
 				}
 				if err == nil {
 					t.Fatalf("a %s manifest was accepted (link %v):\n%s", kind, withLink, out.String())
+				}
+				if !strings.Contains(out.String(), want) {
+					t.Fatalf("a %s manifest (link %v) was refused, but not for the manifest (want %q):\n%s", kind, withLink, want, out.String())
 				}
 				return out.String(), took
 			}
