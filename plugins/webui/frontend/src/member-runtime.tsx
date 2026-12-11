@@ -67,7 +67,7 @@ export function BoundMemberCard({member, controller, titleID, onClose, onAction,
   const pending = newestPendingCommand(workers.openCommands, member.id);
   return <>{part !== "rest" && <MemberCardHeader member={member} limitResume={project.limitResume} pending={pending?.command} hosts={workers.hostsLoaded ? workers.hosts : undefined} titleID={titleID} onClose={onClose} />}
     {part !== "header" && <>{pending && <PendingWorkerStatus item={pending} busy={member.worker?.state === "running" && member.worker.sub_state === "busy"}/>}{isManaged(member) && <WorkerCardResult member={member} controller={controller}/>}
-      <MemberCardBody member={member} changes={{[t("memberCard.fact.model")]: offers.model ? change("model") : undefined, [t("memberCard.fact.autocompact")]: offers.autocompact ? change("autocompact") : undefined}}/>
+      <MemberCardBody member={member} managerOffline={workers.hostsLoaded && hostOffline(member, workers.hosts)} changes={{[t("memberCard.fact.model")]: offers.model ? change("model") : undefined, [t("memberCard.fact.autocompact")]: offers.autocompact ? change("autocompact") : undefined}}/>
       {retryError && <Alert tone="error" title={say(retryError)}/>}
       {retry && <div className="member-card-footer"><Button size="sm" disabled={retrying} onClick={()=>void tryNow()}>{t("member.tryNow")}</Button></div>}
       {(offers.conversation || offers.commands) && <div className="member-card-footer"><Button size="sm" onClick={() => onAction?.(offers.conversation ? "conversation" : "commands")}>{offers.conversation ? t("memberCard.conversation") : t("memberCard.actions")}</Button></div>}</>}</>;
@@ -189,6 +189,7 @@ export function MemberCardHeader({member, hosts, titleID, onClose, pending, limi
       ? t("memberCard.badgeResumes", {label: badge.label, time: formatResumeTime(resumes)})
       : t("memberCard.badgeWaitingForYou", {label: badge.label});
   }
+  const managerOffline = Boolean(hosts && hostOffline(member, hosts));
   const app = appName(member);
   const chipText = cardChipText(member, app);
   return <><div className="member-card-head" data-managed={isManaged(member) || undefined}>
@@ -196,18 +197,18 @@ export function MemberCardHeader({member, hosts, titleID, onClose, pending, limi
     <div className="member-card-identity">
       <div className="member-card-name-line"><strong id={titleID} className="member-card-name" dir="auto" data-detect-ignore title={isManaged(member) ? member.display_name : undefined}>{member.display_name}</strong></div>
       <div className="member-card-chips">
-        {(member.kind !== "human" || !presenceOnly) && <Badge tone={badge.tone} dot={presenceOnly} data-fixed={!presenceOnly && !resumes && (badge.kind === "busy" || badge.kind === "idle") || undefined} className={presenceOnly ? "person-presence-dot" : undefined} aria-hidden={presenceOnly || undefined} data-historical={hosts && hostOffline(member, hosts) || undefined}>{presenceOnly ? null : <span>{activityText}</span>}</Badge>}
-        {hosts && hostOffline(member, hosts) && <Badge tone="neutral">{t("memberCard.managerOfflineReported")} <Time value={member.worker!.reported_at}/></Badge>}
+        {!managerOffline && (member.kind !== "human" || !presenceOnly) && <Badge tone={badge.tone} dot={presenceOnly} data-fixed={!presenceOnly && !resumes && (badge.kind === "busy" || badge.kind === "idle") || undefined} className={presenceOnly ? "person-presence-dot" : undefined} aria-hidden={presenceOnly || undefined}>{presenceOnly ? null : <span>{activityText}</span>}</Badge>}
+        {managerOffline && <Badge tone="neutral">{t("memberCard.managerOfflineReported")} <Time value={member.worker!.reported_at}/></Badge>}
         {!isManaged(member) && <MemberPresence member={member}/>}
         {member.kind !== "human" && chipText && <Badge tone="neutral">{chipText}</Badge>}
       </div>
-      {isManaged(member) && member.worker?.state !== "limited" && member.worker?.reason && <p className="member-card-reason">{member.worker.reason}</p>}
+      {isManaged(member) && !managerOffline && member.worker?.state !== "limited" && member.worker?.reason && <p className="member-card-reason">{member.worker.reason}</p>}
     </div>
     {onClose && <IconButton icon="close" label={t("memberCard.close")} variant="ghost" className="member-card-close" onClick={onClose} />}
   </div>
   {isManaged(member) && member.presence === "offline" && <MemberPresence member={member}/>}
   {member.description && <p className="member-card-description" data-managed={isManaged(member) || undefined} title={isManaged(member) && !narrow ? member.description : undefined}>{member.description}</p>}
-  {workerActivity(member) && <p className="worker-activity" title={workerActivity(member)}>{workerActivity(member)}</p>}</>;
+  {!managerOffline && workerActivity(member) && <p className="worker-activity" title={workerActivity(member)}>{workerActivity(member)}</p>}</>;
 
 }
 
@@ -217,10 +218,11 @@ export function autocompactFact(value: "auto" | number | null): string | undefin
 type Fact = {label: string; value: React.ReactNode; historical?: boolean; role?: "note"};
 
 /** What shows under the header: the one note about earlier sessions, then the facts it describes. */
-export function MemberCardBody({member, formatTime: render, changes = {}}: {member: Member; formatTime?: (value: string) => ReactNode; changes?: Record<string, (() => void) | undefined>}) {
+export function MemberCardBody({member, formatTime: render, changes = {}, managerOffline = false}: {member: Member; managerOffline?: boolean; formatTime?: (value: string) => ReactNode; changes?: Record<string, (() => void) | undefined>}) {
   const t = useT();
   const modelLabel = t("memberCard.fact.model");
-  const facts = memberFacts(member, render ?? ((value) => <Time value={value} />));
+  const hidden = managerOffline ? [modelLabel, t("memberCard.fact.usage"), t("memberCard.fact.limits")] : [];
+  const facts = memberFacts(member, render ?? ((value) => <Time value={value} />)).filter(fact => !hidden.includes(fact.label));
   for (const [label,edit] of Object.entries(changes)) if (edit && !facts.some(fact => fact.label === label)) facts.splice(label === modelLabel ? 0 : facts[0]?.label === modelLabel ? 1 : 0, 0, {label, value: t("memberCard.notReported")});
   const note = sessionNote(member, facts);
   return <>{note && <p className="member-card-note">{note}</p>}<dl className="member-facts ui-fact-list">{facts.map(fact => <div key={fact.label} className="fact" data-historical={fact.historical || undefined} role={fact.role}><dt>{fact.label}</dt><dd data-short={typeof fact.value === "string" && fact.value.length <= 20 ? "" : undefined}>{changes[fact.label] ? <Button variant="ghost" className="member-value-button ui-text-action" aria-label={t("memberCard.factAria", {label: fact.label, value: fact.value})} aria-haspopup="dialog" data-tooltip={fact.label === modelLabel ? t("memberCard.changeModel") : t("memberCard.changeAutocompact")} title={String(fact.value)} onClick={changes[fact.label]}><span dir={fact.label === modelLabel ? "auto" : undefined}>{fact.value}</span><Icon name="caret-down"/></Button> : fact.label === modelLabel ? <bdi dir="auto">{fact.value}</bdi> : fact.value}</dd></div>)}</dl></>;

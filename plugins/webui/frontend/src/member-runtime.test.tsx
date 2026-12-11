@@ -148,20 +148,23 @@ it("an unknown worker state shows its own word and keeps the member",async()=>{
  expect(renderToStaticMarkup(<MemberCardHeader member={agent(null,{control_mode:"managed",worker})}/>)).toContain("hibernating");
 });
 
-it("shows the host reason as its own line under the card badge and replaces the Reason fact", async () => {
-  const {MemberCardHeader} = await import("./member-runtime");
-  const worker = {activity:null,adapter:"claude-stream-json" as const,state:"recovering" as const,sub_state:null,reason:"Can't reach Claude Code. Still trying.",host_id:"svc_h",model:null,effort:null,autocompact:null,context:null,resumes_at:null,limits:[],reported_at:at};
+it("shows only the manager-offline badge, no state or reason, while the host is gone, and the state again when it returns", async () => {
+  const {MemberCardHeader, MemberCardBody} = await import("./member-runtime");
+  const worker = {activity:{text:"Reading the spec",since:at},adapter:"claude-stream-json" as const,state:"recovering" as const,sub_state:null,reason:"Can't reach Claude Code. Still trying.",host_id:"svc_h",model:"opus",effort:"high",autocompact:null,context:null,resumes_at:null,limits:[],reported_at:at};
   const member = agent(null, {control_mode:"managed",worker});
   const markup = renderToStaticMarkup(<MemberCardHeader member={member} hosts={[]}/>);
-  expect(markup).toMatch(/<span[^>]*>Recovering<\/span>/);
-  expect(markup).toContain('<p class="member-card-reason">Can&#x27;t reach Claude Code. Still trying.</p>');
-  expect(markup).not.toContain("Recovering · Can");
-  expect(markup).toContain('data-historical="true"');
+  expect(markup).not.toContain("Recovering");
+  expect(markup).not.toContain("Still trying.");
+  expect(markup).not.toContain("Reading the spec");
   expect(markup).toContain("Agent manager offline · last reported ");
   expect(markup).toContain(`dateTime="${new Date(at).toISOString()}"`);
-  expect(label(member).Reason).toBeUndefined();
-  const recovered = renderToStaticMarkup(<MemberCardHeader member={{...member,worker:{...worker,reason:null}}}/>);
-  expect(recovered).not.toContain("Still trying.");
+  const body = renderToStaticMarkup(<MemberCardBody member={member} managerOffline/>);
+  expect(body).not.toMatch(/opus|Usage|Limits/);
+  expect(renderToStaticMarkup(<MemberCardBody member={member}/>)).toContain("opus");
+  const recovered = renderToStaticMarkup(<MemberCardHeader member={member} hosts={[{host_id:"svc_h"} as never]}/>);
+  expect(recovered).toMatch(/<span[^>]*>Recovering<\/span>/);
+  expect(recovered).toContain('<p class="member-card-reason">Can&#x27;t reach Claude Code. Still trying.</p>');
+  expect(recovered).not.toContain("last reported");
 });
 
 describe("the card's Usage reads like Context", () => {

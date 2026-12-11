@@ -40,15 +40,15 @@ export const MemberRow = memo(function MemberRow({member, controller, room, chan
   const lineTime = !pending && fact && !offline ? fact.at : undefined;
   const online = member.presence === "online";
   const lastSeen = !online ? member.last_online_at ?? undefined : undefined;
-  const badges = offline ? <span className="person-status"><Badge tone={badge.tone} data-historical>{badge.label}</Badge><Badge tone="neutral">{member.kind === "agent" && member.mail_paused ? t("member.managerOfflinePaused") : t("member.managerOffline")}</Badge></span>
+  const badges = offline ? <Badge tone="neutral" className="person-offline-badge">{member.kind === "agent" && member.mail_paused ? t("member.managerOfflinePaused") : t("member.managerOffline")}</Badge>
     : presenceOnly ? null
     : <Badge tone={badge.tone} className="person-badge" data-fixed={badge.kind === "busy" || badge.kind === "idle" || undefined}><span>{badge.label}</span></Badge>;
   const hasLine = Boolean(badges || line || lastSeen || lineTime);
   const parts: React.ReactNode[] = [];
   if (line) parts.push(<span key="fact" className="person-fact-text" title={typeof line === "string" ? line : undefined}>{line}</span>);
-  if (lastSeen) parts.push(<span key="seen" className="person-fact-time">{t("member.lastSeen")} <Time value={lastSeen} /></span>);
+  if (lastSeen) parts.push(<span key="seen" className={offline ? "person-fact-text" : "person-fact-time"}>{t("member.lastSeen")} <Time value={lastSeen} /></span>);
   if (lineTime) parts.push(<Time key="time" className="person-fact-time" value={lineTime} />);
-  return <li ref={rowRef} className="person orderable" onClick={openCard} {...reorder.rowProps(member.id)} {...reorder.rowDragProps?.(member.id, !touch && !busy)}>
+  return <li ref={rowRef} className="person orderable" data-manager-offline={offline || undefined} onClick={openCard} {...reorder.rowProps(member.id)} {...reorder.rowDragProps?.(member.id, !touch && !busy)}>
     <MemberAvatar member={member} controller={controller} />
     <div className="person-body">
       <div className="person-head">

@@ -64,7 +64,11 @@
 
 .member-presence { overflow-wrap: anywhere; font-size: var(--text-sm); color: var(--muted-foreground); }
 
-.person-status {display:flex;align-items:center;gap:var(--space-1);flex-wrap:wrap;justify-content:flex-end;}
+/* Agent manager offline: the name and picture are drawn like a disabled control; the presence dot and the click to open the card stay. */
+.person[data-manager-offline] .person-name { color: var(--muted-foreground); }
+.person[data-manager-offline] .member-avatar { opacity: .55; }
+/* The badge keeps its natural width; the text after it (Last seen) is cut first. */
+.person-offline-badge { flex: none; white-space: nowrap; }
 .ui-badge[data-historical] {color:var(--muted-foreground);background:var(--badge-neutral-bg);}
 .worker-history { margin-top: var(--space-3); }
 .worker-history ol { list-style: none; margin: 0; padding: 0; }

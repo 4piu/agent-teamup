@@ -95,7 +95,17 @@ it("line 2 holds no presence word: the pending command, else the fact, else noth
     expect(line(base)).toMatchObject({text: "Idle", draggable: "true", handle: null});
     expect(line(busy).text).toBe("Busy · Reading the spec");
     const hostGone = vi.spyOn(controller.workers, "current").mockReturnValue({...controller.workers.current(), hostsLoaded: true, hosts: [], openCommands: []});
-    expect(line(busy)).toMatchObject({text: "BusyAgent manager offline", badges: 2});
+    expect(line(busy)).toMatchObject({text: "Agent manager offline", badges: 1});
+    const gone = (member: Member) => {const host = document.createElement("div"); host.innerHTML = renderToStaticMarkup(<MemberRow member={member} controller={controller} room={controller.current()} preload={false} reorder={reorder} busy={false} onMessage={() => {}} onRemove={() => {}} />); return host;};
+    const away = gone({...busy, presence: "offline", last_online_at: at} as Member);
+    expect(away.querySelector("li")?.hasAttribute("data-manager-offline")).toBe(true);
+    expect(away.querySelector(".person-line")?.textContent).toMatch(/^Agent manager offline · Last seen /);
+    expect(away.querySelector(".person-line")?.textContent).not.toMatch(/Busy|Idle|Reading the spec/);
+    expect(away.querySelector(".person-fact-text")?.textContent).toMatch(/Last seen/);
+    expect(gone({...busy, mail_paused: true} as Member).querySelector(".person-line")?.textContent).toBe("Agent manager offline · messages paused");
+    hostGone.mockReturnValue({...controller.workers.current(), hostsLoaded: true, hosts: [{host_id: "svc_a"} as never], openCommands: []});
+    expect(gone(busy).querySelector("li")?.hasAttribute("data-manager-offline")).toBe(false);
+    expect(line(busy).text).toBe("Busy · Reading the spec");
     hostGone.mockRestore();
     const spy = pendingView({kind: "change_model", args: {model: "m", effort: null}});
     expect(line(base).text).toBe("Idle · Changing model… · Waiting for the agent manager · 0s");
