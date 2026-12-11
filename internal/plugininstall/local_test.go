@@ -415,38 +415,6 @@ func TestInstalledStateNeedsNoParticularModeOrLinkCount(t *testing.T) {
 	}
 }
 
-func TestInterruptedRepairIsSettledByTheNextInstall(t *testing.T) {
-	for _, publishedFirst := range []bool{false, true} {
-		root := testProject(t)
-		bundle := testBundle(t, "1.0.0")
-		installed, err := InstallLocal(context.Background(), root, bundle)
-		if err != nil {
-			t.Fatal(err)
-		}
-		final := filepath.Dir(installed.ManifestPath)
-		aside := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(final))), ".install-"+installed.Digest+".replaced")
-		if err := os.WriteFile(strings.TrimSuffix(aside, ".replaced")+".replacing", nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if publishedFirst {
-			if err := copyTreeForTestErr(final, aside); err != nil {
-				t.Fatal(err)
-			}
-		} else if err := os.Rename(final, aside); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := InstallLocal(context.Background(), root, bundle); err != nil {
-			t.Fatalf("install after an interrupted repair (published=%v): %v", publishedFirst, err)
-		}
-		if _, err := os.Stat(installed.ManifestPath); err != nil {
-			t.Fatalf("bundle missing after settling: %v", err)
-		}
-		if _, err := os.Lstat(aside); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("set-aside copy remains: %v", err)
-		}
-	}
-}
-
 func copyTreeForTestErr(source, target string) error {
 	return filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {

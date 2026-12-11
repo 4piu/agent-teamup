@@ -265,29 +265,15 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 			}
 			if repair {
 				// The replacement is complete and verified; only now is the
-				// old copy moved aside, and it returns if the swap fails.
-				marker, aside := replacedPaths(projectRoot, receipt)
-				if err := os.WriteFile(marker, nil, 0o600); err != nil {
+				// old copy removed, and the verified stage takes its place.
+				// If this is interrupted, the bundle is missing and the
+				// verified stage is recorded, which the next install settles
+				// like any interrupted publication.
+				if err := removeBundle(finalDir); err != nil {
 					return fmt.Errorf("restore the plugin files: %w", err)
 				}
-				if err := os.Rename(finalDir, aside); err != nil {
-					_ = os.Remove(marker)
-					return fmt.Errorf("restore the plugin files: %w", err)
-				}
-				if err := os.Rename(stage, finalDir); err != nil {
-					if restoreErr := os.Rename(aside, finalDir); restoreErr != nil {
-						return fmt.Errorf("restore the plugin files: %w; the previous copy is kept at %s: %v", err, aside, restoreErr)
-					}
-					_ = os.Remove(marker)
-					return fmt.Errorf("restore the plugin files: %w", err)
-				}
-				if err := removeBundle(aside); err != nil {
-					return fmt.Errorf("remove the replaced plugin files: %w", err)
-				}
-				if err := os.Remove(marker); err != nil {
-					return err
-				}
-			} else if err := localruntime.RenameExclusive(stage, finalDir); err != nil {
+			}
+			if err := localruntime.RenameExclusive(stage, finalDir); err != nil {
 				return err
 			}
 			if err := syncDirectory(filepath.Dir(finalDir)); err != nil {

@@ -64,15 +64,19 @@ func TestReinstallEveryPublishedCopyState(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, ""},
-		{"interrupted: old copy set aside, nothing published", func(t *testing.T, final, stage, aside string) {
-			writeTestFile(t, stage+".replacing", "")
-			if err := os.Rename(final, aside); err != nil {
+		{"interrupted: old copy removed, replacement staged", func(t *testing.T, final, stage, aside string) {
+			copyTreeForTest(t, final, stage)
+			if err := os.RemoveAll(final); err != nil {
 				t.Fatal(err)
 			}
 		}, ""},
-		{"interrupted: replacement published, old copy still aside", func(t *testing.T, final, stage, aside string) {
-			writeTestFile(t, stage+".replacing", "")
-			copyTreeForTest(t, final, aside)
+		{"interrupted: old copy partly removed", func(t *testing.T, final, stage, aside string) {
+			if err := os.Remove(filepath.Join(final, "LICENSE")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(final, "THIRD_PARTY_NOTICES.txt")); err != nil {
+				t.Fatal(err)
+			}
 		}, ""},
 		{"interrupted: complete stage left behind", func(t *testing.T, final, stage, aside string) {
 			copyTreeForTest(t, final, stage)
@@ -81,9 +85,6 @@ func TestReinstallEveryPublishedCopyState(t *testing.T) {
 			copyTreeForTest(t, final, stage)
 			writeTestFile(t, filepath.Join(stage, "LICENSE"), "edited")
 		}, "content changed"},
-		{"interrupted: marker written, nothing moved", func(t *testing.T, final, stage, aside string) {
-			writeTestFile(t, stage+".replacing", "")
-		}, ""},
 		{"someone else's folder at the set-aside name", func(t *testing.T, final, stage, aside string) {
 			writeTestFile(t, filepath.Join(aside, "my-notes"), "keep me")
 		}, "unrecorded publication stage"},
@@ -289,27 +290,6 @@ func copyTreeForTest(t *testing.T, source, target string) {
 	t.Helper()
 	if err := copyTreeForTestErr(source, target); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestDeleteInventoryAcceptsAnInterruptedRepair(t *testing.T) {
-	root := testProject(t)
-	installed, err := InstallLocal(context.Background(), root, testBundle(t, "1.0.0"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	final := filepath.Dir(installed.ManifestPath)
-	stage := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(final))), ".install-"+installed.Digest)
-	writeTestFile(t, stage+".replacing", "")
-	if err := os.Rename(final, stage+".replaced"); err != nil {
-		t.Fatal(err)
-	}
-	inventory, err := InspectOwnedBundles(root)
-	if err != nil {
-		t.Fatalf("a genuine interrupted repair refused: %v", err)
-	}
-	if _, ok := inventory.Files[filepath.Join(stage+".replaced", "LICENSE")]; !ok {
-		t.Fatalf("set-aside files not in the inventory: %v", inventory.Files)
 	}
 }
 
