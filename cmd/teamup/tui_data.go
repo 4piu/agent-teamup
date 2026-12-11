@@ -113,7 +113,7 @@ func (m *tuiModel) applyFirstRead(read tuiFirstRead) tea.Cmd {
 		m.data.plugins, m.data.pluginStatusErr = next.plugins, next.pluginStatusErr
 		m.noteFirstReadRoomStop(next.room)
 	}
-	m.closeDialogAfterFirstReadFailure()
+	m.closeDialogAfterReadFailure()
 	return tea.Batch(append(commands, m.finishFirstReads())...)
 }
 
@@ -154,21 +154,8 @@ func (m *tuiModel) applyFirstHistory(read tuiFirstHistory) tea.Cmd {
 			break
 		}
 	}
-	m.closeDialogAfterFirstReadFailure()
+	m.closeDialogAfterReadFailure()
 	return m.finishFirstReads()
-}
-
-func (m *tuiModel) closeDialogAfterFirstReadFailure() {
-	if m.dialog == nil || m.dialog.kind == "details" {
-		return
-	}
-	_, agentErr := m.agentReadError()
-	switch {
-	case m.tab == agentsTab && agentErr != nil:
-		m.closeDialog()
-	case m.tab == pluginsTab && m.data.pluginStatusErr != nil:
-		m.closeDialog()
-	}
 }
 
 func (m *tuiModel) finishFirstReads() tea.Cmd {

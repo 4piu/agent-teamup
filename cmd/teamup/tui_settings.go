@@ -169,9 +169,6 @@ func (m *tuiModel) settingRows() []tuiRow {
 	if m.firstReads&tuiReadConfig != 0 {
 		return []tuiRow{tuiPendingRow("settings-pending", "")}
 	}
-	if m.data.configErr != nil {
-		return tuiReadFailure("settings", m.data.configErr)
-	}
 	switches := make(map[string]bool)
 	for _, entry := range m.data.config.Entries {
 		if enabled, ok := m.settingValue(entry).(bool); ok {

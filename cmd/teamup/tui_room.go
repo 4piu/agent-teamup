@@ -56,16 +56,6 @@ func tuiHideBrowser() bool {
 }
 
 func (m *tuiModel) roomRows() []tuiRow {
-	if m.data.roomErr != nil {
-		return tuiReadFailure("room status", m.data.roomErr)
-	}
-	if m.data.webErr != nil {
-		return tuiReadFailure("web page server status", m.data.webErr)
-	}
-	if m.data.configErr != nil {
-		return tuiReadFailure("settings", m.data.configErr)
-	}
-
 	state, colour := tuiState(m.roomState())
 	running := m.roomState() == "running"
 	room := tuiRow{id: "room", name: "Room", value: state, colour: colour, meaning: "Start or stop the room."}

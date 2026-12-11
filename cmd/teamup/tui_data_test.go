@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
@@ -250,5 +253,90 @@ func TestMenuLateAgentListDoesNotStartHistoryAfterRoomStops(t *testing.T) {
 	}
 	if rows := m.rows(); len(rows) != 1 || rows[0].id != "start-room" {
 		t.Fatalf("late list replaced the stopped view: %+v", rows)
+	}
+}
+
+func TestMenuReadFailureClosesActionDialog(t *testing.T) {
+	failure := errors.New("fixture read failed")
+	for _, tc := range []struct {
+		tab     tuiTab
+		row     string
+		what    string
+		section tuiReadSection
+		fail    func(*tuiSnapshot)
+	}{
+		{roomTab, "display_name", "web page server status", tuiReadWeb, func(s *tuiSnapshot) { s.webErr = failure }},
+		{helpTab, "update", "version", tuiReadVersion, func(s *tuiSnapshot) { s.versionErr = failure }},
+		{settingsTab, "display_name", "settings", tuiReadConfig, func(s *tuiSnapshot) { s.configErr = failure }},
+	} {
+		t.Run(tabNames[tc.tab], func(t *testing.T) {
+			for _, read := range []string{"first read", "refresh"} {
+				t.Run(read, func(t *testing.T) {
+					m := menuFixture(t)
+					m.tab = tc.tab
+					m.data.room.Updates = []updateNotice{{Part: "core", Installed: "1.0.0", Newest: "2.0.0"}}
+					m.data.config = httpapi.ConfigDocument{
+						Revision: "config-revision",
+						Entries:  []httpapi.ConfigEntry{{Key: "display_name", Label: "Room name", Group: "room", Unit: "text", Saved: "Original"}},
+					}
+					menuEnter(t, m, tc.row)
+					if m.dialog == nil {
+						t.Fatal("fixture did not open the action dialog")
+					}
+					if tc.tab == helpTab {
+						menuSpecial(m, tea.KeyRight)
+					} else {
+						m.input.SetValue("Changed")
+					}
+					next := m.data
+					tc.fail(&next)
+					if read == "first read" {
+						m.firstReads = tc.section
+						m.Update(tuiFirstRead{section: tc.section, snapshot: next})
+					} else {
+						m.Update(next)
+					}
+					if m.dialog != nil || menuSpecial(m, tea.KeyEnter) != nil || m.cancel != nil {
+						t.Fatal("the read failure left the action dialog available")
+					}
+					menuContains(t, m.View(), "Couldn't read "+tc.what+": fixture read failed")
+					if tc.tab != helpTab {
+						m.tab = helpTab
+						if row := menuRow(t, m, "update"); row.enter == nil {
+							t.Fatal("the failure disabled an unrelated tab")
+						}
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestMenuRefreshSkipsHistoryWhenHostsDetectsStop(t *testing.T) {
+	m := menuFixture(t)
+	if _, err := project.Init(context.Background(), m.cwd); err != nil {
+		t.Fatal(err)
+	}
+	lastOutput := filepath.Join(t.TempDir(), "last-output")
+	t.Setenv("STATUS_OUT", lastOutput)
+	m.executable = testCommand(t, commandFixture{
+		Exit: 1, Hosts: "hosts failed", History: `{"items":[]}`, WriteStatus: true,
+		Cases: []commandFixtureCase{
+			{Contains: "agent list --json", Output: `{"members":[{"id":"managed","kind":"agent","display_name":"Managed agent","control_mode":"managed"}]}`},
+			{Contains: "agent hosts --json", Exit: 4},
+			{Contains: "agent history managed --limit 1 --json"},
+		},
+	})
+	readTUIAgentsAndCheckRoom(m.executable, m.cwd, &m.data)
+	last, err := os.ReadFile(lastOutput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(last) != "hosts failed" {
+		t.Fatalf("refresh read past the hosts failure: last response %q", last)
+	}
+	m.tab = agentsTab
+	if rows := m.rows(); len(rows) != 1 || rows[0].id != "start-room" {
+		t.Fatalf("refresh did not show the stopped view: %+v", rows)
 	}
 }

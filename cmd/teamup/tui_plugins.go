@@ -65,12 +65,6 @@ func (m *tuiModel) pluginRows() []tuiRow {
 	if m.firstReads&tuiReadPlugins != 0 {
 		return []tuiRow{tuiPendingRow("plugins-pending", "")}
 	}
-	if m.data.pluginsErr != nil {
-		return tuiReadFailure("plugins", m.data.pluginsErr)
-	}
-	if m.data.pluginStatusErr != nil && m.roomState() == "running" {
-		return tuiReadFailure("plugin status", m.data.pluginStatusErr)
-	}
 	var rows []tuiRow
 	for _, plugin := range m.data.plugins {
 		name := plugin.DisplayName

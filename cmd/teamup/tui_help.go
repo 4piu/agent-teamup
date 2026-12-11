@@ -32,9 +32,6 @@ func readTUIVersion(executable, dir string, snapshot *tuiSnapshot) {
 }
 
 func (m *tuiModel) helpRows() []tuiRow {
-	if m.data.versionErr != nil {
-		return tuiReadFailure("version", m.data.versionErr)
-	}
 	report := tuiRow{id: "report", name: "Save a diagnostics report", action: true, meaning: "Save a report to attach when you report a problem.", enter: m.saveDiagnostics}
 	if m.firstReads&tuiReadVersion != 0 {
 		report = tuiPendingRow(report.id, report.name)

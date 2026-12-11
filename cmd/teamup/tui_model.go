@@ -151,6 +151,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tuiSnapshot:
 		m.refreshing = false
 		m.data = msg
+		m.closeDialogAfterReadFailure()
 		if msg.configErr == nil && !m.settingsEdited() {
 			m.settingsProblems = nil
 		}
@@ -520,7 +521,54 @@ func (m *tuiModel) back() {
 	}
 }
 
+// Use the same read failure for the displayed rows and for invalidating
+// actions that were opened before that failure arrived.
+func (m *tuiModel) tabReadError() (string, error) {
+	switch m.tab {
+	case roomTab:
+		switch {
+		case m.data.roomErr != nil:
+			return "room status", m.data.roomErr
+		case m.data.webErr != nil:
+			return "web page server status", m.data.webErr
+		default:
+			return "settings", m.data.configErr
+		}
+	case agentsTab:
+		if m.data.roomErr != nil {
+			return "room status", m.data.roomErr
+		}
+		if state := m.roomState(); state == "running" || state == "pending" {
+			return m.agentReadError()
+		}
+	case settingsTab:
+		return "settings", m.data.configErr
+	case pluginsTab:
+		if m.data.pluginsErr != nil {
+			return "plugins", m.data.pluginsErr
+		}
+		if m.roomState() == "running" {
+			return "plugin status", m.data.pluginStatusErr
+		}
+	case helpTab:
+		return "version", m.data.versionErr
+	}
+	return "", nil
+}
+
+func (m *tuiModel) closeDialogAfterReadFailure() {
+	if m.dialog == nil || m.dialog.kind == "details" {
+		return
+	}
+	if _, err := m.tabReadError(); err != nil {
+		m.closeDialog()
+	}
+}
+
 func (m *tuiModel) rows() []tuiRow {
+	if what, err := m.tabReadError(); err != nil {
+		return tuiReadFailure(what, err)
+	}
 	switch m.tab {
 	case agentsTab:
 		return m.agentRows()

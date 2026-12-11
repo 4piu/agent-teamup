@@ -103,6 +103,9 @@ func readTUIAgents(executable, dir string, snapshot *tuiSnapshot) {
 		snapshot.agentsErr = snapshot.hostsErr
 		return
 	}
+	if snapshot.room.State != "running" {
+		return
+	}
 	for i := range snapshot.agents {
 		agent := &snapshot.agents[i]
 		if agent.ControlMode == "managed" && agent.Worker == nil {
@@ -250,17 +253,11 @@ func (m *tuiModel) agentReadError() (string, error) {
 }
 
 func (m *tuiModel) agentRows() []tuiRow {
-	if m.data.roomErr != nil {
-		return tuiReadFailure("room status", m.data.roomErr)
-	}
 	state := m.roomState()
 	if state != "running" && state != "pending" {
 		return []tuiRow{{id: "start-room", name: "[Start the room]", value: "Agents show while the room is running.", enter: func() tea.Cmd {
 			return m.invoke("Start the room", "Room started.", "start")
 		}}}
-	}
-	if what, err := m.agentReadError(); err != nil {
-		return tuiReadFailure(what, err)
 	}
 	if m.firstReads&tuiReadAgents != 0 {
 		return []tuiRow{tuiPendingRow("agents-pending", "")}
