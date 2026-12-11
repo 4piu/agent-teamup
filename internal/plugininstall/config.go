@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/4piu/agent-teamup/internal/configprovider"
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 // defaultsDirectory and defaultsFile name a bundle's non-secret default
@@ -36,12 +37,12 @@ func validateConfigDefaults(source string) error {
 		return fmt.Errorf("plugin config defaults hold only %s, a regular file", defaultsFile)
 	}
 	path := filepath.Join(source, defaultsFile)
-	if err := checkRegular(path); err != nil {
-		return fmt.Errorf("plugin config defaults: %w", err)
-	}
 	info, err := os.Lstat(path)
 	if err != nil {
 		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("plugin config defaults hold only %s, a regular file", defaultsFile)
 	}
 	if configExecutable(path, info) {
 		return fmt.Errorf("plugin config default must be nonexecutable: %s", defaultsFile)
@@ -71,7 +72,7 @@ func installConfigDefaults(ctx context.Context, projectRoot, bundle string, rece
 	} else if err != nil {
 		return err
 	}
-	if err := checkDirectory(source); err != nil {
+	if err := project.CheckDirectory(source); err != nil {
 		return fmt.Errorf("plugin config defaults: %w", err)
 	}
 	if err := validateConfigDefaults(source); err != nil {

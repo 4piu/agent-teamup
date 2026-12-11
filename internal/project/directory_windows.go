@@ -1,44 +1,79 @@
 package project
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
 func ensurePrivateDirectory(path string) error {
-	return MakePrivateDirectory(path)
+	return MakePrivateDirectoryIfAbsent(path)
 }
 
 // MakePrivateDirectory creates a protected user-owned directory or validates
 // an existing directory without changing its ownership or access list.
 func MakePrivateDirectory(path string) error {
+	if err := CreatePrivateDirectory(path); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	return CheckPrivatePath(path, true)
+}
+
+// CreatePrivateDirectory creates a directory with a protected user-only ACL.
+func CreatePrivateDirectory(path string) error {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
-		return &os.PathError{Op: "read security descriptor", Path: path, Err: err}
+		return err
 	}
-	user, err := CurrentUserSID()
+	attributes, err := privateSecurityAttributes("OICI")
 	if err != nil {
 		return err
 	}
-	descriptor, err := windows.SecurityDescriptorFromString("O:" + user.String() + "D:P(A;OICI;FA;;;" + user.String() + ")")
-	if err != nil {
-		return err
-	}
-	attributes := windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: descriptor}
-	err = windows.CreateDirectory(name, &attributes)
-	if err != nil && !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+	if err := windows.CreateDirectory(name, attributes); err != nil {
 		return &os.PathError{Op: "mkdir", Path: path, Err: err}
 	}
-	file, err := OpenPrivatePath(path, 0, windows.OPEN_EXISTING, true)
+	return nil
+}
+
+// CreatePrivateTemp creates a private file with a unique name starting with prefix.
+func CreatePrivateTemp(dir, prefix string) (*os.File, error) {
+	attributes, err := privateSecurityAttributes("")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return file.Close()
+	for {
+		path := filepath.Join(dir, prefix+rand.Text())
+		name, err := windows.UTF16PtrFromString(path)
+		if err != nil {
+			return nil, err
+		}
+		handle, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, attributes, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return nil, &os.PathError{Op: "create", Path: path, Err: err}
+		}
+		return os.NewFile(uintptr(handle), path), nil
+	}
+}
+
+func privateSecurityAttributes(inheritance string) (*windows.SecurityAttributes, error) {
+	user, err := CurrentUserSID()
+	if err != nil {
+		return nil, err
+	}
+	descriptor, err := windows.SecurityDescriptorFromString("O:" + user.String() + "D:P(A;" + inheritance + ";FA;;;" + user.String() + ")")
+	if err != nil {
+		return nil, err
+	}
+	return &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: descriptor}, nil
 }
 
 func CurrentUserSID() (*windows.SID, error) {

@@ -348,8 +348,6 @@ var installOut io.Writer = os.Stdout
 // standard error so standard output keeps one line per part.
 var installReport io.Writer = os.Stdout
 
-var installWarnings io.Writer = os.Stderr
-
 // projectChannel is the channel the project follows; a project without
 // a pin yet follows stable.
 func projectChannel(root string) (string, error) {
@@ -475,12 +473,12 @@ func installPlugin(selected project.Project, bundle string, source plugininstall
 	defer cancelCleanup()
 	cleanup, cleanupErr := plugininstall.CleanupSuperseded(cleanupContext, selected.Root)
 	if cleanupErr != nil {
-		_, _ = fmt.Fprintf(installWarnings, "Plugin cleanup deferred after successful selection: %v\n", cleanupErr)
+		_, _ = fmt.Fprintf(os.Stderr, "Plugin cleanup deferred after successful selection: %v\n", cleanupErr)
 	} else if cleanup.Deferred != "" {
-		_, _ = fmt.Fprintf(installWarnings, "Plugin cleanup deferred after successful selection: %s\n", cleanup.Deferred)
+		_, _ = fmt.Fprintf(os.Stderr, "Plugin cleanup deferred after successful selection: %s\n", cleanup.Deferred)
 	}
 	for _, problem := range cleanup.Problems {
-		_, _ = fmt.Fprintf(installWarnings, "Plugin cleanup retained an artifact after successful selection: %s\n", problem)
+		_, _ = fmt.Fprintf(os.Stderr, "Plugin cleanup retained an artifact after successful selection: %s\n", problem)
 	}
 	return nil
 }

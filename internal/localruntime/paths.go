@@ -82,13 +82,21 @@ func prepareProjectDirectories(teamup string, euid int, createState bool) error 
 	if !createState {
 		check = validateSecureDirectory
 	}
+	checkPrograms := project.CheckDirectory
+	if createState {
+		checkPrograms = project.MakePrivateDirectoryIfAbsent
+	}
+	for _, directory := range []string{filepath.Join(teamup, "programs"), filepath.Join(teamup, "programs", "plugins")} {
+		err := checkPrograms(directory)
+		if err != nil && (createState || !errors.Is(err, os.ErrNotExist)) {
+			return fmt.Errorf("local runtime: project programs directory %q: %w", directory, err)
+		}
+	}
 	for _, directory := range []string{
 		filepath.Join(teamup, "config"),
 		filepath.Join(teamup, "data"),
 		filepath.Join(teamup, "data", "plugins"),
-		filepath.Join(teamup, "programs"),
 		filepath.Join(teamup, "programs", "core"),
-		filepath.Join(teamup, "programs", "plugins"),
 		filepath.Join(teamup, "logs"),
 		filepath.Join(teamup, "run"),
 		filepath.Join(teamup, "run", "exchange"),
@@ -126,7 +134,7 @@ func validateProjectRoot(projectRoot, projectID string) (string, error) {
 		return "", errors.New("local runtime: project root is not a directory")
 	}
 	teamup := filepath.Join(projectRoot, ".teamup")
-	if err := validateSecureDirectory(teamup, os.Geteuid()); err != nil {
+	if err := project.CheckDirectory(teamup); err != nil {
 		return "", fmt.Errorf("local runtime: unsafe project state directory: %w", err)
 	}
 	binding, err := project.ReadBinding(filepath.Join(teamup, "project.json"))

@@ -113,9 +113,6 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 			return Result{}, fmt.Errorf("read project toolchain: %w", err)
 		}
 	}
-	if err := checkDirectory(filepath.Join(projectRoot, ".teamup")); err != nil {
-		return Result{}, err
-	}
 	source, err := filepath.Abs(bundlePath)
 	if err != nil {
 		return Result{}, err
@@ -130,10 +127,10 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	if rel, err := filepath.Rel(source, pluginsRoot); err == nil && (rel == "." || safeRelative(rel)) {
 		return Result{}, errors.New("plugin bundle cannot contain the project plugin store")
 	}
-	if err := ensurePrivateDirectory(filepath.Dir(pluginsRoot)); err != nil {
+	if err := project.MakePrivateDirectoryIfAbsent(filepath.Dir(pluginsRoot)); err != nil {
 		return Result{}, err
 	}
-	if err := ensurePrivateDirectory(pluginsRoot); err != nil {
+	if err := project.MakePrivateDirectoryIfAbsent(pluginsRoot); err != nil {
 		return Result{}, err
 	}
 	digest, err := toolchain.BundleDigest(source)
@@ -216,10 +213,10 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 		}
 		idDir := filepath.Dir(filepath.Dir(finalDir))
 		versionDir := filepath.Dir(finalDir)
-		if err := ensurePrivateDirectory(idDir); err != nil {
+		if err := project.MakePrivateDirectoryIfAbsent(idDir); err != nil {
 			return err
 		}
-		if err := ensurePrivateDirectory(versionDir); err != nil {
+		if err := project.MakePrivateDirectoryIfAbsent(versionDir); err != nil {
 			return err
 		}
 		if err := syncDirectory(idDir); err != nil {
@@ -230,7 +227,7 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 		}
 		if _, err := os.Lstat(finalDir); errors.Is(err, os.ErrNotExist) {
 			stage := bundleStagePath(projectRoot, receipt)
-			if err := os.Mkdir(stage, 0o700); err != nil {
+			if err := project.CreatePrivateDirectory(stage); err != nil {
 				return err
 			}
 			if err := copyBundle(ctx, source, stage, executableRel); err != nil {
@@ -307,11 +304,11 @@ func safePathPart(value string) bool {
 	return true
 }
 
-// validateBundleSource applies the same ownership, link, mode, depth, and size
+// validateBundleSource applies the same link, type, depth, and size
 // bounds as the copier without creating any project-local artifact. The exact
 // hashes are recorded only after this succeeds, and the copied tree is then
 // compared with that receipt to close source-mutation races.
-func validateBundleSource(ctx context.Context, source, executableRel string) error {
+func validateBundleSource(ctx context.Context, source string) error {
 	files, directories, total := 0, 0, int64(0)
 	err := filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -325,7 +322,7 @@ func validateBundleSource(ctx context.Context, source, executableRel string) err
 			return err
 		}
 		if rel == "." {
-			return checkDirectory(path)
+			return project.CheckDirectory(path)
 		}
 		if rel == ledgerName {
 			return errors.New("local plugin bundle contains reserved ownership filename")
@@ -334,16 +331,10 @@ func validateBundleSource(ctx context.Context, source, executableRel string) err
 		if err != nil {
 			return err
 		}
-		if !safeBundleMember(path, info) {
-			return fmt.Errorf("unsafe bundle member %q", rel)
-		}
 		if entry.IsDir() {
 			directories++
 			if directories > maxBundleFiles || strings.Count(rel, string(filepath.Separator)) >= 16 {
 				return errors.New("local plugin bundle exceeds directory-count or depth limit")
-			}
-			if rel == defaultsDirectory && !privateDirectoryMode(info) {
-				return fmt.Errorf("plugin config default directory must be private: %s", rel)
 			}
 			return nil
 		}
@@ -354,9 +345,6 @@ func validateBundleSource(ctx context.Context, source, executableRel string) err
 		total += info.Size()
 		if files > maxBundleFiles || total > maxBundleBytes {
 			return errors.New("local plugin bundle exceeds size or file-count limit")
-		}
-		if rel == executableRel && !bundleExecutable(path, info) {
-			return errors.New("plugin executable is not executable")
 		}
 		return nil
 	})
@@ -385,7 +373,7 @@ func copyBundle(ctx context.Context, source, stage, executableRel string) error 
 			return err
 		}
 		if rel == "." {
-			return checkDirectory(path)
+			return project.CheckDirectory(path)
 		}
 		if rel == ledgerName {
 			return errors.New("local plugin bundle contains reserved ownership filename")
@@ -393,9 +381,6 @@ func copyBundle(ctx context.Context, source, stage, executableRel string) error 
 		info, err := entry.Info()
 		if err != nil {
 			return err
-		}
-		if !safeBundleMember(path, info) {
-			return fmt.Errorf("unsafe bundle member %q", rel)
 		}
 		target := filepath.Join(stage, rel)
 		if entry.IsDir() {
@@ -474,7 +459,7 @@ func makeReadOnly(root string) error {
 }
 
 func verifyExistingBundle(path, digest, manifestSHA, executableRel, executableSHA string) error {
-	if err := checkDirectory(path); err != nil {
+	if err := project.CheckDirectory(path); err != nil {
 		return err
 	}
 	files, directories, total := 0, 0, int64(0)
@@ -487,17 +472,14 @@ func verifyExistingBundle(path, digest, manifestSHA, executableRel, executableSH
 			if directories > maxBundleFiles || strings.Count(strings.TrimPrefix(member, path), string(filepath.Separator)) > 16 {
 				return errors.New("existing managed plugin bundle exceeds directory limit")
 			}
-			return checkDirectory(member)
+			return project.CheckDirectory(member)
 		}
-		if err := checkRegular(member); err != nil {
+		if err := checkBundleRegular(member); err != nil {
 			return err
 		}
 		info, err := entry.Info()
 		if err != nil {
 			return err
-		}
-		if !publishedMode(info, 0o400) && !publishedMode(info, 0o500) {
-			return fmt.Errorf("existing managed plugin file has changed mode: %s", member)
 		}
 		if !singleLink(member, info) {
 			return errors.New("existing managed plugin file has multiple links")
@@ -516,7 +498,7 @@ func verifyExistingBundle(path, digest, manifestSHA, executableRel, executableSH
 		return errors.New("existing managed plugin bundle differs from its digest")
 	}
 	for filename, expected := range map[string]string{"manifest.json": manifestSHA, executableRel: executableSHA} {
-		if err := checkRegular(filepath.Join(path, filename)); err != nil {
+		if err := checkBundleRegular(filepath.Join(path, filename)); err != nil {
 			return err
 		}
 		actual, err := toolchain.SHA256File(filepath.Join(path, filename))

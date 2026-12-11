@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/plugininstall"
+	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 	"golang.org/x/sys/unix"
@@ -98,26 +99,88 @@ func TestSetupChecklistCancelRestoresTerminalWithoutWritingProject(t *testing.T)
 	}
 }
 
-func TestSetupWebUIInstallWithSharedProjectAndProtectedStore(t *testing.T) {
-	parent := t.TempDir()
-	root := filepath.Join(parent, "room")
-	if err := os.Mkdir(root, 0o700); err != nil {
-		t.Fatal(err)
+func TestSetupWebUIInstallWithSharedDirectories(t *testing.T) {
+	for _, name := range []string{"shared project", "shared state directory", "shared source", "shared installed bundle"} {
+		t.Run(name, func(t *testing.T) {
+			parent := t.TempDir()
+			root := filepath.Join(parent, "room")
+			state := filepath.Join(root, ".teamup")
+			if err := os.Mkdir(root, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if name == "shared project" {
+				for _, dir := range []string{parent, root} {
+					if err := os.Chmod(dir, 0o775); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if name == "shared state directory" {
+				if err := os.Mkdir(state, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := project.Init(t.Context(), root); err != nil {
+				t.Fatal(err)
+			}
+			doc := toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
+				Core: toolchain.Core{Source: "local", SourceRef: filepath.Join(root, "fixture"),
+					Version: "test", Commit: "test", BuildTime: "test", ExecutableSHA256: strings.Repeat("0", 64)}}
+			if err := toolchain.Create(root, doc); err != nil {
+				t.Fatal(err)
+			}
+			bundle := testWebUIBundle(t)
+			if name == "shared source" {
+				for path, mode := range map[string]os.FileMode{
+					bundle:                                  0o775,
+					filepath.Join(bundle, "manifest.json"):  0o664,
+					filepath.Join(bundle, "teamup-fixture"): 0o775,
+				} {
+					if err := os.Chmod(path, mode); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			installed, err := plugininstall.InstallLocal(t.Context(), root, bundle)
+			if err != nil {
+				t.Fatalf("install Web UI: %v", err)
+			}
+			if name == "shared installed bundle" {
+				published := filepath.Dir(installed.ManifestPath)
+				for path, mode := range map[string]os.FileMode{
+					filepath.Join(state, "programs"):            0o775,
+					filepath.Join(state, "programs", "plugins"): 0o775,
+					published:              0o775,
+					installed.ManifestPath: 0o664,
+					filepath.Join(published, "teamup-fixture"): 0o775,
+				} {
+					if err := os.Chmod(path, mode); err != nil {
+						t.Fatal(err)
+					}
+				}
+				replayed, err := plugininstall.InstallLocal(t.Context(), root, bundle)
+				if err != nil || replayed.Changed || replayed.ManifestPath != installed.ManifestPath {
+					t.Fatalf("repeat Web UI install = %+v, %v", replayed, err)
+				}
+			}
+			pin, err := toolchain.Read(root)
+			if err != nil || pin.Plugins["teamup.webui"].Manifest == "" {
+				t.Fatalf("Web UI selection = %+v, error = %v", pin.Plugins, err)
+			}
+			if _, err := plugins.LoadManifest(installed.ManifestPath); err != nil {
+				t.Fatalf("load installed Web UI: %v", err)
+			}
+			if name == "shared state directory" {
+				if info, err := os.Stat(state); err != nil || info.Mode().Perm() != 0o755 {
+					t.Fatalf("install changed .teamup mode: %v, %v", info, err)
+				}
+			}
+		})
 	}
-	for _, folder := range []string{parent, root} {
-		if err := os.Chmod(folder, 0o775); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := project.Init(t.Context(), root); err != nil {
-		t.Fatal(err)
-	}
-	doc := toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
-		Core: toolchain.Core{Source: "local", SourceRef: filepath.Join(root, "fixture"),
-			Version: "test", Commit: "test", BuildTime: "test", ExecutableSHA256: strings.Repeat("0", 64)}}
-	if err := toolchain.Create(root, doc); err != nil {
-		t.Fatal(err)
-	}
+}
+
+func testWebUIBundle(t *testing.T) string {
+	t.Helper()
 	bundle := t.TempDir()
 	_, fixture := sourceBundleFixture(t, `"executable": "teamup-fixture"`)
 	fixture = strings.ReplaceAll(fixture, "teamup.fixture", "teamup.webui")
@@ -133,28 +196,5 @@ func TestSetupWebUIInstallWithSharedProjectAndProtectedStore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	install := func() error {
-		_, err := plugininstall.InstallLocal(t.Context(), root, bundle)
-		return err
-	}
-	if err := install(); err != nil {
-		t.Fatalf("install Web UI: %v", err)
-	}
-	pin, err := toolchain.Read(root)
-	if err != nil || pin.Plugins["teamup.webui"].Manifest == "" {
-		t.Fatalf("Web UI selection = %+v, error = %v", pin.Plugins, err)
-	}
-
-	id := filepath.Join(root, ".teamup", "programs", "plugins", "teamup.webui")
-	if err := os.Chmod(id, 0o775); err != nil {
-		t.Fatal(err)
-	}
-	var output strings.Builder
-	err = printSetupResult(&output, "Install Web UI", false, install())
-	want := "✗ Install Web UI: " + id + " can be changed by other users on this computer.\n" +
-		"Fix it with: chmod go-w " + id + "\nSetup stopped here. Run teamup again to continue.\n"
-	var failure setupFailure
-	if !errors.As(err, &failure) || output.String() != want {
-		t.Fatalf("unsafe store returned %v and %q, want %q", err, output.String(), want)
-	}
+	return bundle
 }

@@ -14,7 +14,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
@@ -233,11 +232,6 @@ func TestSetupPluginSteps(t *testing.T) {
 		{false, false, false, nil, "– Install Web UI (skipped)\n"},
 		{false, true, true, nil, "✓ Install Web UI\n"},
 		{false, true, true, errors.New("release not found"), "✗ Install Web UI: release not found\nSetup stopped here. Run teamup again to continue.\n"},
-		{false, true, true, &plugins.PathPermissionError{Folder: "/room with spaces/.teamup"},
-			"✗ Install Web UI: /room with spaces/.teamup can be changed by other users on this computer.\n" +
-				"Fix it with: chmod go-w /room with spaces/.teamup\nSetup stopped here. Run teamup again to continue.\n"},
-		{false, true, true, &plugins.PathPermissionError{Folder: "/room/.teamup", ForeignOwner: true},
-			"✗ Install Web UI: /room/.teamup belongs to another user.\nSetup stopped here. Run teamup again to continue.\n"},
 	} {
 		var out bytes.Buffer
 		var argv []string

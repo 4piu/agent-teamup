@@ -9,11 +9,9 @@ import (
 	"syscall"
 )
 
-func ensurePluginDirectory(directory string, create bool) error {
-	if create {
-		if err := os.Mkdir(directory, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-			return err
-		}
+func ensurePluginDirectory(directory string) error {
+	if err := os.Mkdir(directory, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
 	}
 	info, err := os.Lstat(directory)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {

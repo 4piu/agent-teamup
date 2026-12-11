@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 func write(root string, doc Document, exclusive bool) error {
@@ -37,7 +39,7 @@ func write(root string, doc Document, exclusive bool) error {
 		return errors.New("toolchain exceeds size limit")
 	}
 	dir := filepath.Dir(path)
-	temp, err := os.CreateTemp(dir, ".toolchain.tmp-")
+	temp, err := project.CreatePrivateTemp(dir, ".toolchain.tmp-")
 	if err != nil {
 		return err
 	}

@@ -3,11 +3,13 @@ package plugins
 import (
 	"errors"
 	"fmt"
-	"github.com/4piu/agent-teamup/internal/logrotate"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/4piu/agent-teamup/internal/logrotate"
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 // Service diagnostics use the shared room rotation policy.
@@ -33,17 +35,14 @@ func openServiceLog(root, pluginID string) (*serviceLog, error) {
 	if err := validateIdentifier(pluginID, MaxPluginIDBytes); err != nil {
 		return nil, err
 	}
-	directory := filepath.Join(root, ".teamup", "logs", "plugins")
-	for _, path := range []string{filepath.Join(root, ".teamup"), filepath.Dir(directory), directory} {
-		if err := os.Mkdir(path, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-			return nil, err
-		}
-		info, err := os.Lstat(path)
-		if err != nil {
-			return nil, err
-		}
-		if !info.IsDir() || !privateLogPath(path, info) {
-			return nil, fmt.Errorf("unsafe service log directory %s", path)
+	state := filepath.Join(root, ".teamup")
+	if err := project.MakePrivateDirectoryIfAbsent(state); err != nil {
+		return nil, err
+	}
+	directory := filepath.Join(state, "logs", "plugins")
+	for _, path := range []string{filepath.Dir(directory), directory} {
+		if err := ensurePluginDirectory(path); err != nil {
+			return nil, fmt.Errorf("unsafe service log directory %s: %w", path, err)
 		}
 	}
 	path := filepath.Join(directory, pluginID+".stderr.log")

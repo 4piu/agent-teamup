@@ -109,7 +109,7 @@ func publishBinding(path string, proposed Binding) (Binding, error) {
 		return Binding{}, &InvalidError{Path: parent, Err: err}
 	}
 
-	temporary, err := os.CreateTemp(parent, ".project.json.tmp-")
+	temporary, err := CreatePrivateTemp(parent, ".project.json.tmp-")
 	if err != nil {
 		return Binding{}, &InvalidError{Path: parent, Err: err}
 	}

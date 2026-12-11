@@ -19,11 +19,8 @@ func checkRegular(path string) error           { return project.CheckPrivatePath
 func ensurePrivateDirectory(path string) error { return project.MakePrivateDirectory(path) }
 func syncDirectory(string) error               { return nil }
 
-func safeBundleMember(path string, info os.FileInfo) bool {
-	return project.CheckPrivatePath(path, info.IsDir()) == nil
-}
 func singleLink(path string, _ os.FileInfo) bool {
-	file, err := project.OpenPrivatePath(path, 0, windows.OPEN_EXISTING, false)
+	file, err := os.Open(path)
 	if err != nil {
 		return false
 	}
@@ -68,7 +65,7 @@ func safeRelative(value string) bool {
 }
 
 func sealBundleFile(path string, mode os.FileMode) error {
-	file, err := project.OpenPrivatePath(path, windows.GENERIC_WRITE, windows.OPEN_EXISTING, false)
+	file, err := os.OpenFile(path, os.O_WRONLY, 0)
 	if err != nil {
 		return err
 	}

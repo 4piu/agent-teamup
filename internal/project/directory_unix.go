@@ -3,22 +3,17 @@
 package project
 
 import (
-	"errors"
 	"os"
 )
 
-func ensurePrivateDirectory(path string) error {
-	if err := os.MkdirAll(path, 0o700); err != nil {
-		return err
-	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return errors.New("private binding path is not a real directory")
-	}
-	return os.Chmod(path, 0o700)
+func ensurePrivateDirectory(path string) error { return MakePrivateDirectoryIfAbsent(path) }
+
+// CreatePrivateDirectory creates a directory private to the current user.
+func CreatePrivateDirectory(path string) error { return os.Mkdir(path, 0o700) }
+
+// CreatePrivateTemp creates a private file with a unique name starting with prefix.
+func CreatePrivateTemp(dir, prefix string) (*os.File, error) {
+	return os.CreateTemp(dir, prefix)
 }
 
 func syncDirectory(path string) error {

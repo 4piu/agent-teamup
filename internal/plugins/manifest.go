@@ -25,6 +25,10 @@ const (
 
 var ErrInvalidManifest = errors.New("invalid plugin manifest")
 
+// Lack of execute access makes the entrypoint invalid. Other filesystem
+// errors must remain available to callers that distinguish storage failures.
+var errEntrypointNotExecutable = errors.New("entrypoint is not executable by the effective user")
+
 // LoadManifest reads and validates a manifest without executing its
 // entrypoint. The returned manifest and executable paths are canonical and
 // absolute.
@@ -45,19 +49,6 @@ func LoadManifest(path string) (Manifest, error) {
 	return manifest, nil
 }
 
-// PathPermissionError identifies the folder that prevented use of a plugin.
-type PathPermissionError struct {
-	Folder       string
-	ForeignOwner bool
-}
-
-func (e *PathPermissionError) Error() string {
-	if e.ForeignOwner {
-		return e.Folder + " belongs to another user."
-	}
-	return e.Folder + " can be changed by other users on this computer."
-}
-
 func readManifest(path string) (string, []byte, error) {
 	if path == "" || strings.IndexByte(path, 0) >= 0 {
 		return "", nil, errors.New("plugin manifest path is required")
@@ -71,14 +62,21 @@ func readManifest(path string) (string, []byte, error) {
 		return "", nil, fmt.Errorf("resolve plugin manifest path: %w", err)
 	}
 	canonical = filepath.Clean(canonical)
-	if err := validateTrustedPathAncestors(absolute, canonical); err != nil {
-		return "", nil, fmt.Errorf("plugin manifest path: %w", err)
-	}
 	file, err := openManifest(canonical)
 	if err != nil {
 		return "", nil, err
 	}
 	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return "", nil, fmt.Errorf("inspect plugin manifest: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", nil, errors.New("plugin manifest is not a regular file")
+	}
+	if info.Size() < 1 || info.Size() > MaxManifestBytes {
+		return "", nil, fmt.Errorf("plugin manifest size must be between 1 and %d bytes", MaxManifestBytes)
+	}
 	data, err := io.ReadAll(io.LimitReader(file, MaxManifestBytes+1))
 	if err != nil {
 		return "", nil, fmt.Errorf("read plugin manifest: %w", err)
@@ -484,9 +482,6 @@ func resolveExecutable(manifestPath, declared string) (string, error) {
 		return "", fmt.Errorf("resolve executable: %w", err)
 	}
 	canonical = filepath.Clean(canonical)
-	if err := validateTrustedPathAncestors(candidate, canonical); err != nil {
-		return "", fmt.Errorf("executable path: %w", err)
-	}
 	if relative {
 		rel, err := filepath.Rel(manifestDirectory, canonical)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {

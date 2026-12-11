@@ -11,8 +11,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/4piu/agent-teamup/internal/plugins"
 )
 
 func checkDirectory(path string) error {
@@ -21,29 +19,11 @@ func checkDirectory(path string) error {
 		return err
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.IsDir() {
+	if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o022 != 0 {
 		return fmt.Errorf("unsafe plugin directory %s", path)
-	}
-	var permission *plugins.PathPermissionError
-	switch {
-	case stat.Uid != uint32(os.Geteuid()):
-		permission = &plugins.PathPermissionError{Folder: path, ForeignOwner: true}
-	case info.Mode().Perm()&0o022 != 0:
-		permission = &plugins.PathPermissionError{Folder: path}
-	}
-	if permission != nil {
-		return unsafeDirectoryError{path: path, cause: permission}
 	}
 	return nil
 }
-
-type unsafeDirectoryError struct {
-	path  string
-	cause error
-}
-
-func (e unsafeDirectoryError) Error() string { return "unsafe plugin directory " + e.path }
-func (e unsafeDirectoryError) Unwrap() error { return e.cause }
 
 func checkRegular(path string) error {
 	info, err := os.Lstat(path)
@@ -72,15 +52,11 @@ func syncDirectory(path string) error {
 	return errors.Join(directory.Sync(), directory.Close())
 }
 
-func safeBundleMember(_ string, info os.FileInfo) bool {
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	return ok && stat.Uid == uint32(os.Geteuid()) && info.Mode().Perm()&0o022 == 0
-}
 func singleLink(_ string, info os.FileInfo) bool {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	return ok && stat.Nlink == 1
 }
-func bundleExecutable(_ string, info os.FileInfo) bool      { return info.Mode().Perm()&0o100 != 0 }
+func bundleExecutable(_ string, info os.FileInfo) bool      { return info.Mode().Perm()&0o111 != 0 }
 func configExecutable(_ string, info os.FileInfo) bool      { return info.Mode().Perm()&0o111 != 0 }
 func publishedMode(info os.FileInfo, mode os.FileMode) bool { return info.Mode().Perm() == mode }
 func privateDirectoryMode(info os.FileInfo) bool            { return info.Mode().Perm() == 0o700 }

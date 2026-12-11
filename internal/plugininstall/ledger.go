@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/4piu/agent-teamup/internal/plugins"
+	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
@@ -127,7 +128,7 @@ func writeLedger(root string, ledger bundleLedger) error {
 		return errors.New("plugin bundle ledger exceeds size limit")
 	}
 	directory := filepath.Join(root, ".teamup")
-	temp, err := os.CreateTemp(directory, ".plugin-bundles-")
+	temp, err := project.CreatePrivateTemp(directory, ".plugin-bundles-")
 	if err != nil {
 		return err
 	}

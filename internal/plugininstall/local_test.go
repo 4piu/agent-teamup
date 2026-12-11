@@ -61,6 +61,58 @@ func TestInstallLocalExactSelectionAndRevision(t *testing.T) {
 	}
 }
 
+func TestInstallLocalWithSharedPluginFiles(t *testing.T) {
+	root := testProject(t)
+	state := filepath.Join(root, ".teamup")
+	bundle := testBundle(t, "1.0.0")
+	programName := toolchain.ProgramName("fixture-service")
+	testenv.MakeFixtureAccessible(t, state, 0o755)
+	testenv.MakeFixtureAccessible(t, bundle, 0o775)
+	testenv.MakeFixtureAccessible(t, filepath.Join(bundle, "manifest.json"), 0o664)
+	testenv.MakeFixtureAccessible(t, filepath.Join(bundle, programName), 0o775)
+	defaults := filepath.Join(bundle, defaultsDirectory)
+	if err := os.Mkdir(defaults, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(defaults, defaultsFile)
+	if err := os.WriteFile(settings, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testenv.MakeFixtureAccessible(t, defaults, 0o775)
+	testenv.MakeFixtureAccessible(t, settings, 0o664)
+
+	installed, err := InstallLocal(t.Context(), root, bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !installed.Changed {
+		t.Fatal("initial install did not publish a selection")
+	}
+	published := filepath.Dir(installed.ManifestPath)
+	testenv.MakeFixtureAccessible(t, published, 0o775)
+	testenv.MakeFixtureAccessible(t, filepath.Join(published, defaultsDirectory), 0o775)
+	testenv.MakeFixtureAccessible(t, filepath.Join(published, defaultsDirectory, defaultsFile), 0o664)
+	testenv.MakeFixtureAccessible(t, installed.ManifestPath, 0o664)
+	testenv.MakeFixtureAccessible(t, filepath.Join(published, programName), 0o775)
+	if _, err := plugins.LoadManifest(installed.ManifestPath); err != nil {
+		t.Fatal(err)
+	}
+	if replayed, err := InstallLocal(t.Context(), root, bundle); err != nil || replayed.Changed || replayed.Digest != installed.Digest {
+		t.Fatalf("repeat install = %+v, %v", replayed, err)
+	}
+}
+
+func TestInstallLocalRejectsMissingProgram(t *testing.T) {
+	root := testProject(t)
+	bundle := testBundle(t, "1.0.0")
+	if err := os.Remove(filepath.Join(bundle, toolchain.ProgramName("fixture-service"))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallLocal(t.Context(), root, bundle); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("install with missing program returned %v", err)
+	}
+}
+
 func TestInstallLocalReplacesSelectionWithoutDeletingOldBundle(t *testing.T) {
 	root := testProject(t)
 	first := testBundle(t, "1.0.0")

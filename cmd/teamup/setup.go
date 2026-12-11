@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/4piu/agent-teamup/internal/cli"
-	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 	"github.com/4piu/agent-teamup/internal/toolchain"
@@ -227,7 +226,7 @@ func runSetupWithInput(args []string, input *bufio.Reader, interactive bool) err
 	for _, plugin := range setupPlugins {
 		_, installed := doc.Plugins["teamup."+plugin.name]
 		chosen := slices.Contains(options.plugins, plugin.option)
-		if err := runSetupPlugin(out, plugin.step, plugin.name, installed, chosen, setupInstallPlugin); err != nil {
+		if err := runSetupPlugin(out, plugin.step, plugin.name, installed, chosen, setupChild); err != nil {
 			return err
 		}
 	}
@@ -294,23 +293,10 @@ func setupCore(selected project.Project, options setupOptions, installed bool, p
 		return setupChild(options.install...)
 	}
 
-	return setupInstall(options.install[1:], options.channel)
-}
-
-func setupInstallPlugin(args ...string) error {
-	err := setupInstall(args[1:], "")
-	if err != nil {
-		// Preserve the install command's usual diagnostic for other failures.
-		return fmt.Errorf("teamup: %w", err)
-	}
-	return nil
-}
-
-func setupInstall(args []string, channel string) error {
-	savedOut, savedReport, savedWarnings := installOut, installReport, installWarnings
-	installOut, installReport, installWarnings = io.Discard, io.Discard, io.Discard
-	defer func() { installOut, installReport, installWarnings = savedOut, savedReport, savedWarnings }()
-	return installWithChannel(args, channel)
+	savedOut, savedReport := installOut, installReport
+	installOut, installReport = io.Discard, io.Discard
+	defer func() { installOut, installReport = savedOut, savedReport }()
+	return installWithChannel(options.install[1:], options.channel)
 }
 
 func runSetupPlugin(out io.Writer, step, name string, installed, chosen bool, run func(...string) error) error {
@@ -328,15 +314,7 @@ func runSetupPlugin(out io.Writer, step, name string, installed, chosen bool, ru
 func printSetupResult(out io.Writer, step string, alreadyDone bool, err error) error {
 	switch {
 	case err != nil:
-		var permission *plugins.PathPermissionError
-		if errors.As(err, &permission) {
-			fmt.Fprintf(out, "✗ %s: %s\n", step, permission)
-			if !permission.ForeignOwner {
-				fmt.Fprintf(out, "Fix it with: chmod go-w %s\n", permission.Folder)
-			}
-		} else {
-			fmt.Fprintf(out, "✗ %s: %s\n", step, strings.Join(strings.Fields(err.Error()), " "))
-		}
+		fmt.Fprintf(out, "✗ %s: %s\n", step, strings.Join(strings.Fields(err.Error()), " "))
 		fmt.Fprintln(out, "Setup stopped here. Run teamup again to continue.")
 		return setupFailure{err}
 	case alreadyDone:

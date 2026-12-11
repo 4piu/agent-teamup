@@ -11,6 +11,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/plugins"
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 // ContentError identifies an unusable source bundle, before publication writes
@@ -39,7 +40,7 @@ func checkBundle(ctx context.Context, source string) (plugins.Manifest, error) {
 	if err := ctx.Err(); err != nil {
 		return empty, err
 	}
-	if err := checkDirectory(source); err != nil {
+	if err := project.CheckDirectory(source); err != nil {
 		return empty, fmt.Errorf("bundle: %w", err)
 	}
 	manifest, err := plugins.LoadManifest(filepath.Join(source, "manifest.json"))
@@ -59,14 +60,14 @@ func checkBundle(ctx context.Context, source string) (plugins.Manifest, error) {
 	if err != nil {
 		return empty, err
 	}
-	if err := validateBundleSource(ctx, source, executableRel); err != nil {
+	if err := validateBundleSource(ctx, source); err != nil {
 		return empty, err
 	}
 	if err := checkDefaultsAgainstSchema(source, manifest, schemas); err != nil {
 		return empty, err
 	}
 	for _, name := range []string{"manifest.json", executableRel, "THIRD_PARTY_NOTICES.txt"} {
-		if err := checkRegular(filepath.Join(source, name)); err != nil {
+		if err := checkBundleRegular(filepath.Join(source, name)); err != nil {
 			return empty, fmt.Errorf("required bundle member %q: %w", name, err)
 		}
 	}
@@ -85,7 +86,7 @@ func checkDeclaredSchemas(source string, manifest plugins.Manifest) (map[string]
 	for _, key := range keys {
 		rel := manifest.ConfigSchemas[key]
 		path := filepath.Join(source, rel)
-		if err := checkRegular(path); err != nil {
+		if err := checkBundleRegular(path); err != nil {
 			return nil, fmt.Errorf("config_schemas %s: %s: %w", key, rel, err)
 		}
 		if info, err := os.Lstat(path); err == nil && info.Size() > configprovider.MaxJSONSectionBytes {
@@ -120,6 +121,17 @@ func checkDefaultsAgainstSchema(source string, manifest plugins.Manifest, schema
 	}
 	if err := configprovider.CheckPluginFileAgainst(schema, defaults); err != nil {
 		return fmt.Errorf("%s/%s: %w", defaultsDirectory, defaultsFile, err)
+	}
+	return nil
+}
+
+func checkBundleRegular(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", path)
 	}
 	return nil
 }

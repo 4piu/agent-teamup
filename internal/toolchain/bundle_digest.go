@@ -71,7 +71,7 @@ func BundleDigest(root string) (string, error) {
 		}
 		binary.BigEndian.PutUint64(size[:], uint64(info.Size()))
 		_, _ = hash.Write(size[:])
-		if info.Mode().Perm()&0o100 != 0 {
+		if info.Mode().Perm()&0o111 != 0 {
 			_, _ = hash.Write([]byte{1})
 		} else {
 			_, _ = hash.Write([]byte{0})

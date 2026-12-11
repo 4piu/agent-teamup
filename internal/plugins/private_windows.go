@@ -2,7 +2,6 @@ package plugins
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,12 +10,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func ensurePluginDirectory(path string, create bool) error {
-	if create {
-		return project.MakePrivateDirectory(path)
-	}
-	return project.CheckPrivatePath(path, true)
-}
+func ensurePluginDirectory(path string) error { return project.MakePrivateDirectory(path) }
 
 func privateLogPath(path string, info os.FileInfo) bool {
 	return project.CheckPrivatePath(path, info.IsDir()) == nil
@@ -30,40 +24,30 @@ func validatePrivateReferenceFile(path string, _ os.FileInfo) error {
 }
 
 func openManifest(path string) (*os.File, error) {
-	file, err := project.OpenPrivatePath(path, windows.GENERIC_READ, windows.OPEN_EXISTING, false)
-	if err != nil {
-		return nil, err
-	}
-	info, err := file.Stat()
-	if err != nil {
-		file.Close()
-		return nil, err
-	}
-	if info.Size() < 1 || info.Size() > MaxManifestBytes {
-		file.Close()
-		return nil, fmt.Errorf("plugin manifest size must be between 1 and %d bytes", MaxManifestBytes)
-	}
-	return file, nil
+	return os.Open(path)
 }
 
 func checkManifestExecutable(path string) error {
 	if !strings.EqualFold(filepath.Ext(path), ".exe") {
 		return errors.New("entrypoint is not a Windows executable")
 	}
-	return project.CheckPrivatePath(path, false)
-}
-
-func validateTrustedPathAncestors(_, path string) error {
-	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
-		if strings.EqualFold(filepath.Base(dir), ".teamup") {
-			return project.CheckPrivatePath(dir, true)
-		}
-		if err := project.CheckStableDirectory(dir); err != nil {
-			return err
-		}
-		if filepath.Dir(dir) == dir {
-			break
-		}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
 	}
-	return nil
+	if !info.Mode().IsRegular() {
+		return errors.New("executable is not a regular file")
+	}
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	handle, err := windows.CreateFile(name, windows.FILE_EXECUTE, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, 0, 0)
+	if errors.Is(err, os.ErrPermission) {
+		return errEntrypointNotExecutable
+	}
+	if err != nil {
+		return &os.PathError{Op: "check executable access", Path: path, Err: err}
+	}
+	return windows.CloseHandle(handle)
 }

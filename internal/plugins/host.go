@@ -21,6 +21,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/logrotate"
 	"github.com/4piu/agent-teamup/internal/parentexit"
+	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/settings"
 )
@@ -662,8 +663,11 @@ func ensurePluginConfigActive(projectRoot, pluginID, configPath string) error {
 	if configPath != active {
 		return errors.New("plugin configuration path differs from the selected project directory")
 	}
-	for _, directory := range []string{state, filepath.Join(state, "data"), filepath.Dir(active), active} {
-		if err := ensurePluginDirectory(directory, directory != state); err != nil {
+	if err := project.CheckDirectory(state); err != nil {
+		return err
+	}
+	for _, directory := range []string{filepath.Join(state, "data"), filepath.Dir(active), active} {
+		if err := ensurePluginDirectory(directory); err != nil {
 			return err
 		}
 	}
