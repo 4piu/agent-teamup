@@ -125,6 +125,14 @@ for (const width of [1440, 900, 390]) {
                 files: [{file_name: "notes.txt", size_bytes: Buffer.byteLength(fileText)}]}],
             });
 
+            // A phone's virtual list can stay in history after admission. Open its latest window to read the sent row.
+            if (phone) {
+              const latest = page.getByRole("button", {name: /^Jump to latest/});
+              await expect.poll(async () => {
+                if (await latest.isVisible()) await latest.click();
+                return page.locator('[data-message-id="msg_upload_1"]').isVisible();
+              }).toBe(true);
+            }
             const sent = page.locator('[data-message-id="msg_upload_1"]');
             await expect(sent).toContainText(draftText);
             await expect(sent).toContainText("notes.txt");
