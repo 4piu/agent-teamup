@@ -8,9 +8,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
+	"github.com/4piu/agent-teamup/internal/project"
 	"golang.org/x/sys/windows"
 )
 
@@ -40,8 +40,8 @@ func lockProjectFile(projectID, name string, flags uint32) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	// The core prepares and validates the private directory before launch.
-	file, err := os.OpenFile(filepath.Join(directory, name), os.O_RDWR|os.O_CREATE, 0o600)
+	// The core prepares the lock directory before launch.
+	file, err := project.OpenStateFile(filepath.Join(directory, name), windows.GENERIC_READ|windows.GENERIC_WRITE, windows.OPEN_ALWAYS)
 	if err != nil {
 		return nil, err
 	}
@@ -63,11 +63,11 @@ func lockProjectFile(projectID, name string, flags uint32) (func(), error) {
 func validateProjectAfterServerLock(bootstrap ClientBootstrap) error {
 	path := filepath.Join(bootstrap.ProjectRoot, ".teamup", "project.json")
 	const invalid = "Web UI project binding is missing or no longer matches the launcher"
-	resolved, err := filepath.EvalSymlinks(path)
+	info, err := os.Lstat(path)
 	if err != nil {
 		return fmt.Errorf("%s: %w", invalid, err)
 	}
-	if !strings.EqualFold(path, resolved) {
+	if !info.Mode().IsRegular() {
 		return errors.New(invalid)
 	}
 	file, err := os.Open(path)
@@ -75,7 +75,7 @@ func validateProjectAfterServerLock(bootstrap ClientBootstrap) error {
 		return fmt.Errorf("%s: %w", invalid, err)
 	}
 	defer file.Close()
-	info, err := file.Stat()
+	info, err = file.Stat()
 	if err != nil {
 		return fmt.Errorf("%s: %w", invalid, err)
 	}

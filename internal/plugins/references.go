@@ -37,15 +37,15 @@ func (checker projectSQLiteReferenceChecker) CheckPluginUnreferenced(ctx context
 		return fmt.Errorf("project plugin reference ID: %w", err)
 	}
 	databasePath := filepath.Join(checker.projectRoot, ".teamup", "data", projectDatabaseName)
-	info, err := os.Lstat(filepath.Dir(databasePath))
+	info, err := os.Stat(filepath.Dir(databasePath))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("inspect project data directory: %w", err)
 	}
-	if err := validatePrivateReferenceDirectory(filepath.Dir(databasePath), info); err != nil {
-		return err
+	if !info.IsDir() {
+		return fmt.Errorf("project data path %s must be a directory", filepath.Dir(databasePath))
 	}
 	referenced, err := readOnlyProjectReferencesPlugin(ctx, databasePath, checker.projectID, pluginID)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) {
@@ -61,12 +61,12 @@ func (checker projectSQLiteReferenceChecker) CheckPluginUnreferenced(ctx context
 }
 
 func readOnlyProjectReferencesPlugin(ctx context.Context, path, projectID, pluginID string) (bool, error) {
-	info, err := os.Lstat(path)
+	info, err := os.Stat(path)
 	if err != nil {
 		return false, err
 	}
-	if err := validatePrivateReferenceFile(path, info); err != nil {
-		return false, err
+	if !info.Mode().IsRegular() {
+		return false, fmt.Errorf("project database %s must be a regular file", path)
 	}
 	database, err := sql.Open("sqlite", readOnlySQLiteDSN(path))
 	if err != nil {

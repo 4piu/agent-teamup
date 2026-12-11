@@ -94,7 +94,7 @@ func verifySelectedInvocation(args []string) error {
 	if err != nil {
 		return err
 	}
-	pinnedInfo, err := os.Lstat(pinned)
+	pinnedInfo, err := os.Stat(pinned)
 	if err != nil {
 		return fmt.Errorf("selected executable is unavailable: %w", err)
 	}
@@ -102,10 +102,10 @@ func verifySelectedInvocation(args []string) error {
 	if err != nil {
 		return err
 	}
-	if !pinnedInfo.Mode().IsRegular() || (!os.SameFile(pinnedInfo, invokedInfo) && !toolchain.IsVerifiedCoreCopy(selected.Root, selected.Binding.ProjectID, invoked)) {
+	if !pinnedInfo.Mode().IsRegular() || (!os.SameFile(pinnedInfo, invokedInfo) && !toolchain.IsCoreCopy(selected.Binding.ProjectID, invoked)) {
 		return fmt.Errorf("invoke %s for project commands", pinned)
 	}
-	if err := toolchain.VerifyCore(selected.Root, pinned); err != nil {
+	if err := toolchain.VerifyCoreIdentity(selected.Root, invoked); err != nil {
 		return fmt.Errorf("selected executable is invalid: %w", err)
 	}
 	return nil

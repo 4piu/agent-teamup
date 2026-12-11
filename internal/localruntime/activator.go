@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 // DefaultReadinessTimeout is the core-local startup budget. Activation
@@ -31,9 +33,6 @@ func NewActivator(paths Paths, lock *LifecycleLock) (*Activator, error) {
 	if paths.DescriptorPath == "" || filepath.Dir(paths.DescriptorPath) != paths.RuntimeDir {
 		return nil, errors.New("local runtime: inconsistent descriptor path")
 	}
-	if err := validateSecureDirectory(paths.RuntimeDir, os.Geteuid()); err != nil {
-		return nil, fmt.Errorf("local runtime: unsafe activation directory: %w", err)
-	}
 	return &Activator{paths: paths, lock: lock}, nil
 }
 
@@ -57,7 +56,7 @@ func (activator *Activator) Publish(descriptor Descriptor) error {
 	}
 	encoded = append(encoded, '\n')
 
-	temporary, err := os.CreateTemp(activator.paths.RuntimeDir, ".runtime.json.tmp-")
+	temporary, err := project.CreatePrivateTemp(activator.paths.RuntimeDir, ".runtime.json.tmp-")
 	if err != nil {
 		return err
 	}

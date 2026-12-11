@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
@@ -23,7 +24,7 @@ func stageStateDirectory(_ context.Context, source, destination string) error {
 }
 
 func acquireToolchainLock(ctx context.Context, path string) (func(), error) {
-	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_CREAT|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0o600)
+	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_CREAT|syscall.O_CLOEXEC, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -36,11 +37,10 @@ func acquireToolchainLock(ctx context.Context, path string) (func(), error) {
 	if err != nil {
 		return closeOnError(err)
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.Mode().IsRegular() || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o022 != 0 {
-		return closeOnError(errors.New("unsafe toolchain lock file"))
+	if !info.Mode().IsRegular() {
+		return closeOnError(fmt.Errorf("toolchain lock %s must be a regular file", path))
 	}
-	pathInfo, err := os.Lstat(path)
+	pathInfo, err := os.Stat(path)
 	if err != nil || !os.SameFile(info, pathInfo) {
 		return closeOnError(errors.New("toolchain lock changed while opening"))
 	}
@@ -50,7 +50,7 @@ func acquireToolchainLock(ctx context.Context, path string) (func(), error) {
 		}
 		err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
-			pathInfo, statErr := os.Lstat(path)
+			pathInfo, statErr := os.Stat(path)
 			if statErr != nil || !os.SameFile(info, pathInfo) {
 				return closeOnError(errors.New("toolchain lock changed while waiting"))
 			}
@@ -71,17 +71,7 @@ func acquireToolchainLock(ctx context.Context, path string) (func(), error) {
 	}
 }
 
-func ensureRuntimeDirectory(path string) error {
-	if err := ownedDirectory(path); err == nil {
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err := os.Mkdir(path, 0o700); err != nil {
-		return err
-	}
-	return ownedDirectory(path)
-}
+func ensureRuntimeDirectory(path string) error { return project.MakePrivateDirectoryIfAbsent(path) }
 
 func ownedDirectory(path string) error {
 	info, err := os.Lstat(path)

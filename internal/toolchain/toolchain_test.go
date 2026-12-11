@@ -54,8 +54,14 @@ func TestExactCorePinAndStrictUpdate(t *testing.T) {
 	if err := os.WriteFile(binary, append(fixture, []byte("# changed\n")...), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyCore(root, binary); err == nil || !strings.Contains(err.Error(), "SHA-256") {
-		t.Fatalf("expected hash mismatch, got %v", err)
+	if err := VerifyCore(root, binary); err != nil {
+		t.Fatalf("same build with changed bytes: %v", err)
+	}
+	if err := Update(root, func(doc *Document) error { doc.Core.BuildTime = "different"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyCore(root, binary); err == nil || !strings.Contains(err.Error(), "build identity") {
+		t.Fatalf("wrong build: %v", err)
 	}
 }
 

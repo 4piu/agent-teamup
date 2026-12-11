@@ -78,7 +78,7 @@ func newLedger() bundleLedger {
 
 func readLedger(root string) (bundleLedger, bool, error) {
 	path := ledgerPath(root)
-	if err := checkRegular(path); err != nil {
+	if err := checkBundleRegular(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return newLedger(), false, nil
 		}

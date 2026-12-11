@@ -18,13 +18,19 @@ func CheckDirectory(path string) error {
 }
 
 // MakePrivateDirectoryIfAbsent creates a private directory or uses an existing
-// real directory with its current permissions.
+// directory with its current permissions.
 func MakePrivateDirectoryIfAbsent(path string) error {
 	if err := CreatePrivateDirectory(path); err != nil {
 		if !errors.Is(err, os.ErrExist) {
 			return err
 		}
-		return CheckDirectory(path)
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return &os.PathError{Op: "check directory", Path: path, Err: errors.New("not a directory")}
+		}
 	}
 	return nil
 }

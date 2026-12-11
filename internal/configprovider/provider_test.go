@@ -120,7 +120,7 @@ func TestLoaderFileChecks(t *testing.T) {
 	root := newRoot(t)
 	put(t, root, settingsFile, minimal)
 	testenv.MakeFixtureAccessible(t, filepath.Join(root, settingsFile), 0o644)
-	if p, problems := Open(root, Options{}); p != nil || !strings.Contains(strings.Join(lines(problems), "\n"), "settings.json:") {
+	if p, problems := Open(root, Options{}); p == nil || len(problems) != 0 {
 		t.Fatalf("group-readable file: %v", lines(problems))
 	}
 	root = newRoot(t)
@@ -129,8 +129,8 @@ func TestLoaderFileChecks(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(root, settingsFile)); err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := Open(root, Options{}); p != nil {
-		t.Fatal("symlink followed")
+	if p, problems := Open(root, Options{}); p == nil {
+		t.Fatalf("read linked settings: %v", lines(problems))
 	}
 	root = newRoot(t)
 	put(t, root, settingsFile, `{"format_version":2,"display_name":"`+strings.Repeat("x", maxSettingsBytes)+`"}`)

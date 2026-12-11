@@ -150,13 +150,10 @@ func prepareCore() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf(`project core is unavailable: %w; run "teamup setup" first`, err)
 	}
-	path := corePath(selected.Root)
-	if err := toolchain.VerifyCore(selected.Root, path); err != nil {
-		return "", fmt.Errorf("selected core is unavailable or invalid at %s: %w; run 'teamup install' to select one", path, err)
-	}
-	path, err = toolchain.CoreForLaunch(selected.Root, selected.Binding.ProjectID, path)
+	pinned := corePath(selected.Root)
+	path, err := toolchain.CoreForLaunch(selected.Root, pinned)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("selected core is unavailable or invalid at %s: %w; run 'teamup install' to select one", pinned, err)
 	}
 	info, err := management.Probe(path)
 	if err != nil {

@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 func ownedExecutable(_ string, info os.FileInfo) error {
@@ -27,25 +29,10 @@ func ownedExecutable(_ string, info os.FileInfo) error {
 }
 
 func secureBinDir(path string) error {
-	parent := filepath.Dir(path)
-	if err := os.Mkdir(parent, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+	if err := project.MakePrivateDirectoryIfAbsent(filepath.Dir(path)); err != nil {
 		return err
 	}
-	if info, err := os.Lstat(parent); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
-		return errors.New("unsafe .teamup/programs directory")
-	}
-	if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
-	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Uid != uint32(os.Geteuid()) || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
-		return errors.New("unsafe .teamup/programs/core directory")
-	}
-	return nil
+	return project.MakePrivateDirectoryIfAbsent(path)
 }
 
 func syncDir(path string) error {
@@ -55,17 +42,6 @@ func syncDir(path string) error {
 	}
 	defer dir.Close()
 	return dir.Sync()
-}
-
-func checkRecovery(_ string, info os.FileInfo) error {
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() > 4096 {
-		return errors.New("unsafe core install recovery record")
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Uid != uint32(os.Geteuid()) {
-		return errors.New("core install recovery record has wrong owner")
-	}
-	return nil
 }
 
 func coreBackupPattern() string { return ".teamup-backup-" }

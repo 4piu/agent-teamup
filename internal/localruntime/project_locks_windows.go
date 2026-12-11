@@ -27,7 +27,7 @@ func PrepareProjectLocks(root, projectID string) (string, error) {
 	}
 	locks := filepath.Dir(dir)
 	for _, path := range []string{filepath.Dir(locks), locks, dir} {
-		if err := project.MakePrivateDirectory(path); err != nil {
+		if err := project.MakePrivateDirectoryIfAbsent(path); err != nil {
 			return "", err
 		}
 	}
@@ -40,8 +40,7 @@ func CheckProjectAfterLock(root, projectID string) error {
 	return err
 }
 
-// ResolvePathsForLock validates existing project directories and prepares
-// external lock paths without creating project state.
+// ResolvePathsForLock prepares external lock paths without creating project state.
 func ResolvePathsForLock(root, projectID string) (Paths, error) {
 	return resolvePaths(root, projectID, false)
 }
@@ -51,5 +50,5 @@ func PreparePathsAfterLock(paths Paths) error {
 	if err := CheckProjectAfterLock(paths.ProjectRoot, paths.ProjectID); err != nil {
 		return err
 	}
-	return prepareProjectDirectories(paths.ConfigDir, os.Geteuid(), true)
+	return prepareProjectDirectories(paths.ConfigDir, true)
 }

@@ -437,13 +437,9 @@ func installArchive(selected project.Project, archive string, source plugininsta
 }
 
 func installPlugin(selected project.Project, bundle string, source plugininstall.Source, version, packageName string) error {
-	path := corePath(selected.Root)
-	if err := toolchain.VerifyCore(selected.Root, path); err != nil {
-		return fmt.Errorf("install a project core before a plugin: %w", err)
-	}
-	path, err := toolchain.CoreForLaunch(selected.Root, selected.Binding.ProjectID, path)
+	path, err := toolchain.CoreForLaunch(selected.Root, corePath(selected.Root))
 	if err != nil {
-		return err
+		return fmt.Errorf("install a project core before a plugin: %w", err)
 	}
 	coreInfo, err := management.Probe(path)
 	if err != nil {

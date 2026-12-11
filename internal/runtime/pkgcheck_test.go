@@ -250,6 +250,45 @@ func pkgcheckConfigEvents(t *testing.T, server *childServer) int {
 	return count
 }
 
+func TestRoomStartsWithReadableProjectState(t *testing.T) {
+	bundle := pkgcheckRuntimeBundle(t, "1.0.0", "", "", filepath.Join(t.TempDir(), "launch"))
+	modes := map[string]os.FileMode{"": 0o755, "config/settings.json": 0o644, "data/room.sqlite3": 0o644}
+	server, _ := pkgcheckRunningRoom(t, bundle, func(root string) {
+		state := filepath.Join(root, ".teamup")
+		config := filepath.Join(state, "config")
+		if err := os.MkdirAll(config, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeConfigFile(t, state, "settings.json", `{"format_version":2}`)
+		binding, err := project.ReadBinding(filepath.Join(state, "project.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		store, err := storage.Open(binding.ProjectID, filepath.Join(state, "data", "room.sqlite3"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+		for name, mode := range modes {
+			if err := os.Chmod(filepath.Join(state, name), mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	for name, mode := range modes {
+		path := filepath.Join(server.projectRoot, ".teamup", name)
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != mode {
+			t.Errorf("%s permissions after start = %o, want %o", path, got, mode)
+		}
+	}
+}
+
 func TestPKGCHECKLauncherRestartLoadsThroughRoomWiring(t *testing.T) {
 	capture := filepath.Join(t.TempDir(), "config.json")
 	first := pkgcheckRuntimeBundle(t, "1.0.0", "", "", capture)

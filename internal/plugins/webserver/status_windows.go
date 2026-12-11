@@ -22,22 +22,10 @@ func trySharedLock(file *os.File) error {
 	return localruntime.UnlockFile(file)
 }
 
-func invalidStatusFile(err error) bool {
-	var refusal *project.PathAccessRefusal
-	return errors.As(err, &refusal)
-}
-
 func directoryNotEmpty(err error) bool {
 	return errors.Is(err, windows.ERROR_DIR_NOT_EMPTY)
 }
 
 func openStatus(path string) (*os.File, error) {
-	file, err := project.OpenPrivatePath(path, windows.GENERIC_READ, windows.OPEN_EXISTING, false)
-	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-		// A file can deny data reads while allowing its ACL to be inspected.
-		if checkErr := project.CheckPrivatePath(path, false); invalidStatusFile(checkErr) {
-			return nil, checkErr
-		}
-	}
-	return file, err
+	return project.OpenStateFile(path, windows.GENERIC_READ, windows.OPEN_EXISTING)
 }

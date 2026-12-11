@@ -51,6 +51,14 @@ func TestAttachRegistryPublishesLoadsAndRemovesWithProcess(t *testing.T) {
 	if descriptorInfo.Mode().Perm() != 0o600 {
 		t.Fatalf("descriptor mode=%v", descriptorInfo.Mode())
 	}
+	for path, mode := range map[string]os.FileMode{registry.root: 0o755, registry.descriptorPath(attachTestBinding): 0o644} {
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if current, err := registry.Load(attachTestBinding); err != nil || current != descriptor {
+		t.Fatalf("load after changing registry permissions = %+v, %v", current, err)
+	}
 	if err = os.Remove(binary); err != nil {
 		t.Fatal(err)
 	}
@@ -96,22 +104,13 @@ func TestAttachRegistryRefusesLiveReplacementAndStaleSocket(t *testing.T) {
 	close(processDone)
 }
 
-func TestAttachRegistryRejectsUnsafeRootAndInputs(t *testing.T) {
+func TestAttachRegistryRejectsInvalidInputs(t *testing.T) {
 	if _, err := NewAttachRegistry("relative"); err == nil {
 		t.Fatal("relative state path accepted")
 	}
 	stateDirectory := privateDir(t)
 	registry, err := NewAttachRegistry(filepath.Join(stateDirectory, "manager.sqlite3"))
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.Mkdir(registry.root, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = registry.Load(attachTestBinding); err == nil {
-		t.Fatal("non-private registry accepted")
-	}
-	if err = os.Chmod(registry.root, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = registry.Load("../other"); err == nil {

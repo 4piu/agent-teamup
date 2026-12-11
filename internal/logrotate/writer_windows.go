@@ -10,12 +10,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func private(path string, info os.FileInfo) bool {
-	return project.CheckPrivatePath(path, info.IsDir()) == nil
-}
-
 func openLog(path string) (*os.File, error) {
-	return project.OpenPrivatePath(path, windows.GENERIC_READ|windows.FILE_APPEND_DATA, windows.OPEN_ALWAYS, false)
+	return project.OpenStateFile(path, windows.GENERIC_READ|windows.FILE_APPEND_DATA, windows.OPEN_ALWAYS)
 }
 func lockLog(file *os.File) error   { return localruntime.LockFile(file, true, false) }
 func unlockLog(file *os.File) error { return localruntime.UnlockFile(file) }
@@ -29,11 +25,8 @@ func makeLogDirectory(directory string) error {
 	var below []string
 	for path := directory; path != filepath.Dir(path); path = filepath.Dir(path) {
 		if strings.EqualFold(filepath.Base(path), ".teamup") {
-			if err := project.CheckPrivatePath(path, true); err != nil {
-				return err
-			}
 			for i := len(below) - 1; i >= 0; i-- {
-				if err := project.MakePrivateDirectory(below[i]); err != nil {
+				if err := project.MakePrivateDirectoryIfAbsent(below[i]); err != nil {
 					return err
 				}
 			}

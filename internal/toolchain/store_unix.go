@@ -3,11 +3,12 @@
 package toolchain
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 func lock(root string) (func(), error) {
@@ -15,26 +16,22 @@ func lock(root string) (func(), error) {
 		return nil, err
 	}
 	run := filepath.Join(root, ".teamup", "run")
-	if err := os.Mkdir(run, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return nil, fmt.Errorf("create toolchain runtime directory: %w", err)
-	}
-	info, err := os.Lstat(run)
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0o700 {
-		return nil, errors.New("unsafe toolchain runtime directory")
+	if err := project.MakePrivateDirectoryIfAbsent(run); err != nil {
+		return nil, fmt.Errorf("prepare toolchain directory: %w", err)
 	}
 	path := filepath.Join(root, ".teamup", "run", "toolchain.lock")
-	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_CREAT|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0o600)
+	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_CREAT|syscall.O_CLOEXEC, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open toolchain lock: %w", err)
 	}
 	file := os.NewFile(uintptr(fd), path)
-	info, err = file.Stat()
+	info, err := file.Stat()
 	if err == nil {
-		err = checkOwnedRegular(path, info)
+		err = checkRegular(info)
 	}
 	if err != nil {
 		file.Close()
-		return nil, fmt.Errorf("unsafe toolchain lock: %w", err)
+		return nil, fmt.Errorf("toolchain lock: %w", err)
 	}
 	if err := syscall.Flock(fd, syscall.LOCK_EX); err != nil {
 		file.Close()
@@ -50,20 +47,6 @@ func syncDir(path string) error {
 	}
 	defer dir.Close()
 	return dir.Sync()
-}
-
-func checkOwnedRegular(_ string, info os.FileInfo) error {
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-		return errors.New("path is not a regular file")
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Uid != uint32(os.Geteuid()) {
-		return errors.New("file is not owned by current user")
-	}
-	if info.Mode().Perm()&0o022 != 0 {
-		return errors.New("file is writable by group or others")
-	}
-	return nil
 }
 
 func isExecutable(_ string, info os.FileInfo) bool { return info.Mode()&0o111 != 0 }

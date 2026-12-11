@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 const stopRequestFile = "stop-request.json"
@@ -63,7 +65,7 @@ func consumeStop(directory string, generation Generation, read func(string) (sto
 	}
 
 	var matches bool
-	if info.Mode().IsRegular() {
+	if info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
 		request, valid, err := read(claimed)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return false, err
@@ -99,9 +101,6 @@ func removeStopClaim(path string, directory bool) error {
 func readStopRequest(path string) (stopRequest, bool, error) {
 	var request stopRequest
 	file, err := openStatus(path)
-	if invalidStatusFile(err) {
-		return request, false, nil
-	}
 	if err != nil {
 		return request, false, err
 	}
@@ -138,7 +137,7 @@ func writeDocument(path string, document any) error {
 	if err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
+	file, err := project.CreatePrivateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
 	if err != nil {
 		return err
 	}

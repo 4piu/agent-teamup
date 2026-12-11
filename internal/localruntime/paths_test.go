@@ -49,7 +49,7 @@ func TestResolvePathsUsesProjectLocalState(t *testing.T) {
 	}
 }
 
-func TestResolvePathsRejectsUnsafeProjectState(t *testing.T) {
+func TestResolvePathsKeepsExistingRuntimeDirectories(t *testing.T) {
 	id := testProjectID(t, 0x44)
 	root := testProjectRoot(t, id)
 	if _, err := ResolvePaths(root, "prj_invalid"); err == nil {
@@ -62,17 +62,19 @@ func TestResolvePathsRejectsUnsafeProjectState(t *testing.T) {
 	if err := os.Chmod(run, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ResolvePaths(root, id); err == nil {
-		t.Fatal("public run directory accepted")
-	}
-	if err := os.Remove(run); err != nil {
+	if _, err := ResolvePaths(root, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(t.TempDir(), run); err != nil {
+	assertMode(t, run, 0o755)
+	moved := filepath.Join(root, ".teamup", "previous-run")
+	if err := os.Rename(run, moved); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ResolvePaths(root, id); err == nil {
-		t.Fatal("symlink run directory accepted")
+	if err := os.Symlink(moved, run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolvePaths(root, id); err != nil {
+		t.Fatal(err)
 	}
 }
 

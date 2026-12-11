@@ -76,7 +76,7 @@ func TestServiceLogRetainsBoundedRecentStderrAcrossGenerations(t *testing.T) {
 	}
 }
 
-func TestServiceLogRejectsUnsafeExistingPaths(t *testing.T) {
+func TestServiceLogAcceptsExistingReadableFiles(t *testing.T) {
 	for _, name := range []string{"current symlink", "rotated symlink", "public file", "directory"} {
 		t.Run(name, func(t *testing.T) {
 			log := serviceLogFixture(t)
@@ -105,15 +105,21 @@ func TestServiceLogRejectsUnsafeExistingPaths(t *testing.T) {
 				if err := os.Mkdir(path, 0o700); err != nil {
 					t.Fatal(err)
 				}
-			case "oversized":
-				if err := os.WriteFile(path, []byte(strings.Repeat("x", serviceLogBytes+1)), 0o600); err != nil {
-					t.Fatal(err)
-				}
 			}
 			root := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(log.path))))
-			if next, err := openServiceLog(root, "teamup.fixture"); err == nil {
-				_ = next.Close()
-				t.Fatal("accepted unsafe log path")
+			next, err := openServiceLog(root, "teamup.fixture")
+			if name == "directory" {
+				if err == nil {
+					next.Close()
+					t.Fatal("accepted directory as log")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := next.Close(); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

@@ -51,8 +51,8 @@ func TestReadClientBootstrapIsStrictAndCanonical(t *testing.T) {
 	if err := os.Symlink(root, configPath); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReadClientBootstrap(strings.NewReader(document)); err == nil {
-		t.Fatal("accepted a symlinked client config directory")
+	if _, err := ReadClientBootstrap(strings.NewReader(document)); err != nil {
+		t.Fatal("did not read linked client config directory")
 	}
 	if err := os.Remove(configPath); err != nil {
 		t.Fatal(err)

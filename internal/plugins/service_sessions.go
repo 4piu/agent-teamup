@@ -115,9 +115,6 @@ func (repository *ProjectRepository) IssueServiceSession(
 	}
 	var bootstrap ServiceBootstrap
 	err := repository.registry.WithRegistration(ctx, pluginID, func(registration Registration) error {
-		if err := validateBundleFingerprint(registration); err != nil {
-			return err
-		}
 		manifest, err := loadSelectedManifest(registration, false)
 		if err != nil {
 			return err
@@ -154,9 +151,6 @@ func (repository *ProjectRepository) IssueServiceSession(
 func (repository *ProjectRepository) captureSelectedPin(ctx context.Context, pluginID string) (servicePin, error) {
 	var pin servicePin
 	err := repository.registry.WithRegistration(ctx, pluginID, func(registration Registration) error {
-		if err := validateBundleFingerprint(registration); err != nil {
-			return err
-		}
 		manifest, err := loadSelectedManifest(registration, false)
 		if err != nil {
 			return err
@@ -195,12 +189,6 @@ func (repository *ProjectRepository) issuePinnedServiceSession(
 ) (ServiceBootstrap, error) {
 	ctx, deliverEnds := repository.collectHostSessionEnds(ctx)
 	defer deliverEnds()
-	// Do not trust a path merely because it was validated at first activation.
-	// Installer-owned bundles are immutable, and this check detects accidental
-	// deletion or mutation before another launch can execute.
-	if err := validateBundleFingerprint(pin.registration); err != nil {
-		return ServiceBootstrap{}, err
-	}
 	if _, err := loadSelectedManifest(pin.registration, false); err != nil {
 		return ServiceBootstrap{}, err
 	}

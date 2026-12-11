@@ -240,7 +240,7 @@ func TestOpenUsesInjectedClockForMigrationAndProject(t *testing.T) {
 	assertSingleInt(t, store.DB(), "SELECT created_at_us FROM project_metadata WHERE singleton = 1", int(want.UnixMicro()))
 }
 
-func TestOpenRejectsUnsafeExistingPaths(t *testing.T) {
+func TestOpenChecksDatabaseTypeWithoutChangingExistingPermissions(t *testing.T) {
 	t.Run("database symlink", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "state")
 		if err := os.Mkdir(dir, 0o700); err != nil {
@@ -254,8 +254,10 @@ func TestOpenRejectsUnsafeExistingPaths(t *testing.T) {
 		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Open(testProjectA, link); err == nil {
-			t.Fatal("Open accepted database symlink")
+		if store, err := Open(testProjectA, link); err != nil {
+			t.Fatal(err)
+		} else {
+			defer store.Close()
 		}
 	})
 	t.Run("non-regular database", func(t *testing.T) {
@@ -279,8 +281,10 @@ func TestOpenRejectsUnsafeExistingPaths(t *testing.T) {
 			t.Fatal(err)
 		}
 		testenv.MakeFixtureAccessible(t, path, 0o640)
-		if _, err := Open(testProjectA, path); err == nil {
-			t.Fatal("Open accepted group-readable database")
+		if store, err := Open(testProjectA, path); err != nil {
+			t.Fatal(err)
+		} else {
+			defer store.Close()
 		}
 	})
 	t.Run("accessible private directory", func(t *testing.T) {
@@ -289,8 +293,10 @@ func TestOpenRejectsUnsafeExistingPaths(t *testing.T) {
 			t.Fatal(err)
 		}
 		testenv.MakeFixtureAccessible(t, dir, 0o755)
-		if _, err := Open(testProjectA, filepath.Join(dir, "room.sqlite3")); err == nil {
-			t.Fatal("Open accepted group/world-accessible private directory")
+		if store, err := Open(testProjectA, filepath.Join(dir, "room.sqlite3")); err != nil {
+			t.Fatal(err)
+		} else {
+			defer store.Close()
 		}
 	})
 	t.Run("directory symlink", func(t *testing.T) {
@@ -303,8 +309,10 @@ func TestOpenRejectsUnsafeExistingPaths(t *testing.T) {
 		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Open(testProjectA, filepath.Join(link, "room.sqlite3")); err == nil {
-			t.Fatal("Open accepted symlink private directory")
+		if store, err := Open(testProjectA, filepath.Join(link, "room.sqlite3")); err != nil {
+			t.Fatal(err)
+		} else {
+			defer store.Close()
 		}
 	})
 }

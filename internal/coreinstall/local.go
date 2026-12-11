@@ -187,15 +187,12 @@ func Install(options Options) error {
 	if err := recoverPending(*projectRoot, target); err != nil {
 		return fmt.Errorf("recover interrupted installation: %w", err)
 	}
-	oldInfo, oldErr := os.Lstat(target)
+	_, oldErr := os.Stat(target)
 	oldExists := oldErr == nil
 	if oldErr != nil && !errors.Is(oldErr, os.ErrNotExist) {
 		return oldErr
 	}
 	if oldExists {
-		if err := ownedExecutable(target, oldInfo); err != nil {
-			return fmt.Errorf("existing project executable: %w", err)
-		}
 		if err := toolchain.VerifyCore(*projectRoot, target); err != nil {
 			return fmt.Errorf("existing installation requires repair: %w", err)
 		}
@@ -205,7 +202,7 @@ func Install(options Options) error {
 		return fmt.Errorf("existing toolchain: %w", err)
 	}
 
-	stage, err := os.CreateTemp(binDir, toolchain.ProgramName(".teamup-stage-*"))
+	stage, err := project.CreatePrivateTemp(binDir, toolchain.ProgramName(".teamup-stage-*"))
 	if err != nil {
 		return err
 	}
@@ -252,7 +249,7 @@ func Install(options Options) error {
 		if err != nil {
 			return err
 		}
-		backupFile, err := os.CreateTemp(binDir, coreBackupPattern())
+		backupFile, err := project.CreatePrivateTemp(binDir, coreBackupPattern())
 		if err != nil {
 			return err
 		}
@@ -467,8 +464,8 @@ func recoverPending(root, target string) error {
 	if err != nil {
 		return err
 	}
-	if err := checkRecovery(path, info); err != nil {
-		return err
+	if !info.Mode().IsRegular() || info.Size() > 4096 {
+		return fmt.Errorf("core install recovery record %s is invalid; inspect it before retrying the install", path)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -564,15 +561,15 @@ func recoverPending(root, target string) error {
 }
 
 func checkedDigest(path string) (string, error) {
-	info, err := os.Lstat(path)
+	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
 	if err != nil {
 		return "", err
 	}
-	if err := ownedExecutable(path, info); err != nil {
-		return "", err
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("core file %s must be a regular file; move the current item aside", path)
 	}
 	return toolchain.SHA256File(path)
 }

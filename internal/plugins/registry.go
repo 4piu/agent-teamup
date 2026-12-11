@@ -2,7 +2,6 @@ package plugins
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -20,7 +19,7 @@ const MaxRegistrations = 256
 var (
 	ErrRegistrationNotFound = errors.New("plugin selection was not found")
 	ErrPluginStillEnabled   = errors.New("plugin is still enabled by this project")
-	ErrSelectionChanged     = errors.New("selected plugin manifest differs from its recorded fingerprint")
+	ErrSelectionChanged     = errors.New("selected plugin is unavailable; check its installed manifest or reinstall it")
 )
 
 // ReferenceChecker tests only the selected project's enablement authority.
@@ -123,7 +122,7 @@ func (registry *Registry) Get(ctx context.Context, pluginID string) (Registratio
 }
 
 // WithRegistration keeps the project selection lock until the callback's
-// enablement transaction finishes. A missing or drifted manifest fails closed.
+// enablement transaction finishes. An unavailable manifest prevents enablement.
 func (registry *Registry) WithRegistration(ctx context.Context, pluginID string, callback func(Registration) error) error {
 	if err := validateIdentifier(pluginID, MaxPluginIDBytes); err != nil {
 		return fmt.Errorf("plugin ID: %w", err)
@@ -189,13 +188,11 @@ func (registry *Registry) observe(pluginID string, selection toolchain.Plugin) R
 	return registration
 }
 
-func loadManifestSnapshot(path string, evaluation bool) (Manifest, string, error) {
-	canonical, data, err := readManifest(path)
+func loadSelectedManifest(registration Registration, evaluation bool) (Manifest, error) {
+	canonical, data, err := readManifest(registration.ManifestPath)
 	if err != nil {
-		return Manifest{}, "", fmt.Errorf("%w: read selected plugin manifest: %v", ErrInvalidManifest, err)
+		return Manifest{}, fmt.Errorf("%w: read selected plugin manifest: %v", ErrInvalidManifest, err)
 	}
-	digest := sha256.Sum256(data)
-	fingerprint := hex.EncodeToString(digest[:])
 	var manifest Manifest
 	if evaluation {
 		manifest, err = decodeManifestIgnoringProtocolCompatibility(data)
@@ -203,40 +200,14 @@ func loadManifestSnapshot(path string, evaluation bool) (Manifest, string, error
 		manifest, err = decodeManifest(data)
 	}
 	if err != nil {
-		return Manifest{}, "", fmt.Errorf("%w: %v", ErrInvalidManifest, err)
+		return Manifest{}, fmt.Errorf("%w: %v", ErrInvalidManifest, err)
 	}
-	manifest.Path = canonical
-	manifest.Entrypoint.Executable, err = resolveExecutable(canonical, manifest.Entrypoint.Executable)
+	manifest.Path = registration.ManifestPath
+	manifest.Entrypoint.Executable, err = resolveExecutable(canonical, manifest.Entrypoint.Executable, false)
 	if err != nil {
-		return Manifest{}, "", fmt.Errorf("%w: entrypoint: %v", ErrInvalidManifest, err)
-	}
-	return manifest, fingerprint, nil
-}
-
-func loadSelectedManifest(registration Registration, evaluation bool) (Manifest, error) {
-	manifest, fingerprint, err := loadManifestSnapshot(registration.ManifestPath, evaluation)
-	if err != nil {
-		return Manifest{}, err
-	}
-	if fingerprint != registration.ManifestSHA256 || manifest.Path != registration.ManifestPath {
-		return Manifest{}, ErrSelectionChanged
-	}
-	digest, err := toolchain.SHA256File(manifest.Entrypoint.Executable)
-	if err != nil || digest != registration.ExecutableSHA256 {
-		return Manifest{}, ErrSelectionChanged
+		return Manifest{}, fmt.Errorf("%w: entrypoint: %v", ErrInvalidManifest, err)
 	}
 	return manifest, nil
-}
-
-func validateBundleFingerprint(registration Registration) error {
-	if len(registration.BundleSHA256) != 64 {
-		return ErrSelectionChanged
-	}
-	digest, err := toolchain.BundleDigest(filepath.Dir(registration.ManifestPath))
-	if err != nil || digest != registration.BundleSHA256 {
-		return ErrSelectionChanged
-	}
-	return nil
 }
 
 func registrationFromSelection(manifest Manifest, selection toolchain.Plugin) Registration {

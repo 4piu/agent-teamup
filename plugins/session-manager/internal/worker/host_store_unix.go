@@ -13,12 +13,12 @@ func prepareHostStore(path string) error {
 	if err == nil {
 		err = f.Close()
 	} else if errors.Is(err, os.ErrExist) {
-		info, e := os.Lstat(path)
+		info, e := os.Stat(path)
 		if e != nil {
 			return e
 		}
-		if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
-			return fmt.Errorf("host store must be a mode 0600 regular file: %s", path)
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("host store must be a regular file: %s", path)
 		}
 		err = nil
 	}

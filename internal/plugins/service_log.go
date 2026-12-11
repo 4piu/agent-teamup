@@ -41,16 +41,16 @@ func openServiceLog(root, pluginID string) (*serviceLog, error) {
 	}
 	directory := filepath.Join(state, "logs", "plugins")
 	for _, path := range []string{filepath.Dir(directory), directory} {
-		if err := ensurePluginDirectory(path); err != nil {
-			return nil, fmt.Errorf("unsafe service log directory %s: %w", path, err)
+		if err := project.MakePrivateDirectoryIfAbsent(path); err != nil {
+			return nil, fmt.Errorf("prepare service log directory %s: %w", path, err)
 		}
 	}
 	path := filepath.Join(directory, pluginID+".stderr.log")
 	// Existing sizes are deliberately accepted; the first write rotates them.
 	for _, name := range []string{path, path + ".1"} {
-		if info, err := os.Lstat(name); err == nil {
-			if !info.Mode().IsRegular() || !privateLogPath(name, info) {
-				return nil, fmt.Errorf("unsafe service log file %s", name)
+		if info, err := os.Stat(name); err == nil {
+			if !info.Mode().IsRegular() {
+				return nil, fmt.Errorf("service log %s must be a regular file; move the current item aside", name)
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return nil, err

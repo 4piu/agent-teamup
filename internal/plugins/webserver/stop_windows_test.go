@@ -12,7 +12,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func TestConsumeStopClassifiesWindowsACLRefusals(t *testing.T) {
+func TestConsumeStopReadsAccessibleWindowsACLsAndRetriesDeniedReads(t *testing.T) {
 	user, err := project.CurrentUserSID()
 	if err != nil {
 		t.Fatal(err)
@@ -27,7 +27,7 @@ func TestConsumeStopClassifiesWindowsACLRefusals(t *testing.T) {
 		retry    bool
 	}{
 		{name: "public read", dacl: userAllow + publicRead},
-		{name: "public read with data denied to owner", dacl: userDenyData + userAllow + publicRead, denyData: true},
+		{name: "public read with data denied to owner", dacl: userDenyData + userAllow + publicRead, denyData: true, retry: true},
 		{name: "private file with data denied to owner", dacl: userDenyData + userAllow, denyData: true, retry: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -43,16 +43,13 @@ func TestConsumeStopClassifiesWindowsACLRefusals(t *testing.T) {
 			path := filepath.Join(directory, stopRequestFile)
 			setStopRequestDACL(t, path, test.dacl)
 			if test.denyData {
-				file, err := project.OpenPrivatePath(path, windows.GENERIC_READ, windows.OPEN_EXISTING, false)
+				file, err := openStatus(path)
 				if file != nil {
 					_ = file.Close()
 				}
 				if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 					t.Fatalf("fixture data-mode open = %v, want access denied", err)
 				}
-			}
-			if err := project.CheckPrivatePath(path, false); (test.retry && err != nil) || (!test.retry && !invalidStatusFile(err)) {
-				t.Fatalf("fixture metadata check = %v, want private = %v", err, test.retry)
 			}
 
 			stop, err := ConsumeStop(directory, current)

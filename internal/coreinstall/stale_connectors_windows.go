@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -13,10 +12,9 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/project"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 	"golang.org/x/sys/windows"
 )
-
-var windowsCoreCopyName = regexp.MustCompile("(?i)^teamup-core-[0-9a-f]{16}\\.exe$")
 
 func staleExternalConnectors(_ string, core string, upgraded time.Time) ([]staleConnector, error) {
 	root := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(core))))
@@ -45,7 +43,7 @@ func staleWindowsRunConnectors(run string, upgraded time.Time, openProcess conne
 	var stale []staleConnector
 	for err = windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
 		name := windows.UTF16ToString(entry.ExeFile[:])
-		if !windowsCoreCopyName.MatchString(name) {
+		if !toolchain.IsCoreCopyName(name) {
 			continue
 		}
 		connector, err := inspectConnector(entry.ProcessID, run, name, openProcess)

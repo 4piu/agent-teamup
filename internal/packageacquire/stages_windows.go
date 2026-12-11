@@ -7,17 +7,19 @@ import (
 	"io"
 	"os"
 
-	"github.com/4piu/agent-teamup/internal/project"
 	"golang.org/x/sys/windows"
 )
 
 func inspectStageDirectory(info os.FileInfo, path string) error {
-	return project.CheckPrivatePath(path, true)
+	if !info.IsDir() {
+		return fmt.Errorf("acquisition stage %q must be a directory", path)
+	}
+	return nil
 }
 
 func inspectStageFile(info os.FileInfo, path string, total *int64, limit int64) error {
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("unsafe acquisition stage file %q", path)
+		return fmt.Errorf("acquisition stage %q must be a regular file", path)
 	}
 	if info.Size() < 0 || info.Size() > limit || *total > limit-info.Size() {
 		return fmt.Errorf("acquisition stage %q exceeds size limit", path)
@@ -27,7 +29,7 @@ func inspectStageFile(info os.FileInfo, path string, total *int64, limit int64) 
 }
 
 func identifyStagePath(path string, info os.FileInfo) (stageIdentity, error) {
-	file, err := project.OpenPrivatePath(path, windows.GENERIC_READ, windows.OPEN_EXISTING, info.IsDir())
+	file, err := os.Open(path)
 	if err != nil {
 		return stageIdentity{}, err
 	}
@@ -41,13 +43,10 @@ func identifyStagePath(path string, info os.FileInfo) (stageIdentity, error) {
 	if err := windows.GetFileInformationByHandle(windows.Handle(file.Fd()), &stat); err != nil {
 		return stageIdentity{}, err
 	}
-	identity := stageIdentity{device: uint64(stat.VolumeSerialNumber), inode: uint64(stat.FileIndexHigh)<<32 | uint64(stat.FileIndexLow), mode: info.Mode(), size: info.Size()}
+	identity := stageIdentity{device: uint64(stat.VolumeSerialNumber), inode: uint64(stat.FileIndexHigh)<<32 | uint64(stat.FileIndexLow), mode: info.Mode().Type(), size: info.Size()}
 	if info.IsDir() {
 		identity.size = 0
 		return identity, nil
-	}
-	if stat.NumberOfLinks != 1 {
-		return stageIdentity{}, fmt.Errorf("unsafe acquisition stage file %q", path)
 	}
 	hash := sha256.New()
 	if _, err := io.Copy(hash, file); err != nil {

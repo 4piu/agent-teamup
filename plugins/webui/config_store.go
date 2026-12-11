@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 // Decision: share the directory lock and atomic replacement for pictures and
@@ -40,7 +42,7 @@ func writeConfigDocument(path string, document any) error {
 	if err != nil {
 		return err
 	}
-	temporary, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
+	temporary, err := project.CreatePrivateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
 	if err != nil {
 		return err
 	}

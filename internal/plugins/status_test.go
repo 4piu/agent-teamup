@@ -335,7 +335,7 @@ func refreshStatusRegistration(t *testing.T, registration *Registration) {
 	manifest, err := LoadManifest(registration.ManifestPath)
 	if err != nil {
 		// Some status tests deliberately select a protocol-incompatible manifest.
-		manifest, _, err = loadManifestSnapshot(registration.ManifestPath, true)
+		manifest, err = loadSelectedManifest(*registration, true)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -663,11 +663,15 @@ func ensurePluginConfigActive(projectRoot, pluginID, configPath string) error {
 	if configPath != active {
 		return errors.New("plugin configuration path differs from the selected project directory")
 	}
-	if err := project.CheckDirectory(state); err != nil {
+	info, err := os.Stat(state)
+	if err != nil {
 		return err
 	}
+	if !info.IsDir() {
+		return fmt.Errorf("project state %s must be a directory", state)
+	}
 	for _, directory := range []string{filepath.Join(state, "data"), filepath.Dir(active), active} {
-		if err := ensurePluginDirectory(directory); err != nil {
+		if err := project.MakePrivateDirectoryIfAbsent(directory); err != nil {
 			return err
 		}
 	}

@@ -56,10 +56,10 @@ func unboundEndpoint(err error) bool {
 }
 
 func ownedDirectory(path string) error         { return project.CheckPrivatePath(path, true) }
-func ensureRuntimeDirectory(path string) error { return project.MakePrivateDirectory(path) }
+func ensureRuntimeDirectory(path string) error { return project.MakePrivateDirectoryIfAbsent(path) }
 
 func acquireToolchainLock(ctx context.Context, path string) (func(), error) {
-	file, err := project.OpenPrivatePath(path, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.OPEN_ALWAYS, false)
+	file, err := project.OpenStateFile(path, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.OPEN_ALWAYS)
 	if err != nil {
 		return nil, err
 	}

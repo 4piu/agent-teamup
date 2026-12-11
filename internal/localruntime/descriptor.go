@@ -296,3 +296,24 @@ func DecodeDescriptor(reader io.Reader) (Descriptor, error) {
 	}
 	return descriptor, nil
 }
+
+// ReadDescriptor reads a runtime descriptor from a regular file.
+func ReadDescriptor(path string) (Descriptor, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return Descriptor{}, fmt.Errorf("local runtime: inspect descriptor %q: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return Descriptor{}, fmt.Errorf("local runtime: descriptor %q must be a regular file; move the current item aside", path)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return Descriptor{}, fmt.Errorf("local runtime: open descriptor %q: %w", path, err)
+	}
+	defer file.Close()
+	descriptor, err := DecodeDescriptor(file)
+	if err != nil {
+		return Descriptor{}, fmt.Errorf("local runtime: invalid descriptor %q: %w", path, err)
+	}
+	return descriptor, nil
+}

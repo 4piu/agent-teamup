@@ -59,13 +59,9 @@ func ReadClientBootstrap(reader io.Reader) (ClientBootstrap, error) {
 	if err != nil || resolvedRoot != bootstrap.ProjectRoot {
 		return bootstrap, errors.New("client bootstrap project root is not canonical")
 	}
-	if info, err := os.Lstat(*bootstrap.ConfigPath); err == nil {
+	if info, err := os.Stat(*bootstrap.ConfigPath); err == nil {
 		if !info.IsDir() {
 			return bootstrap, errors.New("client bootstrap config path is not a directory")
-		}
-		resolvedConfig, resolveErr := filepath.EvalSymlinks(*bootstrap.ConfigPath)
-		if resolveErr != nil || resolvedConfig != *bootstrap.ConfigPath {
-			return bootstrap, errors.New("client bootstrap config directory contains a symlink")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return bootstrap, errors.New("client bootstrap config directory cannot be inspected")

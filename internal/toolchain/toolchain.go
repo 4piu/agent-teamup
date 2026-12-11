@@ -151,11 +151,11 @@ func Read(root string) (Document, error) {
 		return Document{}, err
 	}
 	path := Path(root)
-	info, err := os.Lstat(path)
+	info, err := os.Stat(path)
 	if err != nil {
 		return Document{}, err
 	}
-	if err := checkOwnedRegular(path, info); err != nil {
+	if err := checkRegular(info); err != nil {
 		return Document{}, fmt.Errorf("toolchain %s: %w", path, err)
 	}
 	if info.Size() > maxDocumentBytes {
@@ -332,7 +332,7 @@ func (doc Document) Validate() error {
 			return fmt.Errorf("managed plugin %q requires executable_sha256", id)
 		}
 		if !safeManagedManifest(plugin.Manifest) {
-			return fmt.Errorf("plugin %q has unsafe managed manifest path", id)
+			return fmt.Errorf("plugin %q has an invalid manifest path; reinstall the plugin", id)
 		}
 	}
 	for id, revision := range doc.PluginRevisions {
@@ -382,35 +382,41 @@ func validReleaseSelector(reference string) bool {
 	return version != "" && !strings.ContainsAny(version, "/@") && strings.IndexFunc(version, unicode.IsSpace) < 0
 }
 
-// VerifyCore checks the selected executable bytes and embedded build identity.
-// It never falls back to another executable from PATH.
-func VerifyCore(root, executablePath string) error {
+// VerifyCore checks the embedded build identity of the program selected for launch.
+func VerifyCore(root, pinned string) error {
+	_, err := CoreForLaunch(root, pinned)
+	return err
+}
+
+// CoreForLaunch returns the exact executable whose identity it checked.
+func CoreForLaunch(root, pinned string) (string, error) {
+	path, err := prepareCoreCopy(root, pinned)
+	if err != nil {
+		return "", err
+	}
+	if err := VerifyCoreIdentity(root, path); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// VerifyCoreIdentity checks an executable already selected by the caller.
+func VerifyCoreIdentity(root, path string) error {
 	doc, err := Read(root)
 	if err != nil {
 		return err
 	}
-	info, err := os.Lstat(executablePath)
+	info, err := os.Stat(path)
 	if err != nil {
 		return err
 	}
-	if err := checkOwnedRegular(executablePath, info); err != nil {
+	if err := checkRegular(info); err != nil {
 		return fmt.Errorf("core executable: %w", err)
 	}
-	if !isExecutable(executablePath, info) {
+	if !isExecutable(path, info) {
 		return errors.New("core executable is not executable")
 	}
-	digest, err := SHA256File(executablePath)
-	if err != nil {
-		return err
-	}
-	if digest != doc.Core.ExecutableSHA256 {
-		return errors.New("core executable does not match toolchain SHA-256")
-	}
-	probe, err := coreForProbe(root, executablePath, digest)
-	if err != nil {
-		return err
-	}
-	identity, err := ProbeCore(probe)
+	identity, err := ProbeCore(path)
 	if err != nil {
 		return err
 	}
@@ -473,12 +479,12 @@ func validateRoot(root string) error {
 		return errors.New("project root is not a real directory")
 	}
 	teamup := filepath.Join(root, ".teamup")
-	info, err = os.Lstat(teamup)
+	info, err = os.Stat(teamup)
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return errors.New(".teamup is not a real directory")
+	if !info.IsDir() {
+		return errors.New(".teamup must be a directory; move the current item aside")
 	}
 	if _, err := project.ReadBinding(filepath.Join(teamup, "project.json")); err != nil {
 		return fmt.Errorf("project binding: %w", err)
@@ -539,4 +545,11 @@ func rejectDuplicateKeys(data []byte) error {
 // used as a filesystem path.
 func ValidUploadName(name string) bool {
 	return len(name) > 0 && len(name) <= 255 && utf8.ValidString(name) && !strings.ContainsAny(name, "/\\") && strings.IndexFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f }) < 0
+}
+
+func checkRegular(info os.FileInfo) error {
+	if !info.Mode().IsRegular() {
+		return errors.New("must be a regular file; move the current item aside")
+	}
+	return nil
 }

@@ -129,8 +129,8 @@ func checkedActiveDirectory(path string) (active, workspace string, err error) {
 	}
 	workspace = filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(active))))
 	for _, directory := range []string{workspace, filepath.Join(workspace, ".teamup"), filepath.Join(workspace, ".teamup", "data"), filepath.Join(workspace, ".teamup", "data", "plugins"), active} {
-		info, err := os.Lstat(directory)
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		info, err := os.Stat(directory)
+		if err != nil || !info.IsDir() {
 			return "", "", errors.New("session manager project configuration tree is unavailable or unsafe")
 		}
 	}

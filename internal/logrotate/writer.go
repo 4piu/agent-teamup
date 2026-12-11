@@ -140,7 +140,14 @@ func (w *Writer) Close() error {
 func (w *Writer) open() error {
 	// Inspect existing ancestors before mkdir so a symlink cannot redirect even
 	// directory creation outside the log tree.
-	for dir := filepath.Dir(w.path); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+	first := filepath.Dir(w.path)
+	for dir := first; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if strings.EqualFold(filepath.Base(dir), ".teamup") {
+			first = filepath.Dir(dir)
+			break
+		}
+	}
+	for dir := first; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
 		info, err := os.Lstat(dir)
 		if os.IsNotExist(err) {
 			continue
@@ -149,33 +156,20 @@ func (w *Writer) open() error {
 			return err
 		}
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("unsafe log directory %s", dir)
+			return fmt.Errorf("log path uses %s; choose a project path without a linked ancestor", dir)
 		}
 	}
 	if err := makeLogDirectory(filepath.Dir(w.path)); err != nil {
 		return err
-	}
-	// Refuse symlinks and non-private paths instead of following them.
-	for dir := filepath.Dir(w.path); ; dir = filepath.Dir(dir) {
-		info, err := os.Lstat(dir)
-		if err != nil {
-			return err
-		}
-		if !info.IsDir() || !private(dir, info) {
-			return fmt.Errorf("unsafe log directory %s", dir)
-		}
-		if dir == filepath.Dir(filepath.Dir(w.path)) {
-			break
-		}
 	}
 	f, err := openLog(w.path)
 	if err != nil {
 		return err
 	}
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || !private(w.path, info) {
+	if err != nil || !info.Mode().IsRegular() {
 		f.Close()
-		return errors.Join(err, errors.New("log must be a private regular file"))
+		return errors.Join(err, fmt.Errorf("log %s must be a regular file; move the current item aside", w.path))
 	}
 	w.file = f
 	return nil
@@ -195,7 +189,7 @@ func (w *Writer) locked() error {
 			unlockLog(w.file)
 			return err
 		}
-		current, err := os.Lstat(w.path)
+		current, err := os.Stat(w.path)
 		if err == nil && os.SameFile(opened, current) {
 			if w.stderr {
 				if err := redirectStderr(w.file); err != nil {

@@ -228,7 +228,7 @@ func inspectOwnedStage(stage ownedStage) (inspectedStage, bool, error) {
 			if !allowedDirs[rel] {
 				return fmt.Errorf("unrecorded directory %s", rel)
 			}
-			if err := project.CheckDirectory(path); err != nil {
+			if err := checkInstalledDirectory(path); err != nil {
 				return err
 			}
 			if rel != "." {
@@ -242,13 +242,6 @@ func inspectOwnedStage(stage ownedStage) (inspectedStage, bool, error) {
 		}
 		if err := checkBundleRegular(path); err != nil {
 			return err
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		if !singleLink(path, info) {
-			return fmt.Errorf("file has multiple links: %s", rel)
 		}
 		digest, err := toolchain.SHA256File(path)
 		if err != nil || digest != receipt.SHA256 {
@@ -371,28 +364,14 @@ func verifyReceiptTree(root string, files map[string]bundleFile, dirs []string) 
 			if !allowedDirs[rel] {
 				return fmt.Errorf("unrecorded directory %s", rel)
 			}
-			return checkDirectory(path)
+			return nil
 		}
 		receipt, ok := files[rel]
 		if !ok {
 			return fmt.Errorf("unrecorded file %s", rel)
 		}
-		if err := checkRegular(path); err != nil {
-			return err
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		if !singleLink(path, info) {
-			return fmt.Errorf("file has multiple links: %s", rel)
-		}
-		mode := os.FileMode(0o400)
-		if receipt.Executable {
-			mode = 0o500
-		}
-		if !publishedMode(info, mode) {
-			return fmt.Errorf("file mode changed: %s", rel)
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("bundle file %s must be a regular file", rel)
 		}
 		digest, err := toolchain.SHA256File(path)
 		if err != nil || digest != receipt.SHA256 {

@@ -307,7 +307,7 @@ func TestSymlinkBindingIsRejected(t *testing.T) {
 	}
 }
 
-func TestBindingWithGroupOrOtherAccessIsRejected(t *testing.T) {
+func TestBindingWithGroupOrOtherAccessIsReadable(t *testing.T) {
 	for _, mode := range []os.FileMode{0o640, 0o604, 0o620, 0o602} {
 		t.Run(fmt.Sprintf("%04o", mode), func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "project")
@@ -315,10 +315,8 @@ func TestBindingWithGroupOrOtherAccessIsRejected(t *testing.T) {
 			writeBinding(t, bindingPath, Binding{FormatVersion: 1, ProjectID: deterministicProjectID(t, 0x24)})
 			testenv.MakeFixtureAccessible(t, bindingPath, mode)
 
-			_, err := Discover(context.Background(), root)
-			var invalid *InvalidError
-			if !errors.As(err, &invalid) {
-				t.Fatalf("Discover error = %T %v, want *InvalidError", err, err)
+			if _, err := Discover(context.Background(), root); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

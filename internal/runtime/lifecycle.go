@@ -372,7 +372,7 @@ func inspectForceDescriptorLocked(ctx context.Context, resolved resolvedProject)
 		return Status{}, nil, false, err
 	}
 	if err := validateSocket(descriptor.SocketPath); err != nil {
-		return Status{}, nil, false, fmt.Errorf("live server has unsafe socket: %w", err)
+		return Status{}, nil, false, fmt.Errorf("room socket cannot be used; restart the room: %w", err)
 	}
 	health, err := getHealth(ctx, descriptor.SocketPath)
 	if err != nil {
@@ -727,7 +727,7 @@ func inspectStatusLocked(ctx context.Context, resolved resolvedProject) (Status,
 		return base, nil
 	}
 	if err := validateSocket(descriptor.SocketPath); err != nil {
-		return Status{}, fmt.Errorf("live server has unsafe socket: %w", err)
+		return Status{}, fmt.Errorf("room socket cannot be used; restart the room: %w", err)
 	}
 	health, err := getHealth(ctx, descriptor.SocketPath)
 	if err != nil {
@@ -814,7 +814,7 @@ func inspectDescriptor(ctx context.Context, resolved resolvedProject, cleanStale
 				return base, nil, nil
 			}
 		}
-		return Status{}, nil, fmt.Errorf("live server has unsafe socket: %w", err)
+		return Status{}, nil, fmt.Errorf("room socket cannot be used; restart the room: %w", err)
 	}
 	health, err := getHealth(ctx, resolved.paths.SocketPath)
 	if err != nil {
@@ -1012,11 +1012,9 @@ func boolEnvironment(value bool) string {
 
 func selectedCoreExecutable(projectRoot, projectID string) (string, error) {
 	bin := filepath.Join(projectRoot, ".teamup", "programs", "core")
-	if err := checkExecutableDirectory(bin); err != nil {
-		return "", err
-	}
 	selected := filepath.Join(bin, toolchain.ProgramName("teamup-core"))
-	if err := toolchain.VerifyCore(projectRoot, selected); err != nil {
+	launch, err := toolchain.CoreForLaunch(projectRoot, selected)
+	if err != nil {
 		return "", fmt.Errorf("verify selected project executable: %w", err)
 	}
 	current, err := os.Executable()
@@ -1031,10 +1029,10 @@ func selectedCoreExecutable(projectRoot, projectID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !os.SameFile(currentInfo, selectedInfo) && !toolchain.IsVerifiedCoreCopy(projectRoot, projectID, current) {
+	if !os.SameFile(currentInfo, selectedInfo) && !toolchain.IsCoreCopy(projectID, current) {
 		return "", errors.New("current executable is not the selected project executable")
 	}
-	return toolchain.CoreForLaunch(projectRoot, projectID, selected)
+	return launch, nil
 }
 
 func abortStarted(command *exec.Cmd, paths localruntime.Paths) {

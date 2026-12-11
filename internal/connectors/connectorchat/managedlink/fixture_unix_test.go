@@ -32,3 +32,23 @@ func listenTestLink(path string) (net.Listener, error) {
 	}
 	return listener, nil
 }
+
+func TestDialDriverThroughReadableDirectory(t *testing.T) {
+	path := testLinkAddress(t)
+	listener, err := listenTestLink(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if err := os.Chmod(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	connection, err := dialDriver(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+}

@@ -42,7 +42,7 @@ func LoadManifest(path string) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("%w: plugin manifest %q: %w", ErrInvalidManifest, canonicalPath, err)
 	}
 	manifest.Path = canonicalPath
-	manifest.Entrypoint.Executable, err = resolveExecutable(canonicalPath, manifest.Entrypoint.Executable)
+	manifest.Entrypoint.Executable, err = resolveExecutable(canonicalPath, manifest.Entrypoint.Executable, true)
 	if err != nil {
 		return Manifest{}, fmt.Errorf("%w: plugin manifest %q entrypoint: %w", ErrInvalidManifest, canonicalPath, err)
 	}
@@ -466,12 +466,15 @@ func validateLabel(value string, maximum int) error {
 	return nil
 }
 
-func resolveExecutable(manifestPath, declared string) (string, error) {
+func resolveExecutable(manifestPath, declared string, checkResolvedContainment bool) (string, error) {
 	manifestDirectory := filepath.Dir(manifestPath)
 	candidate := declared
 	relative := !filepath.IsAbs(candidate)
 	if relative {
 		candidate = filepath.Join(manifestDirectory, candidate)
+		if !pathWithinDirectory(manifestDirectory, candidate) {
+			return "", errors.New("relative executable resolves outside the manifest directory")
+		}
 	}
 	canonical, err := filepath.EvalSymlinks(candidate)
 	if err != nil {
@@ -482,16 +485,18 @@ func resolveExecutable(manifestPath, declared string) (string, error) {
 		return "", fmt.Errorf("resolve executable: %w", err)
 	}
 	canonical = filepath.Clean(canonical)
-	if relative {
-		rel, err := filepath.Rel(manifestDirectory, canonical)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return "", errors.New("relative executable resolves outside the manifest directory")
-		}
+	if relative && checkResolvedContainment && !pathWithinDirectory(manifestDirectory, canonical) {
+		return "", errors.New("relative executable resolves outside the manifest directory")
 	}
 	if err := checkManifestExecutable(canonical); err != nil {
 		return "", err
 	}
 	return canonical, nil
+}
+
+func pathWithinDirectory(directory, path string) bool {
+	rel, err := filepath.Rel(directory, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func canonicalJSONObject(input []byte, maximum int) (json.RawMessage, error) {

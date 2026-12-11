@@ -50,8 +50,8 @@ func TestEnsurePluginConfigActiveCreatesOnlyPrivateOwnedTree(t *testing.T) {
 	if err := os.Symlink(otherRoot, active); err != nil {
 		t.Fatal(err)
 	}
-	if err := ensurePluginConfigActive(root, "teamup.session-manager", active); err == nil {
-		t.Fatal("followed symlinked active configuration")
+	if err := ensurePluginConfigActive(root, "teamup.session-manager", active); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -169,39 +169,36 @@ func TestHostAutomaticStartFailureIsVisible(t *testing.T) {
 	}
 }
 
-func TestHostRejectsChangedAncillaryBundleBytes(t *testing.T) {
+func TestHostStartsWithChangedAncillaryBundleBytes(t *testing.T) {
 	t.Run("before first pin", func(t *testing.T) {
 		fixture, host, _ := newHostFixture(t, false, false)
 		ancillary := filepath.Join(filepath.Dir(fixture.manifest), "defaults.json")
 		if err := os.WriteFile(ancillary, []byte(`{"value":1}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); !errors.Is(err, ErrSelectionChanged) {
-			t.Fatalf("altered bundle started before pin: %v", err)
+		if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+			t.Fatalf("start with changed ancillary file: %v", err)
 		}
 	})
 	t.Run("between generations", func(t *testing.T) {
-		fixture, host, paths := newHostFixture(t, false, false)
+		fixture, host, _ := newHostFixture(t, false, false)
 		ancillary := filepath.Join(filepath.Dir(fixture.manifest), "defaults.json")
 		if err := os.WriteFile(ancillary, []byte(`{"value":1}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		selectTestBundle(t, fixture.registry, fixture.manifest)
-		if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+		first, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID)
+		if err != nil {
 			t.Fatal(err)
 		}
-		_ = waitReadFile(t, paths.starts)
 		if _, err := host.Stop(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(ancillary, []byte(`{"value":2}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); !errors.Is(err, ErrSelectionChanged) {
-			t.Fatalf("altered ancillary file restarted: %v", err)
-		}
-		if got := strings.Count(waitReadFile(t, paths.starts), "started\n"); got != 1 {
-			t.Fatalf("changed ancillary file launched another generation: starts=%d", got)
+		next, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID)
+		if err != nil || next.SessionID == first.SessionID {
+			t.Fatalf("start a new generation after editing ancillary file: %#v, %v", next, err)
 		}
 	})
 }

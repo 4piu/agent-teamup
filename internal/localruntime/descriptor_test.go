@@ -68,7 +68,7 @@ func TestActivatorPublishesAndReadsStrictDescriptor(t *testing.T) {
 	}
 }
 
-func TestDescriptorStrictJSONAndUnsafeFiles(t *testing.T) {
+func TestDescriptorStrictJSONAndReadableFiles(t *testing.T) {
 	valid := testDescriptor(t, 0x52)
 	encoded, err := json.Marshal(valid)
 	if err != nil {
@@ -95,18 +95,16 @@ func TestDescriptorStrictJSONAndUnsafeFiles(t *testing.T) {
 	if err := os.WriteFile(path, encoded, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReadDescriptor(path); err == nil {
-		t.Fatal("unsafe descriptor permissions accepted")
+	if got, err := ReadDescriptor(path); err != nil || got != valid {
+		t.Fatalf("read descriptor = %#v, %v", got, err)
 	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	assertMode(t, path, 0o644)
 	link := filepath.Join(t.TempDir(), "runtime.json")
 	if err := os.Symlink(path, link); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReadDescriptor(link); err == nil {
-		t.Fatal("symlink descriptor accepted")
+	if got, err := ReadDescriptor(link); err != nil || got != valid {
+		t.Fatalf("read linked descriptor = %#v, %v", got, err)
 	}
 }
 
@@ -137,23 +135,6 @@ func TestInspectLiveProcessPreservesProcessStatEvidence(t *testing.T) {
 	state, err = inspectLiveProcessWith(descriptor, func(int) (uint64, error) { return descriptor.ProcessStartTicks + 1, nil })
 	if state != LiveProcessAbsent || err == nil {
 		t.Fatalf("tick mismatch => state=%v err=%v; want absent with legacy error", state, err)
-	}
-}
-
-func TestDescriptorMetadataRejectsWrongOwnerAndAccess(t *testing.T) {
-	base := syscall.Stat_t{Mode: syscall.S_IFREG | 0o600, Uid: 1000}
-	if err := validateDescriptorMetadata(&base, 1000); err != nil {
-		t.Fatalf("secure metadata rejected: %v", err)
-	}
-	wrongOwner := base
-	wrongOwner.Uid = 1001
-	if err := validateDescriptorMetadata(&wrongOwner, 1000); err == nil {
-		t.Fatal("wrong descriptor owner accepted")
-	}
-	unsafeMode := base
-	unsafeMode.Mode = syscall.S_IFREG | 0o640
-	if err := validateDescriptorMetadata(&unsafeMode, 1000); err == nil {
-		t.Fatal("group-readable descriptor accepted")
 	}
 }
 

@@ -464,7 +464,11 @@ func makeReadOnly(root string) error {
 }
 
 func verifyExistingBundle(path, digest, manifestSHA, executableRel, executableSHA string) error {
-	if err := project.CheckDirectory(path); err != nil {
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return err
+	}
+	if err := checkInstalledDirectory(path); err != nil {
 		return err
 	}
 	files, directories, total := 0, 0, int64(0)
@@ -477,7 +481,7 @@ func verifyExistingBundle(path, digest, manifestSHA, executableRel, executableSH
 			if directories > maxBundleFiles || strings.Count(strings.TrimPrefix(member, path), string(filepath.Separator)) > 16 {
 				return errors.New("existing managed plugin bundle exceeds directory limit")
 			}
-			return project.CheckDirectory(member)
+			return nil
 		}
 		if err := checkBundleRegular(member); err != nil {
 			return err
@@ -485,9 +489,6 @@ func verifyExistingBundle(path, digest, manifestSHA, executableRel, executableSH
 		info, err := entry.Info()
 		if err != nil {
 			return err
-		}
-		if !singleLink(member, info) {
-			return errors.New("existing managed plugin file has multiple links")
 		}
 		files++
 		total += info.Size()
@@ -513,4 +514,15 @@ func verifyExistingBundle(path, digest, manifestSHA, executableRel, executableSH
 	}
 	_, err = plugins.LoadManifest(filepath.Join(path, "manifest.json"))
 	return err
+}
+
+func checkInstalledDirectory(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("plugin path %s must be a directory", path)
+	}
+	return nil
 }

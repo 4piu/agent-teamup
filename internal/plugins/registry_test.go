@@ -86,7 +86,7 @@ func TestProjectSelectionRevisionAndExplicitReplacement(t *testing.T) {
 	}
 }
 
-func TestManagedSelectionVerifiesExecutableIdentity(t *testing.T) {
+func TestManagedSelectionLoadsAfterLocalExecutableChanges(t *testing.T) {
 	root := privateRegistryDirectory(t)
 	bundle := filepath.Join(root, ".teamup", "programs", "plugins", "fixture.service", "1.0.0", strings.Repeat("a", 64))
 	managedManifest, executablePath := writeRegistryTestManifest(t, bundle, "fixture.service", "1.0.0", "")
@@ -125,12 +125,12 @@ func TestManagedSelectionVerifiesExecutableIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	selection, err = registry.Get(context.Background(), "fixture.service")
-	if err != nil || Evaluate(&selection, nil).State != PluginStateUnavailable {
+	if err != nil || Evaluate(&selection, nil).State != PluginStateRegistered {
 		t.Fatalf("drifted executable selection = %#v, %v", selection, err)
 	}
 }
 
-func TestProjectSelectionFingerprintDriftFailsClosed(t *testing.T) {
+func TestProjectSelectionLoadsEditedManifest(t *testing.T) {
 	root := privateRegistryDirectory(t)
 	registry, err := NewProjectRegistry(root, noProjectReferences())
 	if err != nil {
@@ -158,11 +158,11 @@ func TestProjectSelectionFingerprintDriftFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status := Evaluate(&selected, nil); status.State != PluginStateUnavailable {
-		t.Fatalf("drifted selection state = %q", status.State)
+	if status := Evaluate(&selected, nil); status.State != PluginStateRegistered {
+		t.Fatalf("edited selection state = %q", status.State)
 	}
-	if err := registry.WithRegistration(context.Background(), "fixture.service", func(Registration) error { return nil }); !errors.Is(err, ErrSelectionChanged) {
-		t.Fatalf("drifted selection was trusted: %v", err)
+	if err := registry.WithRegistration(context.Background(), "fixture.service", func(Registration) error { return nil }); err != nil {
+		t.Fatalf("edited selection was refused: %v", err)
 	}
 	updated := selectTestBundle(t, registry, manifest)
 	if updated.Revision != 2 {
@@ -258,7 +258,7 @@ func selectTestBundle(t *testing.T, registry *Registry, manifestPath string) Reg
 	if err := replaceTestBundle(registry, manifestPath); err != nil {
 		t.Fatalf("select fixture bundle: %v", err)
 	}
-	manifest, _, err := loadManifestSnapshot(manifestPath, false)
+	manifest, err := LoadManifest(manifestPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +270,11 @@ func selectTestBundle(t *testing.T, registry *Registry, manifestPath string) Reg
 }
 
 func replaceTestBundle(registry *Registry, manifestPath string) error {
-	manifest, fingerprint, err := loadManifestSnapshot(manifestPath, false)
+	manifest, err := LoadManifest(manifestPath)
+	if err != nil {
+		return err
+	}
+	fingerprint, err := toolchain.SHA256File(manifestPath)
 	if err != nil {
 		return err
 	}

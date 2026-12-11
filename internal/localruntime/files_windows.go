@@ -2,37 +2,11 @@ package localruntime
 
 import (
 	"errors"
-	"fmt"
 	"os"
 
 	"github.com/4piu/agent-teamup/internal/project"
 	"golang.org/x/sys/windows"
 )
-
-func ensureSecureDirectory(path string, _ int) error {
-	return project.MakePrivateDirectory(path)
-}
-
-func validateSecureDirectory(path string, _ int) error {
-	file, err := project.OpenPrivatePath(path, 0, windows.OPEN_EXISTING, true)
-	if err != nil {
-		return err
-	}
-	return file.Close()
-}
-
-func ReadDescriptor(path string) (Descriptor, error) {
-	file, err := project.OpenPrivatePath(path, windows.GENERIC_READ, windows.OPEN_EXISTING, false)
-	if err != nil {
-		return Descriptor{}, fmt.Errorf("local runtime: open descriptor %q: %w", path, err)
-	}
-	defer file.Close()
-	descriptor, err := DecodeDescriptor(file)
-	if err != nil {
-		return Descriptor{}, fmt.Errorf("local runtime: invalid descriptor %q: %w", path, err)
-	}
-	return descriptor, nil
-}
 
 func RootFileIdentity(root string) (uint64, uint64, error) {
 	name, err := windows.UTF16PtrFromString(root)
@@ -88,7 +62,7 @@ func syncDescriptorDirectory(string) error { return nil }
 const lockOperation = "LockFileEx"
 
 func openStableLock(path string) (*os.File, error) {
-	return project.OpenPrivatePath(path, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.OPEN_ALWAYS, false)
+	return project.OpenStateFile(path, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.OPEN_ALWAYS)
 }
 
 func lockExclusive(file *os.File) error {

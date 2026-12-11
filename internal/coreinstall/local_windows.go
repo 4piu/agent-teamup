@@ -17,19 +17,12 @@ func ownedExecutable(path string, info os.FileInfo) error {
 }
 
 func secureBinDir(path string) error {
-	if err := project.MakePrivateDirectory(filepath.Dir(path)); err != nil {
+	if err := project.MakePrivateDirectoryIfAbsent(filepath.Dir(path)); err != nil {
 		return err
 	}
-	return project.MakePrivateDirectory(path)
+	return project.MakePrivateDirectoryIfAbsent(path)
 }
 
 func syncDir(string) error { return nil }
-
-func checkRecovery(path string, info os.FileInfo) error {
-	if info.Size() > 4096 {
-		return errors.New("unsafe core install recovery record")
-	}
-	return project.CheckPrivatePath(path, false)
-}
 
 func coreBackupPattern() string { return ".teamup-backup-*.exe" }

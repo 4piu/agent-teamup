@@ -130,16 +130,12 @@ func (registry *AttachRegistry) ensureRoot() error {
 }
 
 func (registry *AttachRegistry) validateRoot() error {
-	resolved, err := filepath.EvalSymlinks(registry.root)
-	if err != nil || resolved != registry.root {
-		return errors.New("attach registry must be canonical")
-	}
-	info, err := os.Lstat(registry.root)
+	info, err := os.Stat(registry.root)
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() || info.Mode().Perm()&0o077 != 0 || !ownedByCurrentUser(info) {
-		return errors.New("attach registry must be a private same-user directory")
+	if !info.IsDir() {
+		return errors.New("attach registry must be a directory")
 	}
 	return nil
 }
@@ -230,12 +226,12 @@ func loadAttachDescriptorFile(path string, validateLive bool) (AttachDescriptor,
 }
 
 func readAttachDescriptorFile(path string) (AttachDescriptor, error) {
-	info, err := os.Lstat(path)
+	info, err := os.Stat(path)
 	if err != nil {
 		return AttachDescriptor{}, err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || !ownedByCurrentUser(info) {
-		return AttachDescriptor{}, errors.New("attach descriptor must be a private same-user regular file")
+	if !info.Mode().IsRegular() {
+		return AttachDescriptor{}, errors.New("attach descriptor must be a regular file")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {

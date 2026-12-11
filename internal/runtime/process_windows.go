@@ -60,8 +60,6 @@ func signalIdentifiedProcess(descriptor localruntime.Descriptor, _ syscall.Signa
 	return windows.TerminateProcess(process, 1)
 }
 
-func checkExecutableDirectory(path string) error { return project.CheckPrivatePath(path, true) }
-
 func openServerLogFile(path string) (*os.File, error) {
-	return project.OpenPrivatePath(path, windows.GENERIC_READ|windows.FILE_APPEND_DATA, windows.OPEN_ALWAYS, false)
+	return project.OpenStateFile(path, windows.GENERIC_READ|windows.FILE_APPEND_DATA, windows.OPEN_ALWAYS)
 }

@@ -14,6 +14,8 @@ import (
 	"sync"
 
 	"github.com/4piu/agent-teamup/internal/settings"
+
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 // Validator checks the content of a templates or plugin section. It returns
@@ -660,7 +662,7 @@ func (p *Provider) writeFileLocked(name string, data []byte) error {
 		}
 		return syncDir(dir)
 	}
-	tmp, err := os.CreateTemp(dir, ".tmp-")
+	tmp, err := project.CreatePrivateTemp(dir, ".tmp-")
 	if err != nil {
 		return err
 	}

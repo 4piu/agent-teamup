@@ -18,9 +18,9 @@ func write(root string, doc Document, exclusive bool) error {
 		return err
 	}
 	path := Path(root)
-	if info, err := os.Lstat(path); err == nil {
-		if err := checkOwnedRegular(path, info); err != nil {
-			return fmt.Errorf("unsafe existing toolchain: %w", err)
+	if info, err := os.Stat(path); err == nil {
+		if err := checkRegular(info); err != nil {
+			return fmt.Errorf("toolchain file: %w", err)
 		}
 		if exclusive {
 			return os.ErrExist

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/4piu/agent-teamup/internal/project"
 	"time"
 )
 
@@ -35,13 +37,6 @@ func checkRegular(path string) error {
 		return errors.New("file must be a regular, owned, non-publicly-writable file")
 	}
 	return nil
-}
-
-func ensurePrivateDirectory(path string) error {
-	if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
-	}
-	return checkDirectory(path)
 }
 
 func syncDirectory(path string) error {
@@ -88,3 +83,5 @@ func sealBundleFile(path string, mode os.FileMode) error {
 	}
 	return errors.Join(file.Sync(), file.Close())
 }
+
+func ensurePrivateDirectory(path string) error { return project.MakePrivateDirectoryIfAbsent(path) }

@@ -120,8 +120,8 @@ func TestHostValidationRefusalLeavesOldBundleRunning(t *testing.T) {
 	}
 	changed := writeHostBundle(t, fixture, "2.0.0", nil)
 	selectTestBundle(t, fixture.registry, changed)
-	// The selected bundle's bytes no longer match what was installed.
-	if err := os.WriteFile(filepath.Join(filepath.Dir(changed), "fixture-service"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+	// The selected bundle's manifest is no longer valid.
+	if err := os.WriteFile(changed, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := host.Restart(context.Background(), fixture.actor, projectRepositoryPluginID); !errors.Is(err, ErrLaunchValidation) ||

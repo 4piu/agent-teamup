@@ -12,10 +12,10 @@ import (
 )
 
 func acquire(path string) (func(), error) {
-	if err := project.MakePrivateDirectory(filepath.Dir(path)); err != nil {
+	if err := project.MakePrivateDirectoryIfAbsent(filepath.Dir(path)); err != nil {
 		return nil, err
 	}
-	file, err := project.OpenPrivatePath(path, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.OPEN_ALWAYS, false)
+	file, err := project.OpenStateFile(path, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.OPEN_ALWAYS)
 	if err != nil {
 		return nil, err
 	}
@@ -36,7 +36,7 @@ func makeBackupParent(path string, isDefault bool) error {
 	backups := filepath.Dir(path)
 	teamup := filepath.Dir(backups)
 	for _, dir := range []string{teamup, backups, path} {
-		if err := project.MakePrivateDirectory(dir); err != nil {
+		if err := project.MakePrivateDirectoryIfAbsent(dir); err != nil {
 			return err
 		}
 	}

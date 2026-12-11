@@ -6,22 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/4piu/agent-teamup/internal/project"
 	"golang.org/x/sys/windows"
 )
-
-func ensurePluginDirectory(path string) error { return project.MakePrivateDirectory(path) }
-
-func privateLogPath(path string, info os.FileInfo) bool {
-	return project.CheckPrivatePath(path, info.IsDir()) == nil
-}
-
-func validatePrivateReferenceDirectory(path string, _ os.FileInfo) error {
-	return project.CheckPrivatePath(path, true)
-}
-func validatePrivateReferenceFile(path string, _ os.FileInfo) error {
-	return project.CheckPrivatePath(path, false)
-}
 
 func openManifest(path string) (*os.File, error) {
 	return os.Open(path)

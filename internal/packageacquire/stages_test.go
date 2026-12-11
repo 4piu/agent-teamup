@@ -49,7 +49,7 @@ func TestCleanupStagesRemovesOnlyVerifiedCrashStages(t *testing.T) {
 	}
 }
 
-func TestCleanupStagesRetainsUnsafeOrEditedStages(t *testing.T) {
+func TestCleanupStagesChecksNamesAndTypes(t *testing.T) {
 	for _, variant := range []string{"download_symlink", "download_hardlink", "download_mode", "package_symlink", "package_hardlink", "package_mode", "malformed_name"} {
 		t.Run(variant, func(t *testing.T) {
 			state := t.TempDir()
@@ -111,13 +111,18 @@ func TestCleanupStagesRetainsUnsafeOrEditedStages(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := CleanupStages(state); err == nil {
-				t.Fatal("unsafe stage was accepted")
+			removed, err := CleanupStages(state)
+			retained := variant == "download_symlink" || variant == "package_symlink" || variant == "malformed_name"
+			if retained && err == nil {
+				t.Fatal("accepted stage with unexpected name or type")
+			}
+			if !retained && (err != nil || len(removed) != 2) {
+				t.Fatalf("cleanup with changed metadata: %v, removed %v", err, removed)
 			}
 			if contents, err := os.ReadFile(outside); err != nil || string(contents) != "keep" {
 				t.Fatalf("external file changed: %q, %v", contents, err)
 			}
-			if _, err := os.Lstat(pkg); err != nil {
+			if _, err := os.Lstat(pkg); retained && err != nil {
 				t.Fatalf("package stage removed: %v", err)
 			}
 		})

@@ -14,10 +14,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func checkDirectory(path string) error         { return project.CheckPrivatePath(path, true) }
-func checkRegular(path string) error           { return project.CheckPrivatePath(path, false) }
-func ensurePrivateDirectory(path string) error { return project.MakePrivateDirectory(path) }
-func syncDirectory(string) error               { return nil }
+func checkDirectory(path string) error { return project.CheckPrivatePath(path, true) }
+func checkRegular(path string) error   { return project.CheckPrivatePath(path, false) }
+func syncDirectory(string) error       { return nil }
 
 func singleLink(path string, _ os.FileInfo) bool {
 	file, err := os.Open(path)
@@ -65,3 +64,5 @@ func sealBundleFile(path string, mode os.FileMode) error {
 	}
 	return os.Chmod(path, mode)
 }
+
+func ensurePrivateDirectory(path string) error { return project.MakePrivateDirectoryIfAbsent(path) }

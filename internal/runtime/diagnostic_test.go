@@ -168,7 +168,7 @@ func TestStatusDoesNotClaimLiveDataFromUnreachableProcess(t *testing.T) {
 	}
 }
 
-func TestServerLogAppendsAndReplacesASymlinkWithoutTouchingItsTarget(t *testing.T) {
+func TestServerLogAppendsThroughLinkedFile(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Chmod(root, 0700); err != nil {
 		t.Fatal(err)
@@ -183,7 +183,7 @@ func TestServerLogAppendsAndReplacesASymlinkWithoutTouchingItsTarget(t *testing.
 		}
 	}
 	target := filepath.Join(t.TempDir(), "unrelated.txt")
-	if err := os.WriteFile(target, []byte("keep this unrelated file"), 0o600); err != nil {
+	if err := os.WriteFile(target, []byte("keep this unrelated file\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(target, filepath.Join(logDir, serverLog)); err != nil {
@@ -202,10 +202,10 @@ func TestServerLogAppendsAndReplacesASymlinkWithoutTouchingItsTarget(t *testing.
 			t.Fatalf("legacy log %s remains: %v", legacy, err)
 		}
 	}
-	if kept, _ := os.ReadFile(target); string(kept) != "keep this unrelated file" {
-		t.Fatalf("symlink target changed: %q", kept)
+	if kept, _ := os.ReadFile(target); !strings.HasPrefix(string(kept), "keep this unrelated file\nteamup: server child:") {
+		t.Fatal("log did not append to the link target")
 	}
-	info, err := os.Lstat(filepath.Join(logDir, serverLog))
+	info, err := os.Stat(filepath.Join(logDir, serverLog))
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
 		t.Fatalf("log = %v, %v", info, err)
 	}

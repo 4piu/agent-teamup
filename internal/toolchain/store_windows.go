@@ -24,7 +24,7 @@ func lock(root string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	file, err := project.OpenPrivatePath(filepath.Join(run, "toolchain.lock"), windows.GENERIC_READ|windows.GENERIC_WRITE, windows.OPEN_ALWAYS, false)
+	file, err := project.OpenStateFile(filepath.Join(run, "toolchain.lock"), windows.GENERIC_READ|windows.GENERIC_WRITE, windows.OPEN_ALWAYS)
 	if err != nil {
 		return nil, err
 	}
@@ -41,10 +41,6 @@ func lock(root string) (func(), error) {
 	return unlock, nil
 }
 
-func checkOwnedRegular(path string, _ os.FileInfo) error {
-	return project.CheckPrivatePath(path, false)
-}
-
 func syncDir(string) error { return nil }
 
 func isExecutable(path string, info os.FileInfo) bool {
@@ -52,7 +48,7 @@ func isExecutable(path string, info os.FileInfo) bool {
 }
 
 func readPin(path string) ([]byte, error) {
-	file, err := project.OpenPrivatePath(path, windows.GENERIC_READ, windows.OPEN_EXISTING, false)
+	file, err := project.OpenStateFile(path, windows.GENERIC_READ, windows.OPEN_EXISTING)
 	if err != nil {
 		return nil, err
 	}

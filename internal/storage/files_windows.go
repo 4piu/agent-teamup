@@ -11,21 +11,21 @@ import (
 )
 
 func prepareDatabaseFile(path string) (bool, error) {
-	if err := project.MakePrivateDirectory(filepath.Dir(path)); err != nil {
-		return false, fmt.Errorf("unsafe database directory: %w", err)
+	if err := project.MakePrivateDirectoryIfAbsent(filepath.Dir(path)); err != nil {
+		return false, fmt.Errorf("prepare database directory: %w", err)
 	}
-	file, err := project.OpenPrivatePath(path, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.CREATE_NEW, false)
+	file, err := project.OpenStateFile(path, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.CREATE_NEW)
 	if errors.Is(err, os.ErrExist) {
-		return false, project.CheckPrivatePath(path, false)
+		info, err := os.Stat(path)
+		if err == nil && !info.Mode().IsRegular() {
+			err = fmt.Errorf("database path %s must be a regular file; move the current item aside", path)
+		}
+		return false, err
 	}
 	if err != nil {
 		return false, err
 	}
 	return true, file.Close()
-}
-
-func validatePrivatePath(path string, directory bool) error {
-	return project.CheckPrivatePath(path, directory)
 }
 
 func syncDirectory(string) error { return nil }

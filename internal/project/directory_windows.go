@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -41,14 +42,18 @@ func CreatePrivateDirectory(path string) error {
 	return nil
 }
 
-// CreatePrivateTemp creates a private file with a unique name starting with prefix.
-func CreatePrivateTemp(dir, prefix string) (*os.File, error) {
+// CreatePrivateTemp creates a private file using the os.CreateTemp pattern syntax.
+func CreatePrivateTemp(dir, pattern string) (*os.File, error) {
 	attributes, err := privateSecurityAttributes("")
 	if err != nil {
 		return nil, err
 	}
+	prefix, suffix := pattern, ""
+	if index := strings.LastIndexByte(pattern, '*'); index >= 0 {
+		prefix, suffix = pattern[:index], pattern[index+1:]
+	}
 	for {
-		path := filepath.Join(dir, prefix+rand.Text())
+		path := filepath.Join(dir, prefix+rand.Text()+suffix)
 		name, err := windows.UTF16PtrFromString(path)
 		if err != nil {
 			return nil, err
@@ -197,13 +202,49 @@ func checkPathAccess(path string, handle windows.Handle, directory, sharedAncest
 	return nil
 }
 
+// OpenStateFile opens an existing file normally and supplies a private ACL
+// when the call creates a file. Existing access lists are left in place.
+func OpenStateFile(path string, access, disposition uint32) (*os.File, error) {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	var attributes *windows.SecurityAttributes
+	if disposition == windows.CREATE_NEW || disposition == windows.OPEN_ALWAYS {
+		attributes, err = privateSecurityAttributes("")
+		if err != nil {
+			return nil, err
+		}
+	}
+	handle, err := windows.CreateFile(name, access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, attributes, disposition, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	return os.NewFile(uintptr(handle), path), nil
+}
+
 func openBinding(path string) (*os.File, error) {
-	return OpenPrivatePath(path, windows.GENERIC_READ, windows.OPEN_EXISTING, false)
+	return OpenStateFile(path, windows.GENERIC_READ|windows.READ_CONTROL, windows.OPEN_EXISTING)
 }
 
 func validateBindingMetadata(path string, file *os.File, _ fs.FileInfo) error {
-	if file != nil {
-		return CheckPrivateHandle(path, windows.Handle(file.Fd()), false)
+	if file == nil {
+		return nil
+	}
+	descriptor, err := windows.GetSecurityInfo(windows.Handle(file.Fd()), windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return err
+	}
+	owner, _, err := descriptor.Owner()
+	if err != nil {
+		return err
+	}
+	user, err := CurrentUserSID()
+	if err != nil {
+		return err
+	}
+	if !trustedPathOwnerSID(owner, user, false) {
+		return fmt.Errorf("%s belongs to another account; run Teamup in a project configured for your account", path)
 	}
 	return nil
 }

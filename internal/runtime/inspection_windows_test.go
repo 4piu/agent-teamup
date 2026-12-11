@@ -3,7 +3,6 @@ package runtime
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"unsafe"
 
@@ -11,7 +10,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func TestWindowsInspectionRefusesUnsafeConfig(t *testing.T) {
+func TestWindowsInspectionReadsExistingConfig(t *testing.T) {
 	t.Setenv("LOCALAPPDATA", t.TempDir())
 	selected, err := project.Init(t.Context(), t.TempDir())
 	if err != nil {
@@ -34,22 +33,14 @@ func TestWindowsInspectionRefusesUnsafeConfig(t *testing.T) {
 	if err := windows.CreateDirectory(name, &attrs); err != nil {
 		t.Fatal(err)
 	}
-	expectRefusal := func(t *testing.T, err error) {
-		t.Helper()
-		if err == nil || !strings.Contains(err.Error(), config+" must be private to you") {
-			t.Errorf("want private-folder refusal for %s, got %v", config, err)
-		}
+	status, err := GetStatus(t.Context(), selected.Root)
+	if err != nil || status.State != "not_running" {
+		t.Errorf("GetStatus = %q, %v", status.State, err)
 	}
-	t.Run("status", func(t *testing.T) {
-		status, err := GetStatus(t.Context(), selected.Root)
-		t.Logf("state=%q err=%v", status.State, err)
-		expectRefusal(t, err)
-	})
-	t.Run("passive", func(t *testing.T) {
-		_, state, err := InspectPassive(t.Context(), selected.Root)
-		t.Logf("state=%q err=%v", state, err)
-		expectRefusal(t, err)
-	})
+	_, state, err := InspectPassive(t.Context(), selected.Root)
+	if err != nil || state != PassiveServerAbsent {
+		t.Errorf("InspectPassive = %q, %v", state, err)
+	}
 }
 
 func TestWindowsInspectionLeavesMissingDirectoriesAbsent(t *testing.T) {
