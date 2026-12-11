@@ -36,6 +36,7 @@ type tuiSnapshot struct {
 	roomErr, webErr, configErr, agentsErr error
 	agents                                []tuiAgent
 	hosts                                 []tuiHost
+	afterSettingsSave                     bool
 }
 
 func tuiRead(executable, dir string, target any, argv ...string) error {
@@ -58,7 +59,14 @@ func (m *tuiModel) requestRefresh() tea.Cmd {
 	}
 	m.refreshing = true
 	executable, dir := m.executable, m.cwd
-	return func() tea.Msg { return readTUISnapshot(executable, dir) }
+	// A snapshot already being read may have captured the revision before
+	// the save. Only a refresh started afterwards can acknowledge it.
+	afterSave := m.awaitingSettingsRefresh
+	return func() tea.Msg {
+		snapshot := readTUISnapshot(executable, dir)
+		snapshot.afterSettingsSave = afterSave
+		return snapshot
+	}
 }
 
 func readTUISnapshot(executable, dir string) tuiSnapshot {

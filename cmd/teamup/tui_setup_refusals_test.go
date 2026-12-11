@@ -50,7 +50,7 @@ func TestMenuReportsConfigurationEditedElsewhere(t *testing.T) {
 	if refresh == nil {
 		t.Fatal("refused save didn't re-read settings")
 	}
-	if m.result != "The settings were changed elsewhere. Showing the current values." {
+	if m.result != "The settings files were edited by hand. Apply them first." {
 		t.Fatalf("result %q", m.result)
 	}
 }

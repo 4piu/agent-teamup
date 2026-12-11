@@ -133,6 +133,12 @@ func TestMenuActionsRunExactArgumentsWithoutTerminal(t *testing.T) {
 				}
 			}
 			_, next := m.Update(result)
+			if want[0] == "config" {
+				if next == nil {
+					t.Fatal("save didn't request a fresh snapshot")
+				}
+				_, next = m.Update(next())
+			}
 			if m.result != test.result {
 				t.Fatalf("result %q, want %q", m.result, test.result)
 			}

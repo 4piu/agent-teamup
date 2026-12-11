@@ -35,11 +35,12 @@ type tuiRow struct {
 }
 
 type tuiCommand struct {
-	verb, result string
-	args, env    []string
-	run          func(context.Context) tuiCommandResult
-	finish       func()
-	fail         func(string) string
+	verb, result         string
+	args, env            []string
+	run                  func(context.Context) tuiCommandResult
+	finish               func()
+	fail                 func(string) string
+	refreshBeforeSuccess bool
 }
 
 type tuiChoice struct {
@@ -77,6 +78,8 @@ type tuiModel struct {
 	width, height                              int
 	generation                                 uint64
 	refreshing, refreshAgain                   bool
+	awaitingSettingsRefresh                    bool
+	settingsProblems                           []string
 	spinner, busyUntil                         int
 }
 
@@ -96,6 +99,7 @@ type tuiRefreshTick struct{}
 type tuiSpinnerTick uint64
 type tuiCommandResult struct {
 	output, stderr, reason string
+	settingsProblems       []string
 	err                    error
 }
 
@@ -125,6 +129,16 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tuiSnapshot:
 		m.refreshing = false
 		m.data = msg
+		if msg.configErr == nil && !m.settingsEdited() {
+			m.settingsProblems = nil
+		}
+		if msg.afterSettingsSave {
+			m.awaitingSettingsRefresh = false
+			m.finishCommand(tuiCommandResult{})
+			if m.quitAfterCommand {
+				return m, tea.Quit
+			}
+		}
 		if m.alternate {
 			rows := m.rows()
 			index := m.rowIndex(rows)
@@ -177,11 +191,14 @@ func (m *tuiModel) key(key tea.KeyMsg) tea.Cmd {
 		}
 		return tea.Quit
 	}
+	if m.width < 40 || m.height < 10 {
+		if m.dialog != nil && k == "esc" {
+			return m.dialogKey(key)
+		}
+		return nil
+	}
 	if m.dialog != nil {
 		return m.dialogKey(key)
-	}
-	if m.width < 40 || m.height < 10 {
-		return nil
 	}
 	if k == "d" && m.details != "" {
 		m.dialog = &tuiDialog{kind: "details"}
@@ -421,6 +438,18 @@ func (result tuiCommandResult) details() string {
 }
 
 func (m *tuiModel) completed(result tuiCommandResult) tea.Cmd {
+	if result.err == nil && m.command.refreshBeforeSuccess {
+		m.awaitingSettingsRefresh = true
+		return m.requestRefresh()
+	}
+	m.finishCommand(result)
+	if m.destroyed || m.quitAfterCommand {
+		return tea.Quit
+	}
+	return m.requestRefresh()
+}
+
+func (m *tuiModel) finishCommand(result tuiCommandResult) {
 	command := m.command
 	if m.cancel != nil {
 		m.cancel()
@@ -430,6 +459,9 @@ func (m *tuiModel) completed(result tuiCommandResult) tea.Cmd {
 	case m.cancelled && result.err != nil:
 		m.result = "Cancelled."
 	case result.err != nil:
+		if len(result.settingsProblems) > 0 {
+			m.settingsProblems = result.settingsProblems
+		}
 		reason := result.reason
 		if reason == "" {
 			reason = tuiReason(result.stderr, result.err)
@@ -448,10 +480,6 @@ func (m *tuiModel) completed(result tuiCommandResult) tea.Cmd {
 			command.finish()
 		}
 	}
-	if m.destroyed || m.quitAfterCommand {
-		return tea.Quit
-	}
-	return m.requestRefresh()
 }
 
 func (m *tuiModel) back() {

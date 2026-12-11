@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -170,11 +171,21 @@ func (m *tuiModel) settingRows() []tuiRow {
 	}
 	switches := make(map[string]bool)
 	for _, entry := range m.data.config.Entries {
-		if saved, ok := entry.Saved.(bool); ok {
-			switches[entry.Key] = saved
+		if enabled, ok := m.settingValue(entry).(bool); ok {
+			switches[entry.Key] = enabled
 		}
 	}
 	var rows []tuiRow
+	if m.settingsEdited() {
+		rows = append(rows, tuiRow{
+			id: "apply-edited-settings", name: "Edited by hand", value: "[Apply]",
+			meaning: "The settings files were edited outside Teamup. Apply loads them into the room.",
+			enter:   m.applyEditedSettings,
+		})
+		for index, problem := range m.settingsProblems {
+			rows = append(rows, tuiRow{id: "config-problem-" + strconv.Itoa(index), value: problem})
+		}
+	}
 	for _, group := range tuiGroups {
 		marker := "▸ "
 		if m.groups[group.label] {
@@ -197,9 +208,47 @@ func (m *tuiModel) settingRows() []tuiRow {
 	return rows
 }
 
+func (m *tuiModel) settingsEdited() bool {
+	return m.data.config.FilesEdited != nil && *m.data.config.FilesEdited
+}
+
+func (m *tuiModel) settingValue(entry httpapi.ConfigEntry) any {
+	if m.settingsEdited() {
+		return entry.Running
+	}
+	return entry.Saved
+}
+
+func (m *tuiModel) applyEditedSettings() tea.Cmd {
+	executable, dir := m.executable, m.cwd
+	args := []string{"config", "reload"}
+	return m.start(tuiCommand{
+		verb: "Apply the edited settings", result: "Applied the edited settings.",
+		args: args, refreshBeforeSuccess: true,
+		finish: func() { m.settingsProblems = nil },
+		run: func(ctx context.Context) tuiCommandResult {
+			result := tuiRun(ctx, executable, dir, args)
+			// Configuration validation writes its refusal to stdout.
+			if result.err != nil && strings.TrimSpace(result.stderr) == "" {
+				if problems, ok := strings.CutPrefix(result.output, "Nothing applied.\n"); ok {
+					for _, line := range strings.Split(problems, "\n") {
+						if strings.TrimSpace(line) != "" {
+							result.settingsProblems = append(result.settingsProblems, line)
+						}
+					}
+					if len(result.settingsProblems) > 0 {
+						result.reason = tuiReason(problems, result.err)
+					}
+				}
+			}
+			return result
+		},
+	})
+}
+
 func (m *tuiModel) settingRow(entry httpapi.ConfigEntry) tuiRow {
 	row := tuiRow{id: entry.Key, name: entry.Label, meaning: entry.Meaning, nextStart: entry.StartOnly,
-		value: tuiFormatValue(entry.Saved, entry.Unit, entry.NeverValue), defaultValue: tuiFormatValue(entry.Default, entry.Unit, entry.NeverValue)}
+		value: tuiFormatValue(m.settingValue(entry), entry.Unit, entry.NeverValue), defaultValue: tuiFormatValue(entry.Default, entry.Unit, entry.NeverValue)}
 	if entry.Minimum != nil && entry.Maximum != nil {
 		unit := entry.Unit
 		if len(tuiUnits(unit)) == 0 {
@@ -207,7 +256,11 @@ func (m *tuiModel) settingRow(entry httpapi.ConfigEntry) tuiRow {
 		}
 		row.allowed = tuiFormatNumber(*entry.Minimum, unit, nil) + " to " + tuiFormatNumber(*entry.Maximum, unit, nil)
 	}
-	row.enter = func() tea.Cmd { return m.editSetting(entry) }
+	if m.settingsEdited() {
+		row.disabled = "Apply the edited files first."
+	} else {
+		row.enter = func() tea.Cmd { return m.editSetting(entry) }
+	}
 	return row
 }
 
@@ -218,8 +271,11 @@ func (m *tuiModel) editSetting(entry httpapi.ConfigEntry) tea.Cmd {
 		if entry.StartOnly {
 			result = "Saved. Applies at next start."
 		}
-		return m.start(tuiCommand{verb: "Save " + entry.Label, result: result, args: []string{"config", "set", entry.Key, value}, env: []string{cli.ConfigMenuRevision + "=" + revision}, fail: func(reason string) string {
-			if strings.Contains(reason, configprovider.ErrEdited.Error()) || strings.Contains(reason, configprovider.ErrStale.Error()) {
+		return m.start(tuiCommand{verb: "Save " + entry.Label, result: result, args: []string{"config", "set", entry.Key, value}, env: []string{cli.ConfigMenuRevision + "=" + revision}, refreshBeforeSuccess: true, fail: func(reason string) string {
+			if strings.Contains(reason, configprovider.ErrEdited.Error()) {
+				return "The settings files were edited by hand. Apply them first."
+			}
+			if strings.Contains(reason, configprovider.ErrStale.Error()) {
 				return "The settings were changed elsewhere. Showing the current values."
 			}
 			return "Couldn't save " + entry.Label + ": " + reason
