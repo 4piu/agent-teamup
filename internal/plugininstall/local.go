@@ -117,7 +117,11 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	if err != nil {
 		return Result{}, err
 	}
-	source = filepath.Clean(source)
+	source, cleanupSource, err := followSourceLinks(filepath.Clean(source))
+	defer cleanupSource()
+	if err != nil {
+		return Result{}, err
+	}
 	manifest, err := CheckBundle(ctx, source)
 	if err != nil {
 		return Result{}, err

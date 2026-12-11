@@ -80,7 +80,7 @@ func InspectOwnedConfig(projectRoot string) (OwnedInventory, error) {
 			if path != root && !allowedDirs[path] && !withinActiveTree(path, activeDirs) {
 				return fmt.Errorf("unrecorded plugin config directory %s", path)
 			}
-			if err := checkPrivateConfigDirectory(path); err != nil {
+			if err := checkConfigDirectory(path); err != nil {
 				return err
 			}
 			if !allowedDirs[path] {
@@ -95,9 +95,6 @@ func InspectOwnedConfig(projectRoot string) (OwnedInventory, error) {
 		if err != nil {
 			return err
 		}
-		if !singleLink(path, info) {
-			return fmt.Errorf("plugin config file has multiple links: %s", path)
-		}
 		files++
 		total += info.Size()
 		if files > maxBundleFiles*plugins.MaxRegistrations || total > maxBundleBytes*plugins.MaxRegistrations {
@@ -107,11 +104,7 @@ func InspectOwnedConfig(projectRoot string) (OwnedInventory, error) {
 		if err != nil {
 			return err
 		}
-		if withinActiveTree(path, activeDirs) {
-			if !privateFileMode(info) {
-				return fmt.Errorf("plugin active config is not private: %s", path)
-			}
-		} else {
+		if !withinActiveTree(path, activeDirs) {
 			return fmt.Errorf("unrecorded plugin config file %s", path)
 		}
 		result.Files[path] = hash
@@ -124,20 +117,8 @@ func InspectOwnedConfig(projectRoot string) (OwnedInventory, error) {
 	return result, nil
 }
 
-// checkPrivateConfigDirectory requires an owned, unlinked, private directory.
-func checkPrivateConfigDirectory(path string) error {
-	if err := checkDirectory(path); err != nil {
-		return err
-	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if !privateDirectoryMode(info) {
-		return fmt.Errorf("plugin config directory must be private: %s", path)
-	}
-	return nil
-}
+// checkConfigDirectory requires a real directory, not a link.
+func checkConfigDirectory(path string) error { return checkDirectory(path) }
 
 func withinActiveTree(path string, activeDirs map[string]bool) bool {
 	for active := range activeDirs {

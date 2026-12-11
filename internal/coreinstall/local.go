@@ -97,6 +97,18 @@ func supportedPlatform(goos, goarch string) bool {
 	return ((goos == "linux" || goos == "windows") && goarch == "amd64") || (goos == "darwin" && goarch == "arm64")
 }
 
+// followBinaryLink returns the program a link to it leads to.
+func followBinaryLink(path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		return resolved, nil
+	}
+	if _, statErr := os.Lstat(path); statErr == nil {
+		return "", fmt.Errorf("source binary %s is a link that leads nowhere; repair or remove the link", path)
+	}
+	return path, nil
+}
+
 // Install validates and activates one exact core artifact in an initialized
 // project. It preserves the prior selected pair on pre-activation failure.
 func Install(options Options) error {
@@ -132,6 +144,9 @@ func Install(options Options) error {
 	*selectedBinary = resolveCallerPath(callerDir, *selectedBinary)
 	if (*sourceKind == "file" || *sourceKind == "local") && *sourceRef == "" {
 		*sourceRef = *selectedBinary
+	}
+	if *selectedBinary, err = followBinaryLink(*selectedBinary); err != nil {
+		return err
 	}
 	info, err := os.Lstat(*selectedBinary)
 	if err != nil {

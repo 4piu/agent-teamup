@@ -167,11 +167,11 @@ func TestInstallLocalRejectsIncompleteOrUnsafeBundle(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bundle, "THIRD_PARTY_NOTICES.txt"), []byte("no third-party dependencies"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(bundle, "LICENSE"), filepath.Join(bundle, "extra-link")); err != nil {
+	if err := os.Symlink(t.TempDir(), filepath.Join(bundle, "extra-link")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := InstallLocal(context.Background(), root, bundle); err == nil {
-		t.Fatal("accepted symlink in bundle")
+		t.Fatal("accepted a link to a folder in the bundle")
 	}
 	doc, err := toolchain.Read(root)
 	if err != nil || len(doc.Plugins) != 0 {
@@ -343,4 +343,71 @@ func testBundle(t *testing.T, version string) string {
 		t.Fatal(err)
 	}
 	return bundle
+}
+
+func TestInstallLocalFollowsSourceLinks(t *testing.T) {
+	t.Run("linked source folder", func(t *testing.T) {
+		root := testProject(t)
+		bundle := testBundle(t, "1.0.0")
+		link := filepath.Join(t.TempDir(), "plugin")
+		if err := os.Symlink(bundle, link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		if _, err := InstallLocal(context.Background(), root, link); err != nil {
+			t.Fatalf("linked source folder refused: %v", err)
+		}
+	})
+	t.Run("linked member", func(t *testing.T) {
+		root := testProject(t)
+		bundle := testBundle(t, "1.0.0")
+		outside := filepath.Join(t.TempDir(), "LICENSE")
+		license, err := os.ReadFile(filepath.Join(bundle, "LICENSE"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(outside, license, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(bundle, "LICENSE")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(bundle, "LICENSE")); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		installed, err := InstallLocal(context.Background(), root, bundle)
+		if err != nil {
+			t.Fatalf("linked member refused: %v", err)
+		}
+		got, err := os.ReadFile(filepath.Join(filepath.Dir(installed.ManifestPath), "LICENSE"))
+		if err != nil || string(got) != string(license) {
+			t.Fatalf("installed member = %q, %v", got, err)
+		}
+	})
+	t.Run("link that leads nowhere", func(t *testing.T) {
+		root := testProject(t)
+		bundle := testBundle(t, "1.0.0")
+		if err := os.Symlink(filepath.Join(bundle, "missing"), filepath.Join(bundle, "broken")); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		if _, err := InstallLocal(context.Background(), root, bundle); err == nil || !strings.Contains(err.Error(), "leads nowhere") {
+			t.Fatalf("dangling link error = %v", err)
+		}
+	})
+}
+
+func TestInstalledStateNeedsNoParticularModeOrLinkCount(t *testing.T) {
+	root := testProject(t)
+	installed, err := InstallLocal(context.Background(), root, testBundle(t, "1.0.0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	published := filepath.Dir(installed.ManifestPath)
+	testenv.MakeFixtureAccessible(t, published, 0o775)
+	testenv.MakeFixtureAccessible(t, installed.ManifestPath, 0o664)
+	if err := os.Link(installed.ManifestPath, filepath.Join(t.TempDir(), "second-link")); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	if _, err := InspectOwnedBundles(root); err != nil {
+		t.Fatalf("installed state with other modes or links refused: %v", err)
+	}
 }

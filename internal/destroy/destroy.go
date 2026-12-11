@@ -526,20 +526,6 @@ func (plan *Plan) inventory(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("destroy: state inventory: %w", err)
 	}
-	if pin != nil {
-		corePath := filepath.Join(state, "programs", "core", toolchain.ProgramName("teamup-core"))
-		if hasFile(plan.snapshots, corePath) {
-			hash, err := toolchain.SHA256File(corePath)
-			if err != nil {
-				return fmt.Errorf("destroy: read core executable: %w", err)
-			}
-			if hash != pin.Core.ExecutableSHA256 {
-				return errors.New("destroy: selected core executable does not match toolchain")
-			}
-		}
-	} else if hasFile(plan.snapshots, filepath.Join(state, "programs", "core", toolchain.ProgramName("teamup-core"))) {
-		return errors.New("destroy: installed core has no toolchain ownership record")
-	}
 	// Core replacement artifacts still require installer recovery. The only
 	// acquisition stages included above are those with verified safe shape.
 	sort.Strings(files)

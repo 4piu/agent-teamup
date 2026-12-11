@@ -1032,3 +1032,19 @@ func TestDestroyRefusesAForeignAntigravityEntry(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+func TestDestroyRemovesInstalledCoreWithoutComparingItToAPin(t *testing.T) {
+	root := testRoot(t)
+	core := filepath.Join(root, ".teamup", "programs", "core", toolchain.ProgramName("teamup-core"))
+	writeTestFile(t, core, "any program")
+	plan, err := Preview(context.Background(), root)
+	if err != nil {
+		t.Fatalf("installed core without a toolchain record refused: %v", err)
+	}
+	if err := Execute(context.Background(), plan); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(core); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("core remains: %v", err)
+	}
+}

@@ -14,28 +14,12 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func checkDirectory(path string) error { return project.CheckPrivatePath(path, true) }
-func checkRegular(path string) error   { return project.CheckPrivatePath(path, false) }
-func syncDirectory(string) error       { return nil }
+func syncDirectory(string) error { return nil }
 
-func singleLink(path string, _ os.FileInfo) bool {
-	file, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer file.Close()
-	var stat windows.ByHandleFileInformation
-	return windows.GetFileInformationByHandle(windows.Handle(file.Fd()), &stat) == nil && stat.NumberOfLinks == 1
-}
 func bundleExecutable(path string, info os.FileInfo) bool {
 	return info.Mode().IsRegular() && strings.EqualFold(filepath.Ext(path), ".exe")
 }
 func configExecutable(path string, info os.FileInfo) bool { return bundleExecutable(path, info) }
-func publishedMode(info os.FileInfo, mode os.FileMode) bool {
-	return info.Mode().Perm()&0o200 == mode&0o200
-}
-func privateDirectoryMode(os.FileInfo) bool { return true } // checkDirectory checked the ACL.
-func privateFileMode(os.FileInfo) bool      { return true } // checkRegular checked the ACL.
 func endpointCleanupBarrier(path string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()

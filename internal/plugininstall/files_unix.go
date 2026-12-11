@@ -15,30 +15,6 @@ import (
 	"time"
 )
 
-func checkDirectory(path string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o022 != 0 {
-		return fmt.Errorf("unsafe plugin directory %s", path)
-	}
-	return nil
-}
-
-func checkRegular(path string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.Mode().IsRegular() || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o022 != 0 {
-		return errors.New("file must be a regular, owned, non-publicly-writable file")
-	}
-	return nil
-}
-
 func syncDirectory(path string) error {
 	directory, err := os.Open(path)
 	if err != nil {
@@ -47,15 +23,8 @@ func syncDirectory(path string) error {
 	return errors.Join(directory.Sync(), directory.Close())
 }
 
-func singleLink(_ string, info os.FileInfo) bool {
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	return ok && stat.Nlink == 1
-}
-func bundleExecutable(_ string, info os.FileInfo) bool      { return info.Mode().Perm()&0o100 != 0 }
-func configExecutable(_ string, info os.FileInfo) bool      { return info.Mode().Perm()&0o111 != 0 }
-func publishedMode(info os.FileInfo, mode os.FileMode) bool { return info.Mode().Perm() == mode }
-func privateDirectoryMode(info os.FileInfo) bool            { return info.Mode().Perm() == 0o700 }
-func privateFileMode(info os.FileInfo) bool                 { return info.Mode().Perm()&0o077 == 0 }
+func bundleExecutable(_ string, info os.FileInfo) bool { return info.Mode().Perm()&0o100 != 0 }
+func configExecutable(_ string, info os.FileInfo) bool { return info.Mode().Perm()&0o111 != 0 }
 func endpointCleanupBarrier(socketPath string) string {
 	connection, err := net.DialTimeout("unix", socketPath, 200*time.Millisecond)
 	if err == nil {

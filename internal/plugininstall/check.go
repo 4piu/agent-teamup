@@ -135,3 +135,16 @@ func checkBundleRegular(path string) error {
 	}
 	return nil
 }
+
+func checkDirectory(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a folder", path)
+	}
+	return nil
+}
+
+func checkRegular(path string) error { return checkBundleRegular(path) }
