@@ -118,6 +118,7 @@ test.describe("the card", () => {
     await page.keyboard.press("Tab"); await expect(card.getByRole("button", {name: /^Auto-compact: /})).toBeFocused();
     await page.keyboard.press("Tab"); await expect(card.getByRole("button", {name: "Copy folder path"})).toBeFocused(); // every focusable element in the card is a control
     await page.keyboard.press("Tab"); await expect(card.getByRole("button", {name: "Conversation", exact: true})).toBeFocused();
+    await page.keyboard.press("Tab"); await expect(card.getByRole("button", {name: `Message ${name}`, exact: true})).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(card).toHaveCount(0);
     await expect(avatar).not.toBeFocused();
