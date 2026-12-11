@@ -98,13 +98,19 @@ func testMenuAppliesHandEditedSettings(t *testing.T, h *conformanceHarness) {
 		t.Fatal(err)
 	}
 	settings["display_name"] = json.RawMessage(`"Hand-edited room"`)
-	raw, err = json.MarshalIndent(settings, "", "  ")
-	if err != nil {
-		t.Fatal(err)
+	writeSettings := func() {
+		t.Helper()
+		raw, err := json.MarshalIndent(settings, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, append(raw, '\n'), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(path, append(raw, '\n'), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	previousIdleTimeout, hadIdleTimeout := settings["idle_timeout_ms"]
+	settings["idle_timeout_ms"] = json.RawMessage("1")
+	writeSettings()
 
 	menu := newMenuTerminal(t, h.root, 120, 36)
 	menu.open(project, h.env, h.manager)
@@ -115,8 +121,38 @@ func testMenuAppliesHandEditedSettings(t *testing.T, h *conformanceHarness) {
 	menu.wait("Apply the edited files first.")
 	menu.selectRow("Edited by hand", "[Apply]")
 	menu.keys("Enter")
+	const problem = "settings.json: idle_timeout_ms: must be at least 10000"
+	menu.wait("Couldn't apply the edited settings:", "d details")
+	menu.waitForScreen(12*time.Second, "the reload problem on a row under Apply", func(screen string) bool {
+		lines := strings.Split(strings.TrimSuffix(screen, "\n"), "\n")
+		for _, line := range lines[:len(lines)-1] {
+			row, _, _ := strings.Cut(line, "│")
+			if strings.TrimSpace(strings.TrimLeft(row, " ▸")) == problem {
+				return true
+			}
+		}
+		return false
+	})
+	menu.keys("d")
+	menu.wait("Nothing applied.", problem, "Esc back")
+	menu.keys("Escape")
+	menu.selectRow("Room name", "Original room")
+	menu.assertSetting(run, "display_name", "Original room")
+
+	if hadIdleTimeout {
+		settings["idle_timeout_ms"] = previousIdleTimeout
+	} else {
+		delete(settings, "idle_timeout_ms")
+	}
+	writeSettings()
+	menu.selectRow("Edited by hand", "[Apply]")
+	menu.keys("Enter")
 	menu.wait("Applied the edited settings.")
 	menu.selectRow("Room name", "Hand-edited room")
+	menu.waitForScreen(12*time.Second, "the applied value with the reload problem cleared", func(screen string) bool {
+		return strings.Contains(screen, "Hand-edited room") && !strings.Contains(screen, problem) &&
+			!strings.Contains(screen, "Edited by hand")
+	})
 	menu.assertSetting(run, "display_name", "Hand-edited room")
 	menu.quit()
 }
