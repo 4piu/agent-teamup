@@ -40,7 +40,7 @@ export const MemberRow = memo(function MemberRow({member, controller, room, chan
   const lineTime = !pending && fact && !offline ? fact.at : undefined;
   const online = member.presence === "online";
   const lastSeen = !online ? member.last_online_at ?? undefined : undefined;
-  const badges = offline ? <Badge tone="neutral" className="person-offline-badge">{member.kind === "agent" && member.mail_paused ? t("member.managerOfflinePaused") : t("member.managerOffline")}</Badge>
+  const badges = offline ? <Badge tone="neutral" className="person-offline-badge">{t("member.managerOffline")}</Badge>
     : presenceOnly ? null
     : <Badge tone={badge.tone} className="person-badge" data-fixed={badge.kind === "busy" || badge.kind === "idle" || undefined}><span>{badge.label}</span></Badge>;
   const hasLine = Boolean(badges || line || lastSeen || lineTime);

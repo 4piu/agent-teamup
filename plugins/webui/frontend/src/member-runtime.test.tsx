@@ -161,6 +161,8 @@ it("shows only the manager-offline badge, no state or reason, while the host is 
   const body = renderToStaticMarkup(<MemberCardBody member={member} managerOffline/>);
   expect(body).not.toMatch(/opus|Usage|Limits/);
   expect(renderToStaticMarkup(<MemberCardBody member={member}/>)).toContain("opus");
+  expect(markup).not.toMatch(/Messages paused|Claude Code/);
+  expect(renderToStaticMarkup(<MemberCardHeader member={{...member, mail_paused:true}} hosts={[]}/>)).toMatch(/last reported[\s\S]*Messages paused/);
   const recovered = renderToStaticMarkup(<MemberCardHeader member={member} hosts={[{host_id:"svc_h"} as never]}/>);
   expect(recovered).toMatch(/<span[^>]*>Recovering<\/span>/);
   expect(recovered).toContain('<p class="member-card-reason">Can&#x27;t reach Claude Code. Still trying.</p>');

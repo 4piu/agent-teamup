@@ -102,7 +102,7 @@ it("line 2 holds no presence word: the pending command, else the fact, else noth
     expect(away.querySelector(".person-line")?.textContent).toMatch(/^Agent manager offline · Last seen /);
     expect(away.querySelector(".person-line")?.textContent).not.toMatch(/Busy|Idle|Reading the spec/);
     expect(away.querySelector(".person-fact-text")?.textContent).toMatch(/Last seen/);
-    expect(gone({...busy, mail_paused: true} as Member).querySelector(".person-line")?.textContent).toBe("Agent manager offline · messages paused");
+    expect(gone({...busy, mail_paused: true} as Member).querySelector(".person-line")?.textContent).toBe("Agent manager offline");
     hostGone.mockReturnValue({...controller.workers.current(), hostsLoaded: true, hosts: [{host_id: "svc_a"} as never], openCommands: []});
     expect(gone(busy).querySelector("li")?.hasAttribute("data-manager-offline")).toBe(false);
     expect(line(busy).text).toBe("Busy · Reading the spec");

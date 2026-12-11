@@ -199,8 +199,9 @@ export function MemberCardHeader({member, hosts, titleID, onClose, pending, limi
       <div className="member-card-chips">
         {!managerOffline && (member.kind !== "human" || !presenceOnly) && <Badge tone={badge.tone} dot={presenceOnly} data-fixed={!presenceOnly && !resumes && (badge.kind === "busy" || badge.kind === "idle") || undefined} className={presenceOnly ? "person-presence-dot" : undefined} aria-hidden={presenceOnly || undefined}>{presenceOnly ? null : <span>{activityText}</span>}</Badge>}
         {managerOffline && <Badge tone="neutral">{t("memberCard.managerOfflineReported")} <Time value={member.worker!.reported_at}/></Badge>}
+        {managerOffline && member.mail_paused && <Badge tone="neutral">{t("memberRow.messagesPaused")}</Badge>}
         {!isManaged(member) && <MemberPresence member={member}/>}
-        {member.kind !== "human" && chipText && <Badge tone="neutral">{chipText}</Badge>}
+        {!managerOffline && member.kind !== "human" && chipText && <Badge tone="neutral">{chipText}</Badge>}
       </div>
       {isManaged(member) && !managerOffline && member.worker?.state !== "limited" && member.worker?.reason && <p className="member-card-reason">{member.worker.reason}</p>}
     </div>
@@ -221,7 +222,7 @@ type Fact = {label: string; value: React.ReactNode; historical?: boolean; role?:
 export function MemberCardBody({member, formatTime: render, changes = {}, managerOffline = false}: {member: Member; managerOffline?: boolean; formatTime?: (value: string) => ReactNode; changes?: Record<string, (() => void) | undefined>}) {
   const t = useT();
   const modelLabel = t("memberCard.fact.model");
-  const hidden = managerOffline ? [modelLabel, t("memberCard.fact.usage"), t("memberCard.fact.limits")] : [];
+  const hidden = managerOffline ? [modelLabel, t("memberCard.fact.usage"), t("memberCard.fact.limits"), t("memberCard.fact.subagents")] : [];
   const facts = memberFacts(member, render ?? ((value) => <Time value={value} />)).filter(fact => !hidden.includes(fact.label));
   for (const [label,edit] of Object.entries(changes)) if (edit && !facts.some(fact => fact.label === label)) facts.splice(label === modelLabel ? 0 : facts[0]?.label === modelLabel ? 1 : 0, 0, {label, value: t("memberCard.notReported")});
   const note = sessionNote(member, facts);
