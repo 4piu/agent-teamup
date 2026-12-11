@@ -13,8 +13,11 @@ func openManifest(path string) (*os.File, error) {
 	return os.Open(path)
 }
 
-func checkManifestExecutable(path string) error {
-	if !strings.EqualFold(filepath.Ext(path), ".exe") {
+// member is the name as the bundle declares it; path is the file it leads to.
+// The name is what the stage publishes, so it carries the program suffix; the
+// file's own type and execute access are judged on the file.
+func checkManifestExecutable(member, path string) error {
+	if !strings.EqualFold(filepath.Ext(member), ".exe") {
 		return errors.New("entrypoint is not a Windows executable")
 	}
 	info, err := os.Lstat(path)

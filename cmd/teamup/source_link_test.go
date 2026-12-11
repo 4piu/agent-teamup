@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/4piu/agent-teamup/internal/plugins"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,8 +38,9 @@ func TestFollowedInfoSeesALinkedPluginFolderAsAFolder(t *testing.T) {
 }
 
 func TestPluginSourceManifestFollowsLinkedMembers(t *testing.T) {
-	manifest := `{"manifest_version":%d,"plugin_id":"fixture.service","component_kind":"service","display_name":"Fixture","plugin_version":"1.0.0","protocol":{"min":%d,"max":%d},"entrypoint":{"executable":"bin/demo","arguments":[]},"operations":[]}`
-	manifest = fmt.Sprintf(manifest, plugins.ManifestVersion, plugins.PluginProtocolVersion, plugins.PluginProtocolVersion)
+	program := toolchain.ProgramName("demo")
+	manifest := `{"manifest_version":%d,"plugin_id":"fixture.service","component_kind":"service","display_name":"Fixture","plugin_version":"1.0.0","protocol":{"min":%d,"max":%d},"entrypoint":{"executable":"bin/%s","arguments":[]},"operations":[]}`
+	manifest = fmt.Sprintf(manifest, plugins.ManifestVersion, plugins.PluginProtocolVersion, plugins.PluginProtocolVersion, program)
 	build := func(t *testing.T, name string) (folder, outside string) {
 		t.Helper()
 		base := t.TempDir()
@@ -52,7 +54,7 @@ func TestPluginSourceManifestFollowsLinkedMembers(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(folder, "manifest.json"), []byte(manifest), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(folder, "bin", "demo"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		if err := os.WriteFile(filepath.Join(folder, "bin", program), []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		return folder, outside
@@ -82,7 +84,7 @@ func TestPluginSourceManifestFollowsLinkedMembers(t *testing.T) {
 	})
 	t.Run("linked program", func(t *testing.T) {
 		folder, outside := build(t, "plugin")
-		moveOut(t, filepath.Join(folder, "bin", "demo"), outside)
+		moveOut(t, filepath.Join(folder, "bin", program), outside)
 		if _, err := loadPluginSourceManifest(folder); err != nil {
 			t.Fatal(err)
 		}

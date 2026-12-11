@@ -18,7 +18,8 @@ func openManifest(path string) (*os.File, error) {
 	return os.NewFile(uintptr(fd), path), nil
 }
 
-func checkManifestExecutable(path string) error {
+// The member name only matters on Windows, where it must name a program.
+func checkManifestExecutable(_, path string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return fmt.Errorf("inspect executable: %w", err)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -321,4 +322,34 @@ func TestManifestSchemaAndDisclosureValidation(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A program member linked to a file with another suffix is judged by the
+// member's own name, the name the install publishes, and by the file's type
+// and access.
+func TestBundleExecutableLinkedToATargetWithAnotherSuffix(t *testing.T) {
+	root := t.TempDir()
+	member := filepath.Join(root, "bundle", "bin", programFileName("demo"))
+	target := filepath.Join(root, "outside", "demo.bin")
+	writeExecutable(t, target, filepath.Join(root, "marker"))
+	if err := os.MkdirAll(filepath.Dir(member), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, member); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	got, err := resolveBundleExecutable(filepath.Join(root, "bundle"), "bin/"+programFileName("demo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != member {
+		t.Fatalf("executable=%q, want the member %q", got, member)
+	}
+}
+
+func programFileName(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
 }

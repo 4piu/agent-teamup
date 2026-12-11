@@ -140,7 +140,7 @@ func resolveBundleExecutable(directory, declared string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve executable: %w", err)
 	}
-	if err := checkManifestExecutable(target); err != nil {
+	if err := checkManifestExecutable(candidate, target); err != nil {
 		return "", err
 	}
 	return candidate, nil
@@ -544,7 +544,7 @@ func resolveExecutable(manifestPath, declared string, checkResolvedContainment b
 	if relative && checkResolvedContainment && !pathWithinDirectory(manifestDirectory, canonical) {
 		return "", errors.New("relative executable resolves outside the manifest directory")
 	}
-	if err := checkManifestExecutable(canonical); err != nil {
+	if err := checkManifestExecutable(canonical, canonical); err != nil {
 		return "", err
 	}
 	return canonical, nil
