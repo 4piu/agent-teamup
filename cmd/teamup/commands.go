@@ -35,7 +35,7 @@ func runHelp(args []string) error {
 		return nil
 	}
 	topic := strings.Join(args, " ")
-	if args[0] != "connector" && !commandset.Has(topic) {
+	if args[0] != "connector" && topic != "web" && !commandset.Has(topic) {
 		return usageError(fmt.Sprintf("unknown help topic %q", topic))
 	}
 	var page string
@@ -65,12 +65,25 @@ selection only; existing enablement and running services are unchanged.
 	case "update":
 		page = "Usage: teamup update [--channel stable|dev]\n\nBring the teamup command, the core and the installed plugins up to the newest release in the project's channel. --channel switches the project to that channel first.\n"
 	case "web":
-		switch args[1] {
-		case "start":
+		switch topic {
+		case "web":
+			page = `Usage:
+  teamup web <command> [options]
+
+Manage the web page server.
+
+Commands:
+  start         Run the web page server in the background.
+  stop          Stop the web page server.
+  status        Show the web page server's address and pairing code.
+
+Run 'teamup help web <command>' for detailed usage.
+`
+		case "web start":
 			page = "Usage: " + webStartUsage + "\n\nRun the web page server in the background.\n"
-		case "stop":
+		case "web stop":
 			page = "Usage: " + webStopUsage + "\n\nStop the web page server.\n"
-		case "status":
+		case "web status":
 			page = "Usage: " + webStatusUsage + "\n\nShow the web page server's address and pairing code.\n"
 		}
 	case "delete":
