@@ -21,13 +21,11 @@ test.beforeEach(async ({request}) => {
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-test("the member card has one Conversation footer", async ({page}) => {
+test("the member card footer offers Conversation and Message", async ({page}) => {
   await load(page);
   const card = await openMemberCard(page, personRow(page, worker));
-  // one Conversation button for this online managed worker;
-  // the removed History and More actions controls stay absent.
   const foot = card.locator(".member-card-footer");
-  await expect(foot.getByRole("button")).toHaveCount(1);
+  await expect(foot.getByRole("button")).toHaveText(["Conversation", "Message"]);
   await expect(foot.getByRole("button", {name:"Conversation", exact:true})).toBeVisible();
   await expect(card.getByRole("button", {name:"History", exact:true})).toHaveCount(0);
   await expect(card.getByRole("button", {name: "More actions"})).toHaveCount(0);

@@ -199,7 +199,7 @@ test.describe("real room", () => {
 test("one foot and Conversation / Actions tabs, empty and failed actions", async ({page}) => {
   const fixture = await load(page); const panel = page.getByRole("dialog", {name: workerName, exact: true});
   const card = await openMemberCard(page, personRow(page, workerName));
-  await expect(card.locator(".member-card-footer").getByRole("button")).toHaveText(["Conversation"]);
+  await expect(card.locator(".member-card-footer").getByRole("button")).toHaveText(["Conversation", "Message"]);
   await card.getByRole("button", {name: "Conversation", exact: true}).click();
   await expect(panel.getByRole("tab")).toHaveText(["Conversation", "Actions"]);
   await expect(panel.getByRole("tab", {name: "Conversation", exact: true})).toHaveAttribute("aria-selected", "true");
@@ -208,7 +208,7 @@ test("one foot and Conversation / Actions tabs, empty and failed actions", async
   await page.request.post(`${mock}/test/live-event`, {data: {event_type: "host.updated", resource_type: "host", resource_id: "svc_00000000000000000000000001"}});
   await expect(personRow(page, workerName)).toContainText("Agent manager offline");
   const offline = await openMemberCard(page, personRow(page, workerName));
-  await expect(offline.locator(".member-card-footer").getByRole("button")).toHaveText(["Actions"]);
+  await expect(offline.locator(".member-card-footer").getByRole("button")).toHaveText(["Actions", "Message"]);
   await offline.getByRole("button", {name: "Actions", exact: true}).click();
   await expect(panel.getByRole("tab")).toHaveText(["Actions"]); await expect(panel.getByRole("tab")).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Escape");

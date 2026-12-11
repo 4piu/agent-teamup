@@ -70,7 +70,7 @@ test.describe("the card", () => {
     const tops = async (...els: Locator[]) => Promise.all(els.map(async e => (await e.first().boundingBox())!.y));
     const order = await tops(card.locator(".member-card-name"), card.getByText(description.slice(0, 40)), fact(card, "Model").locator("dt"), fact(card, "Auto-compact").locator("dt"), card.getByRole("button", {name: "Conversation", exact: true}));
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    await expect(card.locator(".member-card-footer").getByRole("button")).toHaveCount(1);
+    await expect(card.locator(".member-card-footer").getByRole("button")).toHaveText(["Conversation", "Message"]);
     await expect(fact(card, "Delivery")).toHaveCount(0); // only while paused
     await expect(fact(card, "Limits")).toContainText("not reported by"); // no windows
   });
