@@ -613,3 +613,116 @@ func mustBeGone(t *testing.T, path, what string) {
 		t.Fatalf("%s was not removed (%s): %v", what, path, err)
 	}
 }
+
+// installedBundleDir is the selected copy of the installed plugin.
+func installedBundleDir(t *testing.T, f *fixture) string {
+	t.Helper()
+	var found string
+	_ = filepath.WalkDir(filepath.Join(f.teamup(), "programs", "plugins"), func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && d.Name() == "manifest.json" && !strings.Contains(path, ".install-") {
+			found = filepath.Dir(path)
+		}
+		return nil
+	})
+	if found == "" {
+		t.Fatal("fixture precondition: the installed plugin has no bundle folder")
+	}
+	return found
+}
+
+func copyTree(t *testing.T, from, to string) {
+	t.Helper()
+	if err := filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(from, path)
+		target := filepath.Join(to, rel)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o700)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, info.Mode().Perm()|0o600)
+	}); err != nil {
+		t.Fatalf("fixture precondition: copy %s: %v", from, err)
+	}
+}
+
+// A same-version reinstall that was interrupted while the old copy was set
+// aside is finished by the next install, whichever state it was left in.
+func TestInterruptedReinstallIsRecovered(t *testing.T) {
+	for _, state := range []string{"old copy aside only", "both copies present"} {
+		t.Run(state, func(t *testing.T) {
+			f := newFixture(t)
+			bundle, entry := f.sessionManagerBundle()
+			if out, err := entryOut(f, entry, "install", bundle); err != nil {
+				t.Fatalf("fixture precondition: first install: %v\n%s", err, out)
+			}
+			final := installedBundleDir(t, f)
+			aside := filepath.Join(f.teamup(), "programs", "plugins", ".install-"+filepath.Base(final)+".replaced")
+			switch state {
+			case "old copy aside only":
+				if err := os.Rename(final, aside); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				copyTree(t, final, aside)
+			}
+			out, err := entryOut(f, entry, "install", bundle)
+			if err != nil {
+				t.Fatalf("the retried install did not recover (%s): %v\n%s", state, err, out)
+			}
+			noOwnerWords(t, "retried install", out)
+			if _, err := os.Stat(filepath.Join(final, "manifest.json")); err != nil {
+				t.Fatalf("the plugin's bundle is not in place after the retry: %v", err)
+			}
+			mustBeGone(t, aside, "the set-aside copy")
+			f.up()
+			f.must("plugin", "enable", sessionManagerID, "--json")
+			hostListed(f, f.operator())
+		})
+	}
+}
+
+// As the person's own user (a user namespace where they are root), an
+// entrypoint at 0655 installs; an unrelated link in the folder changes nothing.
+func TestEntrypointAt0655InstallsWithAnUnrelatedLink(t *testing.T) {
+	if err := exec.Command("unshare", "-U", "--map-root-user", "true").Run(); err != nil {
+		t.Skipf("user namespaces are not available here: %v", err)
+	}
+	for _, withLink := range []bool{false, true} {
+		name := "no link"
+		if withLink {
+			name = "unrelated link"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			bundle, entry := f.sessionManagerBundle()
+			program := filepath.Join(bundle, "teamup-session-manager")
+			if err := os.Chmod(program, 0o655); err != nil {
+				t.Fatal(err)
+			}
+			mustMode(t, program, 0o655)
+			if withLink {
+				if err := os.Symlink(filepath.Join(bundle, "THIRD_PARTY_NOTICES.txt"), filepath.Join(bundle, "LICENSE")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.Command("unshare", "-U", "--map-root-user", entry, "install", bundle)
+			cmd.Dir, cmd.Env = f.project, f.env
+			var out bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &out, &out
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("install with a 0655 entrypoint (%s) failed: %v\n%s", name, err, out.String())
+			}
+			noOwnerWords(t, "install", out.String())
+		})
+	}
+}
