@@ -52,9 +52,8 @@ type launchRecord struct {
 
 // servicePin is the validated bundle a service was last launched from. A
 // requested launch replaces it with the bundle selected when the request was
-// admitted; crash recovery relaunches it unchanged. The registration
-// fingerprints are checked again before each execution, so a missing or
-// modified bundle fails rather than switching to a later selection.
+// admitted; crash recovery keeps that selection. The manifest and
+// executable still have to be usable at launch.
 type servicePin struct {
 	registration Registration
 	manifest     Manifest

@@ -24,17 +24,44 @@ func buildTransactionCore(t *testing.T, commit string) string {
 }
 
 func TestDeferredActivationRollbackRestoresCoreAndRecord(t *testing.T) {
+	oldCore := buildTransactionCore(t, strings.Repeat("a", 40))
+	newCore := buildTransactionCore(t, strings.Repeat("b", 40))
+	t.Run("installed executable", func(t *testing.T) {
+		testDeferredActivationRollback(t, oldCore, newCore, false)
+	})
+	t.Run("locally replaced executable", func(t *testing.T) {
+		testDeferredActivationRollback(t, oldCore, newCore, true)
+	})
+}
+
+func testDeferredActivationRollback(t *testing.T, oldCore, newCore string, locallyReplaced bool) {
+	t.Helper()
 	root := t.TempDir()
 	if _, err := project.Init(context.Background(), root); err != nil {
 		t.Fatal(err)
 	}
-	oldCore := buildTransactionCore(t, strings.Repeat("a", 40))
 	if err := Install(Options{ProjectRoot: root, BinaryPath: oldCore, SourceKind: "file", SourceRef: oldCore, CallerDir: root, InitialChannel: toolchain.ChannelDev}); err != nil {
 		t.Fatal(err)
 	}
 	target := filepath.Join(root, ".teamup", "programs", "core", toolchain.ProgramName("teamup-core"))
-	oldBytes, _ := os.ReadFile(target)
-	oldRecord, _ := os.ReadFile(toolchain.Path(root))
+	oldBytes, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if locallyReplaced {
+		oldBytes = append(oldBytes, []byte("local change to the same build")...)
+		replacement := filepath.Join(filepath.Dir(target), toolchain.ProgramName("locally-edited"))
+		if err := os.WriteFile(replacement, oldBytes, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(replacement, target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldRecord, err := os.ReadFile(toolchain.Path(root))
+	if err != nil {
+		t.Fatal(err)
+	}
 	pending, err := toolchain.Read(root)
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +69,6 @@ func TestDeferredActivationRollbackRestoresCoreAndRecord(t *testing.T) {
 	if pending.Channel != toolchain.ChannelDev {
 		t.Fatalf("first pin channel = %q, want %q", pending.Channel, toolchain.ChannelDev)
 	}
-	newCore := buildTransactionCore(t, strings.Repeat("b", 40))
 	if err := Install(Options{ProjectRoot: root, BinaryPath: newCore, SourceKind: "file", SourceRef: newCore, CallerDir: root, DeferredDocument: &pending}); err != nil {
 		t.Fatal(err)
 	}

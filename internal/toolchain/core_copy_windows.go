@@ -70,8 +70,8 @@ func coreForLaunch(projectID, pinned string) (string, error) {
 	if copyInfo != nil && !copyInfo.Mode().IsRegular() {
 		return "", fmt.Errorf("launch copy %s must be a regular file", target)
 	}
-	if copyInfo == nil || copyInfo.Size() != sourceInfo.Size() || !copyInfo.ModTime().Equal(sourceInfo.ModTime()) {
-		if err := publishCoreCopy(pinned, target, sourceInfo); err != nil {
+	if !sameCoreCopyMetadata(sourceInfo, copyInfo) {
+		if err := publishCoreCopy(pinned, target, sourceInfo, copyInfo != nil); err != nil {
 			return "", err
 		}
 	}
@@ -79,7 +79,11 @@ func coreForLaunch(projectID, pinned string) (string, error) {
 	return target, nil
 }
 
-func publishCoreCopy(source, target string, sourceInfo os.FileInfo) error {
+func sameCoreCopyMetadata(source, copy os.FileInfo) bool {
+	return copy != nil && copy.Mode().IsRegular() && copy.Size() == source.Size() && copy.ModTime().Equal(source.ModTime())
+}
+
+func publishCoreCopy(source, target string, sourceInfo os.FileInfo, replacing bool) error {
 	in, err := project.OpenStateFile(source, windows.GENERIC_READ, windows.OPEN_EXISTING)
 	if err != nil {
 		return err
@@ -97,7 +101,17 @@ func publishCoreCopy(source, target string, sourceInfo os.FileInfo) error {
 	if err := os.Chtimes(temp.Name(), sourceInfo.ModTime(), sourceInfo.ModTime()); err != nil {
 		return err
 	}
-	return replacePin(temp.Name(), target)
+	if replacing {
+		return replacePin(temp.Name(), target)
+	}
+	err = localruntime.RenameExclusive(temp.Name(), target)
+	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) || errors.Is(err, windows.ERROR_FILE_EXISTS) {
+		// Another launcher can publish the same generation while we copy it.
+		if winner, statErr := os.Stat(target); statErr == nil && sameCoreCopyMetadata(sourceInfo, winner) {
+			return nil
+		}
+	}
+	return err
 }
 
 func IsCoreCopy(projectID, invoked string) bool {

@@ -433,7 +433,7 @@ func publishRecovery(root string, record installRecovery) error {
 	if err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(filepath.Dir(path), ".core-install-stage-")
+	temp, err := project.CreatePrivateTemp(filepath.Dir(path), ".core-install-stage-")
 	if err != nil {
 		return err
 	}
@@ -457,7 +457,7 @@ func publishRecovery(root string, record installRecovery) error {
 
 func recoverPending(root, target string) error {
 	path := recoveryPath(root)
-	info, err := os.Lstat(path)
+	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -495,9 +495,6 @@ func recoverPending(root, target string) error {
 	pinSHA := ""
 	if pinErr == nil {
 		pinSHA = doc.Core.ExecutableSHA256
-	}
-	if pinSHA != record.OldSHA256 && pinSHA != record.NewSHA256 {
-		return errors.New("toolchain pin changed outside pending install")
 	}
 	targetSHA, err := checkedDigest(target)
 	if err != nil {

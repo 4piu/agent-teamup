@@ -104,5 +104,5 @@ func makeSourceBuildRoot(root string) error {
 	if err := os.MkdirAll(filepath.Dir(root), 0o700); err != nil {
 		return err
 	}
-	return project.MakePrivateDirectory(root)
+	return project.MakePrivateDirectoryIfAbsent(root)
 }
