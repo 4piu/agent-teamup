@@ -223,6 +223,12 @@ func TestConnectorConfigThroughPersonsLink(t *testing.T) {
 		if !strings.Contains(out+errOut, c.at) {
 			t.Fatalf("%s: the refusal does not name %s:\n%s\n%s", c.app, c.at, out, errOut)
 		}
+		if info, err := os.Lstat(c.at); err != nil || info.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("%s: the refused link at %s was replaced: %v %v", c.app, c.at, info, err)
+		}
+		if _, err := os.Lstat(c.target); err == nil {
+			t.Fatalf("%s: the refused link's target %s was created", c.app, c.target)
+		}
 		noOwnerWords(t, c.app+" refusal", out+errOut)
 		t.Logf("%s: dangling link refused: %s%s", c.app, out, errOut)
 	}
@@ -451,5 +457,119 @@ func TestDeleteWithCoreDifferentFromItsPin(t *testing.T) {
 	noOwnerWords(t, "delete", out+errOut)
 	if _, err := os.Lstat(filepath.Join(f.teamup(), "data", "room.sqlite3")); err == nil {
 		t.Fatal("the room database was not removed")
+	}
+}
+
+// A member whose links loop is refused in plain words naming it.
+func TestChosenPluginMemberLinkLoopRefused(t *testing.T) {
+	f := newFixture(t)
+	bundle, entry := f.sessionManagerBundle()
+	notices := filepath.Join(bundle, "THIRD_PARTY_NOTICES.txt")
+	loop := filepath.Join(bundle, "loop-b")
+	if err := os.Remove(notices); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(loop, notices); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(notices, loop); err != nil {
+		t.Fatal(err)
+	}
+	out, err := entryOut(f, entry, "install", bundle)
+	if err == nil {
+		t.Fatalf("a member whose links loop was accepted:\n%s", out)
+	}
+	if !strings.Contains(out, "THIRD_PARTY_NOTICES.txt") {
+		t.Fatalf("the refusal does not name the member:\n%s", out)
+	}
+	noOwnerWords(t, "refusal", out)
+	t.Logf("refused: %s", out)
+}
+
+// Reinstalling over edited files puts the package's files back, and a program
+// the person hard-linked to a file outside the bundle keeps that file's mode.
+func TestSameVersionReinstallKeepsOutsideHardLinkMode(t *testing.T) {
+	f := newFixture(t)
+	bundle, entry := f.sessionManagerBundle()
+	if out, err := entryOut(f, entry, "install", bundle); err != nil {
+		t.Fatalf("fixture precondition: first install: %v\n%s", err, out)
+	}
+	var program string
+	_ = filepath.WalkDir(filepath.Join(f.teamup(), "programs", "plugins"), func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.Name() == "teamup-session-manager" {
+			program = path
+		}
+		return nil
+	})
+	if program == "" {
+		t.Fatal("fixture precondition: the installed plugin has no program")
+	}
+	data, err := os.ReadFile(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(f.root, "my-own-copy")
+	if err := os.WriteFile(outside, data, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(outside, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(program); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(outside, program); err != nil {
+		t.Fatal(err)
+	}
+	out, err := entryOut(f, entry, "install", bundle)
+	if err != nil {
+		t.Fatalf("reinstall over a hard-linked program failed: %v\n%s", err, out)
+	}
+	noOwnerWords(t, "reinstall", out)
+	info, err := os.Stat(outside)
+	if err != nil || info.Mode().Perm() != 0o750 {
+		t.Fatalf("the person's own file changed mode: %v %v", info, err)
+	}
+	if got, err := os.ReadFile(program); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("the program is not the package's: %v", err)
+	}
+}
+
+// Deleting a project still works when an installed plugin's file was edited or
+// its mode changed by hand.
+func TestDeleteWithEditedPluginFiles(t *testing.T) {
+	f := newFixture(t)
+	bundle, entry := f.sessionManagerBundle()
+	if out, err := entryOut(f, entry, "install", bundle); err != nil {
+		t.Fatalf("fixture precondition: install: %v\n%s", err, out)
+	}
+	f.up()
+	f.down()
+	edited := 0
+	_ = filepath.WalkDir(filepath.Join(f.teamup(), "programs", "plugins"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if d.Name() == "THIRD_PARTY_NOTICES.txt" {
+			_ = os.Chmod(path, 0o666)
+			_ = os.WriteFile(path, []byte("edited by hand\n"), 0o666)
+			edited++
+		}
+		if d.Name() == "manifest.json" {
+			_ = os.Chmod(path, 0o600)
+			edited++
+		}
+		return nil
+	})
+	if edited < 2 {
+		t.Fatalf("fixture precondition: edited %d plugin files", edited)
+	}
+	out, errOut, code := f.run("delete", "--yes")
+	if code != 0 {
+		t.Fatalf("delete with edited plugin files exited %d\n%s\n%s", code, out, errOut)
+	}
+	noOwnerWords(t, "delete", out+errOut)
+	if _, err := os.Lstat(filepath.Join(f.teamup(), "programs", "plugins", sessionManagerID)); err == nil {
+		t.Fatal("the plugin's folder was not removed")
 	}
 }
