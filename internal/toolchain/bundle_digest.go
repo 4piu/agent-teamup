@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -22,6 +23,19 @@ const (
 // executable bit, and file byte in WalkDir order. A changed ancillary file
 // therefore invalidates the selected bundle before another process starts.
 func BundleDigest(root string) (string, error) {
+	return bundleDigest(root, "")
+}
+
+// BundleDigestForInstall fingerprints the source as it will be published.
+// The Unix installer gives the validated entrypoint owner-execute permission.
+func BundleDigestForInstall(root, entrypoint string) (string, error) {
+	if runtime.GOOS == "windows" {
+		return BundleDigest(root)
+	}
+	return bundleDigest(root, entrypoint)
+}
+
+func bundleDigest(root, installedEntrypoint string) (string, error) {
 	hash := sha256.New()
 	files, directories, total := 0, 0, int64(0)
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
@@ -71,7 +85,7 @@ func BundleDigest(root string) (string, error) {
 		}
 		binary.BigEndian.PutUint64(size[:], uint64(info.Size()))
 		_, _ = hash.Write(size[:])
-		if info.Mode().Perm()&0o100 != 0 {
+		if rel == installedEntrypoint || info.Mode().Perm()&0o100 != 0 {
 			_, _ = hash.Write([]byte{1})
 		} else {
 			_, _ = hash.Write([]byte{0})

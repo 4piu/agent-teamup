@@ -133,7 +133,7 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	if err := project.MakePrivateDirectoryIfAbsent(pluginsRoot); err != nil {
 		return Result{}, err
 	}
-	digest, err := toolchain.BundleDigest(source)
+	digest, err := toolchain.BundleDigestForInstall(source, executableRel)
 	if err != nil {
 		return Result{}, err
 	}
@@ -149,6 +149,11 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	if err != nil {
 		return Result{}, err
 	}
+	// The source entrypoint passed the access check. Record the marker that
+	// copyBundle will publish so the staged receipt can verify it.
+	entrypoint := receipt.Files[executableRel]
+	entrypoint.Executable = true
+	receipt.Files[executableRel] = entrypoint
 	// Re-read identity after hashing the complete source. A source that changes
 	// during acquisition is rejected again after the recorded copy is made.
 	validatedManifest, err := plugins.LoadManifest(filepath.Join(source, "manifest.json"))
