@@ -33,10 +33,11 @@ var (
 )
 
 type webServerFile struct {
-	PID     int    `json:"pid"`
-	Address string `json:"address"`
-	Listen  string `json:"listen"`
-	Pairing struct {
+	PID       int    `json:"pid"`
+	StartedAt string `json:"started_at"`
+	Address   string `json:"address"`
+	Listen    string `json:"listen"`
+	Pairing   struct {
 		State string    `json:"state"`
 		Code  string    `json:"code"`
 		Until time.Time `json:"until"`
@@ -115,6 +116,11 @@ func TestWebServerTerminalLifecycle(t *testing.T) {
 			assertWebServerClosed(t, project, statusFile.PID)
 			expectWebCommand(t, run, "Web page server: stopped\n", false, "web", "status")
 			expectWebCommand(t, run, "The web page server isn't running.\n", false, "web", "stop")
+			if transport == "local terminal" {
+				t.Run("stale stop request", func(t *testing.T) {
+					assertWebServerIgnoresStaleStop(t, project, run, statusFile)
+				})
+			}
 		})
 	}
 
@@ -215,7 +221,8 @@ func loadWebServerFile(project string) (webServerFile, error) {
 	if err := json.Unmarshal(data, &record); err != nil {
 		return record, err
 	}
-	if record.PID <= 0 || record.Address == "" || record.Listen == "" || record.Pairing.State != "code" || record.Pairing.Code == "" || record.Pairing.Until.IsZero() {
+	_, startedErr := time.Parse(time.RFC3339, record.StartedAt)
+	if record.PID <= 0 || startedErr != nil || record.Address == "" || record.Listen == "" || record.Pairing.State != "code" || record.Pairing.Code == "" || record.Pairing.Until.IsZero() {
 		return record, fmt.Errorf("incomplete running server record: %+v", record)
 	}
 	return record, nil
@@ -228,6 +235,53 @@ func readWebServerFile(t *testing.T, project string) webServerFile {
 		t.Fatal(err)
 	}
 	return record
+}
+
+func assertWebServerIgnoresStaleStop(t *testing.T, project string, run func(...string) ([]byte, error), stopped webServerFile) {
+	t.Helper()
+	requestPath := filepath.Join(webServerDirectory(project), "stop-request.json")
+	request, err := os.CreateTemp(filepath.Dir(requestPath), ".stop-request-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(request.Name())
+	payload := struct {
+		FormatVersion int    `json:"format_version"`
+		PID           int    `json:"pid"`
+		StartedAt     string `json:"started_at"`
+	}{FormatVersion: 1, PID: stopped.PID, StartedAt: stopped.StartedAt}
+	writeErr := json.NewEncoder(request).Encode(payload)
+	if err := errors.Join(writeErr, request.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(request.Name(), requestPath); err != nil {
+		t.Fatal(err)
+	}
+
+	output, err := run("web", "start")
+	if err != nil {
+		t.Fatalf("start with an old generation's stop request: %v: %s", err, output)
+	}
+	start := webStartLines.FindStringSubmatch(string(output))
+	if start == nil {
+		t.Fatalf("start with a stale request printed %q", output)
+	}
+	waitWebCondition(t, 3*time.Second, "stale stop request removal", func() bool {
+		_, err := os.Stat(requestPath)
+		return errors.Is(err, os.ErrNotExist)
+	})
+	replacement := readWebServerFile(t, project)
+	if replacement.PID == stopped.PID && replacement.StartedAt == stopped.StartedAt {
+		t.Fatalf("server generation after restart still matches the stale request: %+v", payload)
+	}
+	address, code := start[1], start[2]
+	expectWebCommand(t, run, "Web page server: running\nAddress: "+address+"\nPairing code: "+code+" (until "+start[3]+")\n", false, "web", "status")
+	pairWebServerBrowser(t, address, code)
+	expectWebCommand(t, run, "Web page server stopped.\n", false, "web", "stop")
+	assertWebServerClosed(t, project, replacement.PID)
+	if _, err := os.Stat(requestPath); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("stop request after shutdown: %v, want absent", err)
+	}
 }
 
 func assertWebServerClosed(t *testing.T, project string, pid int) {
