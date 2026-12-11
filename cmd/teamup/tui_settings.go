@@ -94,6 +94,20 @@ func tuiFormatValue(value any, unit string, never *int64) string {
 	}
 }
 
+func tuiNumber(value any) (int64, bool) {
+	switch value := value.(type) {
+	case int64:
+		return value, true
+	case float64:
+		return int64(value), true
+	case json.Number:
+		number, err := value.Int64()
+		return number, err == nil
+	default:
+		return 0, false
+	}
+}
+
 func tuiFormatNumber(value int64, unit string, never *int64) string {
 	if never != nil && value == *never {
 		return "Never"
@@ -231,7 +245,7 @@ func (m *tuiModel) editSetting(entry httpapi.ConfigEntry) tea.Cmd {
 			return save(text)
 		})
 	}
-	number, _ := strconv.ParseInt(fmt.Sprint(entry.Saved), 10, 64)
+	number, _ := tuiNumber(entry.Saved)
 	editNumber := func(value int64) tea.Cmd {
 		factor := tuiDisplayUnit(value, entry.Unit).factor
 		return m.edit(entry.Label, tuiFormatNumber(value, entry.Unit, nil), func(text string) tea.Cmd {
@@ -257,7 +271,7 @@ func (m *tuiModel) editSetting(entry httpapi.ConfigEntry) tea.Cmd {
 				if entry.Minimum != nil {
 					number = *entry.Minimum
 				}
-				if value, err := strconv.ParseInt(fmt.Sprint(entry.Default), 10, 64); err == nil && value != *entry.NeverValue {
+				if value, ok := tuiNumber(entry.Default); ok && value != *entry.NeverValue {
 					number = value
 				}
 			}

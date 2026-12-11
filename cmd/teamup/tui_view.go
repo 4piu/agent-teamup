@@ -44,9 +44,10 @@ func (m *tuiModel) View() string {
 			keys = "↑↓ scroll · Esc back"
 		}
 	} else if m.result != "" {
-		keys = m.result
+		keys = tuiSingleLine(m.result)
 		if m.details != "" {
-			keys += "   d details"
+			const hint = "   d details"
+			keys = ansi.Truncate(keys, m.width-ansi.StringWidth(hint), "…") + hint
 		}
 	} else if m.cancel != nil {
 		keys = []string{"◐", "◓", "◑", "◒"}[m.spinner%4] + " " + m.command.verb + "…"
@@ -113,13 +114,17 @@ func (m *tuiModel) body() []string {
 		case "confirm":
 			width := min(65, m.width)
 			text := tuiWrap(m.dialog.title, width-4)
+			if len(text) > height-3 {
+				text = text[:height-3]
+				text[len(text)-1] = ansi.Truncate(text[len(text)-1]+"…", width-4, "…")
+			}
 			no, yes := "[No]", "[Yes]"
 			if m.dialog.index == 0 {
 				no = "▸ " + no
 			} else {
 				yes = "▸ " + yes
 			}
-			box := tuiBox(append(text, "", no+"  "+yes), width)
+			box := tuiBox(append(text, no+"  "+yes), width)
 			pad := strings.Repeat(" ", (m.width-width)/2)
 			lines := make([]string, max(0, (height-len(box))/2))
 			for _, line := range box {
@@ -144,9 +149,9 @@ func (m *tuiModel) body() []string {
 		side = max(30, width/3)
 		width -= side + 1
 	}
-	var bottom []string
+	var bottom, inline []string
 	if m.dialog != nil {
-		bottom = m.inlineDialog(width, height)
+		inline = m.inlineDialog(width, height)
 	} else if side == 0 && len(help) != 0 {
 		bottom = tuiWrap(strings.Join(help, " · "), width)
 		if len(bottom) > 2 {
@@ -155,7 +160,7 @@ func (m *tuiModel) body() []string {
 		}
 	}
 	title := m.pageTitle()
-	space := height - len(bottom)
+	space := height - len(bottom) - len(inline)
 	if title != "" && space > 1 {
 		space--
 	}
@@ -174,11 +179,14 @@ func (m *tuiModel) body() []string {
 	}
 	labelWidth = min(labelWidth, width/2)
 	lines := make([]string, 0, height)
-	if title != "" && height-len(bottom) > 1 {
+	if title != "" && height-len(bottom)-len(inline) > 1 {
 		lines = append(lines, m.style(tuiSingleLine(title), "1"))
 	}
 	for i := offset; i < min(len(rows), offset+space); i++ {
 		lines = append(lines, m.rowLine(rows[i], i == index, labelWidth, width))
+		if i == index {
+			lines = append(lines, inline...)
+		}
 	}
 	for len(lines) < height-len(bottom) {
 		lines = append(lines, "")
@@ -211,7 +219,7 @@ func (m *tuiModel) rowLine(row tuiRow, selected bool, nameWidth, width int) stri
 	if row.heading || name == "" {
 		return marker + m.style(name+value, row.colour)
 	}
-	name = tuiFit(name, nameWidth)
+	name = tuiFit(m.style(name, row.colour), nameWidth)
 	if row.disabled != "" {
 		return marker + m.style(name+"  "+value, "2")
 	}

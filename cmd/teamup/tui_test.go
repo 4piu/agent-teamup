@@ -1,19 +1,11 @@
 package main
 
 import (
-	"bytes"
-	"context"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
-	"time"
-
-	"github.com/4piu/agent-teamup/internal/cli"
-	"github.com/4piu/agent-teamup/internal/project"
-	tea "github.com/charmbracelet/bubbletea"
 )
 
 func TestNoArgTerminalRequiresBothFileDescriptors(t *testing.T) {
@@ -55,143 +47,4 @@ func TestNoArgumentPTYLaunchesTUI(t *testing.T) {
 	}
 	// Keep the project's state isolated from the source checkout.
 	runNoArgumentPTY(t, binary, t.TempDir())
-}
-
-func TestQuoteArgvIsLosslessAndUsesOneCommand(t *testing.T) {
-	got := quoteArgv("/tmp/team up", []string{"service", "a b", "x'y", "$(touch nope)", ""})
-	want := `'/tmp/team up' service 'a b' 'x'"'"'y' '$(touch nope)' ''`
-	if got != want {
-		t.Fatalf("quote=%q want=%q", got, want)
-	}
-}
-
-func TestNothingRunsBeforeConfirmation(t *testing.T) {
-	m := newTUIModel("/definitely/not/executed")
-	m.setAction(tuiAction{ID: "server-up", Argv: []string{"start"}})
-	if m.runner != nil || m.screen != screenConfirm {
-		t.Fatal("action ran before confirmation")
-	}
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	m = updated.(*tuiModel)
-	if cmd != nil || m.runner != nil {
-		t.Fatal("back from confirmation ran action")
-	}
-}
-
-func TestDestroyNeedsTypedYesAndSuccessfulDestroyQuits(t *testing.T) {
-	m := newTUIModel("teamup")
-	m.status.Initialized = true
-	m.setAction(tuiAction{Destructive: true, Argv: []string{"delete", "--yes"}, ExitOnSuccess: true})
-	if m.screen != screenTypedConfirm {
-		t.Fatal("destroy skipped typed confirmation")
-	}
-	m.input.SetValue("no")
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	m = updated.(*tuiModel)
-	if m.screen != screenResult || !strings.Contains(m.result, "cancelled") {
-		t.Fatalf("result=%q", m.result)
-	}
-	m.action = tuiAction{ExitOnSuccess: true}
-	m.screen = screenOutput
-	updated, cmd := m.Update(childEvent{done: true})
-	m = updated.(*tuiModel)
-	if cmd == nil || !m.destroyed || m.result != "Teamup project destroyed." {
-		t.Fatalf("successful destroy did not exit with final message: %+v", m)
-	}
-}
-
-func TestCancellationReportActionTableCoversFrozenRows(t *testing.T) {
-	for _, id := range []string{"connector", "pause", "resume", "stop-task", "configure-worker", "server-up", "server-down", "server-status", "plugin-enable", "plugin-disable", "configure", "diagnostics", "version", "help", "destroy", "webui"} {
-		if len(actionCommandSamples[id]) == 0 {
-			t.Errorf("missing %s", id)
-		}
-	}
-}
-
-func TestActionMappingsResolveThroughRealCLIHelpParser(t *testing.T) {
-	core := map[string]bool{"connector": true, "agent": true, "service": true, "start": true, "stop": true, "status": true, "plugin": true, "check": true, "open": true}
-	manager := map[string]bool{"init": true, "install": true, "version": true, "help": true, "delete": true}
-	for id, argv := range actionCommandSamples {
-		if len(argv) == 0 {
-			t.Fatalf("%s has no argv", id)
-		}
-		var stdout, stderr bytes.Buffer
-		switch {
-		case core[argv[0]]:
-			if code := cli.Run([]string{"help", argv[0]}, func(string) string { return "" }, &stdout, &stderr); code != cli.ExitOK {
-				t.Fatalf("%s does not resolve through core CLI: %s", id, stderr.String())
-			}
-		case manager[argv[0]]:
-			if argv[0] != "help" {
-				if err := runHelp([]string{argv[0]}); err != nil {
-					t.Fatalf("%s does not resolve through manager CLI: %v", id, err)
-				}
-			}
-		default:
-			t.Fatalf("%s maps to unknown command %q", id, argv[0])
-		}
-	}
-}
-
-func TestChildCancellationInterruptsAndWaits(t *testing.T) {
-	path := testCommand(t, commandFixture{Interrupt: true, Exit: 7})
-	r, err := startChild(path, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.cancel()
-	timer := time.NewTimer(3 * time.Second)
-	defer timer.Stop()
-	for {
-		select {
-		case event := <-r.events:
-			if event.done {
-				if event.err == nil {
-					t.Fatal("interrupted child succeeded")
-				}
-				return
-			}
-		case <-timer.C:
-			t.Fatal("cancel did not wait for child exit")
-		}
-	}
-}
-
-func TestSessionManagerDisableUsesTypedConfirmationAndYesArg(t *testing.T) {
-	m := newTUIModel(testCommand(t, commandFixture{}))
-	m.tab, m.screen = pluginsTab, screenHome
-	m.plugins = []tuiAction{{Label: "teamup.session-manager", Enabled: true}}
-	m.Update(tea.KeyMsg{Type: tea.KeySpace})
-	if m.screen != screenTypedConfirm || m.action.Argv[len(m.action.Argv)-1] != "--yes" {
-		t.Fatalf("unsafe disable: screen=%v argv=%q", m.screen, m.action.Argv)
-	}
-}
-
-// The status address comes from the web plugin's release data path.
-func TestLRStatusShowsWebAddress(t *testing.T) {
-	for _, tc := range []struct{ name, data, want string }{
-		{"present", `{"port":4321}`, "http://127.0.0.1:4321/"},
-		{"absent", "", "unknown"},
-		{"bad", `{`, "unknown"},
-		{"zero", `{"port":0}`, "unknown"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			if _, err := project.Init(context.Background(), root); err != nil {
-				t.Fatal(err)
-			}
-			if tc.data != "" {
-				path := filepath.Join(root, ".teamup", "data", "plugins", "teamup.webui", "listen.json")
-				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(path, []byte(tc.data), 0600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if got := inspectTUIStatus(root).WebUI; got != tc.want {
-				t.Fatalf("WebUI=%q, want %q", got, tc.want)
-			}
-		})
-	}
 }

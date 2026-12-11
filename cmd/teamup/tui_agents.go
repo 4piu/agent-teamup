@@ -36,11 +36,11 @@ type tuiApp struct {
 }
 
 var tuiApps = [...]tuiApp{
-	{"claude", "Claude Code", "claude-code", "claude"},
+	{"claude", "Claude Code", "claude-stream-json", "claude"},
 	{"codex", "Codex", "codex-app-server", "codex"},
-	{"opencode", "OpenCode", "opencode", "opencode"},
-	{"copilot", "Copilot", "copilot", "copilot"},
-	{"antigravity", "Antigravity", "antigravity", "agy"},
+	{"opencode", "OpenCode", "opencode-service", "opencode"},
+	{"copilot", "Copilot", "copilot-acp", "copilot"},
+	{"antigravity", "Antigravity", "antigravity-acp", "agy"},
 }
 
 func readTUIAgents(executable, dir string, snapshot *tuiSnapshot) {
@@ -67,7 +67,11 @@ func readTUIAgents(executable, dir string, snapshot *tuiSnapshot) {
 				Items []struct{ State, Kind string }
 			}
 			err := tuiRead(executable, dir, &history, "agent", "history", agent.ID, "--limit", "1", "--json")
-			if err == nil && len(history.Items) > 0 {
+			if err != nil {
+				snapshot.agentsErr = err
+				return
+			}
+			if len(history.Items) > 0 {
 				first := history.Items[0]
 				agent.creating = first.State == "pending" && (first.Kind == "create" || first.Kind == "add_existing")
 			}

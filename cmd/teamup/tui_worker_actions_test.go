@@ -1,53 +1,73 @@
 package main
 
 import (
-	"strings"
+	"encoding/json"
+	"slices"
 	"testing"
+
+	"github.com/4piu/agent-teamup/internal/chat"
+	tea "github.com/charmbracelet/bubbletea"
 )
 
-func TestWorkerMenuUsesMemberAndBadge(t *testing.T) {
-	dir := t.TempDir()
-	path := testCommand(t, commandFixture{Default: `{"members":[{"id":"mem_worker","kind":"agent","display_name":"Developer","control_mode":"managed","mail_paused":false,"worker":{"state":"running","sub_state":"busy","host_id":"svc_host"}}]}`, Hosts: `{"hosts":[{"host_id":"svc_host","display_name":"Machine","adapters":[]}]}`})
-	m := newTUIModel(path)
-	m.cwd = dir
-	actions := m.workerActions()
-	if len(actions) != 1 || actions[0].Label != "Developer" || !strings.Contains(actions[0].Detail, "Working") {
-		t.Fatalf("actions=%+v", actions)
+func menuString(s string) *string { return &s }
+
+func menuAgentFixture(m *tuiModel) {
+	m.data.agents = []tuiAgent{{ID: "member", Name: "Helper", ControlMode: "managed", Presence: "online",
+		Worker: &chat.Worker{HostID: "host", Adapter: "codex-app-server", State: "running", Model: menuString("one"), Effort: menuString("low")}}}
+	m.data.hosts = []tuiHost{{ID: "host", Report: &chat.CapabilityReport{Adapters: []chat.AdapterCapabilities{
+		{Adapter: "codex-app-server", Available: true, DefaultModel: menuString("two"), Models: []chat.WorkerModelChoice{
+			{Model: "one", Efforts: []string{"low", "high"}}, {Model: "two"},
+		}},
+	}}}}
+	m.data.config.Templates = json.RawMessage(`{"one-codex":{"adapter":"codex-app-server"},"two-codex":{"adapter":"codex-app-server"}}`)
+}
+
+func TestMenuManagedAndOwnAgentControls(t *testing.T) {
+	m := menuFixture(t)
+	menuAgentFixture(m)
+	m.tab = agentsTab
+	menuEnter(t, m, "member")
+	menuContains(t, m.View(), "Helper", "Model", "Reasoning effort", "[Stop]", "Stop current task", "Remove from room")
+	m.data.hosts = nil
+	offline := menuRow(t, m, "model")
+	if offline.disabled != "Its agent manager is offline." {
+		t.Fatalf("model offline: %#v", offline)
 	}
-	m.chooseSelected(actions[0])
-	if m.formBinding != "mem_worker" {
-		t.Fatalf("selected %q", m.formBinding)
+	if cmd := menuEnter(t, m, "model"); cmd != nil || m.cancel != nil {
+		t.Fatal("disabled model was actionable")
+	}
+	m.data.agents[0].ControlMode = "byoc"
+	m.data.agents[0].Worker = nil
+	rows := m.rows()
+	if len(rows) != 3 || rows[0].id != "state" || rows[1].id != "messages" || rows[2].id != "remove" {
+		t.Fatalf("own-app rows: %#v", rows)
 	}
 }
 
-func TestWorkerPanelActionsRespectHostAndOwnership(t *testing.T) {
-	for _, tc := range []struct {
-		selected tuiAction
-		want     string
-	}{
-		{tuiAction{Managed: true}, "pause,start,stop,clear,compact,stop-task,model,remove"},
-		{tuiAction{Managed: true, HostOffline: true}, "pause,remove"},
-		{tuiAction{MailPaused: true}, "resume,remove"},
-	} {
-		actions := workerPanelActions("mem_worker", tc.selected)
-		ids := []string{}
-		for _, action := range actions {
-			ids = append(ids, action.ID)
-			if len(action.Argv) > 0 && (action.Argv[0] != "agent" || action.Argv[2] != "mem_worker") {
-				t.Fatalf("old route: %v", action.Argv)
-			}
-		}
-		if strings.Join(ids, ",") != tc.want {
-			t.Fatalf("%+v => %v", tc.selected, ids)
-		}
+func TestMenuCreateStartsWithTemplateAndDefaultModel(t *testing.T) {
+	m := menuFixture(t)
+	menuAgentFixture(m)
+	m.data.agents[0].Name = "Codex agent 1"
+	m.tab = agentsTab
+	menuEnter(t, m, "add")
+	menuContains(t, m.View(), "Add an agent", "Codex", "one-codex", "two-codex", "Enter choose")
+	menuSpecial(m, tea.KeyEnter)
+	if m.dialog.options[0].value != "two" {
+		t.Fatal("default model not first")
 	}
-	argv, err := configureWorkerArgv("mem_worker", "sonnet", "high")
-	if err != nil || strings.Join(argv, " ") != "agent model mem_worker --model sonnet --effort high" {
-		t.Fatalf("%v %v", argv, err)
+	menuSpecial(m, tea.KeyEnter)
+	if m.input.Value() != "Codex agent 2" {
+		t.Fatalf("default name %q", m.input.Value())
 	}
-	m := newTUIModel(testCommand(t, commandFixture{Exit: 1}))
-	m.tab, m.screen = agentsTab, screenHome
-	if !strings.Contains(m.View(), "+ Add an agent") {
-		t.Fatal("missing creation action")
+	menuKey(m, 'q')
+	if m.dialog == nil {
+		t.Fatal("q quit the name edit")
 	}
+	m.input.SetValue("Named Helper")
+	menuSpecial(m, tea.KeyEnter)
+	menuSpecial(m, tea.KeyEnter)
+	if !slices.Equal(m.command.args, []string{"agent", "create", "--template", "one-codex", "--folder", m.cwd, "--model", "two", "--name", "Named Helper"}) {
+		t.Fatalf("create command %q", m.command.args)
+	}
+	m.cancel()
 }

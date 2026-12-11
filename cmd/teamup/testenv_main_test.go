@@ -13,20 +13,22 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/testenv"
+	"github.com/mattn/go-isatty"
 )
 
 const commandFixtureEnv = "TEAMUP_CMD_TEAMUP_TEST_HELPER"
 
 type commandFixture struct {
-	Default     string               `json:"default,omitempty"`
-	Hosts       string               `json:"hosts,omitempty"`
-	History     string               `json:"history,omitempty"`
-	Exit        int                  `json:"exit,omitempty"`
-	Sleep       bool                 `json:"sleep,omitempty"`
-	Bytes       int                  `json:"bytes,omitempty"`
-	Interrupt   bool                 `json:"interrupt,omitempty"`
-	WriteStatus bool                 `json:"write_status,omitempty"`
-	Cases       []commandFixtureCase `json:"cases,omitempty"`
+	ReportInvocation bool                 `json:"report_invocation,omitempty"`
+	Default          string               `json:"default,omitempty"`
+	Hosts            string               `json:"hosts,omitempty"`
+	History          string               `json:"history,omitempty"`
+	Exit             int                  `json:"exit,omitempty"`
+	Sleep            bool                 `json:"sleep,omitempty"`
+	Bytes            int                  `json:"bytes,omitempty"`
+	Interrupt        bool                 `json:"interrupt,omitempty"`
+	WriteStatus      bool                 `json:"write_status,omitempty"`
+	Cases            []commandFixtureCase `json:"cases,omitempty"`
 }
 
 type commandFixtureCase struct {
@@ -43,11 +45,23 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+type commandInvocation struct {
+	Args      []string
+	Directory string
+	Terminal  bool
+}
+
 func runCommandFixture(raw string) int {
 	var fixture commandFixture
 	if err := json.Unmarshal([]byte(raw), &fixture); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
+	}
+	if fixture.ReportInvocation {
+		dir, _ := os.Getwd()
+		terminal := isatty.IsTerminal(os.Stdin.Fd()) || isatty.IsTerminal(os.Stdout.Fd()) || isatty.IsTerminal(os.Stderr.Fd())
+		_ = json.NewEncoder(os.Stdout).Encode(commandInvocation{Args: os.Args[1:], Directory: dir, Terminal: terminal})
+		return 0
 	}
 	if fixture.Interrupt {
 		interrupts := make(chan os.Signal, 1)

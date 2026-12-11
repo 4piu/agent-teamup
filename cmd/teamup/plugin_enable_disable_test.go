@@ -1,16 +1,26 @@
 package main
 
-import "testing"
+import (
+	"slices"
+	"testing"
 
-// A plugin's persistent on/off reads Enable and Disable in the menu.
-func TestPluginMenuActionsSayEnableAndDisable(t *testing.T) {
-	if got := pluginToggle(tuiAction{Label: "test.plugin", Enabled: true}); got.Label != "Disable test.plugin" || got.ID != "plugin-disable" {
-		t.Fatalf("enabled plugin action = %+v", got)
+	"github.com/4piu/agent-teamup/internal/plugins"
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+func TestMenuAgentManagerDisableRequiresConfirmation(t *testing.T) {
+	m := menuFixture(t)
+	m.tab = pluginsTab
+	m.data.plugins = []plugins.PluginStatus{{PluginID: plugins.SessionManagerPluginID, Enabled: true}}
+	menuEnter(t, m, plugins.SessionManagerPluginID)
+	if m.cancel != nil {
+		t.Fatal("disable ran before confirmation")
 	}
-	if got := pluginToggle(tuiAction{Label: "test.plugin"}); got.Label != "Enable test.plugin" || got.ID != "plugin-enable" {
-		t.Fatalf("disabled plugin action = %+v", got)
+	menuContains(t, m.View(), "Turn off the Agent manager?", "Its agents stop until you turn it", "on again.")
+	menuSpecial(m, tea.KeyRight)
+	menuSpecial(m, tea.KeyEnter)
+	if !slices.Equal(m.command.args, []string{"plugin", "disable", plugins.SessionManagerPluginID, "--yes"}) || m.command.result != "Agent manager turned off." {
+		t.Fatalf("disable command: %#v", m.command)
 	}
-	if got := pluginToggle(tuiAction{Label: "teamup.session-manager", Enabled: true}); got.Label != "Disable teamup.session-manager" || !got.Destructive {
-		t.Fatalf("agent manager action = %+v", got)
-	}
+	m.cancel()
 }

@@ -1,60 +1,82 @@
 package main
 
 import (
-	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/4piu/agent-teamup/internal/plugins"
+	tea "github.com/charmbracelet/bubbletea"
 )
 
-func TestMenuListsOnlyAgents(t *testing.T) {
-	root := t.TempDir()
-	for _, tc := range []struct {
-		members string
-		count   string
-	}{
-		{`{"id":"mem_owner","kind":"human","membership":"active"}`, "0"},
-		{`{"kind":"human"},{"id":"mem_a","kind":"agent","display_name":"A"},{"id":"mem_b","kind":"agent","display_name":"B","membership":"active"}`, "2"},
-		{`{"kind":"human"},{"id":"mem_a","kind":"agent","display_name":"A"},{"id":"mem_b","kind":"agent","display_name":"B","membership":"dismissed"}`, "1"},
-	} {
-		exe := testCommand(t, commandFixture{Default: `{"members":[` + tc.members + `]}`, Hosts: `{"hosts":[]}`})
-		m := newTUIModel(exe)
-		m.cwd = root
-		actions := m.workerActions()
-		count := 0
-		for _, a := range actions {
-			if strings.HasPrefix(a.ID, "worker-member:") {
-				count++
-			}
-		}
-		if fmt.Sprint(count) != tc.count {
-			t.Errorf("manage list count=%d want %s", count, tc.count)
-		}
+func TestMenuPluginNamesOriginsAndUpdateControl(t *testing.T) {
+	m := menuFixture(t)
+	m.tab = pluginsTab
+	m.data.plugins = []plugins.PluginStatus{
+		{PluginID: plugins.SessionManagerPluginID, DisplayName: "Teamup Session Manager", Enabled: true, ObservedVersion: "1.0.0", SourceKind: "dir"},
+		{PluginID: "teamup.webui", Enabled: true, ObservedVersion: "1.0.0", SourceKind: "release"},
+	}
+	m.data.room.Updates = []updateNotice{{Part: "teamup.webui", Installed: "1.0.0", Newest: "2.0.0"}, {Part: plugins.SessionManagerPluginID, Installed: "1.0.0", Newest: "2.0.0"}}
+	if got := menuRow(t, m, plugins.SessionManagerPluginID); got.name != "Agent manager" || got.value != "On  1.0.0  Built from source" || got.alternate != nil {
+		t.Fatalf("source plugin row: %#v", got)
+	}
+	m.selectRow("teamup.webui")
+	menuSpecial(m, tea.KeyDown)
+	if !m.alternate || *m.selection() != "teamup.webui" {
+		t.Fatal("update must be a separate selection on the same row")
+	}
+	menuSpecial(m, tea.KeyEnter)
+	if !slices.Equal(m.command.args, []string{"install", "webui@2.0.0"}) || m.command.result != "Web UI updated to 2.0.0." {
+		t.Fatalf("update command: %#v", m.command)
+	}
+	m.cancel()
+}
+
+func TestMenuDiagnosticsCreatesPrivateReport(t *testing.T) {
+	m := menuFixture(t)
+	m.executable = testCommand(t, commandFixture{Default: "report body\n"})
+	m.tab = helpTab
+	cmd := menuEnter(t, m, "report")
+	result := runMenuCommand(t, cmd)
+	if result.err != nil {
+		t.Fatal(result.err)
+	}
+	m.Update(result)
+	files, err := filepath.Glob(filepath.Join(m.cwd, "teamup-report-????????-??????.txt"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("report paths %v: %v", files, err)
+	}
+	b, err := os.ReadFile(files[0])
+	if err != nil || string(b) != "report body\n" {
+		t.Fatalf("report content %q: %v", b, err)
+	}
+	if stat, err := os.Stat(files[0]); err != nil || (runtime.GOOS != "windows" && stat.Mode().Perm() != 0600) {
+		t.Fatalf("report mode %v: %v", stat, err)
+	}
+	menuContains(t, m.View(), "Saved a diagnostics report to", filepath.Base(files[0]))
+	if strings.Contains(m.View(), "report body") {
+		t.Fatal("report output leaked into menu")
+	}
+	if err := saveTUIReport(files[0], "overwrite"); err == nil {
+		t.Fatal("report overwrote an existing file")
 	}
 }
 
-func TestTerminalMenuAgentBadgeSequence(t *testing.T) {
-	root := t.TempDir()
-	worker := `null`
-	history := `[{"kind":"create","state":"pending"}]`
-	hosts := `[{"host_id":"svc_h"}]`
-	for _, stage := range []struct{ state, sub, want string }{
-		{"creating", "", "Creating…"}, {"unreported", "", "Not reported yet"}, {"starting", "busy", "Starting"}, {"running", "idle", "Idle"}, {"running", "busy", "Working"}, {"offline", "busy", "Agent manager offline"},
-	} {
-		switch stage.state {
-		case "creating":
-		case "unreported":
-			history = `[]`
-		case "offline":
-			hosts = `[]`
-		default:
-			worker = fmt.Sprintf(`{"state":%q,"sub_state":%q,"host_id":"svc_h"}`, stage.state, stage.sub)
-		}
-		exe := testCommand(t, commandFixture{Default: fmt.Sprintf(`{"members":[{"id":"mem_w","kind":"agent","display_name":"Dev","control_mode":"managed","worker":%s}]}`, worker), Hosts: `{"hosts":` + hosts + `}`, History: `{"items":` + history + `}`})
-		m := newTUIModel(exe)
-		m.cwd = root
-		actions := m.workerActions()
-		if len(actions) != 1 || actions[0].Detail != stage.want {
-			t.Fatalf("stage %s actions=%+v", stage.state, actions)
-		}
+func runMenuCommand(t *testing.T, cmd tea.Cmd) tuiCommandResult {
+	t.Helper()
+	if cmd == nil {
+		t.Fatal("missing menu command")
 	}
+	batch, ok := cmd().(tea.BatchMsg)
+	if !ok || len(batch) != 2 {
+		t.Fatal("expected spinner and command")
+	}
+	result, ok := batch[1]().(tuiCommandResult)
+	if !ok {
+		t.Fatal("expected command result")
+	}
+	return result
 }

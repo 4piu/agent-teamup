@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/4piu/agent-teamup/internal/cli"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
@@ -59,14 +58,14 @@ func runTUI() error {
 
 type tuiStatus struct {
 	RootRefusal                error
-	ProjectPath, Server, WebUI string
+	ProjectPath, Server        string
 	Initialized, CoreInstalled bool
 }
 
 func (s tuiStatus) setUp() bool { return s.Initialized && s.CoreInstalled }
 
 func inspectTUIStatus(cwd string) tuiStatus {
-	s := tuiStatus{ProjectPath: cwd, Server: "unknown", WebUI: "unknown"}
+	s := tuiStatus{ProjectPath: cwd, Server: "unknown"}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	selected, err := project.Discover(ctx, cwd)
@@ -94,17 +93,18 @@ func inspectTUIStatus(cwd string) tuiStatus {
 
 		}
 	}
-	if address := cli.SavedRoomAddress(selected.Root); address != "" {
-		s.WebUI = address
-	}
 	return s
 }
 
 func queryJSON(executable, dir string, argv ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	timeout := 2 * time.Second
+	if len(argv) > 0 && argv[0] == "status" {
+		timeout += updateCheckTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, executable, argv...)
-	cmd.Dir = dir
+	cmd.Dir, cmd.WaitDelay = dir, time.Second
 	output, err := cmd.Output()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {

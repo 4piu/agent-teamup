@@ -110,7 +110,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		m.input.Width = max(1, min(m.width-8, 88))
+		m.resizeInput()
 	case tuiRefreshTick:
 		if m.tab == roomTab || m.tab == agentsTab {
 			return m, tea.Batch(tuiTick(), m.requestRefresh())
@@ -119,6 +119,9 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tuiSnapshot:
 		m.refreshing = false
 		m.data = msg
+		if msg.agentsErr == nil && msg.room.State == "running" && m.agentID != "" && m.currentAgent() == nil {
+			m.agentID, m.agentRow = "", ""
+		}
 		if m.refreshAgain {
 			m.refreshAgain = false
 			return m, m.requestRefresh()
@@ -235,13 +238,22 @@ func (m *tuiModel) rowIndex(rows []tuiRow) int {
 
 func (m *tuiModel) edit(title, value string, accept func(string) tea.Cmd) tea.Cmd {
 	m.dialog = &tuiDialog{kind: "edit", title: title, accept: accept}
+	m.resizeInput()
 	m.input.SetValue(value)
 	m.input.CursorEnd()
 	return m.input.Focus()
 }
 
+func (m *tuiModel) resizeInput() {
+	width := m.width
+	if width >= 100 {
+		width -= max(30, width/3) + 1
+	}
+	m.input.Width = max(1, width-6)
+}
+
 func (m *tuiModel) pick(title, current string, options []tuiChoice, accept func(string) tea.Cmd) tea.Cmd {
-	m.dialog = &tuiDialog{kind: "pick", title: title, options: options, accept: accept}
+	m.dialog = &tuiDialog{kind: "pick", title: title, options: options, current: -1, accept: accept}
 	for i, option := range options {
 		if option.value == current {
 			m.dialog.index, m.dialog.current = i, i
@@ -264,6 +276,9 @@ func (m *tuiModel) closeDialog() {
 func (m *tuiModel) dialogKey(key tea.KeyMsg) tea.Cmd {
 	d := m.dialog
 	if key.String() == "esc" {
+		if d.kind == "details" {
+			m.result, m.details = "", ""
+		}
 		m.closeDialog()
 		return nil
 	}
@@ -338,6 +353,7 @@ func (m *tuiModel) start(command tuiCommand) tea.Cmd {
 func tuiRun(ctx context.Context, executable, dir string, args []string) (string, string, error) {
 	child := exec.CommandContext(ctx, executable, args...)
 	child.Dir, child.WaitDelay = dir, 2*time.Second
+	prepareTUIChild(child)
 	var output, diagnostic bytes.Buffer
 	child.Stdout, child.Stderr = &output, &diagnostic
 	err := child.Run()
@@ -377,7 +393,13 @@ func (m *tuiModel) completed(result tuiCommandResult) tea.Cmd {
 		if command.fail != nil {
 			m.result = command.fail(reason)
 		}
-		m.details = strings.TrimSpace(result.output + "\n" + result.stderr)
+		m.details = result.output
+		if result.stderr != "" {
+			if m.details != "" && !strings.HasSuffix(m.details, "\n") {
+				m.details += "\n"
+			}
+			m.details += result.stderr
+		}
 		if m.details == "" {
 			m.details = reason
 		}
