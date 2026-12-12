@@ -46,7 +46,13 @@ func TestInstallWritesPluginSettingsFiles(t *testing.T) {
 		t.Fatalf("plugin.webui.json = %v, want %s", got, webuiDefaults)
 	}
 	keys, props := schemaKeys(t, "session-manager")
+	if len(keys) != 10 {
+		t.Fatalf("session manager schema has %d settings, want 10: %v", len(keys), keys)
+	}
 	got := s.fileJSON("plugin.session-manager.json")
+	if _, present := got["teamup_binary"]; present {
+		t.Fatalf("plugin.session-manager.json still holds the removed teamup_binary: %v", got)
+	}
 	if len(got) != len(keys) {
 		t.Fatalf("plugin.session-manager.json has %d keys, schema has %d: %v", len(got), len(keys), got)
 	}
@@ -221,6 +227,9 @@ func TestConfigShowListsPluginSettings(t *testing.T) {
 	}
 	for _, p := range []string{"session-manager", "webui"} { // short-name order
 		keys, props := schemaKeys(t, p)
+		if p == "session-manager" && len(keys) != 10 {
+			t.Fatalf("session manager schema has %d settings, want 10: %v", len(keys), keys)
+		}
 		file := s.fileJSON("plugin." + p + ".json")
 		for _, k := range keys {
 			prefix := p + "." + k + ": "
@@ -237,6 +246,15 @@ func TestConfigShowListsPluginSettings(t *testing.T) {
 				t.Fatalf("line\n%s\nwant\n%s", lines[i], want)
 			}
 		}
+	}
+	count := 0
+	for _, l := range lines {
+		if strings.HasPrefix(l, "session-manager.") {
+			count++
+		}
+	}
+	if count != 10 {
+		t.Fatalf("config show lists %d session-manager lines, want exactly 10:\n%s", count, text)
 	}
 	// The Web UI lines carry the spec's literal titles' descriptions.
 	for _, want := range []string{
@@ -392,4 +410,33 @@ func TestInstallRefusalsChangeNothing(t *testing.T) {
 		t.Fatalf("shared short name: exit %d\n%s", code, all)
 	}
 	sameSnapshot(t, "after the shared-name refusal", before, snapshot(t, filepath.Join(s.project, ".teamup")))
+}
+
+// A settings file that still holds the removed teamup_binary key is refused
+// like any unknown key, and the room lists the problem naming the key.
+func TestRemovedTeamupBinarySettingIsRefused(t *testing.T) {
+	s := newSandbox(t)
+	s.installPlugins("session-manager", "webui")
+	s.must("start")
+	_, errOut := s.refused("config", "set", "session-manager.teamup_binary", "/bin/true")
+	if problemLine(errOut, "plugin.session-manager.json", "/teamup_binary") == "" {
+		t.Fatalf("config set: no problem line naming plugin.session-manager.json and /teamup_binary:\n%s", errOut)
+	}
+	// By hand: the file holds the key; the room runs and lists the problem.
+	file := s.config("plugin.session-manager.json")
+	doc := s.fileJSON("plugin.session-manager.json")
+	doc["teamup_binary"] = ""
+	raw, _ := json.Marshal(doc)
+	if err := os.WriteFile(file, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.must("stop")
+	s.must("start")
+	if status := s.must("status", "--json"); !strings.Contains(status, `"state":"running"`) {
+		t.Fatalf("the room is not running:\n%s", status)
+	}
+	show := s.must("config", "show")
+	if problemLine(show, "plugin.session-manager.json", "/teamup_binary") == "" {
+		t.Fatalf("config show lists no problem naming plugin.session-manager.json and /teamup_binary:\n%s", show)
+	}
 }

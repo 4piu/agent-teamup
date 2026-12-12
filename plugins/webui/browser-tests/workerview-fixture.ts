@@ -35,7 +35,7 @@ export class WorkerviewRoom extends RealBrowserRoom {
     copyFileSync(process.env.WORKERVIEW_HOST_BIN!,join(bundle,"teamup-session-manager"));
     copyFileSync(process.env.WORKERVIEW_FAKE_CLAUDE!,fake);this.records=join(this.root,"bin","records");
     mkdirSync(join(this.project,".teamup/config"),{recursive:true,mode:0o700});
-    writeFileSync(join(this.project,".teamup/config/plugin.session-manager.json"),JSON.stringify({claude_binary:fake,codex_binary:"/bin/false",copilot_binary:"/bin/false",opencode_binary:"/bin/false",teamup_binary:this.manager}),{mode:0o600});
+    writeFileSync(join(this.project,".teamup/config/plugin.session-manager.json"),JSON.stringify({claude_binary:fake,codex_binary:"/bin/false",copilot_binary:"/bin/false",opencode_binary:"/bin/false"}),{mode:0o600});
     writeFileSync(join(this.project,".teamup/config/templates.json"),JSON.stringify({wv:{adapter:"claude-stream-json",model:"sonnet",reasoning_effort:"medium"}}),{mode:0o600});
     this.teamup("install",bundle);this.teamup("config","reload");this.teamup("plugin","enable","teamup.session-manager","--json");
     await expect.poll(async()=>{

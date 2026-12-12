@@ -25,7 +25,7 @@ class AntigravityRoom extends RealBrowserRoom {
     const config = join(this.project, ".teamup/config");
     writeFileSync(join(config, "plugin.session-manager.json"), JSON.stringify({
       claude_binary:"/bin/false", codex_binary:"/bin/false", copilot_binary:"/bin/false", opencode_binary:"/bin/false",
-      antigravity_binary:this.fake, teamup_binary:this.manager
+      antigravity_binary:this.fake
     }), {mode:0o600});
     writeFileSync(join(config, "templates.json"), JSON.stringify({antigravity:{adapter:"antigravity-acp", sandbox:"danger-full-access", model:"gemini-3.8-flash-low"}}), {mode:0o600});
     this.teamup("install", bundle); this.teamup("config", "reload");
