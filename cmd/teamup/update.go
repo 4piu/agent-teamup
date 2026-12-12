@@ -25,6 +25,16 @@ const updateHandoverFD = "TEAMUP_UPDATE_HANDOVER_FD"
 
 var errUpdateAlreadyReported = errors.New("the updated teamup command reported an update failure")
 
+func updateExitStatus(err error, stderr io.Writer) int {
+	if err == nil {
+		return 0
+	}
+	if !errors.Is(err, errUpdateAlreadyReported) {
+		_, _ = fmt.Fprintf(stderr, "teamup: %v\n", err)
+	}
+	return 1
+}
+
 // runUpdate brings the teamup command, the core and every installed
 // first-party plugin up to the newest release in the project's channel.
 // It reports one line per part.
@@ -365,7 +375,7 @@ func installManager(selected project.Project, release packageacquire.Release) (s
 	if canHandOver {
 		// Keep a private copy of the executable that passed the probe. The
 		// shared launcher can change immediately after publication.
-		dir, err := project.CreatePrivateTempDirectory(filepath.Dir(target), ".update-launcher-")
+		dir, err := project.CreatePrivateTempDirectory(stateDir, ".update-launcher-")
 		if err != nil {
 			return "", err
 		}

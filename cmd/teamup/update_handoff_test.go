@@ -113,7 +113,7 @@ func TestUpdateContinuesInPublishedLauncher(t *testing.T) {
 				t.Fatalf("unexpected invocation: %q", invocation)
 			}
 			copyPath := invocation[1]
-			if filepath.Base(copyPath) != filepath.Base(target) || filepath.Dir(filepath.Dir(copyPath)) != filepath.Dir(target) || copyPath == target {
+			if filepath.Base(copyPath) != filepath.Base(target) || filepath.Dir(filepath.Dir(copyPath)) != filepath.Join(selected.Root, ".teamup") || copyPath == target {
 				t.Fatalf("continuation did not run from a private launcher copy: %q", copyPath)
 			}
 			if _, err := os.Stat(filepath.Dir(copyPath)); !errors.Is(err, os.ErrNotExist) {
@@ -149,7 +149,7 @@ func TestUpdateReportsRemainingPartsWhenCheckedLauncherCannotStart(t *testing.T)
 	output := updateOutputFunc(func(p []byte) (int, error) {
 		// Remove the checked copy after publication and before child start.
 		requirePublishedUpdateStub(t, target, stub)
-		matches, err := filepath.Glob(filepath.Join(filepath.Dir(target), ".update-launcher-*", filepath.Base(target)))
+		matches, err := filepath.Glob(filepath.Join(selected.Root, ".teamup", ".update-launcher-*", filepath.Base(target)))
 		if err != nil || len(matches) != 1 {
 			t.Fatalf("checked launcher copies: %q (%v)", matches, err)
 		}
@@ -161,16 +161,16 @@ func TestUpdateReportsRemainingPartsWhenCheckedLauncherCannotStart(t *testing.T)
 		return stdout.Write(p)
 	})
 	err := updateProject(selected, updateOptions{channel: "dev"}, output, &stderr)
-	if err == nil || errors.Is(err, errUpdateAlreadyReported) {
-		t.Fatalf("start failure returned %v", err)
+	if code := updateExitStatus(err, &stderr); code != 1 {
+		t.Fatalf("start failure exit = %d (%v), want 1", code, err)
 	}
 	if got, want := stdout.String(), "teamup: none → 1.2.3-dev.202612120600\n"; got != want {
 		t.Fatalf("stdout = %q, want %q", got, want)
 	}
 	lines := strings.Split(strings.TrimSuffix(stderr.String(), "\n"), "\n")
 	parts := []string{"core", "teamup.session-manager", "teamup.webui"}
-	if len(lines) != len(parts) {
-		t.Fatalf("stderr = %q, want one diagnostic per remaining part", stderr.String())
+	if len(lines) != len(parts)+1 || lines[len(parts)] != "teamup: update did not finish" {
+		t.Fatalf("stderr = %q, want one diagnostic per remaining part and the update summary", stderr.String())
 	}
 	for i, part := range parts {
 		prefix := part + ": the updated teamup command couldn't be started: "
