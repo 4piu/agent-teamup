@@ -97,7 +97,7 @@ func TestStoppedConfigSetsTheLongestPluginPrefixAndDisplaysSchemaOrder(t *testin
 		t.Fatalf("plugin settings: %+v", plugin)
 	}
 	size := plugin.Entries[0]
-	if size.Key != "size" || string(size.Value) != "5" || string(size.Default) != "3" || size.Title != "Size" ||
+	if size.Key != "size" || size.Kind != "integer" || string(size.Value) != "5" || string(size.Default) != "3" || size.Title != "Size" ||
 		size.Unit != "count" || string(size.Minimum) != "1" || string(size.Maximum) != "5" {
 		t.Fatalf("size entry: %+v", size)
 	}
@@ -145,7 +145,7 @@ func TestConfigurationJSONKeepsSettingsWithoutASchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, diagnostic := run("show", "--json")
-	expected := `"plugins":{"acme.notes":{"short":"acme.notes","file":"plugin.acme.notes.json","entries":[{"key":"enabled","value":true},{"key":"label","value":"Notes"}]}}`
+	expected := `"plugins":{"acme.notes":{"short":"acme.notes","file":"plugin.acme.notes.json","entries":[{"key":"enabled","kind":"other","value":true},{"key":"label","kind":"other","value":"Notes"}]}}`
 	if code != ExitOK || diagnostic != "" || !strings.Contains(out, expected) {
 		t.Fatalf("show --json: %d %s %s", code, diagnostic, out)
 	}
