@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -148,35 +149,48 @@ func TestManagedCodexRecoversSameConversationAfterManagerKill(t *testing.T) {
 	}
 	touch(t, r.wrapper, "inbox-read")
 
-	// Hold the replacement manager's program for the instant the message is sent,
-	// so the mail is certainly admitted while no manager runs, and release it at
-	// once so the room's own retries recover the manager.
+	// The replacement manager is launched by the room as usual, but its program
+	// waits for a gate file before it becomes the real manager. The launch
+	// succeeds, so no restart attempt is spent, and the real manager cannot start
+	// until the message is in the room.
 	exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pids[0]))
 	if err != nil {
 		t.Fatalf("fixture precondition: the manager's program: %v", err)
 	}
-	restore := func() {
-		if err := os.Chmod(exe, 0o755); err != nil {
-			t.Fatalf("fixture precondition: restore the manager's program: %v", err)
+	real := exe + ".real"
+	gate := filepath.Join(r.f.root, "manager-gate")
+	openGate := func() {
+		if err := os.WriteFile(gate, nil, 0o600); err != nil && !os.IsExist(err) {
+			t.Fatalf("fixture precondition: open the manager gate: %v", err)
 		}
 	}
-	if err := os.Chmod(exe, 0o000); err != nil {
-		t.Fatalf("fixture precondition: hold the manager's program: %v", err)
+	t.Cleanup(openGate)
+	if err := os.Rename(exe, real); err != nil {
+		t.Fatalf("fixture precondition: move the manager's program: %v", err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(exe, 0o755) })
-	r.killHost()
+	script := "#!/bin/sh\nwhile [ ! -e '" + gate + "' ]; do sleep 0.05; done\nexec '" + real + "' \"$@\"\n"
+	if err := os.WriteFile(exe, []byte(script), 0o755); err != nil {
+		t.Fatalf("fixture precondition: gate the manager's program: %v", err)
+	}
+	for _, pid := range pids {
+		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && err != syscall.ESRCH {
+			t.Fatalf("fixture precondition: kill manager %d: %v", pid, err)
+		}
+	}
+	r.f.waitFor(30*time.Second, func() bool {
+		for _, pid := range pids {
+			if _, err := os.Stat(fmt.Sprintf("/proc/%d", pid)); err == nil {
+				return false
+			}
+		}
+		return true
+	}, "the original session manager has exited")
 	body := "(RECOVERY-MAIL) Read this once the manager is back."
 	sent := r.f.post(r.person, r.channel, m, body, nil)
-	old := map[int]bool{}
-	for _, p := range pids {
-		old[p] = true
+	if running := codexProcesses(r.f.root, real); len(running) != 0 {
+		t.Fatalf("fixture precondition: the real manager ran before the message was admitted: %v", running)
 	}
-	for _, p := range r.hostPIDs() {
-		if !old[p] {
-			t.Fatalf("fixture precondition: a replacement manager (pid %d) ran before the message was admitted", p)
-		}
-	}
-	restore()
+	openGate()
 
 	r.f.waitFor(180*time.Second, func() bool {
 		s, sub, _ := r.worker(m)
