@@ -126,27 +126,22 @@ func runVersion(args []string) error {
 		Core          *buildinfo.Info `json:"core,omitempty"`
 		Status        string          `json:"core_status"`
 	}{SchemaVersion: 1, Manager: versionInfo{Info: manager, Dirty: &dirty, UpdateHandover: true}, Status: "no_project"}
-	if selected, err := currentProject(); err == nil {
+	selected, projectErr := currentProject()
+	if projectErr == nil {
+		result.Status = "invalid"
 		path := corePath(selected.Root)
 		if _, err := os.Lstat(toolchain.Path(selected.Root)); errors.Is(err, os.ErrNotExist) {
 			if _, coreErr := os.Lstat(path); errors.Is(coreErr, os.ErrNotExist) {
 				result.Status = "not_installed"
-			} else {
-				result.Status = "invalid"
 			}
-		} else if err != nil {
-			result.Status = "invalid"
-		} else if err := toolchain.VerifyCore(selected.Root, path); err != nil {
-			if errors.Is(err, toolchain.ErrProjectChannelRemoved) {
-				return err
+		} else if err == nil && toolchain.VerifyCore(selected.Root, path) == nil {
+			if doc, err := toolchain.Read(selected.Root); err == nil {
+				result.Status = "selected"
+				result.Core = &buildinfo.Info{Name: buildinfo.Name, Version: doc.Core.Version, Commit: doc.Core.Commit, BuildTime: doc.Core.BuildTime}
 			}
-			result.Status = "invalid"
-		} else if doc, err := toolchain.Read(selected.Root); err == nil {
-			result.Status = "selected"
-			result.Core = &buildinfo.Info{Name: buildinfo.Name, Version: doc.Core.Version, Commit: doc.Core.Commit, BuildTime: doc.Core.BuildTime}
 		}
-	} else if !isNoProject(err) {
-		return err
+	} else if !isNoProject(projectErr) {
+		result.Status = "invalid"
 	}
 	if len(args) == 1 {
 		channel, err := readChannel()
@@ -161,7 +156,7 @@ func runVersion(args []string) error {
 		_, _ = fmt.Fprintf(os.Stdout, " (%s)", result.Core.Version)
 	}
 	_, _ = fmt.Fprintln(os.Stdout)
-	if selected, err := currentProject(); err == nil {
+	if projectErr == nil {
 		if doc, err := toolchain.Read(selected.Root); err == nil {
 			writeOrigins(os.Stdout, doc)
 		}

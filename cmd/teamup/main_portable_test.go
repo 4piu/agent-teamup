@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,7 +10,49 @@ import (
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/management"
+	"github.com/4piu/agent-teamup/internal/project"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 )
+
+func TestVersionReportsManagerWhenToolchainHasProjectChannel(t *testing.T) {
+	useTestConfig(t)
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	root := t.TempDir()
+	selected, err := project.Init(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(selected.Root)
+	core := corePath(selected.Root)
+	if err := os.MkdirAll(filepath.Dir(core), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(core, []byte("unused core"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(toolchain.Path(selected.Root), []byte(`{"channel":"stable"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, stderr := captureUpdateOutput(t)
+	if code := runCommand([]string{"version", "--json"}); code != 0 {
+		t.Fatalf("version --json exited %d: %s", code, readUpdateOutput(t, stderr))
+	}
+	output := readUpdateOutput(t, stdout)
+	var version struct {
+		Manager struct {
+			Name string `json:"name"`
+		} `json:"manager"`
+		Core       json.RawMessage `json:"core"`
+		CoreStatus string          `json:"core_status"`
+	}
+	if err := json.Unmarshal([]byte(output), &version); err != nil {
+		t.Fatalf("decode version output %q: %v", output, err)
+	}
+	if version.Manager.Name != "teamup" || version.CoreStatus != "invalid" || version.Core != nil {
+		t.Fatalf("expected launcher identity and invalid core status: %s", output)
+	}
+}
 
 func TestCheckEntryProtocolUsesBuildMinimum(t *testing.T) {
 	original := management.MinEntryProtocol
