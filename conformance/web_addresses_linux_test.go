@@ -13,7 +13,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -251,4 +253,69 @@ func TestMenuAddressRowListsEveryAddress(t *testing.T) {
 	menu.selectRow("Address", "")
 	menu.waitHelp(fmt.Sprintf("Listening on 0.0.0.0:%d. %s", port, strings.Join(all, " ")))
 	menu.quit()
+}
+
+// A foreground page on every network prints the other machines' addresses on
+// one line just before its status line.
+func TestForegroundWildcardPagePrintsOtherMachinesLine(t *testing.T) {
+	r := newAddressRoom(t, "addr-foreground")
+	port := freeLocalPort(t)
+	others, _ := otherMachineAddresses(t, port)
+	if len(others) == 0 {
+		t.Skip("this computer has no non-loopback interface address to list")
+	}
+	first := fmt.Sprintf("http://127.0.0.1:%d/", port)
+	command := exec.Command(r.h.manager, "open", "--listen", fmt.Sprintf("0.0.0.0:%d", port))
+	command.Dir, command.Env = r.project, r.h.env
+	terminal := startWebTerminal(t, command)
+	waitWebCondition(t, 15*time.Second, "foreground status line", func() bool {
+		return webForegroundLine.MatchString(terminal.output.String())
+	})
+	output := terminal.output.String()
+	listening := regexp.MustCompile(fmt.Sprintf(`Teamup Web UI is listening on (0\.0\.0\.0|\[::\]):%d\.`, port))
+	if !listening.MatchString(output) {
+		t.Errorf("the foreground page does not say it listens on every network at port %d: %q", port, output)
+	}
+	wantLines := []string{
+		"Press Ctrl-C to stop.",
+		"From another machine: " + strings.Join(others, ", "),
+		"Teamup Web UI: " + first + " · pairing code ",
+	}
+	remaining := output
+	for _, want := range wantLines {
+		index := strings.Index(remaining, want)
+		if index < 0 {
+			t.Errorf("missing or out-of-order foreground line %q in %q", want, output)
+			break
+		}
+		remaining = remaining[index+len(want):]
+	}
+	if _, err := terminal.master.Write([]byte{3}); err != nil {
+		t.Fatal(err)
+	}
+	terminal.finish(t)
+}
+
+// The room line follows the page server that is running, not the saved file.
+func TestRoomLineFollowsTheRunningPageServer(t *testing.T) {
+	r := newAddressRoom(t, "addr-precedence")
+	saved, running := freeLocalPort(t), freeLocalPort(t)
+	for running == saved {
+		running = freeLocalPort(t)
+	}
+	r.save(t, fmt.Sprintf(`{"listen_host":"127.0.0.1","port":%d}`, saved))
+	others, _ := otherMachineAddresses(t, running)
+	if len(others) == 0 {
+		t.Skip("this computer has no non-loopback interface address to list")
+	}
+	menuCommand(t, r.run, "start")
+	menuCommand(t, r.run, "web", "start", "--listen", fmt.Sprintf("0.0.0.0:%d", running))
+	menuCommand(t, r.run, "stop") // the room only; the page server keeps running
+	room := string(menuCommand(t, r.run, "start"))
+	lines := strings.Split(strings.TrimRight(room, "\n"), "\n")
+	wantOpen := fmt.Sprintf("Room running. Open it at http://127.0.0.1:%d/", running)
+	wantOthers := "From another machine: " + strings.Join(others, ", ")
+	if len(lines) < 2 || lines[len(lines)-2] != wantOpen || lines[len(lines)-1] != wantOthers {
+		t.Errorf("the room line must follow the running page server (port %d), not the saved file (port %d); want %q and %q:\n%s", running, saved, wantOpen, wantOthers, room)
+	}
 }

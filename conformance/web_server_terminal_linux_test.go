@@ -32,7 +32,7 @@ import (
 const webServerCode = `[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}`
 
 var (
-	webStartLines     = regexp.MustCompile(`^Web page server started\.\nAddress: (http://127\.0\.0\.1:[0-9]+/)\nPairing code: (` + webServerCode + `) \(until ([0-9]{2}:[0-9]{2}:[0-9]{2})\)(?:\n|$)`)
+	webStartLines     = regexp.MustCompile(`^Web page server started\.\nListening on 127\.0\.0\.1:[0-9]+\.\nAddress: (http://127\.0\.0\.1:[0-9]+/)\nPairing code: (` + webServerCode + `) \(until ([0-9]{2}:[0-9]{2}:[0-9]{2})\)(?:\n|$)`)
 	webForegroundLine = regexp.MustCompile(`Teamup Web UI: (http://127\.0\.0\.1:[0-9]+/) · pairing code (` + webServerCode + `) \(until [0-9]{2}:[0-9]{2}:[0-9]{2}\)`)
 )
 
@@ -101,7 +101,7 @@ func TestWebServerTerminalLifecycle(t *testing.T) {
 			if statusFile.Address != address || statusFile.Pairing.Code != strings.ReplaceAll(code, "-", "") {
 				t.Fatalf("startup lines and status file disagree: %q, %+v", output, statusFile)
 			}
-			expectWebCommand(t, run, "Web page server: running\nAddress: "+address+"\nPairing code: "+code+" (until "+start[3]+")\n", false, "web", "status")
+			expectWebCommand(t, run, webStatusText(address, code, start[3]), false, "web", "status")
 			expectWebCommand(t, run, "The web page server is already running at "+address+".\n", true, "web", "start")
 			expectWebCommand(t, run, "The web page server is already running; stop it first to change its address.\n", true, "open", "--listen", "127.0.0.1:0")
 			expectWebCommand(t, run, "Opened "+address+" in your browser.\n", false, "open")
@@ -350,7 +350,7 @@ func assertWebServerIgnoresStaleStop(t *testing.T, project string, run func(...s
 		t.Fatalf("server generation after restart still matches the stale request: %+v", payload)
 	}
 	address, code := start[1], start[2]
-	expectWebCommand(t, run, "Web page server: running\nAddress: "+address+"\nPairing code: "+code+" (until "+start[3]+")\n", false, "web", "status")
+	expectWebCommand(t, run, webStatusText(address, code, start[3]), false, "web", "status")
 	pairWebServerBrowser(t, address, code)
 	expectWebCommand(t, run, "Web page server stopped.\n", false, "web", "stop")
 	assertWebServerClosed(t, project, replacement.PID)
@@ -449,7 +449,14 @@ func testWebServerCodeExpiry(t *testing.T, run func(...string) ([]byte, error), 
 		newCode, newUntil = readCode()
 		return newCode != code && newUntil.After(until)
 	})
-	expectWebCommand(t, run, "Web page server: running\nAddress: "+address+"\nPairing code: "+newCode+" (until "+newUntil.Local().Format("15:04:05")+")\n", false, "web", "status")
+	expectWebCommand(t, run, webStatusText(address, newCode, newUntil.Local().Format("15:04:05")), false, "web", "status")
+}
+
+// webStatusText is `web status` for a running page on 127.0.0.1: the listener,
+// its one address and the pairing code.
+func webStatusText(address, code, until string) string {
+	listen := strings.TrimSuffix(strings.TrimPrefix(address, "http://"), "/")
+	return "Web page server: running\nListening on " + listen + ".\nAddress: " + address + "\nPairing code: " + code + " (until " + until + ")\n"
 }
 
 func waitWebCondition(t *testing.T, timeout time.Duration, condition string, ready func() bool) {
