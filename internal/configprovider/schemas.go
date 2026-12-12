@@ -211,5 +211,5 @@ func CheckPluginFileAgainst(schema, data []byte) error {
 	if p.Key == "" {
 		return errors.New(strings.TrimPrefix(p.Reason, ": "))
 	}
-	return fmt.Errorf("%s%s", p.Key, p.Reason)
+	return fmt.Errorf("%s: %s", p.Key, p.Reason)
 }

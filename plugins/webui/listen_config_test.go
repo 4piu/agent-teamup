@@ -20,6 +20,7 @@ import (
 type listenRoom struct {
 	mu       sync.Mutex
 	settings map[string]any
+	file     string
 	revision int
 	read     int
 	attempts []string
@@ -34,10 +35,19 @@ func newListenRoom(t *testing.T, room *listenRoom) ClientBootstrap {
 	if err != nil {
 		t.Fatal(err)
 	}
+	bootstrap := testBootstrap(t, listener.Addr().String())
+	room.file = filepath.Join(bootstrap.ProjectRoot, ".teamup", "config", "plugin.webui.json")
+	data, err := json.Marshal(room.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(room.file, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	server := &http.Server{Handler: http.HandlerFunc(room.serve)}
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(func() { _ = server.Close() })
-	return testBootstrap(t, listener.Addr().String())
+	return bootstrap
 }
 
 func (room *listenRoom) serve(w http.ResponseWriter, r *http.Request) {
@@ -61,9 +71,13 @@ func (room *listenRoom) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/config":
 		room.read++
+		plugins := map[string]any{}
+		if len(room.settings) > 0 {
+			plugins[webUIPluginID] = room.settings
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"revision": strconv.Itoa(room.revision),
-			"plugins":  map[string]any{webUIPluginID: room.settings},
+			"plugins":  plugins,
 		})
 	case r.Method == http.MethodPut && r.URL.Path == webUIConfigRoute:
 		var body struct {
@@ -91,6 +105,15 @@ func (room *listenRoom) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		port := body.Values["port"]
 		room.settings["port"] = port
+		data, err := json.Marshal(room.settings)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if err := os.WriteFile(room.file, data, 0o600); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		room.saved = append(room.saved, port)
 		room.revision++
 		io.WriteString(w, `{}`)
@@ -113,6 +136,53 @@ func startConfiguredForTest(t *testing.T, bootstrap ClientBootstrap, options Opt
 	}
 	t.Cleanup(func() { _ = instance.shutdown() })
 	return instance, done
+}
+
+func TestSavedListenSettingsMustBeReadableAndValidBeforeBind(t *testing.T) {
+	for _, test := range []struct {
+		name, document, reason string
+	}{
+		{name: "missing", reason: "file is missing"},
+		{name: "directory", reason: "is not a regular file"},
+		{name: "empty", reason: "is not valid JSON"},
+		{name: "invalid port", document: `{"port":65536}`, reason: "/port: "},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			room := &listenRoom{settings: map[string]any{}}
+			bootstrap := newListenRoom(t, room)
+			const file = ".teamup/config/plugin.webui.json"
+			path := filepath.Join(bootstrap.ProjectRoot, file)
+			switch test.name {
+			case "missing":
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			case "directory":
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if err := os.WriteFile(path, []byte(test.document), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			instance, err := newLauncher(bootstrap, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			listener, err := instance.bindConfigured(t.Context())
+			if listener != nil {
+				_ = listener.Close()
+				t.Fatalf("bound %s with an unusable settings file", listener.Addr())
+			}
+			if err == nil || !strings.HasPrefix(err.Error(), "Couldn't read the web page settings: "+file+": ") || !strings.Contains(err.Error(), test.reason) {
+				t.Fatalf("settings error = %v", err)
+			}
+		})
+	}
 }
 
 func TestRoomSettingsSaveTheChosenPortAndReuseIt(t *testing.T) {
@@ -139,7 +209,7 @@ func TestRoomSettingsSaveTheChosenPortAndReuseIt(t *testing.T) {
 	port, _ := strconv.Atoi(first.port)
 	room.mu.Lock()
 	defer room.mu.Unlock()
-	if second.listen != first.listen || room.read != 3 || fmt.Sprint(room.attempts) != "[0 1]" || fmt.Sprint(room.saved) != fmt.Sprint([]int{port}) {
+	if second.listen != first.listen || room.read != 2 || fmt.Sprint(room.attempts) != "[0 1]" || fmt.Sprint(room.saved) != fmt.Sprint([]int{port}) {
 		t.Fatalf("expected one saved port after a stale retry: %s -> %s, reads=%d, attempts=%v, saved=%v", first.listen, second.listen, room.read, room.attempts, room.saved)
 	}
 	if data, err := os.ReadFile(legacy); err != nil || string(data) != "obsolete" {
@@ -147,15 +217,43 @@ func TestRoomSettingsSaveTheChosenPortAndReuseIt(t *testing.T) {
 	}
 }
 
-func TestRoomSettingsOverrideDoesNotReadOrSaveTheListenerFields(t *testing.T) {
-	room := &listenRoom{settings: map[string]any{"listen_host": true, "port": "unused", "public_url": "https://example.com/room/"}}
+func TestListenOverrideRequiresValidSettingsWithoutAPublicURLOverride(t *testing.T) {
+	room := &listenRoom{settings: map[string]any{"listen_host": true, "port": "unused"}}
+	bootstrap := newListenRoom(t, room)
+	options := Options{Listen: "127.0.0.1:0"}
+	instance, err := newLauncher(bootstrap, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := instance.bindConfigured(t.Context())
+	if listener != nil {
+		_ = listener.Close()
+		t.Fatal("bound a listener with invalid saved settings")
+	}
+	if err == nil || !strings.Contains(err.Error(), "Couldn't read the web page settings: .teamup/config/plugin.webui.json: /listen_host: ") {
+		t.Fatalf("settings error = %v", err)
+	}
+	options.PublicURL = "https://example.com/room/"
+	explicit, _ := startConfiguredForTest(t, bootstrap, options)
+	if !strings.HasPrefix(explicit.listen, "127.0.0.1:") || explicit.publicAddress != options.PublicURL {
+		t.Fatalf("explicit settings bound %s, public address %s", explicit.listen, explicit.publicAddress)
+	}
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if room.read != 0 || len(room.attempts) != 0 {
+		t.Fatalf("reads %d, writes %v", room.read, room.attempts)
+	}
+}
+
+func TestListenOverrideUsesSavedPublicURLWithoutSavingPort(t *testing.T) {
+	room := &listenRoom{settings: map[string]any{"port": 0, "public_url": "https://example.com/room/"}}
 	instance, _ := startConfiguredForTest(t, newListenRoom(t, room), Options{Listen: "127.0.0.1:0"})
 	if !strings.HasPrefix(instance.listen, "127.0.0.1:") || instance.publicAddress != "https://example.com/room/" {
 		t.Fatalf("override bound %s, public address %s", instance.listen, instance.publicAddress)
 	}
 	room.mu.Lock()
 	defer room.mu.Unlock()
-	if room.read != 1 || len(room.attempts) != 0 {
+	if room.read != 0 || len(room.attempts) != 0 {
 		t.Fatalf("reads %d, writes %v", room.read, room.attempts)
 	}
 }
@@ -223,17 +321,14 @@ func TestRoomSettingsStopRetryingAfterASecondStaleResponse(t *testing.T) {
 	}
 }
 
-func TestBackgroundAccessLinesUseTheRoomSettingsFromStartup(t *testing.T) {
+func TestBackgroundAccessLinesUseTheSettingsFromStartup(t *testing.T) {
 	room := &listenRoom{settings: map[string]any{"port": 0}}
 	bootstrap := newListenRoom(t, room)
 	instance, done := startConfiguredForTest(t, bootstrap, Options{Background: true})
 	// The address in the edited file is identical to the direct listener.
 	// The room has not reloaded the edit.
-	folder := filepath.Join(bootstrap.ProjectRoot, ".teamup", "config")
-	if err := os.MkdirAll(folder, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(folder, "plugin.webui.json"), []byte(fmt.Sprintf(`{"public_url":%q}`, instance.publicAddress)), 0o600); err != nil {
+	edited := fmt.Sprintf(`{"port":%s,"public_url":%q}`, instance.port, instance.publicAddress)
+	if err := os.WriteFile(room.file, []byte(edited), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	status := webserver.Document{Listen: instance.listen, Address: instance.publicAddress, PID: os.Getpid(), StartedAt: instance.startedAt}
@@ -255,9 +350,6 @@ func TestBackgroundAccessLinesUseTheRoomSettingsFromStartup(t *testing.T) {
 	if lines := webserver.StartupAccessLines(bootstrap.DataPath, status); len(lines) != 0 {
 		t.Fatalf("the stopped launcher left its access notices: %v", lines)
 	}
-	room.mu.Lock()
-	room.settings["public_url"] = instance.publicAddress
-	room.mu.Unlock()
 	proxied, _ := startConfiguredForTest(t, bootstrap, Options{Background: true})
 	status = webserver.Document{Listen: proxied.listen, Address: proxied.publicAddress, PID: os.Getpid(), StartedAt: proxied.startedAt}
 	lines = webserver.StartupAccessLines(bootstrap.DataPath, status)

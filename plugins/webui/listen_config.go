@@ -1,11 +1,23 @@
 package webui
 
 import (
+	"context"
+	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
+	"path/filepath"
+	"strings"
 
+	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/plugins/webserver"
 )
+
+const listenSettingsFolder = ".teamup/config"
+
+//go:embed schemas/plugin.schema.json
+var listenSettingsSchema []byte
 
 type listenSettings struct {
 	Host      string         `json:"listen_host"`
@@ -13,36 +25,54 @@ type listenSettings struct {
 	PublicURL string         `json:"public_url"`
 }
 
-func (launcher *launcher) applySavedListenSettings(section json.RawMessage) error {
-	if len(section) == 0 {
-		return nil
+func (launcher *launcher) loadSavedListenSettings() error {
+	folder := filepath.Join(launcher.bootstrap.ProjectRoot, listenSettingsFolder)
+	data, err := configprovider.ReadPluginSettings(folder, webUIPluginID)
+	if err != nil {
+		return err
 	}
-	// An override bypasses decoding the corresponding saved fields.
-	var saved listenSettings
+	if data == nil {
+		return errors.New("file is missing")
+	}
+	if err := configprovider.CheckPluginFileAgainst(listenSettingsSchema, data); err != nil {
+		return err
+	}
+	saved := launcher.settings
+	if err := json.Unmarshal(data, &saved); err != nil {
+		return err
+	}
 	if launcher.options.Listen == "" {
-		saved.Host = launcher.settings.Host
-		if err := json.Unmarshal(section, &struct {
-			Host *string         `json:"listen_host"`
-			Port *webserver.Port `json:"port"`
-		}{&saved.Host, &saved.Port}); err != nil {
-			return fmt.Errorf("read Web UI listener: %w", err)
-		}
 		launcher.settings.Host, launcher.settings.Port = saved.Host, saved.Port
 	}
-	if launcher.options.PublicURL == "" {
-		if err := json.Unmarshal(section, &struct {
-			PublicURL *string `json:"public_url"`
-		}{&saved.PublicURL}); err != nil {
-			return fmt.Errorf("read Web UI public address: %w", err)
+	if launcher.options.PublicURL == "" && saved.PublicURL != "" {
+		parsed, err := parsePublicURL(saved.PublicURL)
+		if err != nil {
+			return err
 		}
-		if saved.PublicURL != "" {
-			parsed, err := parsePublicURL(saved.PublicURL)
-			if err != nil {
-				return err
-			}
-			launcher.public = &parsed
-			launcher.secureCookie = parsed.scheme == "https"
-		}
+		launcher.public = &parsed
+		launcher.secureCookie = parsed.scheme == "https"
 	}
 	return nil
+}
+
+func (launcher *launcher) bindConfigured(ctx context.Context) (net.Listener, error) {
+	if launcher.options.Listen != "" && launcher.options.PublicURL != "" {
+		return launcher.bind()
+	}
+	if err := launcher.loadSavedListenSettings(); err != nil {
+		file := listenSettingsFolder + "/" + configprovider.PluginFile(webUIPluginID)
+		return nil, fmt.Errorf("Couldn't read the web page settings: %s: %w", file, err)
+	}
+	listener, err := launcher.bind()
+	if err != nil {
+		return nil, err
+	}
+	if launcher.options.Listen == "" && launcher.settings.Port == 0 {
+		port := listener.Addr().(*net.TCPAddr).Port
+		if err := launcher.core.saveListenPort(ctx, port); err != nil {
+			reason := strings.TrimRight(err.Error(), ".")
+			fmt.Fprintf(launcherLog, "Couldn't save port %d in plugin.webui.json: %s. The next start picks a free port again.\n", port, reason)
+		}
+	}
+	return listener, nil
 }

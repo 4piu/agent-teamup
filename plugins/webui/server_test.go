@@ -269,6 +269,13 @@ func testBootstrapFor(t *testing.T, socketPath, projectID string) ClientBootstra
 	t.Helper()
 	root := t.TempDir()
 	prepareTestProject(t, root, projectID)
+	settingsFolder := filepath.Join(root, ".teamup", "config")
+	if err := os.MkdirAll(settingsFolder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(settingsFolder, "plugin.webui.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	config := filepath.Join(root, ".teamup", "data", "plugins", webUIPluginID)
 	return ClientBootstrap{
 		ConfigPath:      &config,
