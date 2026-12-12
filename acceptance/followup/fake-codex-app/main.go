@@ -150,6 +150,7 @@ func serve(conn net.Conn, dir string) {
 	var pmu sync.Mutex
 	pending := map[string]*mcpSpec{}
 	var mcpProc *exec.Cmd
+	var mcpInbox func()
 	defer func() {
 		if mcpProc != nil && mcpProc.Process != nil {
 			_ = syscall.Kill(-mcpProc.Process.Pid, syscall.SIGKILL)
@@ -172,6 +173,17 @@ func serve(conn net.Conn, dir string) {
 				ID     json.RawMessage `json:"id"`
 				Result json.RawMessage `json:"result"`
 			}
+			var note struct {
+				Method string `json:"method"`
+			}
+			if json.Unmarshal(sc.Bytes(), &note) == nil && note.Method == "turn/completed" {
+				pmu.Lock()
+				inbox := mcpInbox
+				pmu.Unlock()
+				if inbox != nil {
+					go inbox()
+				}
+			}
 			if json.Unmarshal(sc.Bytes(), &out) == nil && len(out.ID) > 0 && len(out.Result) > 0 {
 				pmu.Lock()
 				spec := pending[string(out.ID)]
@@ -179,9 +191,9 @@ func serve(conn net.Conn, dir string) {
 				pmu.Unlock()
 				if spec != nil {
 					go func(sp *mcpSpec) {
-						cmd := runMCP(dir, sp)
+						cmd, inbox := runMCP(dir, sp)
 						pmu.Lock()
-						mcpProc = cmd
+						mcpProc, mcpInbox = cmd, inbox
 						pmu.Unlock()
 					}(spec)
 				}
@@ -349,7 +361,7 @@ func stripMCP(msg []byte) ([]byte, *mcpSpec) {
 
 // runMCP starts the managed connector over MCP stdio and attaches the thread,
 // as a real app does for a thread whose config names the teamup server.
-func runMCP(dir string, spec *mcpSpec) *exec.Cmd {
+func runMCP(dir string, spec *mcpSpec) (*exec.Cmd, func()) {
 	cmd := exec.Command(spec.Command, spec.Args...)
 	cmd.Dir = spec.CWD
 	cmd.Env = os.Environ()
@@ -359,17 +371,18 @@ func runMCP(dir string, spec *mcpSpec) *exec.Cmd {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	in, err := cmd.StdinPipe()
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
 		frame(dir, "mcp", []byte("start failed: "+err.Error()))
-		return nil
+		return nil, nil
 	}
+	var callMu sync.Mutex
 	lines := bufio.NewReaderSize(out, 1<<20)
 	call := func(id int, method string, params any) {
 		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
@@ -393,8 +406,16 @@ func runMCP(dir string, spec *mcpSpec) *exec.Cmd {
 	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized", "params": map[string]any{}})
 	_, _ = in.Write(append(b, '\n'))
 	call(2, "tools/call", map[string]any{"name": "attach", "arguments": map[string]any{"native_subject": spec.Thread, "source": "resume"}, "_meta": map[string]any{"threadId": spec.Thread}})
-	go func() { _, _ = io.Copy(io.Discard, lines) }()
-	return cmd
+	// readInbox is the agent's inbox tool call after a turn: the result text is
+	// recorded as an "inbox -> " frame beside the others.
+	nextID := 10
+	readInbox := func() {
+		callMu.Lock()
+		defer callMu.Unlock()
+		nextID++
+		call(nextID, "tools/call", map[string]any{"name": "inbox", "arguments": map[string]any{"limit": 100}, "_meta": map[string]any{"threadId": spec.Thread}})
+	}
+	return cmd, readInbox
 }
 
 func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
