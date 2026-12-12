@@ -291,7 +291,21 @@ func TestPluginStatusUsesStateWords(t *testing.T) {
 		t.Errorf("detail block of a disabled plugin:\n%s", d)
 	}
 	menuCommand(t, r.run, "plugin", "enable", manager)
-	r.waitWords(t, manager, "Enabled · Running")
+	// While the service starts, the state line says so in plain words and never
+	// shows the raw availability value.
+	plain := regexp.MustCompile(`^Enabled · Running(, (starting|not ready|offline|not answering|status unknown))?$`)
+	for deadline := time.Now().Add(90 * time.Second); ; time.Sleep(300 * time.Millisecond) {
+		got := r.words(t, manager)
+		if !plain.MatchString(got) {
+			t.Fatalf("Agent manager after enable reads %q, want Enabled · Running with at most a plain availability word", got)
+		}
+		if got == "Enabled · Running" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Agent manager still reads %q after 90s", got)
+		}
+	}
 }
 
 // ---- the terminal menu --------------------------------------------------------
