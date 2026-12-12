@@ -84,12 +84,20 @@ func TestNewCodeLivesFullWindowAfterLatePairing(t *testing.T) {
 		"socket_path": socket, "plugin_id": "teamup.webui", "config_path": data, "data_path": data})
 	cmd := exec.Command(webui, "--listen", "127.0.0.1:0")
 	cmd.Dir = root
+	// The launcher reads the project's saved settings and checks them against the
+	// installed schema, as the manager launches it.
+	if err := os.MkdirAll(filepath.Join(root, ".teamup", "config"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".teamup", "config", "plugin.webui.json"), []byte(`{"listen_host":"127.0.0.1","port":0,"public_url":""}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, value := range f.env {
 		if !strings.HasPrefix(value, "TEAMUP_") {
 			cmd.Env = append(cmd.Env, value)
 		}
 	}
-	cmd.Env = append(cmd.Env, "TEAMUP_CLIENT_BOOTSTRAP_FD=3", "PATH="+bin+":"+os.Getenv("PATH"))
+	cmd.Env = append(cmd.Env, "TEAMUP_WEBUI_SETTINGS_SCHEMA="+filepath.Join(f.repoRoot(), "plugins", "webui", "schemas", "plugin.schema.json"), "TEAMUP_CLIENT_BOOTSTRAP_FD=3", "PATH="+bin+":"+os.Getenv("PATH"))
 	cmd.ExtraFiles = []*os.File{input}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var log lockedLauncherLog

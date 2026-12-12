@@ -123,9 +123,21 @@ func TestRefusedPortWriteKeepsServing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	schema, err := filepath.Abs(filepath.Join("..", "..", "plugins", "webui", "schemas", "plugin.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The launcher reads the project's saved settings and checks them against the
+	// installed schema, as the manager launches it.
+	if err := os.MkdirAll(filepath.Join(s.project, ".teamup", "config"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.project, ".teamup", "config", "plugin.webui.json"), []byte(`{"listen_host":"127.0.0.1","port":0,"public_url":""}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command(pluginPrograms["webui"])
 	cmd.Dir = s.project
-	cmd.Env = append(append([]string{}, s.env...), "TEAMUP_CLIENT_BOOTSTRAP_FD=3", "PATH="+bin+":"+os.Getenv("PATH"))
+	cmd.Env = append(append([]string{}, s.env...), "TEAMUP_WEBUI_SETTINGS_SCHEMA="+schema, "TEAMUP_CLIENT_BOOTSTRAP_FD=3", "PATH="+bin+":"+os.Getenv("PATH"))
 	cmd.ExtraFiles = []*os.File{input}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var log, stderrLog lockedLog
