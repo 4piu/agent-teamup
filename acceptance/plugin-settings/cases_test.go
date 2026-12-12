@@ -99,6 +99,10 @@ func TestA2PortSavedAndRoomLine(t *testing.T) {
 	if line := s.must("start"); !strings.Contains(line, "Room running. Open it at "+want) {
 		t.Fatalf("room line does not show %s:\n%s", want, line)
 	}
+	// The terminal status screen (`teamup` alone in the project) shows it too.
+	if screen := s.must(); !strings.Contains(screen, "Room     "+want) {
+		t.Fatalf("status screen address line does not show %s:\n%s", want, screen)
+	}
 }
 
 // A-3: a listen host set with the room running and stopped, then the page
@@ -246,13 +250,9 @@ func TestA6ConfigShow(t *testing.T) {
 			t.Fatalf("missing line:\n%s", want)
 		}
 	}
-	// --json: the plugins object may sit at the top or in "configuration".
-	plugins, _ := out["plugins"].(map[string]any)
-	if plugins == nil {
-		if c, ok := out["configuration"].(map[string]any); ok {
-			plugins, _ = c["plugins"].(map[string]any)
-		}
-	}
+	// --json: the plugins object is inside "configuration", keyed by full id.
+	configuration, _ := out["configuration"].(map[string]any)
+	plugins, _ := configuration["plugins"].(map[string]any)
 	for id, p := range map[string]string{"teamup.session-manager": "session-manager", "teamup.webui": "webui"} {
 		entry, _ := plugins[id].(map[string]any)
 		if entry == nil {
@@ -317,7 +317,7 @@ func TestA7OldFolder(t *testing.T) {
 	show := s.must("config", "show")
 	for _, want := range []string{
 		"config/plugins/: no longer read; move teamup.session-manager.json to plugin.session-manager.json",
-		"config/plugins/: no longer read; move x.json to ",
+		"config/plugins/: no longer read; move x.json to plugin.x.json",
 	} {
 		if !strings.Contains(show, want) {
 			t.Fatalf("config show lacks problem line %q:\n%s\nstart said:\n%s", want, show, startOut)

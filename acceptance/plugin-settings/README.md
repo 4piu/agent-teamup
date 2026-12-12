@@ -12,7 +12,7 @@ Run: `go test -tags acceptance ./acceptance/plugin-settings -count=1 -v`
 | Test | Cases | Route |
 |---|---|---|
 | `TestA1InstallWritesDefaults` | install writes one short file per plugin | CLI install, read `.teamup/config/` |
-| `TestA2PortSavedAndRoomLine` | page saves its port; room line | `web start`, `web stop`, `stop`, `start` |
+| `TestA2PortSavedAndRoomLine` | page saves its port; room line and status screen | `web start`, `web stop`, `stop`, `start`, bare `teamup` |
 | `TestA3ListenHost` | `config set` running and stopped; any-address bind | CLI; GET from the machine's non-loopback IPv4 |
 | `TestA4Refusals` | refusals, file unchanged | CLI, room running and stopped |
 | `TestA5ListenOverride` | `--listen` is for this run only | CLI |
