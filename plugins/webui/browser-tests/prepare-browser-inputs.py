@@ -11,7 +11,7 @@ with (O/'build.log').open('w') as log:
  for cwd,target,source,flags in builds:
   cmd=['go','build','-p=2',*flags,'-o',str(I/target),source];log.write(repr(cmd)+'\n');log.flush();subprocess.run(cmd,cwd=cwd,env=env,stdout=log,stderr=subprocess.STDOUT,check=True)
  cmd=['go','test','-c','-p=2','-tags=acceptance','-o',str(I/'plainwords-host-test'),'./internal/worker'];log.write(repr(cmd)+'\n');log.flush();subprocess.run(cmd,cwd=W/'plugins/session-manager',env=env,stdout=log,stderr=subprocess.STDOUT,check=True)
-for name in ['manifest.json','THIRD_PARTY_NOTICES.txt','schemas']:
+for name in ['manifest.json','THIRD_PARTY_NOTICES.txt','schemas','config-defaults']:
  src=W/'plugins/session-manager'/name;dst=I/'session-manager'/name
  if src.is_dir():shutil.copytree(src,dst,dirs_exist_ok=True)
  else:shutil.copy2(src,dst)

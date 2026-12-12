@@ -84,12 +84,15 @@ try:
             (scratch / folder).mkdir(exist_ok=True)
             source_env[key] = str(scratch / folder)
         for args in [["init", str(source_seed)], ["install", "--from", str(seed_repo), "--core", "--plugin", "webui", "--plugin", "session-manager"]]:
-            command = [str(scratch / "inputs/teamup"), *args]
+            # The source-install seed starts from the base build, so the base manager
+            # (which accepts the base's plugin manifests) installs it.
+            seed_manager = "inputs/base-teamup" if suite == "pluginsource" else "inputs/teamup"
+            command = [str(scratch / seed_manager), *args]
             out.write(json.dumps(command) + "\n"); out.flush()
             subprocess.run(command, cwd=source_seed, env=source_env, stdout=out, stderr=subprocess.STDOUT, check=True, timeout=300)
         shutil.copy2(source_seed / ".teamup/toolchain.json", logs / "source-seed-toolchain.json")
     for plugin in ["session-manager"]:
-        for name in ["manifest.json", "THIRD_PARTY_NOTICES.txt", "schemas"]:
+        for name in ["manifest.json", "THIRD_PARTY_NOTICES.txt", "schemas", "config-defaults"]:
             source = repo / "plugins" / plugin / name
             if not source.exists(): continue
             if source.is_dir(): shutil.copytree(source, scratch / "inputs" / plugin / name)
