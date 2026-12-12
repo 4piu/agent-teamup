@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/packageacquire"
@@ -126,6 +127,8 @@ func TestUpdateBothChannels(t *testing.T) {
 	files[webName] = updateWebUIArchive(t, stable)
 	files[webName+".sha256"] = fmt.Appendf(nil, "%x  %s\n", sha256.Sum256(files[webName]), webName)
 	var server *httptest.Server
+	requestStarted := make(chan struct{}, 1)
+	finishRequest := make(chan struct{})
 	// A newer stable release whose command asset is really the old build
 	// (so it reports another version) and whose core is sound.
 	const broken = "0.1.2"
@@ -155,6 +158,13 @@ func TestUpdateBothChannels(t *testing.T) {
 	}
 	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.URL.Path == "/lock-check":
+			requestStarted <- struct{}{}
+			select {
+			case <-finishRequest:
+				_, _ = fmt.Fprint(w, "[]")
+			case <-r.Context().Done():
+			}
 		case r.URL.Path == "/releases":
 			list := []any{release("dev", true, devVersion), release("v0.1.0", false, stable)}
 			if failing {
@@ -185,7 +195,7 @@ func TestUpdateBothChannels(t *testing.T) {
 	step := func(channel, wantChannel string, want ...string) {
 		t.Helper()
 		var stdout, stderr bytes.Buffer
-		if err := updateProject(selected, channel, &stdout, &stderr, false); err != nil {
+		if err := updateProject(selected, updateOptions{channel: channel}, &stdout, &stderr); err != nil {
 			t.Fatalf("update %q: %v\n%s%s", channel, err, stdout.String(), stderr.String())
 		}
 		if got := strings.Split(strings.TrimSpace(stdout.String()), "\n"); strings.Join(got, "|") != strings.Join(want, "|") {
@@ -270,7 +280,7 @@ func TestUpdateBothChannels(t *testing.T) {
 	}
 	failing = true
 	var stdout, stderr bytes.Buffer
-	if err := updateProject(selected, "", &stdout, &stderr, false); err == nil {
+	if err := updateProject(selected, updateOptions{}, &stdout, &stderr); err == nil {
 		t.Fatalf("a failed part must fail the update:\n%s%s", stdout.String(), stderr.String())
 	}
 	if !strings.HasPrefix(stderr.String(), "teamup: ") {
@@ -334,6 +344,53 @@ func TestUpdateBothChannels(t *testing.T) {
 		if got := installedManagerVersion(); got != devVersion {
 			t.Fatalf("launcher version = %q, want %q", got, devVersion)
 		}
+	})
+
+	t.Run("continuation owns acquisition while resolving releases", func(t *testing.T) {
+		selected, err := project.Init(t.Context(), t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("TEAMUP_RELEASE_API_BASE", server.URL+"/lock-check")
+		paths, err := localruntime.ResolvePathsForLock(selected.Root, selected.Binding.ProjectID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		manager := filepath.Join(work, toolchain.ProgramName("teamup-"+devVersion))
+		var stdout, stderr bytes.Buffer
+		done := make(chan error, 1)
+		go func() {
+			done <- continueInUpdatedLauncher(manager, selected.Root, "dev", updateOptions{}, &stdout, &stderr)
+		}()
+
+		var failure error
+		select {
+		case <-requestStarted:
+			if lock, err := localruntime.TryAcquireLifecycleLock(paths.AcquisitionLock); err == nil {
+				_ = lock.Release()
+				failure = errors.New("continuation resolved releases without owning acquisition")
+			}
+		case err := <-done:
+			close(finishRequest)
+			t.Fatalf("continuation exited before resolving releases: %v\n%s%s", err, &stdout, &stderr)
+		case <-time.After(10 * time.Second):
+			failure = errors.New("continuation did not reach the release service")
+		}
+		close(finishRequest)
+		if err := <-done; err != nil {
+			t.Fatalf("continuation failed: %v\n%s%s", err, &stdout, &stderr)
+		}
+		if failure != nil {
+			t.Fatal(failure)
+		}
+		if got, want := stdout.String(), "core: no dev release for this computer\n"; got != want {
+			t.Fatalf("stdout = %q, want %q", got, want)
+		}
+		lock, err := localruntime.TryAcquireLifecycleLock(paths.AcquisitionLock)
+		if err != nil {
+			t.Fatalf("continuation did not release acquisition: %v", err)
+		}
+		_ = lock.Release()
 	})
 
 	t.Run("replacing the launcher with an older release keeps the remaining update in this process", func(t *testing.T) {

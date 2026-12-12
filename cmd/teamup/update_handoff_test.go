@@ -24,6 +24,7 @@ const updateTestLauncher = `package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 )
@@ -37,6 +38,16 @@ func main() {
 		}
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"manager": manager})
 		return
+	}
+	handle, err := strconv.ParseUint(os.Getenv("TEAMUP_UPDATE_HANDOVER_FD"), 10, 64)
+	if err != nil {
+		panic(err)
+	}
+	grant := os.NewFile(uintptr(handle), "handover")
+	channel, err := io.ReadAll(grant)
+	grant.Close()
+	if err != nil || string(channel) != "dev" {
+		panic(fmt.Sprintf("unexpected handover grant %q (%v)", channel, err))
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -59,9 +70,15 @@ func main() {
 	fmt.Println("core: 1.0.0 → 1.2.3")
 	fmt.Println("teamup.session-manager: 1.0.0 → 1.2.3")
 	fmt.Println("teamup.webui: 1.0.0 → 1.2.3")
+	if os.Getenv("TEAMUP_TEST_UPDATE_REPORT_VERSION") == "1" {
+		fmt.Println("running version " + releaseVersion)
+	}
 	fmt.Fprintln(os.Stderr, "remaining update diagnostic")
 	code, err := strconv.Atoi(os.Getenv("TEAMUP_TEST_UPDATE_EXIT"))
 	if err != nil {
+		panic(err)
+	}
+	if err := os.Remove(".teamup/run/update-check.json"); err != nil {
 		panic(err)
 	}
 	os.Exit(code)
@@ -92,8 +109,15 @@ func TestUpdateContinuesInPublishedLauncher(t *testing.T) {
 			if err := json.Unmarshal(raw, &invocation); err != nil {
 				t.Fatal(err)
 			}
-			if got, want := strings.Join(invocation, "|"), selected.Root+"|"+target+"|update|--continue-update|--channel|dev"; got != want {
-				t.Fatalf("invocation = %q, want %q", got, want)
+			if len(invocation) != 6 || invocation[0] != selected.Root || strings.Join(invocation[2:], "|") != "update|--continue-update|--channel|dev" {
+				t.Fatalf("unexpected invocation: %q", invocation)
+			}
+			copyPath := invocation[1]
+			if filepath.Base(copyPath) != filepath.Base(target) || filepath.Dir(filepath.Dir(copyPath)) != filepath.Dir(target) || copyPath == target {
+				t.Fatalf("continuation did not run from a private launcher copy: %q", copyPath)
+			}
+			if _, err := os.Stat(filepath.Dir(copyPath)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("private launcher directory after update: %v", err)
 			}
 			const wantOut = "teamup: none → 1.2.3-dev.202612120600\ncore: 1.0.0 → 1.2.3\nteamup.session-manager: 1.0.0 → 1.2.3\nteamup.webui: 1.0.0 → 1.2.3\n"
 			if got := readUpdateOutput(t, stdout); got != wantOut {
@@ -117,22 +141,26 @@ func TestUpdateContinuesInPublishedLauncher(t *testing.T) {
 	}
 }
 
-func TestUpdateReportsRemainingPartsWhenPublishedLauncherCannotStart(t *testing.T) {
+func TestUpdateReportsRemainingPartsWhenCheckedLauncherCannotStart(t *testing.T) {
 	stub := buildUpdateStub(t, handoffFixtureVersion)
 	selected, target := prepareUpdateHandoff(t, stub)
-	unavailable := filepath.Join(t.TempDir(), filepath.Base(target))
+	var checkedCopy string
 	var stdout, stderr bytes.Buffer
 	output := updateOutputFunc(func(p []byte) (int, error) {
-		// The launcher has passed its version check and been published by
-		// the time the launcher line is written. Make its path unavailable
-		// before the parent starts the continuation.
+		// Remove the checked copy after publication and before child start.
 		requirePublishedUpdateStub(t, target, stub)
-		if err := os.Rename(target, unavailable); err != nil {
+		matches, err := filepath.Glob(filepath.Join(filepath.Dir(target), ".update-launcher-*", filepath.Base(target)))
+		if err != nil || len(matches) != 1 {
+			t.Fatalf("checked launcher copies: %q (%v)", matches, err)
+		}
+		checkedCopy = matches[0]
+		requirePublishedUpdateStub(t, checkedCopy, stub)
+		if err := os.Remove(checkedCopy); err != nil {
 			t.Fatal(err)
 		}
 		return stdout.Write(p)
 	})
-	err := updateProject(selected, "dev", output, &stderr, false)
+	err := updateProject(selected, updateOptions{channel: "dev"}, output, &stderr)
 	if err == nil || errors.Is(err, errUpdateAlreadyReported) {
 		t.Fatalf("start failure returned %v", err)
 	}
@@ -150,11 +178,57 @@ func TestUpdateReportsRemainingPartsWhenPublishedLauncherCannotStart(t *testing.
 			t.Fatalf("diagnostic = %q, want %q followed by a reason", lines[i], prefix)
 		}
 	}
-	// A launch error leaves the published bytes intact and does not roll
-	// back the installation, even though the test moved the file aside.
-	requirePublishedUpdateStub(t, unavailable, stub)
-	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("launcher unexpectedly restored: %v", err)
+	requirePublishedUpdateStub(t, target, stub)
+	if _, err := os.Stat(filepath.Dir(checkedCopy)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("private launcher directory after start failure: %v", err)
+	}
+}
+
+func TestUpdateHandoffIgnoresReplacementAtInstalledPath(t *testing.T) {
+	stub := buildUpdateStub(t, handoffFixtureVersion)
+	replacement := buildUpdateStub(t, "1.0.0")
+	selected, target := prepareUpdateHandoff(t, stub)
+	report := filepath.Join(t.TempDir(), "invocation.json")
+	t.Setenv("TEAMUP_TEST_UPDATE_REPORT", report)
+	t.Setenv("TEAMUP_TEST_UPDATE_EXIT", "0")
+	t.Setenv("TEAMUP_TEST_UPDATE_REPORT_VERSION", "1")
+	var stdout, stderr bytes.Buffer
+	replaced := false
+	output := updateOutputFunc(func(p []byte) (int, error) {
+		if !replaced {
+			replaced = true
+			requirePublishedUpdateStub(t, target, stub)
+			staged := filepath.Join(filepath.Dir(target), toolchain.ProgramName("racing-launcher"))
+			if err := copyFile(replacement, staged, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := publishLauncher(staged, target); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return stdout.Write(p)
+	})
+	if err := updateProject(selected, updateOptions{channel: "dev"}, output, &stderr); err != nil {
+		t.Fatalf("update after concurrent publication: %v\n%s%s", err, &stdout, &stderr)
+	}
+	if got := stdout.String(); !strings.Contains(got, "running version "+handoffFixtureVersion+"\n") {
+		t.Fatalf("continuation did not run the checked version: %s", got)
+	}
+	requirePublishedUpdateStub(t, target, replacement)
+}
+
+func TestUpdateRejectsStandaloneContinuation(t *testing.T) {
+	stub := buildUpdateStub(t, handoffFixtureVersion)
+	selected, _ := prepareUpdateHandoff(t, stub)
+	t.Setenv("TEAMUP_UPDATE_HANDOVER_FD", "")
+	stdout, stderr := captureUpdateOutput(t)
+	code := runCommand([]string{"update", "--continue-update", "--channel", "dev"})
+	if code != 1 || readUpdateOutput(t, stdout) != "" {
+		t.Fatalf("standalone continuation exit=%d\nstdout: %s\nstderr: %s", code, readUpdateOutput(t, stdout), readUpdateOutput(t, stderr))
+	}
+	doc, err := toolchain.Read(selected.Root)
+	if err != nil || doc.Channel != "" {
+		t.Fatalf("standalone continuation changed the channel to %q (%v)", doc.Channel, err)
 	}
 }
 
