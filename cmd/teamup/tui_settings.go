@@ -145,24 +145,28 @@ func tuiParseNumber(text, unit string, factor int64) (int64, error) {
 	if err != nil {
 		return 0, errors.New("Enter a whole number.")
 	}
-	if len(fields) > 1 {
-		factor = 0
-		if len(fields) == 2 {
-			for _, choice := range tuiUnits(unit) {
-				if strings.EqualFold(fields[1], choice.name) || strings.EqualFold(fields[1], choice.name+"s") {
-					factor = choice.factor
-					break
-				}
-			}
-		}
-		if factor == 0 {
-			return 0, errors.New("Enter a supported unit.")
-		}
+	factor, err = tuiNumberFactor(fields[1:], unit, factor)
+	if err != nil {
+		return 0, err
 	}
 	if number > math.MaxInt64/factor || number < math.MinInt64/factor {
 		return 0, errors.New("Enter a smaller number.")
 	}
 	return number * factor, nil
+}
+
+func tuiNumberFactor(suffix []string, unit string, assumed int64) (int64, error) {
+	if len(suffix) == 0 {
+		return assumed, nil
+	}
+	if len(suffix) == 1 {
+		for _, choice := range tuiUnits(unit) {
+			if strings.EqualFold(suffix[0], choice.name) || strings.EqualFold(suffix[0], choice.name+"s") {
+				return choice.factor, nil
+			}
+		}
+	}
+	return 0, errors.New("Enter a supported unit.")
 }
 
 func (m *tuiModel) settingRows() []tuiRow {
@@ -271,19 +275,7 @@ func (m *tuiModel) settingRow(entry httpapi.ConfigEntry) tuiRow {
 func (m *tuiModel) editSetting(entry httpapi.ConfigEntry) tea.Cmd {
 	revision := m.data.config.Revision
 	save := func(value string) tea.Cmd {
-		result := "Saved."
-		if entry.StartOnly {
-			result = "Saved. Applies at next start."
-		}
-		return m.start(tuiCommand{verb: "Save " + entry.Label, result: result, args: []string{"config", "set", entry.Key, value}, env: []string{cli.ConfigMenuRevision + "=" + revision}, refreshFailure: "Saved. Couldn't read the settings again", fail: func(reason string) string {
-			if strings.Contains(reason, configprovider.ErrEdited.Error()) {
-				return "The settings files were edited by hand. Apply them first."
-			}
-			if strings.Contains(reason, configprovider.ErrStale.Error()) {
-				return "The settings were changed elsewhere. Showing the current values."
-			}
-			return "Couldn't save " + entry.Label + ": " + reason
-		}})
+		return m.saveSetting(entry.Key, entry.Label, value, revision, entry.StartOnly)
 	}
 	switch entry.Unit {
 	case "boolean":
@@ -338,4 +330,24 @@ func (m *tuiModel) editSetting(entry httpapi.ConfigEntry) tea.Cmd {
 		})
 	}
 	return editNumber(number)
+}
+
+func (m *tuiModel) saveSetting(key, title, value, revision string, nextStart bool) tea.Cmd {
+	result := "Saved."
+	if nextStart {
+		result = "Saved. Applies at next start."
+	}
+	return m.start(tuiCommand{
+		verb: "Save " + title, result: result, args: []string{"config", "set", key, value},
+		env: []string{cli.ConfigMenuRevision + "=" + revision}, refreshFailure: "Saved. Couldn't read the settings again",
+		fail: func(reason string) string {
+			if strings.Contains(reason, configprovider.ErrEdited.Error()) {
+				return "The settings files were edited by hand. Apply them first."
+			}
+			if strings.Contains(reason, configprovider.ErrStale.Error()) {
+				return "The settings were changed elsewhere. Showing the current values."
+			}
+			return "Couldn't save " + title + ": " + reason
+		},
+	})
 }

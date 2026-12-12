@@ -17,10 +17,10 @@ func TestMenuPluginNamesOriginsAndUpdateControl(t *testing.T) {
 	m.tab = pluginsTab
 	m.data.plugins = []plugins.PluginStatus{
 		{PluginID: plugins.SessionManagerPluginID, DisplayName: "Teamup Session Manager", Enabled: true, ObservedVersion: "1.0.0", SourceKind: "dir"},
-		{PluginID: "teamup.webui", Enabled: true, ObservedVersion: "1.0.0", SourceKind: "release"},
+		{PluginID: "teamup.webui", ComponentKind: plugins.ComponentClient, ObservedVersion: "1.0.0", SourceKind: "release"},
 	}
 	m.data.room.Updates = []updateNotice{{Part: "teamup.webui", Installed: "1.0.0", Newest: "2.0.0"}, {Part: plugins.SessionManagerPluginID, Installed: "1.0.0", Newest: "2.0.0"}}
-	if got := menuRow(t, m, plugins.SessionManagerPluginID); got.name != "Agent manager" || got.value != "On  1.0.0  Built from source" || got.alternate != nil {
+	if got := menuRow(t, m, plugins.SessionManagerPluginID); got.name != "Agent manager" || got.value != "Enabled · Stopped  1.0.0  Built from source" || got.alternate != nil {
 		t.Fatalf("source plugin row: %#v", got)
 	}
 	m.selectRow("teamup.webui")

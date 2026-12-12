@@ -38,7 +38,7 @@ func TestMenuRendersCommandJSON(t *testing.T) {
 			{Contains: "agent list --json", Output: `{"members":[{"id":"member","kind":"agent","display_name":"JSON Agent","control_mode":"managed","membership":"active","presence":"online","worker":{"state":"running","host_id":"host","adapter":"codex-app-server","model":"fixture-model","effort":"low"}},{"id":"pending","kind":"agent","display_name":"Pending Helper","control_mode":"managed","membership":"active","presence":"offline"}]}`},
 			{Contains: "agent history pending --limit 1 --json"},
 			{Contains: "agent hosts --json"},
-			{Contains: "plugin list --json", Output: `{"plugins":[{"plugin_id":"teamup.webui","observed_version":"1.0.0","source_kind":"release"}]}`},
+			{Contains: "plugin list --json", Output: `{"plugins":[{"plugin_id":"teamup.webui","component_kind":"client","observed_version":"1.0.0","source_kind":"release"}]}`},
 			{Contains: "version --json", Output: `{"manager":{"version":"v1.0.0","channel":"dev"}}`},
 		},
 	})
@@ -51,7 +51,7 @@ func TestMenuRendersCommandJSON(t *testing.T) {
 	}{
 		{agentsTab, []string{"JSON Agent", "Idle", "fixture-model", "Pending Helper", "Creating…"}},
 		{settingsTab, []string{"Room name", "JSON room"}},
-		{pluginsTab, []string{"Web UI", "On", "1.0.0", "update to 2.0.0"}},
+		{pluginsTab, []string{"Web UI", "Running at", "1.0.0", "update to 2.0.0"}},
 		{helpTab, []string{"v1.0.0 (dev)", "1.0.0 → 2.0.0"}},
 	} {
 		m.tab = test.tab
@@ -79,17 +79,26 @@ func TestMenuStoppedPluginsKeepInstalledSelections(t *testing.T) {
 	m.executable = testCommand(t, commandFixture{
 		Exit: 1,
 		Cases: []commandFixtureCase{
-			{Contains: "plugin list --json", Output: `{"plugins":[{"plugin_id":"teamup.webui","observed_version":"1.0.0","source_kind":"release"},{"plugin_id":"teamup.session-manager","observed_version":"3.0.0","source_kind":"dir"}]}`},
+			{Contains: "plugin list --json", Output: `{"plugins":[{"plugin_id":"teamup.webui","component_kind":"client","observed_version":"1.0.0","source_kind":"release"},{"plugin_id":"teamup.session-manager","observed_version":"3.0.0","source_kind":"dir"}]}`},
 		},
 	})
 	readTUIPlugins(m.executable, m.cwd, &m.data)
 	if m.data.pluginsErr != nil {
 		t.Fatal(m.data.pluginsErr)
 	}
-	menuContains(t, m.View(), "—  1.0.0", "update to 2.0.0", "—  3.0.0", "Built from source", "Start the room first.")
-	if cmd := menuEnter(t, m, "teamup.webui"); cmd != nil || m.cancel != nil || m.result != "Start the room first." {
+	menuContains(t, m.View(), "Stopped  1.0.0", "update to 2.0.0", "—  3.0.0", "Built from source")
+	menuEnter(t, m, plugins.SessionManagerPluginID)
+	if cmd := menuEnter(t, m, "enabled"); cmd != nil || m.cancel != nil || m.result != "Start the room first." {
 		t.Fatalf("stopped plugin could toggle: %q", m.result)
 	}
+	if row := menuRow(t, m, "restart"); row.enter != nil || row.disabled != "Start the room first." {
+		t.Fatalf("stopped plugin can restart: %+v", row)
+	}
+	menuSpecial(m, tea.KeyEsc)
+	if selected := *m.selection(); selected != plugins.SessionManagerPluginID {
+		t.Fatalf("return from plugin selected %q", selected)
+	}
+	m.selectRow("teamup.webui")
 	menuSpecial(m, tea.KeyDown)
 	menuContains(t, m.View(), "▸ update to 2.0.0", "Install the available plugin update.")
 }
@@ -108,7 +117,7 @@ func TestMenuKeepsPluginRegistrationsWhenRoomStopsDuringRefresh(t *testing.T) {
 			{Contains: "status --json", Output: `{"state":"running"}`},
 			{Contains: "agent list --json", Output: `{"members":[{"id":"own-agent","kind":"agent","display_name":"Own agent","membership":"active"}]}`},
 			{Contains: "agent hosts --json"},
-			{Contains: "plugin list --json", Output: `{"plugins":[{"plugin_id":"teamup.webui","observed_version":"1.2.3"}]}`},
+			{Contains: "plugin list --json", Output: `{"plugins":[{"plugin_id":"teamup.webui","component_kind":"client","observed_version":"1.2.3"}]}`},
 		},
 	})
 	m.Update(readTUISnapshot(m.executable, m.cwd))
@@ -116,7 +125,7 @@ func TestMenuKeepsPluginRegistrationsWhenRoomStopsDuringRefresh(t *testing.T) {
 	if m.data.room.State != "not_running" || m.data.agentsErr != nil || len(m.data.agents) != 1 || m.data.pluginsErr != nil {
 		t.Fatalf("idle stop lost the snapshot: %+v", m.data)
 	}
-	menuContains(t, m.View(), "○ Stopped", "Web UI", "—  1.2.3", "Start the room first.")
+	menuContains(t, m.View(), "○ Stopped", "Web UI", "Stopped  1.2.3")
 }
 
 func TestMenuFirstListsPublishBeforeSecondaryReads(t *testing.T) {
@@ -125,7 +134,8 @@ func TestMenuFirstListsPublishBeforeSecondaryReads(t *testing.T) {
 		Exit: 1, Hosts: `{"hosts":[{"host_id":"host"}]}`,
 		History: `{"items":[{"state":"pending","kind":"create"}]}`,
 		Cases: []commandFixtureCase{
-			{Contains: "plugin list --json", Output: `{"plugins":[{"plugin_id":"teamup.webui","observed_version":"1.2.3"}]}`},
+			{Contains: "plugin list --json", Output: `{"plugins":[{"plugin_id":"teamup.webui","component_kind":"client","observed_version":"1.2.3"}]}`},
+			{Contains: "web status --json", Output: `{"state":"running","address":"http://127.0.0.1:8123/"}`},
 			{Contains: "plugin status --json", Output: `{"plugins":[{"plugin_id":"teamup.webui","enabled":true}]}`},
 			{Contains: "agent list --json", Output: `{"members":[{"id":"worker","kind":"agent","display_name":"Managed Worker","control_mode":"managed","worker":{"state":"running","host_id":"host","model":"worker-model"}},{"id":"own","kind":"agent","display_name":"Own Agent","presence":"online"},{"id":"new","kind":"agent","display_name":"New Agent","control_mode":"managed"}]}`},
 			{Contains: "agent hosts --json"},
@@ -185,12 +195,15 @@ func TestMenuFirstListsPublishBeforeSecondaryReads(t *testing.T) {
 	m.tab = pluginsTab
 	checkPluginPending()
 	m.Update(reads[2]())
-	if row := menuRow(t, m, "teamup.webui"); row.value != "On  1.2.3" {
-		t.Fatalf("status did not resolve the plugin state: %+v", row)
+	checkPluginPending()
+	m.Update(initial[1]())
+	if row := menuRow(t, m, "teamup.webui"); row.value != "Running at http://127.0.0.1:8123/  1.2.3" {
+		t.Fatalf("web status did not resolve the plugin state: %+v", row)
 	}
-	cmd = menuEnter(t, m, "teamup.webui")
-	if cmd == nil || strings.Join(m.command.args, " ") != "plugin disable teamup.webui" {
-		t.Fatal("plugin status did not enable the toggle")
+	menuEnter(t, m, "teamup.webui")
+	cmd = menuEnter(t, m, "web")
+	if cmd == nil || strings.Join(m.command.args, " ") != "web stop" {
+		t.Fatal("the Web UI plugin did not offer to stop its server")
 	}
 	t.Cleanup(m.cancel)
 }
@@ -276,13 +289,13 @@ func TestMenuReadFailureClosesActionDialog(t *testing.T) {
 		{agentsTab, "remove", "confirm", "agent hosts", tuiReadHosts, func(s *tuiSnapshot) { s.hostsErr = failure }},
 		{settingsTab, "display_name", "edit", "settings", tuiReadConfig, func(s *tuiSnapshot) { s.configErr = failure }},
 		{settingsTab, "idle_timeout_ms", "pick", "settings", tuiReadConfig, func(s *tuiSnapshot) { s.configErr = failure }},
-		{pluginsTab, plugins.SessionManagerPluginID, "confirm", "plugin status", tuiReadPluginStatus, func(s *tuiSnapshot) { s.pluginStatusErr = failure }},
+		{pluginsTab, "enabled", "confirm", "plugin status", tuiReadPluginStatus, func(s *tuiSnapshot) { s.pluginStatusErr = failure }},
 		{helpTab, "update", "confirm", "version", tuiReadVersion, func(s *tuiSnapshot) { s.versionErr = failure }},
 		{helpTab, "channel", "pick", "version", tuiReadVersion, func(s *tuiSnapshot) { s.versionErr = failure }},
 		{roomTab, "display_name", "details", "web page server status", tuiReadWeb, func(s *tuiSnapshot) { s.webErr = failure }},
 		{agentsTab, "remove", "details", "agent hosts", tuiReadHosts, func(s *tuiSnapshot) { s.hostsErr = failure }},
 		{settingsTab, "display_name", "details", "settings", tuiReadConfig, func(s *tuiSnapshot) { s.configErr = failure }},
-		{pluginsTab, plugins.SessionManagerPluginID, "details", "plugin status", tuiReadPluginStatus, func(s *tuiSnapshot) { s.pluginStatusErr = failure }},
+		{pluginsTab, "enabled", "details", "plugin status", tuiReadPluginStatus, func(s *tuiSnapshot) { s.pluginStatusErr = failure }},
 		{helpTab, "update", "details", "version", tuiReadVersion, func(s *tuiSnapshot) { s.versionErr = failure }},
 	} {
 		t.Run(tabNames[tc.tab]+"/"+tc.kind, func(t *testing.T) {
@@ -308,6 +321,7 @@ func TestMenuReadFailureClosesActionDialog(t *testing.T) {
 							m.data.agents = []tuiAgent{{ID: "own", Name: "Own agent"}}
 						}
 					case pluginsTab:
+						m.pluginID = plugins.SessionManagerPluginID
 						m.data.plugins = []plugins.PluginStatus{{PluginID: plugins.SessionManagerPluginID, Enabled: true}}
 					}
 					if tc.kind == "details" {

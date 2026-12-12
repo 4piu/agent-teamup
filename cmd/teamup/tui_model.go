@@ -68,6 +68,7 @@ type tuiModel struct {
 	offset                                     [len(tabNames)]int
 	groups                                     map[string]bool
 	agentID, agentRow                          string
+	pluginID, pluginRow                        string
 	connecting                                 bool
 	creation                                   *tuiCreation
 	alternate                                  bool
@@ -157,6 +158,9 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tuiSnapshot:
 		m.refreshing = false
 		m.data = msg
+		if msg.pluginsErr == nil && m.pluginID != "" && m.currentPlugin() == nil {
+			m.pluginID, m.pluginRow = "", ""
+		}
 		if msg.configErr == nil && !m.settingsEdited() {
 			m.settingsProblems = nil
 		}
@@ -287,6 +291,9 @@ func (m *tuiModel) key(key tea.KeyMsg) tea.Cmd {
 func (m *tuiModel) selection() *string {
 	if m.tab == agentsTab && (m.agentID != "" || m.connecting || m.creation != nil) {
 		return &m.agentRow
+	}
+	if m.tab == pluginsTab && m.pluginID != "" {
+		return &m.pluginRow
 	}
 	return &m.selected[m.tab]
 }
@@ -517,6 +524,9 @@ func (m *tuiModel) finishCommand(result tuiCommandResult) {
 }
 
 func (m *tuiModel) back() {
+	if m.tab == pluginsTab {
+		m.pluginID, m.pluginRow = "", ""
+	}
 	if m.tab == agentsTab {
 		if m.creation != nil {
 			m.backCreation()

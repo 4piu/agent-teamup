@@ -47,9 +47,19 @@ func TestMenuActionsRunExactArgumentsWithoutTerminal(t *testing.T) {
 		}, nil, []string{"agent", "create", "--template", "one-codex", "--folder", "$project", "--model", "two", "--name", "New Helper"}, "Creating New Helper…"},
 		{"flip setting", settingsTab, "on_demand", nil, nil, []string{"config", "set", "on_demand", "true"}, "Saved. Applies at next start."},
 		{"edit room name", roomTab, "display_name", func(m *tuiModel) {}, []tea.KeyType{tea.KeyEnter}, []string{"config", "set", "display_name", "Sample room"}, "Saved."},
-		{"enable plugin", pluginsTab, "teamup.webui", nil, nil, []string{"plugin", "enable", "teamup.webui"}, "Web UI turned on."},
-		{"disable plugin", pluginsTab, "teamup.webui", func(m *tuiModel) { m.data.plugins[0].Enabled = true }, nil, []string{"plugin", "disable", "teamup.webui"}, "Web UI turned off."},
-		{"disable agent manager", pluginsTab, plugins.SessionManagerPluginID, nil, []tea.KeyType{tea.KeyRight, tea.KeyEnter}, []string{"plugin", "disable", plugins.SessionManagerPluginID, "--yes"}, "Agent manager turned off."},
+		{"start web from plugin", pluginsTab, "web", func(m *tuiModel) { m.pluginID = "teamup.webui" }, nil, []string{"web", "start"}, "Web page server started."},
+		{"stop web from plugin", pluginsTab, "web", func(m *tuiModel) {
+			m.pluginID, m.data.web.State = "teamup.webui", "running"
+		}, nil, []string{"web", "stop"}, "Web page server stopped."},
+		{"enable agent manager", pluginsTab, "enabled", func(m *tuiModel) {
+			m.pluginID, m.data.plugins[1].Enabled = plugins.SessionManagerPluginID, false
+		}, nil, []string{"plugin", "enable", plugins.SessionManagerPluginID}, "Agent manager enabled."},
+		{"disable agent manager", pluginsTab, "enabled", func(m *tuiModel) {
+			m.pluginID = plugins.SessionManagerPluginID
+		}, []tea.KeyType{tea.KeyRight, tea.KeyEnter}, []string{"plugin", "disable", plugins.SessionManagerPluginID, "--yes"}, "Agent manager disabled."},
+		{"restart agent manager", pluginsTab, "restart", func(m *tuiModel) {
+			m.pluginID = plugins.SessionManagerPluginID
+		}, []tea.KeyType{tea.KeyRight, tea.KeyEnter}, []string{"plugin", "restart", plugins.SessionManagerPluginID}, "Agent manager restarted."},
 		{"update plugin", pluginsTab, "teamup.webui", func(m *tuiModel) { m.alternate = true }, nil, []string{"install", "webui@2.0.0"}, "Web UI updated to 2.0.0."},
 		{"update agent manager", pluginsTab, plugins.SessionManagerPluginID, func(m *tuiModel) { m.alternate = true }, nil, []string{"install", "session-manager@2.0.0"}, "Agent manager updated to 2.0.0."},
 		{"update teamup", helpTab, "update", menuStopped, []tea.KeyType{tea.KeyRight, tea.KeyEnter}, []string{"update"}, "Teamup updated. Quit and reopen the menu to use the new version."},
@@ -77,7 +87,7 @@ func TestMenuActionsRunExactArgumentsWithoutTerminal(t *testing.T) {
 				m.agentID = "member"
 			}
 			m.data.config = menuConfigFixture(t)
-			m.data.plugins = []plugins.PluginStatus{{PluginID: "teamup.webui"}, {PluginID: plugins.SessionManagerPluginID, Enabled: true}}
+			m.data.plugins = []plugins.PluginStatus{{PluginID: "teamup.webui", ComponentKind: plugins.ComponentClient}, {PluginID: plugins.SessionManagerPluginID, Enabled: true}}
 			m.data.version.Manager.Channel = "stable"
 			m.data.room.Updates = []updateNotice{{Part: "teamup", Installed: "1.0.0", Newest: "2.0.0"}, {Part: "teamup.webui", Newest: "2.0.0"}, {Part: plugins.SessionManagerPluginID, Newest: "2.0.0"}}
 			if strings.HasPrefix(test.name, "connect ") {

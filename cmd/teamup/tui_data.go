@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/plugins/webserver"
@@ -34,6 +35,7 @@ type tuiSnapshot struct {
 	room                                  tuiRoomStatus
 	web                                   tuiWebStatus
 	config                                httpapi.ConfigDocument
+	pluginSettings                        map[string]configprovider.PluginSettingsSection
 	roomErr, webErr, configErr, agentsErr error
 	agents                                []tuiAgent
 	hosts                                 []tuiHost
@@ -87,6 +89,7 @@ func (m *tuiModel) applyFirstRead(read tuiFirstRead) tea.Cmd {
 		m.data.web, m.data.webErr = next.web, next.webErr
 	case tuiReadConfig:
 		m.data.config, m.data.configErr = next.config, next.configErr
+		m.data.pluginSettings = next.pluginSettings
 	case tuiReadVersion:
 		m.data.version, m.data.versionErr = next.version, next.versionErr
 	case tuiReadAgents:
@@ -232,7 +235,12 @@ func readTUIWeb(executable, dir string, snapshot *tuiSnapshot) {
 }
 
 func readTUIConfig(executable, dir string, snapshot *tuiSnapshot) {
-	var document struct{ Configuration httpapi.ConfigDocument }
+	var document struct {
+		Configuration struct {
+			httpapi.ConfigDocument
+			Plugins map[string]configprovider.PluginSettingsSection `json:"plugins"`
+		}
+	}
 	snapshot.configErr = tuiRead(executable, dir, &document, "config", "show", "--json")
 	if snapshot.configErr != nil {
 		return
@@ -241,7 +249,8 @@ func readTUIConfig(executable, dir string, snapshot *tuiSnapshot) {
 		snapshot.configErr = errors.New("The response did not include a configuration revision.")
 		return
 	}
-	snapshot.config = document.Configuration
+	snapshot.config = document.Configuration.ConfigDocument
+	snapshot.pluginSettings = document.Configuration.Plugins
 }
 
 func readTUIAgentsAndCheckRoom(executable, dir string, snapshot *tuiSnapshot) {

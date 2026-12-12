@@ -223,6 +223,11 @@ func (m *tuiModel) currentAgent() *tuiAgent {
 }
 
 func (m *tuiModel) pageTitle() string {
+	if m.tab == pluginsTab {
+		if plugin := m.currentPlugin(); plugin != nil {
+			return tuiPluginName(*plugin)
+		}
+	}
 	if m.tab != agentsTab || m.roomState() != "running" {
 		return ""
 	}

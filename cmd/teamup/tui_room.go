@@ -69,21 +69,7 @@ func (m *tuiModel) roomRows() []tuiRow {
 	}
 
 	web := m.data.web
-	if web.State == "" {
-		web.State = "stopped"
-	}
-	webState, webColour := tuiState(web.State)
-	webRow := tuiRow{id: "web", name: "Web page server", value: webState, colour: webColour, meaning: "Start or stop the web page server."}
-	switch web.State {
-	case "running":
-		webRow.suffix = "  [Stop]"
-		webRow.enter = func() tea.Cmd { return m.invoke("Stop the web page server", "Web page server stopped.", "web", "stop") }
-	case "stopped":
-		webRow.suffix = "  [Start]"
-		webRow.enter = func() tea.Cmd {
-			return m.invoke("Start the web page server", "Web page server started.", "web", "start")
-		}
-	}
+	webRow := m.webServerRow(web, "Start or stop the web page server.")
 	address := tuiRow{id: "address", name: "Address", value: web.Address, meaning: "The address of the web page server."}
 	pair := tuiRow{id: "pairing", name: "Pairing code", value: tuiPairing(web.Pairing, time.Now()), meaning: "Enter this code to pair a browser with the room."}
 	open := tuiRow{id: "open", name: "Open in browser", action: true, meaning: "Open the room page in your default browser."}
@@ -104,7 +90,6 @@ func (m *tuiModel) roomRows() []tuiRow {
 		address.disabled, pair.disabled, open.disabled = "Start the web page server first.", "Start the web page server first.", "Start the web page server first."
 	}
 	if m.firstReads&tuiReadWeb != 0 {
-		webRow = tuiPendingRow(webRow.id, webRow.name)
 		address = tuiPendingRow(address.id, address.name)
 		pair = tuiPendingRow(pair.id, pair.name)
 		open = tuiPendingRow(open.id, open.name)
@@ -136,6 +121,28 @@ func (m *tuiModel) roomRows() []tuiRow {
 		agents = tuiPendingRow(agents.id, agents.name)
 	}
 	return append(rows, agents)
+}
+
+func (m *tuiModel) webServerRow(web tuiWebStatus, meaning string) tuiRow {
+	if m.firstReads&tuiReadWeb != 0 {
+		return tuiPendingRow("web", "Web page server")
+	}
+	if web.State == "" {
+		web.State = "stopped"
+	}
+	webState, webColour := tuiState(web.State)
+	webRow := tuiRow{id: "web", name: "Web page server", value: webState, colour: webColour, meaning: meaning}
+	switch web.State {
+	case "running":
+		webRow.suffix = "  [Stop]"
+		webRow.enter = func() tea.Cmd { return m.invoke("Stop the web page server", "Web page server stopped.", "web", "stop") }
+	case "stopped":
+		webRow.suffix = "  [Start]"
+		webRow.enter = func() tea.Cmd {
+			return m.invoke("Start the web page server", "Web page server started.", "web", "start")
+		}
+	}
+	return webRow
 }
 
 func tuiPairing(pair *webserver.Pairing, now time.Time) string {
