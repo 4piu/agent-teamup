@@ -229,7 +229,40 @@ func TestSpecificHostAndPublicAddressPages(t *testing.T) {
 	}
 }
 
-func TestMenuAddressRowListsEveryAddress(t *testing.T) {
+// menuWithBrowserOpener opens the terminal menu for the room with a display
+// and a stub browser opener that records the address it is given.
+func (r *addressRoom) menuWithBrowserOpener(t *testing.T, columns, rows int) (*menuTerminal, string) {
+	t.Helper()
+	bin := filepath.Join(r.h.root, "opener")
+	if err := os.Mkdir(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(r.h.root, "opened-address")
+	opener := "#!/bin/sh\nprintf '%s\\n' \"$1\" >> '" + log + "'\n"
+	if err := os.WriteFile(filepath.Join(bin, "xdg-open"), []byte(opener), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.h.env = replaceEnvironment(r.h.env, "TERM=xterm-256color", "DISPLAY=:99", "WAYLAND_DISPLAY=", "SSH_CONNECTION=", "NO_COLOR=", "PATH="+bin+":"+os.Getenv("PATH"))
+	menu := newMenuTerminal(t, r.h.root, columns, rows)
+	menu.open(r.project, r.h.env, r.h.manager)
+	return menu, log
+}
+
+// lineWith returns the index of the first screen line holding every word.
+func lineWith(lines []string, words ...string) int {
+	for i, line := range lines {
+		ok := true
+		for _, word := range words {
+			ok = ok && strings.Contains(line, word)
+		}
+		if ok {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestMenuShowsTheListenerAndEveryAddress(t *testing.T) {
 	r := newAddressRoom(t, "addr-menu")
 	port := freeLocalPort(t)
 	r.save(t, fmt.Sprintf(`{"listen_host":"0.0.0.0","port":%d}`, port))
@@ -238,24 +271,92 @@ func TestMenuAddressRowListsEveryAddress(t *testing.T) {
 		t.Skip("this computer has no non-loopback interface address to list")
 	}
 	all := append([]string{fmt.Sprintf("http://127.0.0.1:%d/", port)}, others...)
+	listener := fmt.Sprintf("0.0.0.0:%d", port)
 	menuCommand(t, r.run, "web", "start")
 
-	r.h.env = replaceEnvironment(r.h.env, "TERM=xterm-256color", "DISPLAY=", "WAYLAND_DISPLAY=", "SSH_CONNECTION=", "NO_COLOR=")
-	menu := newMenuTerminal(t, r.h.root, 200, 36)
-	menu.open(r.project, r.h.env, r.h.manager)
-	menu.wait("[Room]", "Web page server", "Address", all[0])
-	// The row joins the addresses; the help panel lists them all after the listener.
-	menu.waitForScreen(15*time.Second, "the Address row joins every address", func(screen string) bool {
-		for _, line := range strings.Split(screen, "\n") {
-			if strings.Contains(line, "Address") && strings.Contains(line, strings.Join(all, "  ·  ")) {
-				return true
-			}
+	menu, openedLog := r.menuWithBrowserOpener(t, 110, 36)
+	screen := menu.wait("[Room]", "Web page server", "Listening on", "Address", "Pairing code", "Open in browser")
+	lines := strings.Split(screen, "\n")
+	// The top bar shows the listener while the page runs.
+	if bar := lineWith(lines, "Teamup", "Running", listener); bar != 0 {
+		t.Errorf("the top bar must show the listener %s on its first line:\n%s", listener, screen)
+	}
+	// A read-only row with the bare listener.
+	if row := lineWith(lines, "Listening on", listener); row < 0 || strings.Contains(lines[row], "every network") {
+		t.Errorf("the Listening on row must read the bare %s:\n%s", listener, screen)
+	}
+	// One Address line per address, the first on the row and the rest below it, in order.
+	first := lineWith(lines, "Address", all[0])
+	if first < 0 {
+		t.Fatalf("no Address row with %s:\n%s", all[0], screen)
+	}
+	for i, address := range all[1:] {
+		if lines[first+1+i] == "" || !strings.Contains(lines[first+1+i], address) || strings.Contains(lines[first+1+i], "Pairing code") {
+			t.Errorf("line %d under the Address row must hold %s:\n%s", i+1, address, screen)
 		}
-		return false
-	})
-	menu.selectRow("Address", "")
-	menu.waitHelp(fmt.Sprintf("Listening on 0.0.0.0:%d. %s", port, strings.Join(all, " ")))
+	}
+	// The whole block is one selectable row; with several addresses the help says where each works.
+	menu.selectRow("Address", all[0])
+	menu.waitHelp("Open the page at one of these addresses. The first works on this computer, the others from another machine.")
+	// Open in browser opens the first address.
+	menu.selectRow("Open in browser", "")
+	menu.keys("Enter")
+	menu.wait("Opened in your browser.")
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		data, _ := os.ReadFile(openedLog)
+		if strings.TrimSpace(string(data)) == all[0] {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Open in browser must open the first address %s; the opener got %q", all[0], data)
+		}
+	}
 	menu.quit()
+}
+
+func TestMenuShowsOneAddressForAPageOnOneHost(t *testing.T) {
+	r := newAddressRoom(t, "addr-menu-one")
+	port := freeLocalPort(t)
+	r.save(t, fmt.Sprintf(`{"listen_host":"127.0.0.1","port":%d}`, port))
+	menuCommand(t, r.run, "web", "start")
+	address := fmt.Sprintf("http://127.0.0.1:%d/", port)
+	listener := fmt.Sprintf("127.0.0.1:%d", port)
+	menu, _ := r.menuWithBrowserOpener(t, 110, 36)
+	screen := menu.wait("[Room]", "Listening on", listener, "Address", address)
+	lines := strings.Split(screen, "\n")
+	if bar := lineWith(lines, "Teamup", "Running", listener); bar != 0 {
+		t.Errorf("the top bar must show the listener %s:\n%s", listener, screen)
+	}
+	row := lineWith(lines, "Address", address)
+	if row < 0 || strings.Contains(lines[row+1], "http://") {
+		t.Errorf("a page on one host shows exactly one Address line:\n%s", screen)
+	}
+	menu.selectRow("Address", address)
+	menu.waitHelp("Open the page at this address.")
+	menu.quit()
+}
+
+// An explicit IPv4 wildcard stays IPv4 in what is printed and what is bound.
+func TestExplicitIPv4WildcardStaysIPv4(t *testing.T) {
+	r := newAddressRoom(t, "addr-ipv4")
+	port := freeLocalPort(t)
+	started := string(menuCommand(t, r.run, "web", "start", "--listen", fmt.Sprintf("0.0.0.0:%d", port)))
+	if !strings.Contains(started, fmt.Sprintf("\nListening on 0.0.0.0:%d\n", port)) {
+		t.Errorf("web start --listen 0.0.0.0 must print the bare 0.0.0.0 listener:\n%s", started)
+	}
+	if document := r.statusJSON(t); document.Listen != fmt.Sprintf("0.0.0.0:%d", port) {
+		t.Errorf("web status --json listen = %q, want 0.0.0.0:%d", document.Listen, port)
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	if response, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/", port)); err != nil {
+		t.Errorf("the IPv4 address must answer: %v", err)
+	} else {
+		response.Body.Close()
+	}
+	if response, err := client.Get(fmt.Sprintf("http://[::1]:%d/", port)); err == nil {
+		response.Body.Close()
+		t.Errorf("an IPv4 wildcard must not answer on ::1")
+	}
 }
 
 // A foreground page on every network prints the other machines' addresses on
