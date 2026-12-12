@@ -213,7 +213,8 @@ export class RealBrowserRoom {
     const bootstrap = JSON.stringify({protocol_version: 2, project_id: fakeID, project_root: fakeRoot, socket_path: proxyEndpoint,
       plugin_id: "teamup.webui", config_path: fakeData, data_path: fakeData});
     let output = "";
-    const child = spawn(this.webui, [], {cwd: fakeRoot, env: this.environment({PATH: `${join(this.root, "bin")}:${process.env.PATH ?? ""}`, ...launcherEnv, TEAMUP_CLIENT_BOOTSTRAP_FD: "3"}),
+    // The launcher reads its address from the room it talks to, which is the real room here; bind its own free port for this run only.
+    const child = spawn(this.webui, ["--listen", "127.0.0.1:0"], {cwd: fakeRoot, env: this.environment({PATH: `${join(this.root, "bin")}:${process.env.PATH ?? ""}`, ...launcherEnv, TEAMUP_CLIENT_BOOTSTRAP_FD: "3"}),
       stdio: ["ignore", "pipe", "pipe", "pipe"]});
     child.stdout?.on("data", (data: Buffer) => { output += data.toString("utf8"); });
     child.stderr?.on("data", (data: Buffer) => { output += data.toString("utf8"); });
