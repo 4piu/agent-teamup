@@ -140,11 +140,12 @@ function pluginNames(id: string): [string, string] | undefined {
 
 /** The reasons behind a plugin row's warning. */
 function rowWarning(plugin: PluginStatus, client: boolean): ReactNode {
-  const stoppedAfterProblem = plugin.enabled && !client && plugin.runtime_state !== "running"
+  const stopUnconfirmed = plugin.runtime_reason === "stop_unconfirmed";
+  const stoppedAfterProblem = plugin.enabled && !client && !stopUnconfirmed && plugin.runtime_state !== "running"
     && (plugin.last_failure || plugin.runtime_reason);
   const lines = [
     plugin.enabled && !client && plugin.restart_needed ? t("runtime.warn.updateInstalledRestart") : "",
-    plugin.runtime_reason === "stop_unconfirmed" ? t("runtime.warn.leftover") : "",
+    stopUnconfirmed ? t("runtime.warn.leftover") : "",
     stoppedAfterProblem ? t("runtime.warn.stoppedAfterProblem") : "",
   ].filter(Boolean);
   return lines.length ? lines.map(line => <p key={line}>{line}</p>) : null;

@@ -29,13 +29,13 @@ describe("plugin list row", () => {
     expect(host.querySelector(".hint")?.textContent ?? "").not.toContain("Restart to apply");
   });
   it("shows the leftover-process reason behind the ⚠", async () => {
-    await list([plugin("custom.stuck", {runtime_reason: "stop_unconfirmed"})]);
+    await list([plugin("custom.stuck", {runtime_state: "stopping", runtime_reason: "stop_unconfirmed"})]);
     expect(tips("warning")).toHaveLength(1);
     expect(description(tips("warning")[0])).toBe("Check for a leftover process, then Restart again.");
     expect(host.textContent).not.toContain("leftover");
   });
   it("lists both reasons, each in its own line, when both apply", async () => {
-    await list([plugin("custom.both", {restart_needed: true, runtime_reason: "stop_unconfirmed"})]);
+    await list([plugin("custom.both", {restart_needed: true, runtime_state: "stopping", runtime_reason: "stop_unconfirmed"})]);
     expect([...document.getElementById(tips("warning")[0].getAttribute("aria-describedby")!)!.querySelectorAll("p")].map((p) => p.textContent)).toEqual(["Update installed — Restart to apply", "Check for a leftover process, then Restart again."]);
   });
   it.each([
