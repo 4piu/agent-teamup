@@ -89,6 +89,18 @@ func (f *fixture) sessionManagerBundle() (bundle, entry string) {
 			f.t.Fatalf("fixture precondition: copy the host's schemas: %v", err)
 		}
 	}
+	// The bundle also ships the product's packaged defaults, which the install
+	// checks against the schema's defaults.
+	defaults, err := os.ReadFile(filepath.Join(f.smRoot(), "plugins", "session-manager", "config-defaults", "settings.json"))
+	if err != nil {
+		f.t.Fatalf("fixture precondition: read the host's packaged defaults: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(bundle, "config-defaults"), 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundle, "config-defaults", "settings.json"), defaults, 0o600); err != nil {
+		f.t.Fatal(err)
+	}
 	entry = filepath.Join(f.root, "teamup-entry")
 	if _, err := os.Lstat(entry); err != nil {
 		f.goBuild("", entry, "./cmd/teamup")
