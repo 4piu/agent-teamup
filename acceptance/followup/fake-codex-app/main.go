@@ -384,7 +384,7 @@ func runMCP(dir string, spec *mcpSpec) (*exec.Cmd, func()) {
 	}
 	var callMu sync.Mutex
 	lines := bufio.NewReaderSize(out, 1<<20)
-	call := func(id int, method string, params any) {
+	call := func(id int, method, label string, params any) {
 		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
 		_, _ = in.Write(append(b, '\n'))
 		for {
@@ -397,23 +397,28 @@ func runMCP(dir string, spec *mcpSpec) (*exec.Cmd, func()) {
 				ID json.RawMessage `json:"id"`
 			}
 			if json.Unmarshal(line, &r) == nil && string(r.ID) == string(mustJSON(id)) {
-				frame(dir, "mcp", append([]byte(method+" -> "), line...))
+				frame(dir, "mcp", append([]byte(label+" -> "), line...))
 				return
 			}
 		}
 	}
-	call(1, "initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]string{"name": "fake-codex-app", "version": "1"}})
+	call(1, "initialize", "initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]string{"name": "fake-codex-app", "version": "1"}})
 	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized", "params": map[string]any{}})
 	_, _ = in.Write(append(b, '\n'))
-	call(2, "tools/call", map[string]any{"name": "attach", "arguments": map[string]any{"native_subject": spec.Thread, "source": "resume"}, "_meta": map[string]any{"threadId": spec.Thread}})
+	call(2, "tools/call", "attach", map[string]any{"name": "attach", "arguments": map[string]any{"native_subject": spec.Thread, "source": "resume"}, "_meta": map[string]any{"threadId": spec.Thread}})
 	// readInbox is the agent's inbox tool call after a turn: the result text is
 	// recorded as an "inbox -> " frame beside the others.
 	nextID := 10
 	readInbox := func() {
+		// Only a case that asks for it (a file named inbox-read beside this
+		// executable) has the fake agent read its inbox.
+		if _, err := os.Stat(filepath.Join(dir, "inbox-read")); err != nil {
+			return
+		}
 		callMu.Lock()
 		defer callMu.Unlock()
 		nextID++
-		call(nextID, "tools/call", map[string]any{"name": "inbox", "arguments": map[string]any{"limit": 100}, "_meta": map[string]any{"threadId": spec.Thread}})
+		call(nextID, "tools/call", "inbox", map[string]any{"name": "inbox", "arguments": map[string]any{"limit": 100}, "_meta": map[string]any{"threadId": spec.Thread}})
 	}
 	return cmd, readInbox
 }

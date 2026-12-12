@@ -16,6 +16,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -26,8 +27,9 @@ import (
 
 // ledgerEntry is one native event the fake app recorded.
 type ledgerEntry struct {
-	Kind     string `json:"kind"`
-	ThreadID string `json:"thread_id"`
+	Kind     string            `json:"kind"`
+	ThreadID string            `json:"thread_id"`
+	Input    []json.RawMessage `json:"input"`
 }
 
 // nativeLedger is the fake app's record of every native request it served, in
@@ -59,17 +61,54 @@ func (r *codexRoom) nativeLedger() []ledgerEntry {
 	return out
 }
 
-// inboxResults are the texts the fake agent's inbox tool returned, in order.
+// inboxResults are the successful responses of the fake agent's inbox tool, in
+// order, each as the text the tool returned.
 func (r *codexRoom) inboxResults() []string {
 	raw, _ := os.ReadFile(filepath.Join(r.wrapper, "frames.jsonl"))
 	var out []string
 	for _, line := range strings.Split(string(raw), "\n") {
 		var f struct{ Dir, Frame string }
-		if json.Unmarshal([]byte(line), &f) == nil && f.Dir == "mcp" && strings.HasPrefix(f.Frame, "tools/call -> ") {
-			out = append(out, strings.TrimPrefix(f.Frame, "tools/call -> "))
+		if json.Unmarshal([]byte(line), &f) != nil || f.Dir != "mcp" || !strings.HasPrefix(f.Frame, "inbox -> ") {
+			continue
+		}
+		var resp struct {
+			Error  json.RawMessage `json:"error"`
+			Result struct {
+				IsError bool                          `json:"isError"`
+				Content []struct{ Type, Text string } `json:"content"`
+			} `json:"result"`
+		}
+		if json.Unmarshal([]byte(strings.TrimPrefix(f.Frame, "inbox -> ")), &resp) != nil || len(resp.Error) > 0 || resp.Result.IsError {
+			continue
+		}
+		for _, c := range resp.Result.Content {
+			if c.Type == "text" {
+				out = append(out, c.Text)
+			}
 		}
 	}
 	return out
+}
+
+// inboxEntryBody is the body of the inbox entry headed by exactly this message
+// ID, or false when no entry carries it.
+func inboxEntryBody(text, id string) (string, bool) {
+	var body []string
+	found := false
+	for _, line := range strings.Split(text, "\n") {
+		switch {
+		case found && strings.HasPrefix(line, "[complete:"):
+			return strings.Join(body, "\n"), true
+		case strings.HasPrefix(line, "[msg_"):
+			if found {
+				return strings.Join(body, "\n"), true
+			}
+			found = strings.HasPrefix(line, "["+id+"] ")
+		case found:
+			body = append(body, line)
+		}
+	}
+	return strings.Join(body, "\n"), found
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
@@ -99,37 +138,63 @@ func TestManagedCodexRecoversSameConversationAfterManagerKill(t *testing.T) {
 	if len(pids) == 0 {
 		t.Fatalf("fixture precondition: a session-manager process under %s", r.f.root)
 	}
-	// Hold the manager down: its program cannot start until the message is in the
-	// room, so the mail is certainly sent while no manager runs.
+	// A count-only wake: the mail's body reaches the agent only through its inbox.
+	var cfg struct {
+		Revision string `json:"revision"`
+	}
+	r.f.do(http.MethodGet, "/v1/config", r.owner, nil).decode(t, &cfg)
+	if put := r.f.do(http.MethodPut, "/v1/config/settings", r.owner, map[string]any{"expected_revision": cfg.Revision, "values": map[string]any{"land_message_count": 0}}); put.Status != http.StatusOK {
+		t.Fatalf("fixture precondition: land_message_count 0: %d %s", put.Status, put.Body)
+	}
+	touch(t, r.wrapper, "inbox-read")
+
+	// Hold the replacement manager's program for the instant the message is sent,
+	// so the mail is certainly admitted while no manager runs, and release it at
+	// once so the room's own retries recover the manager.
 	exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pids[0]))
 	if err != nil {
 		t.Fatalf("fixture precondition: the manager's program: %v", err)
 	}
+	restore := func() {
+		if err := os.Chmod(exe, 0o755); err != nil {
+			t.Fatalf("fixture precondition: restore the manager's program: %v", err)
+		}
+	}
 	if err := os.Chmod(exe, 0o000); err != nil {
 		t.Fatalf("fixture precondition: hold the manager's program: %v", err)
 	}
-	released := false
-	release := func() {
-		if !released {
-			released = true
-			_ = os.Chmod(exe, 0o755)
-		}
-	}
-	t.Cleanup(release)
+	t.Cleanup(func() { _ = os.Chmod(exe, 0o755) })
 	r.killHost()
-	r.f.waitFor(30*time.Second, func() bool { return len(r.hostPIDs()) == 0 }, "the killed session manager is gone and none replaces it")
-
 	body := "(RECOVERY-MAIL) Read this once the manager is back."
 	sent := r.f.post(r.person, r.channel, m, body, nil)
-	if len(r.hostPIDs()) != 0 {
-		t.Fatalf("fixture precondition: the message was admitted while no manager ran, but a manager runs")
+	old := map[int]bool{}
+	for _, p := range pids {
+		old[p] = true
 	}
-	release()
+	for _, p := range r.hostPIDs() {
+		if !old[p] {
+			t.Fatalf("fixture precondition: a replacement manager (pid %d) ran before the message was admitted", p)
+		}
+	}
+	restore()
 
 	r.f.waitFor(180*time.Second, func() bool {
 		s, sub, _ := r.worker(m)
 		return s == "running" && sub == "idle" && len(r.hostPIDs()) > 0
 	}, "the manager restarts by itself and the agent returns to running")
+	var entry string
+	r.f.waitFor(120*time.Second, func() bool {
+		for _, text := range r.inboxResults()[inboxBefore:] {
+			if b, ok := inboxEntryBody(text, sent.ID); ok {
+				entry = b
+				return true
+			}
+		}
+		return false
+	}, "the agent's inbox returns the message sent while the manager was down")
+	if entry != body {
+		t.Errorf("inbox entry %s body = %q, want exactly %q", sent.ID, entry, body)
+	}
 	r.f.waitFor(120*time.Second, func() bool { return r.receiptSeen(sent.ID, m, body) },
 		"the room reports the message Seen for the agent")
 
@@ -154,26 +219,12 @@ func TestManagedCodexRecoversSameConversationAfterManagerKill(t *testing.T) {
 	if starts != 1 {
 		t.Errorf("native conversations started = %d, want exactly the one from the worker's creation", starts)
 	}
-	inboxOK := false
-	for _, text := range r.inboxResults()[inboxBefore:] {
-		// The result is JSON text: decode it so the body is compared exactly.
-		decoded := text
-		var envelope struct {
-			Result struct {
-				Content []struct{ Text string } `json:"content"`
-			} `json:"result"`
-		}
-		if json.Unmarshal([]byte(text), &envelope) == nil {
-			for _, c := range envelope.Result.Content {
-				decoded += "\n" + c.Text
+	for _, e := range ledger[ledgerBefore:] {
+		for _, in := range e.Input {
+			if strings.Contains(string(in), "RECOVERY-MAIL") {
+				t.Errorf("the wake carried the body, not only a count: %s", in)
 			}
 		}
-		if strings.Contains(decoded, sent.ID) && strings.Contains(decoded, body) {
-			inboxOK = true
-		}
-	}
-	if !inboxOK {
-		t.Errorf("the agent's inbox result after the kill lacks message %s with its exact body: %v", sent.ID, r.inboxResults()[inboxBefore:])
 	}
 	if strings.Contains(r.hostLog(), "panic") {
 		t.Errorf("host log carries a panic")
