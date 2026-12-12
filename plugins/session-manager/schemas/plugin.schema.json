@@ -9,7 +9,7 @@
       "maximum": 900000,
       "default": 120000,
       "title": "Agent start timeout",
-      "description": "How long to wait for an agent to join, in milliseconds. Applies to the next agent start.",
+      "description": "How long an agent may take to join the room when it starts, in milliseconds, before the start is reported as failed. Applies to the next agent start.",
       "x-teamup-unit": "duration_ms"
     },
     "candidate_refresh_ms": {
@@ -18,7 +18,7 @@
       "maximum": 86400000,
       "default": 600000,
       "title": "Session list refresh",
-      "description": "How long to wait between background reads of an app’s session list, in milliseconds. Applies when the session manager next checks whether a list is due.",
+      "description": "How often the list of an app's existing sessions is read again in the background, in milliseconds. Applies from the next read.",
       "x-teamup-unit": "duration_ms"
     },
     "max_candidates": {
@@ -27,7 +27,7 @@
       "maximum": 200,
       "default": 200,
       "title": "Sessions listed",
-      "description": "The maximum number of sessions listed per app. Applies the next time the session manager reads the app’s sessions.",
+      "description": "The most existing sessions listed for each app. Applies the next time the list is read.",
       "x-teamup-unit": "count"
     },
     "recovery_warning_ms": {
@@ -36,7 +36,7 @@
       "maximum": 3600000,
       "default": 60000,
       "title": "Recovery warning after",
-      "description": "How long to wait before warning that agent recovery is still in progress, in milliseconds. Applies at the next recovery warning check.",
+      "description": "How long bringing agents back may take before a warning says it is still in progress, in milliseconds. Applies to the next recovery.",
       "x-teamup-unit": "duration_ms"
     },
     "codex_binary": {
@@ -44,7 +44,7 @@
       "maxLength": 1024,
       "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$",
       "title": "Codex program",
-      "description": "The command or path to the Codex program. Leave it empty to use the default command when the next agent starts.",
+      "description": "The Codex program to run, as a command name or a full path. Leave it empty to run the app's usual command. Applies when the next agent starts.",
       "default": ""
     },
     "claude_binary": {
@@ -52,7 +52,7 @@
       "maxLength": 1024,
       "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$",
       "title": "Claude program",
-      "description": "The command or path to the Claude program. Leave it empty to use the default command when the next agent starts.",
+      "description": "The Claude program to run, as a command name or a full path. Leave it empty to run the app's usual command. Applies when the next agent starts.",
       "default": ""
     },
     "copilot_binary": {
@@ -60,7 +60,7 @@
       "maxLength": 1024,
       "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$",
       "title": "Copilot program",
-      "description": "The command or path to the Copilot program. Leave it empty to use the default command when the next agent starts.",
+      "description": "The Copilot program to run, as a command name or a full path. Leave it empty to run the app's usual command. Applies when the next agent starts.",
       "default": ""
     },
     "antigravity_binary": {
@@ -68,7 +68,7 @@
       "maxLength": 1024,
       "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$",
       "title": "Antigravity program",
-      "description": "The command or path to the Antigravity program. Leave it empty to use the default command when the next agent starts.",
+      "description": "The Antigravity program to run, as a command name or a full path. Leave it empty to run the app's usual command. Applies when the next agent starts.",
       "default": ""
     },
     "opencode_binary": {
@@ -76,7 +76,7 @@
       "maxLength": 1024,
       "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$",
       "title": "OpenCode program",
-      "description": "The command or path to the OpenCode program. Leave it empty to use the default command when the next agent starts.",
+      "description": "The OpenCode program to run, as a command name or a full path. Leave it empty to run the app's usual command. Applies when the next agent starts.",
       "default": ""
     },
     "teamup_binary": {
@@ -84,7 +84,7 @@
       "maxLength": 1024,
       "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$",
       "title": "Teamup program",
-      "description": "The command or path saved for the Teamup program. Workers currently start with the project’s installed core.",
+      "description": "Not used: agents always start with this project's own Teamup program.",
       "default": ""
     },
     "restart_policy": {
@@ -103,7 +103,7 @@
         "default"
       ],
       "title": "After the room restarts",
-      "description": "Controls which agents to start when the room restarts: none, those previously running, or all. Applies at the next room restart.",
+      "description": "Which agents start again after the room restarts: none, the ones that were running, or all. Applies at the next room restart.",
       "default": {
         "default": "last_state"
       }
