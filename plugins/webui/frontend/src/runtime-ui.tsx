@@ -281,16 +281,10 @@ function PackageSource({runtime, controller, membersAvailable}: {runtime: Runtim
 function PackageConfirmation({pack, runtime, controller, membersAvailable}: {pack: StagedPackage; runtime: RuntimeView; controller: RoomController; membersAvailable: boolean}) {
   const t = useT();
   const installed = pack.installed_version !== null;
-  // Keep the effect shown for this package while the room reconnects.
-  const [{enabled, managerImpact}] = useState(() => {
-    const room = controller.current();
-    return {
-      enabled: Boolean(runtime.plugins.find(plugin => plugin.plugin_id === pack.plugin_id)?.enabled),
-      managerImpact: pack.plugin_id === "teamup.session-manager"
-        ? restartImpact(membersAvailable && room.snapshot ? room.live?.members : undefined)
-        : undefined,
-    };
-  });
+  const plugin = runtime.plugins.find(entry => entry.plugin_id === pack.plugin_id);
+  const previousEnabled = useRef(Boolean(plugin?.enabled));
+  const enabled = membersAvailable && plugin ? Boolean(plugin.enabled) : previousEnabled.current;
+  useLayoutEffect(() => {previousEnabled.current = enabled;}, [enabled]);
   const name = packageName(pack);
   const webui = pack.plugin_id === "teamup.webui";
   const host = pack.source.kind === "url" ? new URL(pack.source.reference).host : null;
@@ -303,17 +297,16 @@ function PackageConfirmation({pack, runtime, controller, membersAvailable}: {pac
     <p className="plugin-source-reference">{t("runtime.fromLine", {source: pack.source.reference})}</p>
     {pack.served_by && servedHost !== host && <p className="plugin-source-reference">{t("runtime.servedByLine", {host: pack.served_by})}</p>}
     <p>{t("runtime.fingerprint")} <code dir="ltr" className="plugin-source-fingerprint">{pack.archive_sha256}</code></p>
-    {installed ? <PluginUpdateEffect pluginID={pack.plugin_id} enabled={enabled} controller={controller} membersAvailable={membersAvailable} managerImpact={managerImpact}/>
+    {installed ? <PluginUpdateEffect pluginID={pack.plugin_id} enabled={enabled} controller={controller} membersAvailable={membersAvailable} retainImpact/>
       : <p>{webui ? t("runtime.startWebui") : t("runtime.enabledAfterInstall")}</p>}
     <p>{t("runtime.trustWarning")}</p>
   </Dialog>;
 }
 
-function PluginUpdateEffect({pluginID, enabled, controller, membersAvailable, managerImpact}: {pluginID: string; enabled: boolean; controller: RoomController; membersAvailable: boolean; managerImpact?: RestartImpact}) {
+function PluginUpdateEffect({pluginID, enabled, controller, membersAvailable, retainImpact}: {pluginID: string; enabled: boolean; controller: RoomController; membersAvailable: boolean; retainImpact?: boolean}) {
   const t = useT();
   return pluginID === "teamup.webui" ? <p>{t("runtime.webuiUpdateEffect")}</p>
-    : managerImpact ? <ManagerImpactText impact={managerImpact}/>
-    : pluginID === "teamup.session-manager" ? <ManagerUpdateImpact controller={controller} membersAvailable={membersAvailable}/>
+    : pluginID === "teamup.session-manager" ? <ManagerUpdateImpact controller={controller} membersAvailable={membersAvailable} retainImpact={retainImpact}/>
     : <p>{enabled ? t("runtime.restartsToApply") : t("runtime.staysDisabled")}</p>;
 }
 
@@ -327,11 +320,16 @@ function AvailablePlugin({release,pending,disabled,onInstall}: {release:PluginRe
   </li>;
 }
 
-function ManagerUpdateImpact({controller,membersAvailable}:{controller:RoomController;membersAvailable:boolean}) {
-  const [room,setRoom] = useState(() => controller.current());
+function ManagerUpdateImpact({controller, membersAvailable, retainImpact}: {controller: RoomController; membersAvailable: boolean; retainImpact?: boolean}) {
+  const [room, setRoom] = useState(() => controller.current());
   useEffect(() => controller.subscribe(setRoom), [controller]);
-  const impact = restartImpact(membersAvailable && room.snapshot && room.live ? room.live.members : undefined);
-  return <ManagerImpactText impact={impact}/>;
+  const members = membersAvailable && room.snapshot ? room.live?.members : undefined;
+  const lastMembers = useRef(members);
+  useLayoutEffect(() => {
+    if (retainImpact && members) lastMembers.current = members;
+  }, [retainImpact, members]);
+  // An open package confirmation keeps its last live impact until fresh members are available again.
+  return <ManagerImpactText impact={restartImpact(members ?? (retainImpact ? lastMembers.current : undefined))}/>;
 }
 
 function pluginAvailabilityText(availability: string): string {

@@ -6,7 +6,7 @@ import {RuntimeController, type StagedPackage} from "./runtime";
 import {PluginList} from "./runtime-ui";
 import {HTTPError, TransportResponseLostError, type RoomTransport} from "./transport";
 import type {RoomController} from "./state";
-import type {PluginStatus} from "./types";
+import type {PluginStatus, RoomView} from "./types";
 import {say} from "./words";
 const staged: StagedPackage = {package_id:"pkg_01234567890123456789012345",plugin_id:"example.service",display_name:"Example service",plugin_version:"1.0.0",component_kind:"service",source:{kind:"url",reference:"https://origin.example/plugin.tgz"},served_by:"cdn.example",archive_sha256:"a".repeat(64),installed_version:null};
 const installed = (id=staged.plugin_id, enabled=true):PluginStatus => ({plugin_id:id,enabled,component_kind:"service",observed_version:"2.0.0",managed_adapters:[],runtime_state:"running",state:"valid",restart_needed:false} as PluginStatus);
@@ -21,15 +21,30 @@ async function mount(runtime:RuntimeController, members?:unknown[]) {
  Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(){this.open=true;}});
  Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(){this.open=false;}});
  const container=document.createElement("div");document.body.append(container);const root=createRoot(container);
- const controller={runtime,current:()=>({snapshot:{},live:{members:members??[]}}),subscribe:()=>()=>{}} as unknown as RoomController;
+ const roomView = (currentMembers: unknown[] | undefined) => ({
+  snapshot: {}, live: currentMembers === undefined ? undefined : {members: currentMembers},
+ }) as RoomView;
+ let room = roomView(members);
+ const roomListeners = new Set<(view: RoomView) => void>();
+ const controller = {
+  runtime,
+  current: () => room,
+  subscribe(listener: (view: RoomView) => void) {
+   roomListeners.add(listener);
+   listener(room);
+   return () => {roomListeners.delete(listener);};
+  },
+ } as unknown as RoomController;
  let membersAvailable = Boolean(members);
  const render = () => root.render(<PluginList runtime={runtime.current()} controller={controller} membersAvailable={membersAvailable}/>);
  await act(async () => render());
  const unsubscribe = runtime.subscribe(() => {act(render);});
  cleanups.push(() => {unsubscribe(); act(() => root.unmount()); container.remove(); runtime.stop();});
  return {
-  setMembersAvailable: (available: boolean) => act(async () => {
+  updateMembers: (currentMembers: unknown[] | undefined, available = currentMembers !== undefined) => act(async () => {
    membersAvailable = available;
+   room = roomView(currentMembers);
+   for (const listener of roomListeners) listener(room);
    render();
   }),
  };
@@ -67,19 +82,23 @@ describe("Plugin package source",()=>{
   const {runtime, fetchJSON} = setup(pack, [installed(pack.plugin_id)]);
   await runtime.open();
   await runtime.checkPackageFile(new File(["package"], "agents.tgz"));
-  const {setMembersAvailable} = await mount(runtime, [
-   {kind: "agent", membership: "active", control_mode: "managed", display_name: "Bob", presence: "online", activity: {status: "busy"}},
-  ]);
+  const busyMember = {kind: "agent", membership: "active", control_mode: "managed", display_name: "Bob", presence: "online", activity: {status: "busy"}};
+  const idleMember = {...busyMember, activity: {status: "idle"}};
+  const {updateMembers} = await mount(runtime, [busyMember]);
   const confirmation = document.querySelector("dialog[open]")!;
-  const originalContent = confirmation.textContent;
-  expect(originalContent).toContain("Working now: Bob");
+  expect(confirmation.textContent).toContain("Working now: Bob");
 
-  await setMembersAvailable(false);
+  await updateMembers([idleMember]);
+  expect(confirmation.textContent).toContain("Idle: 1");
+  const lastConnectedContent = confirmation.textContent;
+  await updateMembers(undefined);
   expect(document.querySelector("dialog[open]")).toBe(confirmation);
-  expect(confirmation.textContent).toBe(originalContent);
-  await setMembersAvailable(true);
+  expect(confirmation.textContent).toBe(lastConnectedContent);
+  await updateMembers(undefined, true);
   expect(document.querySelector("dialog[open]")).toBe(confirmation);
-  expect(confirmation.textContent).toBe(originalContent);
+  expect(confirmation.textContent).toBe(lastConnectedContent);
+  await updateMembers([busyMember]);
+  expect(confirmation.textContent).toContain("Working now: Bob");
 
   const message = "This package is no longer waiting to be installed. Choose it again.";
   fetchJSON.mockImplementation(async path => {
