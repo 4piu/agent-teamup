@@ -47,7 +47,7 @@ func hostSchemaOptions(folder string) configprovider.Options {
 					problems = append(problems, configprovider.Problem{File: d.BundleID, Reason: fmt.Sprintf("config_schemas %s: %s; the host is not loaded.", d.Path, d.Problem)})
 				}
 				if d.File != "" {
-					entries[d.File] = configprovider.HostSchema{Host: d.BundleID, Path: d.Path, Schema: d.Schema, Problem: d.Problem}
+					entries[d.File] = configprovider.HostSchema{Host: d.BundleID, Path: d.Path, Schema: d.Schema, Defaults: d.Defaults, Problem: d.Problem}
 				}
 			}
 			files := []string{}

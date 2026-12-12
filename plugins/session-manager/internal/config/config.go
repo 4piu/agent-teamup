@@ -20,9 +20,10 @@ const (
 	CopilotAdapterID     = "copilot-acp"
 	AntigravityAdapterID = "antigravity-acp"
 	OpenCodeAdapterID    = "opencode-service"
-	MaximumProfiles      = 64
-	MaximumTextBytes     = 16 << 10
-	MaximumCommandBytes  = 4 << 10
+	// The room validates up to 64 templates in each source before combining them.
+	MaximumProfiles     = 2 * 64
+	MaximumTextBytes    = 16 << 10
+	MaximumCommandBytes = 4 << 10
 )
 
 var profileIDPattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)

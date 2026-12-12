@@ -70,12 +70,26 @@ func TestConfigurationSchemaParity(t *testing.T) {
 	for _, id := range []string{"", "Worker", strings.Repeat("a", 65)} {
 		add("profile-id/"+id, "templates", map[string]any{id: map[string]any{"adapter": CodexAdapterID}}, false)
 	}
-	for _, count := range []int{64, 65} {
-		profiles := map[string]any{}
-		for i := 0; i < count; i++ {
-			profiles[fmt.Sprintf("p%d", i)] = map[string]any{"adapter": CodexAdapterID}
-		}
-		add(fmt.Sprintf("profile-count/%d", count), "templates", profiles, count == 64)
+	// The schema bounds either source to 64 templates. The host can receive
+	// the union of both sources, including five built-ins beside a full file.
+	for _, count := range []int{64, 65, 69, 128, 129} {
+		t.Run(fmt.Sprintf("profile-count/%d", count), func(t *testing.T) {
+			profiles := map[string]any{}
+			for i := range count {
+				profiles[fmt.Sprintf("p%d", i)] = map[string]any{"adapter": CodexAdapterID}
+			}
+			if err := schemas["templates"].Validate(profiles); (err == nil) != (count <= 64) {
+				t.Errorf("source schema verdict for %d profiles: %v", count, err)
+			}
+			data, err := json.Marshal(profiles)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = (Document{FormatVersion: FormatVersion}).WithSections(data, nil)
+			if (err == nil) != (count <= 128) {
+				t.Errorf("applied set verdict for %d profiles: %v", count, err)
+			}
+		})
 	}
 	add("profile-id-boundary", "templates", map[string]any{strings.Repeat("a", 64): map[string]any{"adapter": CodexAdapterID}}, true)
 	for _, adapter := range []string{CodexAdapterID, ClaudeAdapterID, CopilotAdapterID, OpenCodeAdapterID} {

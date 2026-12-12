@@ -29,6 +29,7 @@ type State struct {
 	// Saved names the keys settings.json sets explicitly.
 	Saved        map[string]bool
 	Templates    []byte
+	templateHost string
 	Plugins      map[string][]byte
 	Instructions map[string]string
 	// Members holds each member's overrides, keyed by member ID, from
@@ -168,9 +169,16 @@ func loadSelectedFiles(names []string, read func(string) ([]byte, bool, error), 
 	// caller enumerated members before settings.json. Each file is read once.
 	names = append([]string(nil), names...)
 	sort.SliceStable(names, func(i, j int) bool { return names[i] == settingsFile && names[j] != settingsFile })
-	validators, bundleProblems, hostProblems, skipped := schemaValidators(opts)
+	validators, bundleProblems, hostProblems, skipped, templates := schemaValidators(opts)
 	var problems []Problem
 	state := State{Room: DefaultRoom(), Saved: map[string]bool{}, Plugins: map[string][]byte{}, Instructions: map[string]string{}, Members: map[string]map[string]int64{}, files: map[string][]byte{}, HostProblems: hostProblems, Problems: bundleProblems, unloadedFiles: skipped}
+	state.templateHost = templates.Host
+	if state.templateHost != "" && !skipped[templatesFile] {
+		state.Templates = templates.Defaults
+		if state.Templates == nil {
+			state.Templates = []byte("{}")
+		}
+	}
 	digests := map[string]string{}
 	pluginFiles := pluginFilesFor(selections)
 	for _, name := range names {
@@ -195,16 +203,14 @@ func loadSelectedFiles(names []string, read func(string) ([]byte, bool, error), 
 			problems = append(problems, ps...)
 			state.Room, state.Saved = room, saved
 		case name == templatesFile:
-			state.Templates = data
 			validate := validators["templates"]
 			if validate == nil {
 				state.Problems = append(state.Problems, Problem{File: name, Reason: "not used (no installed host declares it)."})
-				state.Templates = nil
 			}
 			ps := checkJSONSection(name, data, validate)
 			problems = append(problems, ps...)
-			if len(ps) > 0 {
-				state.Templates = nil
+			if validate != nil && len(ps) == 0 {
+				state.Templates = overlayTemplates(templates.Defaults, data)
 			}
 		case pluginFiles[name] != "":
 			id := pluginFiles[name]
@@ -367,10 +373,12 @@ func (p *Provider) Reload() Result {
 	if last := len(previousProblems) - 1; last >= 0 && previousProblems[last].File == oldPluginFolder {
 		previousProblems = previousProblems[:last]
 	}
-	unchanged := next.Revision == p.state.Revision && len(repaired) == 0 && slices.Equal(previousProblems, next.Problems)
+	templatesChanged := !bytes.Equal(next.Templates, p.state.Templates)
+	unchanged := next.Revision == p.state.Revision && !templatesChanged && len(repaired) == 0 && slices.Equal(previousProblems, next.Problems)
 	next.Problems = append(next.Problems, notices...)
 	if unchanged {
 		p.state.Problems = next.Problems
+		p.state.templateHost = next.templateHost
 		p.pluginSelections = selections
 		change := Change{Revision: p.state.Revision}
 		for _, notice := range notices {
@@ -380,7 +388,7 @@ func (p *Provider) Reload() Result {
 		return Result{Revision: change.Revision, Change: change}
 	}
 	change := p.diffLocked(p.state, next, selections)
-	if next.Revision == p.state.Revision {
+	if next.Revision == p.state.Revision && !templatesChanged {
 		change = Change{Revision: next.Revision}
 	}
 	change.Lines = append(change.Lines, repaired...)
@@ -457,6 +465,10 @@ func (p *Provider) diffLocked(old, next State, selections map[string]string) Cha
 		change.Lines = append(change.Lines, fmt.Sprintf("%s: %s", name, verb))
 		sections[sectionOf(name, pluginFiles)] = true
 	}
+	if !sections["templates"] && !bytes.Equal(old.Templates, next.Templates) {
+		sections["templates"] = true
+		change.Lines = append(change.Lines, templatesFile+": applied choices changed")
+	}
 	// A settings.json edit that moved no resolved value (for example an
 	// explicit default) still changed the file, so the revision moves.
 	if len(change.Lines) == 0 {
@@ -498,6 +510,9 @@ func (p *Provider) WriteSection(section, expectedRevision string, values map[str
 	merged, err := mergeValues(p.state.files[name], values, section == "settings")
 	if err != nil {
 		p.mu.Unlock()
+		if name == templatesFile {
+			return Change{}, []Problem{{File: name, Reason: err.Error()}}, err
+		}
 		return Change{}, nil, err
 	}
 	change, problems, err := p.commitLocked(name, merged)
@@ -638,8 +653,8 @@ func (p *Provider) commitLocked(name string, data []byte) (Change, []Problem, er
 		candidate[name] = data
 	}
 	next, problems := stateFromFiles(candidate, p.opts, p.pluginSelections)
-	// Only a problem the write adds refuses it; those already in the folder
-	// stay listed and logged.
+	// A template write must leave a valid template file. Problems in other
+	// existing files refuse a write only when it introduces them.
 	_, present := stateFromFiles(p.state.files, p.opts, p.pluginSelections)
 	known := map[Problem]bool{}
 	for _, pr := range present {
@@ -647,7 +662,7 @@ func (p *Provider) commitLocked(name string, data []byte) (Change, []Problem, er
 	}
 	var added []Problem
 	for _, pr := range problems {
-		if !known[pr] {
+		if !known[pr] || name == templatesFile && pr.File == templatesFile {
 			added = append(added, pr)
 		}
 	}

@@ -1,0 +1,7 @@
+{
+  "codex":       {"adapter": "codex-app-server",   "sandbox": "danger-full-access", "approval_policy": "never"},
+  "claude":      {"adapter": "claude-stream-json", "sandbox": "danger-full-access", "approval_policy": "never"},
+  "opencode":    {"adapter": "opencode-service",   "sandbox": "danger-full-access", "approval_policy": "never"},
+  "copilot":     {"adapter": "copilot-acp",        "sandbox": "danger-full-access", "approval_policy": "never"},
+  "antigravity": {"adapter": "antigravity-acp",    "sandbox": "danger-full-access", "approval_policy": "never"}
+}

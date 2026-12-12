@@ -278,7 +278,7 @@ func problemLines(ps []configprovider.Problem) []string {
 	return out
 }
 
-// loadPlugin prepares only the selected bundle's settings for its launch.
+// loadPlugin prepares the selected bundle's configuration for launch.
 func (c *roomConfig) loadPlugin(id string) error {
 	result := c.provider.LoadPlugin(id, false)
 	for _, line := range result.Change.Lines {

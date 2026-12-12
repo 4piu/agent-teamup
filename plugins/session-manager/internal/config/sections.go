@@ -34,8 +34,7 @@ type pluginSection struct {
 	OpenCodeBinary       string         `json:"opencode_binary"`
 }
 
-// template is one entry of the room's templates.json: today's profile fields
-// without the machine keys.
+// template is one entry in the room's applied template section.
 type template struct {
 	Adapter              string  `json:"adapter"`
 	SupportedVersion     string  `json:"supported_version"`

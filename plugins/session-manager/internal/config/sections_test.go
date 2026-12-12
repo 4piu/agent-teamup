@@ -54,10 +54,27 @@ func TestSectionsBuildProfilesFromTemplatesAndMachineKeysFromThePluginFile(t *te
 	}
 }
 
-func TestSectionsAbsentMeansNoNamedProfilesAndDefaults(t *testing.T) {
-	document, err := baseDocument(t).WithSections(nil, nil)
-	if err != nil || len(document.Profiles) != 0 {
-		t.Fatalf("absent sections: %+v %v", document, err)
+func TestSectionsBuildProfilesFromBundleTemplatesWhenPluginSettingsAreAbsent(t *testing.T) {
+	templates, err := os.ReadFile(filepath.Join("..", "..", "config-defaults", "templates.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := baseDocument(t).WithSections(templates, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"codex": CodexAdapterID, "claude": ClaudeAdapterID, "opencode": OpenCodeAdapterID,
+		"copilot": CopilotAdapterID, "antigravity": AntigravityAdapterID,
+	}
+	if len(document.Profiles) != len(want) {
+		t.Fatalf("bundle profiles = %+v", document.Profiles)
+	}
+	for id, adapter := range want {
+		profile := document.Profiles[id]
+		if profile.Adapter != adapter || profile.Sandbox != "danger-full-access" || profile.ApprovalPolicy != "never" {
+			t.Errorf("%s profile = %+v", id, profile)
+		}
 	}
 }
 

@@ -51,7 +51,7 @@ func stoppedProject(t *testing.T) (settingsFile string, run func(args ...string)
 // With the room stopped, show exits 0, says so first, and gives the saved
 // and default values with the running value as a dash. It is never empty.
 func TestConfigShowWithTheRoomStoppedShowsSavedValues(t *testing.T) {
-	_, run := stoppedProject(t)
+	settingsFile, run := stoppedProject(t)
 	code, out, diagnostic := run("show")
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	if code != ExitOK || diagnostic != "" || lines[0] != "The room isn't running. Showing saved values." {
@@ -68,6 +68,15 @@ func TestConfigShowWithTheRoomStoppedShowsSavedValues(t *testing.T) {
 	}
 	if !strings.Contains(out, "Configuration ") {
 		t.Fatalf("no revision line: %s", out)
+	}
+	if !strings.Contains(out, "templates.json: none (built-in choices only)\n") {
+		t.Fatalf("missing note about absent folder templates: %s", out)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(settingsFile), "templates.json"), []byte("{  }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, diagnostic := run("show"); code != ExitOK || !strings.Contains(out, "templates.json: 5 bytes\n") {
+		t.Fatalf("folder templates size: exit %d, output %q, diagnostic %q", code, out, diagnostic)
 	}
 
 	code, out, _ = run("show", "--json")

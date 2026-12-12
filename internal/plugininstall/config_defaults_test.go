@@ -133,3 +133,70 @@ func TestPluginDefaultsAreRefusedBeforeSelection(t *testing.T) {
 		}
 	}
 }
+
+func TestBundleTemplateDefaultsAreCheckedAndStayInTheBundle(t *testing.T) {
+	const schema = `{"type":"object","additionalProperties":{"type":"object","required":["adapter"],"properties":{"adapter":{"const":"codex-app-server"}}}}`
+	for _, tc := range []struct {
+		name, templates, want string
+		declares, settings    bool
+	}{
+		{"alongside_settings", `{"codex":{"adapter":"codex-app-server"}}`, "", true, true},
+		{"templates_only", `{"codex":{"adapter":"codex-app-server"}}`, "", true, false},
+		{"invalid", `{"codex":{"adapter":"unsupported"}}`, `plugin config defaults: templates.json /codex/adapter: value must be 'codex-app-server'`, true, true},
+		{"undeclared", `{}`, "plugin config defaults hold only settings.json and templates.json, regular files", false, true},
+		{"empty_folder", "", "plugin config defaults hold only settings.json and templates.json, regular files", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, bundle := testProject(t), testBundle(t, "1.0.0")
+			if tc.settings {
+				writeDefaultsFile(t, bundle, `{}`)
+			}
+			if tc.templates != "" {
+				writeBundleFile(t, bundle, "config-defaults/templates.json", tc.templates)
+			} else if err := os.Mkdir(filepath.Join(bundle, "config-defaults"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if tc.declares {
+				declareSchemas(t, bundle, map[string]string{"templates.json": "template-schema.json"})
+				writeBundleFile(t, bundle, "template-schema.json", schema)
+			}
+			result, err := InstallLocal(t.Context(), root, bundle)
+			folderFile := filepath.Join(root, ".teamup", "config", "templates.json")
+			if _, err := os.Lstat(folderFile); !os.IsNotExist(err) {
+				t.Fatalf("installation created a folder templates file: %v", err)
+			}
+			if tc.want != "" {
+				if err == nil || err.Error() != tc.want {
+					t.Fatalf("install error = %v, want %q", err, tc.want)
+				}
+				if doc, err := toolchain.Read(root); err != nil || len(doc.Plugins) != 0 {
+					t.Fatalf("selection changed: %v, %v", doc.Plugins, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(pluginConfigFile(root)); (err == nil) != tc.settings {
+				t.Fatalf("plugin settings copied = %v, want %v", err == nil, tc.settings)
+			}
+			path := filepath.Join(filepath.Dir(result.ManifestPath), "config-defaults", "templates.json")
+			if data, err := os.ReadFile(path); err != nil || string(data) != tc.templates {
+				t.Fatalf("installed defaults = %q, %v", data, err)
+			}
+			const existing = "invalid user configuration"
+			if err := os.MkdirAll(filepath.Dir(folderFile), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(folderFile, []byte(existing), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := InstallLocal(t.Context(), root, bundle); err != nil {
+				t.Fatalf("install with an existing folder file: %v", err)
+			}
+			if data, err := os.ReadFile(folderFile); err != nil || string(data) != existing {
+				t.Fatalf("folder file changed: %q, %v", data, err)
+			}
+		})
+	}
+}

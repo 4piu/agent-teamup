@@ -16,21 +16,29 @@ func (workerFixtureConfig) Document(context.Context, string) ConfigDocument {
 	return ConfigDocument{Templates: json.RawMessage(`{"worker":{"adapter":"claude-stream-json"}}`)}
 }
 
-type workerEmptyTemplatesConfig struct{ ConfigService }
-
-func (workerEmptyTemplatesConfig) Document(context.Context, string) ConfigDocument {
-	return ConfigDocument{}
+type workerTemplatesConfig struct {
+	ConfigService
+	templates json.RawMessage
 }
 
-func TestHTTPWorkerCreateWithoutAppliedTemplates(t *testing.T) {
+func (c workerTemplatesConfig) Document(context.Context, string) ConfigDocument {
+	return ConfigDocument{Templates: c.templates}
+}
+
+func TestHTTPWorkerCreateUsesAppliedTemplates(t *testing.T) {
 	fixture := newAPIFixture(t, nil)
 	_, directory := installHTTPWorkerHost(t, fixture)
 	operator, _ := bootstrapOperator(t, fixture, true)
-	fixture.server.config = workerEmptyTemplatesConfig{}
-	body := `{"kind":"create","args":{"host":"` + directory.info.ServiceID + `","template":"worker","folder":"/fixture","model":"model","effort":null,"autocompact":"auto","display_name":"HTTP worker","description":""},"idempotency_key":"no-template"}`
+	body := `{"kind":"create","args":{"host":"` + directory.info.ServiceID + `","template":"claude","folder":"/fixture","model":"model","effort":null,"autocompact":"auto","display_name":"HTTP worker","description":""},"idempotency_key":"claude-template"}`
+	fixture.server.config = workerTemplatesConfig{}
 	response := fixture.request(http.MethodPost, "/v1/workers", body, operator, nil)
-	if response.Code != 422 || !strings.Contains(response.Body.String(), `"code":"unknown_value"`) || !strings.Contains(response.Body.String(), `Unknown template: worker.`) {
+	if response.Code != 422 || !strings.Contains(response.Body.String(), `"code":"unknown_value"`) || !strings.Contains(response.Body.String(), `Unknown template: claude.`) {
 		t.Fatalf("no applied templates: %d %s", response.Code, response.Body)
+	}
+	fixture.server.config = workerTemplatesConfig{templates: json.RawMessage(`{"claude":{"adapter":"claude-stream-json"}}`)}
+	response = fixture.request(http.MethodPost, "/v1/workers", body, operator, nil)
+	if response.Code != 201 {
+		t.Fatalf("applied built-in template: %d %s", response.Code, response.Body)
 	}
 }
 

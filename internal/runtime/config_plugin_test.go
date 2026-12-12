@@ -4,14 +4,20 @@ package runtime
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/configprovider"
+	"github.com/4piu/agent-teamup/internal/plugininstall"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/storage"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
 // A plugin is handed the room's current revision and only the sections it
@@ -47,6 +53,69 @@ func TestRoomConfigHandsEachPluginItsOwnSections(t *testing.T) {
 	if after.Revision == manager.Revision || string(after.Sections["plugin"]) != `{"codex_binary":"/opt/codex2"}` {
 		t.Fatalf("after reload = %+v", after)
 	}
+}
+
+func TestRoomConfigLoadsTemplatesFromTheSelectedBundle(t *testing.T) {
+	root := t.TempDir()
+	if _, err := Init(t.Context(), root); err != nil {
+		t.Fatal(err)
+	}
+	if err := toolchain.Create(root, toolchain.Document{
+		FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
+		Core: toolchain.Core{Source: "local", SourceRef: root, Version: "test", Commit: "test", BuildTime: "test", ExecutableSHA256: strings.Repeat("0", 64)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	configDir := filepath.Join(root, ".teamup")
+	room, err := openRoomConfig(configFolder(configDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if templates := room.Document(t.Context(), "").Templates; templates != nil {
+		t.Fatalf("no declaring bundle: %s", templates)
+	}
+
+	bundle := t.TempDir()
+	files := map[string]string{
+		"manifest.json":                  fmt.Sprintf(`{"manifest_version":2,"plugin_id":"teamup.session-manager","component_kind":"service","display_name":"Agent manager","plugin_version":"1.0.0","protocol":{"min":%d,"max":%d},"entrypoint":{"executable":"fixture","arguments":[]},"operations":[],"config_schemas":{"templates.json":"templates.schema.json"}}`, plugins.PluginProtocolVersion, plugins.PluginProtocolVersion),
+		"fixture":                        "#!/bin/sh\nexit 0\n",
+		"THIRD_PARTY_NOTICES.txt":        "fixture",
+		"templates.schema.json":          `{"type":"object","additionalProperties":{"type":"object","required":["adapter"]}}`,
+		"config-defaults/templates.json": `{"codex":{"adapter":"codex-app-server"},"claude":{"adapter":"claude-stream-json"}}`,
+	}
+	for name, data := range files {
+		path := filepath.Join(bundle, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		mode := os.FileMode(0o600)
+		if name == "fixture" {
+			mode = 0o700
+		}
+		if err := os.WriteFile(path, []byte(data), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := plugininstall.InstallLocal(t.Context(), root, bundle); err != nil {
+		t.Fatal(err)
+	}
+	room.loadInstalledPlugin(plugins.SessionManagerPluginID)
+	check := func(want ...string) {
+		t.Helper()
+		templates := room.Document(t.Context(), "").Templates
+		if got := configprovider.TemplateIDs(templates); !slices.Equal(got, want) {
+			t.Fatalf("applied templates = %s, want %v", templates, want)
+		}
+		if got := room.pluginConfig(plugins.SessionManagerPluginID).Sections["templates"]; string(got) != string(templates) {
+			t.Fatalf("host templates = %s, room templates = %s", got, templates)
+		}
+	}
+	check("codex", "claude")
+	writeConfigFile(t, configDir, "templates.json", `{"private":{"adapter":"codex-app-server"}}`)
+	if result := room.Reload(t.Context()); !result.Applied || !slices.Contains(result.Change.Sections, "templates") {
+		t.Fatalf("overlay reload = %+v", result)
+	}
+	check("codex", "claude", "private")
 }
 
 // The room serves one revision everywhere: the bootstrap snapshot, `config

@@ -463,10 +463,16 @@ func TestValidatorsCheckTemplatesAndPlugins(t *testing.T) {
 func TestTemplatesAreUnusedWithoutADeclaringHost(t *testing.T) {
 	root := newRoot(t)
 	text := `{"worker":{"adapter":"future-app","unknown_host_field":true}}`
-	put(t, root, templatesFile, text)
 	p, problems := Open(root, Options{})
-	if len(problems) > 0 || len(p.Current().Templates) != 0 || string(p.Current().Files()[templatesFile]) != text {
-		t.Fatalf("unclaimed templates altered/refused: %v", problems)
+	if len(problems) > 0 || p == nil || p.Current().Templates != nil {
+		t.Fatalf("a room without a declaring host acquired templates: %v", problems)
+	}
+	put(t, root, templatesFile, text)
+	if result := p.Reload(); !result.Applied || len(result.Problems) != 0 {
+		t.Fatalf("reload = %+v", result)
+	}
+	if len(p.Current().Templates) != 0 || string(p.Current().Files()[templatesFile]) != text {
+		t.Fatalf("unclaimed file changed or was applied: %+v", p.Current())
 	}
 	if len(p.Current().Problems) != 1 || p.Current().Problems[0].String() != "templates.json: not used (no installed host declares it)." {
 		t.Fatal("missing unused-template diagnostic")

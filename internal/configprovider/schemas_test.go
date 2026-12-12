@@ -54,7 +54,7 @@ func TestDeclaredSchemaStartupIsolationAndAtomicReload(t *testing.T) {
 	if p == nil || len(ps) > 0 {
 		t.Fatalf("startup refused: %v", ps)
 	}
-	if len(p.Current().Templates) > 0 || p.Running().Room.ExcerptBytes != 300 || len(p.Current().Problems) == 0 {
+	if string(p.Current().Templates) != "{}" || p.Running().Room.ExcerptBytes != 300 || len(p.Current().Problems) == 0 {
 		t.Fatalf("bad file not isolated: %+v", p.Current())
 	}
 	before := p.Current()

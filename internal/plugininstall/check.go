@@ -61,6 +61,9 @@ func checkBundle(ctx context.Context, source string) (plugins.Manifest, error) {
 	if err != nil {
 		return empty, err
 	}
+	if err := validateConfigDefaults(filepath.Join(source, defaultsDirectory), schemas[templatesFile]); err != nil {
+		return empty, err
+	}
 	if err := validateBundleSource(ctx, source); err != nil {
 		return empty, err
 	}

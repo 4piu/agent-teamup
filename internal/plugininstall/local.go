@@ -268,6 +268,11 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 			if err := verifyExistingBundle(stage, digest, manifestSHA, executableRel, executableSHA); err != nil {
 				return fmt.Errorf("verify copied plugin bundle: %w", err)
 			}
+			// Check the copied content too. The source can change between the
+			// initial content check and the receipt's first reads.
+			if _, err := CheckBundle(ctx, stage); err != nil {
+				return err
+			}
 			if repair {
 				// The replacement is complete and verified; only now is the
 				// old copy removed, and the verified stage takes its place.
@@ -340,7 +345,7 @@ func safePathPart(value string) bool {
 // compared with that receipt to close source-mutation races.
 func validateBundleSource(ctx context.Context, source string) error {
 	files, directories, total := 0, 0, int64(0)
-	err := filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {
+	return filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -378,15 +383,6 @@ func validateBundleSource(ctx context.Context, source string) error {
 		}
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	// The room must be able to load the defaults, so they are checked before
-	// anything is created.
-	if _, statErr := os.Lstat(filepath.Join(source, defaultsDirectory)); statErr == nil {
-		return validateConfigDefaults(filepath.Join(source, defaultsDirectory), true)
-	}
-	return nil
 }
 
 func copyBundle(ctx context.Context, source, stage, executableRel string) error {

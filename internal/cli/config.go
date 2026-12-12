@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -182,8 +183,14 @@ func configShow(ctx context.Context, jsonOutput bool, stdout, stderr io.Writer) 
 			fmt.Fprintf(stdout, "%s.%s: %s. Default %s. %s\n", plugin.Short, entry.Key, compactConfigJSON(entry.Value), compactConfigJSON(entry.Default), entry.Description)
 		}
 	}
-	if len(document.Templates) > 0 {
-		_, _ = fmt.Fprintf(stdout, "templates.json: %d bytes\n", len(document.Templates))
+	folder, err := runtimecore.ConfigPath(ctx, "")
+	if err != nil {
+		return commandError(stderr, "find configuration folder", err)
+	}
+	if info, err := os.Lstat(filepath.Join(folder, "templates.json")); err == nil && info.Mode().IsRegular() {
+		_, _ = fmt.Fprintf(stdout, "templates.json: %d bytes\n", info.Size())
+	} else if errors.Is(err, os.ErrNotExist) {
+		_, _ = fmt.Fprintln(stdout, "templates.json: none (built-in choices only)")
 	}
 	memberIDs := make([]string, 0, len(document.Members))
 	for id := range document.Members {

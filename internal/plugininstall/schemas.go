@@ -15,7 +15,7 @@ import (
 
 type HostSchema struct {
 	BundleID, File, Path string
-	Schema               []byte
+	Schema, Defaults     []byte
 	Problem              string
 }
 
@@ -54,6 +54,12 @@ func DeclaredConfigSchemas(projectRoot string) ([]HostSchema, error) {
 			entry.Schema, err = os.ReadFile(filepath.Join(filepath.Dir(manifestPath), rel))
 			if err != nil {
 				entry.Problem = err.Error()
+			} else if file == templatesFile {
+				defaultsPath := filepath.Join(filepath.Dir(manifestPath), defaultsDirectory, templatesFile)
+				entry.Defaults, err = readSourceMember(defaultsPath, configprovider.MaxJSONSectionBytes)
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					entry.Problem = fmt.Sprintf("%s/%s: %v", defaultsDirectory, templatesFile, err)
+				}
 			}
 			out = append(out, entry)
 		}

@@ -14,12 +14,12 @@ import (
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
-// defaultsDirectory and defaultsFile name a bundle's non-secret default
-// settings: one JSON object, which becomes the plugin's file in the room's
-// configuration folder.
+// Bundle defaults are non-secret JSON objects. Settings are copied once;
+// template defaults are read from the selected bundle.
 const (
 	defaultsDirectory = "config-defaults"
 	defaultsFile      = "settings.json"
+	templatesFile     = "templates.json"
 )
 
 // pluginConfigPath is the plugin's settings file in the room's configuration
@@ -28,41 +28,54 @@ func pluginConfigPath(projectRoot, pluginID string) string {
 	return filepath.Join(projectRoot, ".teamup", "config", configprovider.PluginFile(pluginID))
 }
 
-// validateConfigDefaults checks a bundle's default settings without creating
-// anything: only settings.json, nonexecutable, holding a JSON object the room
-// can load.
-func validateConfigDefaults(source string, followLinks bool) error {
+// validateConfigDefaults vets a source bundle before it is published.
+func validateConfigDefaults(source string, templatesSchema []byte) error {
+	info, err := os.Lstat(source)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("plugin config defaults: %w", err)
+	}
+	onlyDefaults := errors.New("plugin config defaults hold only settings.json and templates.json, regular files")
+	if !info.IsDir() {
+		return onlyDefaults
+	}
 	entries, err := os.ReadDir(source)
 	if err != nil {
 		return fmt.Errorf("plugin config defaults: %w", err)
 	}
-	if len(entries) != 1 || entries[0].Name() != defaultsFile ||
-		!(entries[0].Type().IsRegular() || followLinks && entries[0].Type()&os.ModeSymlink != 0) {
-		return fmt.Errorf("plugin config defaults hold only %s, a regular file", defaultsFile)
+	if len(entries) == 0 {
+		return onlyDefaults
 	}
-	path := filepath.Join(source, defaultsFile)
-	// A plugin folder the person chose may link the file; it is judged as
-	// the regular file it leads to, read through one handle.
-	file, info, err := openRegularFile(path)
-	if err != nil {
-		return fmt.Errorf("plugin config defaults hold only %s, a regular file", defaultsFile)
-	}
-	defer file.Close()
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("plugin config defaults hold only %s, a regular file", defaultsFile)
-	}
-	if configExecutable(path, info) {
-		return fmt.Errorf("plugin config default must be nonexecutable: %s", defaultsFile)
-	}
-	if info.Size() > configprovider.MaxJSONSectionBytes {
-		return fmt.Errorf("plugin config defaults are larger than the limit of at most %d bytes", configprovider.MaxJSONSectionBytes)
-	}
-	data, err := io.ReadAll(io.LimitReader(file, configprovider.MaxJSONSectionBytes+1))
-	if err != nil {
-		return err
-	}
-	if err := configprovider.CheckPluginFile(data); err != nil {
-		return fmt.Errorf("plugin config defaults: %s %w", defaultsFile, err)
+	for _, entry := range entries {
+		name := entry.Name()
+		if name != defaultsFile && (name != templatesFile || templatesSchema == nil) {
+			return onlyDefaults
+		}
+		path := filepath.Join(source, name)
+		// A source folder may link a default file. Check the opened target.
+		file, info, err := openRegularFile(path)
+		if err != nil {
+			return onlyDefaults
+		}
+		executable := configExecutable(path, info)
+		data, err := io.ReadAll(io.LimitReader(file, configprovider.MaxJSONSectionBytes+1))
+		closeErr := file.Close()
+		if executable {
+			return fmt.Errorf("plugin config default must be nonexecutable: %s", name)
+		}
+		if err := errors.Join(err, closeErr); err != nil {
+			return err
+		}
+		if name == templatesFile {
+			err = configprovider.CheckPluginFileAgainst(templatesSchema, data)
+		} else {
+			err = configprovider.CheckPluginFile(data)
+		}
+		if err != nil {
+			return fmt.Errorf("plugin config defaults: %s %w", name, err)
+		}
 	}
 	return nil
 }
@@ -82,9 +95,6 @@ func installConfigDefaults(ctx context.Context, projectRoot, bundle string, rece
 	if err := project.CheckDirectory(source); err != nil {
 		return fmt.Errorf("plugin config defaults: %w", err)
 	}
-	if err := validateConfigDefaults(source, false); err != nil {
-		return err
-	}
 	target := pluginConfigPath(projectRoot, receipt.PluginID)
 	temporary := filepath.Join(filepath.Dir(target), "."+receipt.PluginID+".json.installing")
 	if _, err := os.Lstat(target); err == nil {
@@ -99,7 +109,10 @@ func installConfigDefaults(ctx context.Context, projectRoot, bundle string, rece
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	data, err := os.ReadFile(filepath.Join(source, defaultsFile))
+	data, err := readSourceMember(filepath.Join(source, defaultsFile), configprovider.MaxJSONSectionBytes)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}

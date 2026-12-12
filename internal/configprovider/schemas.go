@@ -17,6 +17,7 @@ import (
 type HostSchema struct {
 	Host, Path string
 	Schema     []byte
+	Defaults   []byte
 	Problem    string
 }
 
@@ -114,7 +115,8 @@ func schemaPointerSegment(key string) string {
 
 // schemaValidators compiles every selected declaration, including ones whose
 // config file is absent. Schema defects belong to the bundle, not the room.
-func schemaValidators(opts Options) (map[string]Validator, []Problem, map[string]string, map[string]bool) {
+func schemaValidators(opts Options) (map[string]Validator, []Problem, map[string]string, map[string]bool, HostSchema) {
+	var templates HostSchema
 	validators := map[string]Validator{}
 	for k, v := range opts.Validators {
 		validators[k] = v
@@ -134,7 +136,7 @@ func schemaValidators(opts Options) (map[string]Validator, []Problem, map[string
 		}
 	}
 	if opts.HostSchemas == nil || opts.HostSchemaFiles == nil {
-		return validators, problems, blocked, skipped
+		return validators, problems, blocked, skipped, templates
 	}
 	sort.Strings(files)
 	for _, file := range files {
@@ -143,6 +145,9 @@ func schemaValidators(opts Options) (map[string]Validator, []Problem, map[string
 			continue
 		}
 		owners[file] = hs.Host
+		if file == templatesFile {
+			templates = hs
+		}
 		var err error
 		var schema *jsonschema.Schema
 		if hs.Problem != "" {
@@ -150,8 +155,18 @@ func schemaValidators(opts Options) (map[string]Validator, []Problem, map[string
 		} else {
 			schema, err = compileSchema(hs.Schema)
 		}
+		location := "config_schemas " + hs.Path
+		if err == nil && file == templatesFile && hs.Defaults != nil {
+			err = CheckPluginFile(hs.Defaults)
+			if err == nil {
+				if problems := schemaValidator(schema)(hs.Defaults); len(problems) > 0 {
+					err = errors.New(problems[0].String())
+				}
+			}
+			location = "config-defaults/" + templatesFile
+		}
 		if err != nil {
-			line := Problem{File: hs.Host, Reason: fmt.Sprintf("config_schemas %s: %v; the host is not loaded.", hs.Path, err)}
+			line := Problem{File: hs.Host, Reason: fmt.Sprintf("%s: %v; the host is not loaded.", location, err)}
 			if blocked[hs.Host] != line.String() {
 				problems = append(problems, line)
 			}
@@ -168,7 +183,7 @@ func schemaValidators(opts Options) (map[string]Validator, []Problem, map[string
 			delete(validators, schemaSection(file, host))
 		}
 	}
-	return validators, problems, blocked, skipped
+	return validators, problems, blocked, skipped, templates
 }
 
 func schemaSection(file, host string) string {

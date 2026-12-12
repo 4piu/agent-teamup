@@ -7,8 +7,8 @@ import (
 	"slices"
 )
 
-// LoadPlugin loads the selected bundle's own file before its first launch.
-// Other files, their applied values and their problem lines stay unchanged.
+// LoadPlugin loads the selected bundle's settings before its first launch.
+// Its template declaration applies to the already loaded folder file.
 // Loads share the write/reload locks and notify once when applied state changes.
 func (p *Provider) LoadPlugin(id string, force bool) Result {
 	p.nmu.Lock()
@@ -31,7 +31,17 @@ func (p *Provider) LoadPlugin(id string, force bool) Result {
 		return Result{Revision: revision}
 	}
 	name := PluginFile(id)
-	loaded, digests, problems := loadSelectedFiles([]string{name}, func(file string) ([]byte, bool, error) { return readChecked(p.root, file) }, p.opts, selections)
+	loaded, digests, problems := loadSelectedFiles([]string{name, templatesFile}, func(file string) ([]byte, bool, error) {
+		if file == templatesFile {
+			data, present := p.state.files[file]
+			return data, present, nil
+		}
+		return readChecked(p.root, file)
+	}, p.opts, selections)
+	loadTemplates := id == p.state.templateHost || id == loaded.templateHost
+	ownProblem := func(problem Problem) bool {
+		return problem.File == name || problem.File == id || loadTemplates && problem.File == templatesFile
+	}
 	next := p.state
 	next.files = maps.Clone(p.state.files)
 	next.Plugins = maps.Clone(p.state.Plugins)
@@ -39,16 +49,22 @@ func (p *Provider) LoadPlugin(id string, force bool) Result {
 	next.unloadedFiles = maps.Clone(p.state.unloadedFiles)
 	next.Problems = nil
 	for _, problem := range p.state.Problems {
-		if problem.File != name && problem.File != id {
+		if !ownProblem(problem) {
 			next.Problems = append(next.Problems, problem)
 		}
 	}
 	for _, problem := range loaded.Problems {
-		if problem.File == name || problem.File == id {
+		if ownProblem(problem) {
 			next.Problems = append(next.Problems, problem)
 		}
 	}
-	next.Problems = append(next.Problems, problems...)
+	var ownProblems []Problem
+	for _, problem := range problems {
+		if ownProblem(problem) {
+			ownProblems = append(ownProblems, problem)
+		}
+	}
+	next.Problems = append(next.Problems, ownProblems...)
 	delete(next.Plugins, id)
 	delete(next.files, name)
 	delete(next.HostProblems, id)
@@ -67,8 +83,20 @@ func (p *Provider) LoadPlugin(id string, force bool) Result {
 	}
 	next.Revision = Revision(next.files)
 	change := Change{Revision: next.Revision, Sections: []string{"plugins/" + id}, Lines: []string{fmt.Sprintf("%s: loaded", name)}, PluginLoad: true}
+	if loadTemplates {
+		next.Templates, next.templateHost = loaded.Templates, loaded.templateHost
+		if loaded.unloadedFiles[templatesFile] {
+			next.unloadedFiles[templatesFile] = true
+		} else {
+			delete(next.unloadedFiles, templatesFile)
+		}
+		if !bytes.Equal(next.Templates, p.state.Templates) {
+			change.Sections = append(change.Sections, "templates")
+			change.Lines = append(change.Lines, templatesFile+": applied choices changed")
+		}
+	}
 	for _, problem := range next.Problems {
-		if problem.File == name || problem.File == id {
+		if ownProblem(problem) {
 			change.Lines = append(change.Lines, problem.String())
 		}
 	}
@@ -83,7 +111,8 @@ func (p *Provider) LoadPlugin(id string, force bool) Result {
 		bytes.Equal(next.Plugins[id], p.state.Plugins[id]) &&
 		next.HostProblems[id] == p.state.HostProblems[id] &&
 		next.unloadedFiles[name] == p.state.unloadedFiles[name] &&
-		slices.Equal(pluginProblems(next.Problems, name, id), pluginProblems(p.state.Problems, name, id))
+		bytes.Equal(next.Templates, p.state.Templates) &&
+		slices.Equal(matchingProblems(next.Problems, ownProblem), matchingProblems(p.state.Problems, ownProblem))
 	p.state = next
 	if unchanged {
 		p.mu.Unlock()
@@ -92,13 +121,13 @@ func (p *Provider) LoadPlugin(id string, force bool) Result {
 	saved, running := p.state, p.runningLocked(p.state)
 	p.mu.Unlock()
 	p.notify(change, saved, running)
-	return Result{Applied: true, Change: change, Revision: next.Revision, Problems: problems}
+	return Result{Applied: true, Change: change, Revision: next.Revision, Problems: ownProblems}
 }
 
-func pluginProblems(problems []Problem, name, id string) []Problem {
+func matchingProblems(problems []Problem, match func(Problem) bool) []Problem {
 	var own []Problem
 	for _, problem := range problems {
-		if problem.File == name || problem.File == id {
+		if match(problem) {
 			own = append(own, problem)
 		}
 	}
