@@ -316,6 +316,28 @@ func (menu *menuTerminal) toPluginsTab() {
 	menu.wait("Plugins")
 }
 
+// waitSelected waits for the selection marker to sit on the named row, without
+// sending any navigation key.
+func (menu *menuTerminal) waitSelected(label string) {
+	menu.t.Helper()
+	var screen string
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		screen = menu.screen()
+		for _, line := range strings.Split(screen, "\n") {
+			row, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(line), "│"), "│")
+			row = strings.TrimSpace(row)
+			if !strings.HasPrefix(row, "▸") {
+				continue
+			}
+			row = strings.TrimSpace(strings.TrimPrefix(row, "▸"))
+			if row == label || strings.HasPrefix(row, label+"  ") {
+				return
+			}
+		}
+	}
+	menu.t.Fatalf("the selection is not on %q after leaving the page:\n%s", label, screen)
+}
+
 func (menu *menuTerminal) screenText() string {
 	return strings.Join(strings.Fields(strings.ReplaceAll(menu.screen(), "│", " ")), " ")
 }
@@ -417,7 +439,7 @@ func TestMenuPluginPages(t *testing.T) {
 			menu.wait("Agent manager restarted.")
 			menu.keys("Escape")
 			menu.wait("Plugins", "Web UI")
-			menu.selectRow("Agent manager", "")
+			menu.waitSelected("Agent manager")
 
 			// The Web UI's page: a server to start and stop, never an on/off switch.
 			menu.selectRow("Web UI", "Stopped")
@@ -439,7 +461,7 @@ func TestMenuPluginPages(t *testing.T) {
 			menu.wait("[Start]")
 			menu.keys("Escape")
 			menu.wait("Plugins", "Agent manager")
-			menu.selectRow("Web UI", "")
+			menu.waitSelected("Web UI")
 
 			// With the room stopped, enablement is not known.
 			menu.quit()
@@ -499,10 +521,12 @@ func TestMenuPluginSettings(t *testing.T) {
 	menu.wait("Plugins")
 
 	// The Web UI: a port out of range is refused and the file is unchanged.
-	before := ""
-	if data, err := os.ReadFile(filepath.Join(r.project, ".teamup", "config", "plugin.webui.json")); err == nil {
-		before = string(data)
+	webSettings := filepath.Join(r.project, ".teamup", "config", "plugin.webui.json")
+	beforeBytes, err := os.ReadFile(webSettings)
+	if err != nil {
+		t.Fatalf("the installed Web UI settings file must be readable before the refused save: %v", err)
 	}
+	before := string(beforeBytes)
 	menu.selectRow("Web UI", "")
 	menu.keys("Enter")
 	menu.wait("Page port")
@@ -511,11 +535,12 @@ func TestMenuPluginSettings(t *testing.T) {
 	menu.wait("Enter save", "Esc cancel")
 	menu.replaceInput("70000")
 	menu.keys("Enter")
-	menu.wait("Couldn't save Page port:")
-	after := ""
-	if data, err := os.ReadFile(filepath.Join(r.project, ".teamup", "config", "plugin.webui.json")); err == nil {
-		after = string(data)
+	menu.wait("Couldn't save Page port: plugin.webui.json: /port: maximum: got 70,000, want 65,535")
+	afterBytes, err := os.ReadFile(webSettings)
+	if err != nil {
+		t.Fatalf("the Web UI settings file must be readable after the refused save: %v", err)
 	}
+	after := string(afterBytes)
 	if before != after {
 		t.Errorf("a refused port changed plugin.webui.json:\nbefore: %s\nafter: %s", before, after)
 	}

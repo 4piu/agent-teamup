@@ -310,7 +310,7 @@ func runLocalMenuJourney(t *testing.T, h *conformanceHarness, web, manager strin
 	menu.wait("Agent manager enabled.")
 	menu.keys("Escape")
 	menu.wait("[Plugins]", "Agent manager")
-	menu.selectRow("Agent manager", "")
+	menu.selectRow("Agent manager", "Enabled · Running")
 
 	menu.keys("Right")
 	menu.wait("[Help]", "Save a diagnostics report")
