@@ -293,8 +293,8 @@ func TestRoomStartedWithABrokenTemplatesFileKeepsTheBuiltIns(t *testing.T) {
 }
 
 // bigTemplates is a templates file close to the per-file limit whose strings
-// grow the most when the room encodes them, with names prefixed by prefix. A third of the
-// entries are codex ones so an agent can be created from them.
+// grow the most when the room encodes them, with names prefixed by prefix. All entries use Codex, so an agent can be
+// created from any of them.
 func bigTemplates(prefix string, count int) (text string, names []string) {
 	filler := strings.Repeat("<", 16384) // one byte in the file, six once the room encodes it for a service
 	entries := make([]string, 0, count)
@@ -316,8 +316,8 @@ func TestRoomWithLargeTemplatesFromBothSourcesStarts(t *testing.T) {
 	}
 	r := newTemplatesRoomWithBundle(t, "builtin-large", folderText, bundleText)
 	keys, _ := templateKeys(t, configTemplates(t, r))
-	if want := len(bundleNames) + len(folderNames); len(keys) != want {
-		t.Fatalf("applied templates = %d, want the bundle's %d and the folder's %d: %v", len(keys), len(bundleNames), len(folderNames), keys)
+	if want := append(append([]string{}, bundleNames...), folderNames...); !reflect.DeepEqual(keys, want) {
+		t.Fatalf("applied templates = %v, want the bundle's %d then the folder's %d: %v", keys, len(bundleNames), len(folderNames), want)
 	}
 	work := filepath.Join(r.h.root, "work")
 	if err := os.Mkdir(work, 0o700); err != nil {
