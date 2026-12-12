@@ -29,9 +29,9 @@ import (
 const (
 	MaxBootstrapBytes = 64 << 10
 	// MaxServiceBootstrapBytes bounds a service's bootstrap document: the
-	// ordinary document plus the two configuration sections a service may be
-	// handed, each at the configuration folder's file cap.
-	MaxServiceBootstrapBytes = MaxBootstrapBytes + 2*configprovider.MaxJSONSectionBytes
+	// ordinary document plus bundle templates, folder templates, and plugin
+	// settings. Encoding may escape one byte to six (for example, '<').
+	MaxServiceBootstrapBytes = MaxBootstrapBytes + 3*6*configprovider.MaxJSONSectionBytes
 	DefaultPluginStopGrace   = 2 * time.Second
 	defaultBootstrapTimeout  = 2 * time.Second
 	bootstrapFDEnvironment   = "TEAMUP_BOOTSTRAP_FD"

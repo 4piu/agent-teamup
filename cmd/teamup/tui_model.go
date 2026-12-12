@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -384,6 +385,17 @@ func (m *tuiModel) dialogKey(key tea.KeyMsg) tea.Cmd {
 		m.input, cmd = m.input.Update(key)
 		return cmd
 	case "pick":
+		if len(d.emptyText) != 0 {
+			last := m.emptyPickerLastOffset(m.emptyPickerLines(m.bodyWidth()))
+			offset := min(d.index, last)
+			switch key.String() {
+			case "up":
+				d.index = max(0, offset-1)
+			case "down":
+				d.index = min(last, offset+1)
+			}
+			return nil
+		}
 		switch key.String() {
 		case "up":
 			d.index = max(0, d.index-1)
@@ -637,6 +649,9 @@ func (m *tuiModel) closeDialogWhenViewChanges(dialog *tuiDialog, before tuiReadV
 			highlighted = dialog.options[dialog.index].value
 		}
 		m.chooseApp()
+		if len(dialog.emptyText) != 0 && slices.Equal(dialog.emptyText, m.dialog.emptyText) {
+			m.dialog.index = dialog.index
+		}
 		for i, option := range m.dialog.options {
 			if option.value == highlighted {
 				m.dialog.index = i

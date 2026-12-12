@@ -19,6 +19,7 @@ const (
 	requestTimeout       = 15 * time.Second
 	intentHeader         = "Teamup-Intent"
 	intentPassive        = "passive"
+	serviceContextPath   = "/v1/session/service-context"
 )
 
 type ResponseError struct {
@@ -45,7 +46,7 @@ type ServiceContext struct {
 
 func (c *Client) ServiceContext(ctx context.Context) (ServiceContext, error) {
 	var r ServiceContext
-	err := c.request(ctx, http.MethodGet, "/v1/session/service-context", nil, http.StatusOK, &r)
+	err := c.request(ctx, http.MethodGet, serviceContextPath, nil, http.StatusOK, &r)
 	if err != nil {
 		return r, err
 	}
@@ -130,6 +131,10 @@ func (client *Client) do(ctx context.Context, method, path string, body []byte, 
 	}
 	defer response.Body.Close()
 	limit := int64(maximumResponseBytes)
+	if path == serviceContextPath && response.StatusCode == http.StatusOK {
+		// This response can carry the same applied sections as the bootstrap.
+		limit = MaximumBootstrapSize
+	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil {
 		return 0, err

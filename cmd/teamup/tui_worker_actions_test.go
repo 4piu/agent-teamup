@@ -180,3 +180,21 @@ func TestMenuCreateAppPickerUsesAvailableAdaptersInTemplateOrder(t *testing.T) {
 		t.Fatalf("App picker did not show the newly available app: %+v", m.dialog)
 	}
 }
+
+func TestEmptyAppPickerScrollsToReasonsAtMinimumSize(t *testing.T) {
+	m := menuFixture(t)
+	menuAgentFixture(m)
+	m.width, m.height, m.tab = 40, 10, agentsTab
+	m.data.config.Templates = json.RawMessage(`{"codex":{"adapter":"codex-app-server"}}`)
+	report := m.data.hosts[0].Report
+	report.Adapters[0].Available = false
+	report.Adapters[0].UnavailableReason = "Codex was not found."
+	menuEnter(t, m, "add")
+	menuContains(t, m.View(), "No app for agents is installed here.", "↑↓ scroll")
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	menuContains(t, m.View(), "Codex was not found.")
+	_, _ = m.Update(m.data)
+	menuContains(t, m.View(), "Codex was not found.")
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	menuContains(t, m.View(), "No app for agents is installed here.")
+}

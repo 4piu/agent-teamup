@@ -31,10 +31,10 @@ func (p *Provider) LoadPlugin(id string, force bool) Result {
 		return Result{Revision: revision}
 	}
 	name := PluginFile(id)
+	templateData, hasTemplateData := p.state.files[templatesFile]
 	loaded, digests, problems := loadSelectedFiles([]string{name, templatesFile}, func(file string) ([]byte, bool, error) {
 		if file == templatesFile {
-			data, present := p.state.files[file]
-			return data, present, nil
+			return templateData, hasTemplateData, nil
 		}
 		return readChecked(p.root, file)
 	}, p.opts, selections)
@@ -49,7 +49,9 @@ func (p *Provider) LoadPlugin(id string, force bool) Result {
 	next.unloadedFiles = maps.Clone(p.state.unloadedFiles)
 	next.Problems = nil
 	for _, problem := range p.state.Problems {
-		if !ownProblem(problem) {
+		// A failed read left no cached bytes. Keep its diagnostic until a
+		// full reload reads the folder again.
+		if !ownProblem(problem) || problem.File == templatesFile && !hasTemplateData {
 			next.Problems = append(next.Problems, problem)
 		}
 	}

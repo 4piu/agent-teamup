@@ -19,6 +19,13 @@ func (m *tuiModel) helpWidth() int {
 	return max(30, m.width/3)
 }
 
+func (m *tuiModel) bodyWidth() int {
+	if side := m.helpWidth(); side != 0 {
+		return m.width - side - 1
+	}
+	return m.width
+}
+
 func (m *tuiModel) View() string {
 	if m.status.RootRefusal != nil {
 		return m.status.RootRefusal.Error() + "\n"
@@ -53,6 +60,9 @@ func (m *tuiModel) View() string {
 			keys = "Enter choose · Esc cancel"
 			if len(m.dialog.emptyText) != 0 {
 				keys = "Esc back"
+				if m.emptyPickerLastOffset(m.emptyPickerLines(m.bodyWidth())) > 0 {
+					keys = "↑↓ scroll · Esc back"
+				}
 			}
 		case "confirm":
 			keys = "Esc back"
@@ -217,10 +227,7 @@ func (m *tuiModel) body() []string {
 		help = []string{tuiSingleLine(selected.name), "Install the available plugin update."}
 	}
 	side := m.helpWidth()
-	width := m.width
-	if side > 0 {
-		width -= side + 1
-	}
+	width := m.bodyWidth()
 	var bottom, inline []string
 	if m.dialog != nil {
 		inline = m.inlineDialog(width, height)
@@ -385,11 +392,9 @@ func (m *tuiModel) inlineDialog(width, height int) []string {
 		return []string{tuiFit("["+m.input.View()+"]", width)}
 	case "pick":
 		if len(d.emptyText) > 0 {
-			var lines []string
-			for _, paragraph := range d.emptyText {
-				lines = append(lines, tuiWrap(tuiSingleLine(paragraph), width)...)
-			}
-			return lines[:min(len(lines), max(0, height-1))]
+			lines := m.emptyPickerLines(width)
+			start := min(d.index, m.emptyPickerLastOffset(lines))
+			return lines[start:min(len(lines), start+max(0, height-1))]
 		}
 		count := max(1, min(len(d.options), height-3))
 		start := max(0, min(d.index-count+1, len(d.options)-count))
@@ -411,6 +416,18 @@ func (m *tuiModel) inlineDialog(width, height int) []string {
 		return tuiBox(lines, min(width, 58))
 	}
 	return nil
+}
+
+func (m *tuiModel) emptyPickerLines(width int) []string {
+	var lines []string
+	for _, paragraph := range m.dialog.emptyText {
+		lines = append(lines, tuiWrap(tuiSingleLine(paragraph), width)...)
+	}
+	return lines
+}
+
+func (m *tuiModel) emptyPickerLastOffset(lines []string) int {
+	return max(0, len(lines)-(m.bodyHeight()-1))
 }
 
 func tuiBox(lines []string, width int) []string {

@@ -1,12 +1,15 @@
 package plugins
 
 import (
-	"strings"
-
 	"context"
 	"encoding/json"
-	"github.com/4piu/agent-teamup/internal/configprovider"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/4piu/agent-teamup/internal/configprovider"
 )
 
 func TestSectionsAreFilteredPerPlugin(t *testing.T) {
@@ -82,13 +85,51 @@ func TestServiceBootstrapCarriesConfigWithinItsDerivedBound(t *testing.T) {
 	if err != nil || len(payload) <= 64<<10 {
 		t.Fatalf("full-size config: %d bytes, %v", len(payload), err)
 	}
-	document.Config.Sections["plugin"] = big(configprovider.MaxJSONSectionBytes * 2)
+	document.Config.Sections["plugin"] = big(MaxServiceBootstrapBytes)
 	if _, err := encodeServiceBootstrap(document); err == nil {
 		t.Fatal("a config over its bound was accepted")
 	}
 	plain, err := encodeServiceBootstrap(bootstrapDocument{ProtocolVersion: PluginProtocolVersion, PluginID: "teamup.webui"})
 	if err != nil || strings.Contains(string(plain), `"config"`) {
 		t.Fatalf("a plugin with no config got one: %s %v", plain, err)
+	}
+}
+
+func TestServiceBootstrapCarriesCombinedTemplatesWithEscapedText(t *testing.T) {
+	const host = SessionManagerPluginID
+	schema, err := os.ReadFile(filepath.Join("..", "..", "plugins", "session-manager", "schemas", "templates.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := func(prefix string) []byte {
+		entries := make([]string, 16)
+		for i := range entries {
+			entries[i] = fmt.Sprintf(`"%s-%d":{"adapter":"codex-app-server","base_instructions":"%s"}`, prefix, i, strings.Repeat("<", 16_000))
+		}
+		return []byte("{" + strings.Join(entries, ",") + "}")
+	}
+	folder := t.TempDir()
+	if err := os.WriteFile(filepath.Join(folder, "templates.json"), source("folder"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	provider, problems := configprovider.Open(folder, configprovider.Options{
+		HostSchemaFiles: func() []string { return []string{"templates.json"} },
+		HostSchemas: func(string) (configprovider.HostSchema, bool) {
+			return configprovider.HostSchema{Host: host, Path: "templates.schema.json", Schema: schema, Defaults: source("bundle")}, true
+		},
+	})
+	if provider == nil || len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	state := provider.Current()
+	if len(state.Problems) != 0 || len(configprovider.TemplateIDs(state.Templates)) != 32 {
+		t.Fatalf("applied %d templates, problems = %v", len(configprovider.TemplateIDs(state.Templates)), state.Problems)
+	}
+	ownSettings := []byte(`{"text":"` + strings.Repeat("<", configprovider.MaxJSONSectionBytes-11) + `"}`)
+	payload, err := encodeServiceBootstrap(bootstrapDocument{ProtocolVersion: PluginProtocolVersion, PluginID: host,
+		Config: &PluginConfig{Revision: state.Revision, Sections: Sections(host, state.Templates, ownSettings)}})
+	if err != nil || !strings.Contains(string(payload), `\u003c`) {
+		t.Fatalf("combined templates: encoded %d bytes, %v", len(payload), err)
 	}
 }
 

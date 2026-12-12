@@ -157,7 +157,12 @@ func TestBundleTemplateDefaultsAreCheckedAndStayInTheBundle(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.declares {
-				declareSchemas(t, bundle, map[string]string{"templates.json": "template-schema.json"})
+				declared := map[string]string{"templates.json": "template-schema.json"}
+				if !tc.settings {
+					declared["plugin.fixture.service.json"] = "settings-schema.json"
+					writeBundleFile(t, bundle, "settings-schema.json", `{"type":"object","properties":{"example":{"type":"string","title":"Example","description":"An example setting.","default":"value"}}}`)
+				}
+				declareSchemas(t, bundle, declared)
 				writeBundleFile(t, bundle, "template-schema.json", schema)
 			}
 			result, err := InstallLocal(t.Context(), root, bundle)

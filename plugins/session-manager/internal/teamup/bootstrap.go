@@ -19,10 +19,9 @@ import (
 const (
 	ProtocolVersion = 2
 	BootstrapFDEnv  = "TEAMUP_BOOTSTRAP_FD"
-	// MaximumBootstrapSize is the ordinary document plus the two
-	// configuration sections the room may hand over, each at the room's
-	// 256 KiB file cap.
-	MaximumBootstrapSize = 64<<10 + 2*(256<<10)
+	// MaximumBootstrapSize matches the room's bound. It allows the envelope
+	// and three 256 KiB config sources, with up to six bytes per escaped byte.
+	MaximumBootstrapSize = 64<<10 + 3*6*(256<<10)
 )
 
 var (

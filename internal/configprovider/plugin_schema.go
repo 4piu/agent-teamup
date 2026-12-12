@@ -89,8 +89,8 @@ func PluginSettings(schema, values []byte) ([]PluginSetting, error) {
 	return entries, nil
 }
 
-// CheckPluginAnnotations checks that every setting is documented and that its
-// published default matches the value seeded during installation.
+// CheckPluginAnnotations checks that every setting is documented. When the
+// bundle supplies a settings file, its seeded values must match the defaults.
 func CheckPluginAnnotations(schema, defaults []byte) error {
 	entries, err := PluginSettings(schema, nil)
 	if err != nil {
@@ -116,6 +116,9 @@ func CheckPluginAnnotations(schema, defaults []byte) error {
 		want, err := jsonschema.UnmarshalJSON(bytes.NewReader(entry.Default))
 		if err != nil {
 			return fmt.Errorf("%s: invalid default: %w", entry.Key, err)
+		}
+		if len(defaults) == 0 {
+			continue
 		}
 		got, present := values[entry.Key]
 		comparison := jsonschema.Schema{Const: &want}

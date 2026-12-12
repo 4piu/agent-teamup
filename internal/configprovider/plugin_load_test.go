@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -102,5 +104,38 @@ func TestPKGCHECKUnchangedLoadDoesNotNotify(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPluginRefreshPreservesUnreadableTemplatesProblem(t *testing.T) {
+	const id = "fixture.service"
+	root := newRoot(t)
+	put(t, root, templatesFile, strings.Repeat(" ", MaxJSONSectionBytes+1))
+	p, problems := Open(root, Options{
+		PluginSelections: func() (map[string]string, error) { return map[string]string{id: "one"}, nil },
+		HostSchemaFiles:  func() []string { return []string{templatesFile} },
+		HostSchemas: func(string) (HostSchema, bool) {
+			return HostSchema{Host: id, Path: "templates.schema.json", Schema: []byte(`{"type":"object"}`), Defaults: []byte(`{"codex":{}}`)}, true
+		},
+	})
+	if p == nil || len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	before := p.Current()
+	if len(before.Problems) != 1 || before.Problems[0].File != templatesFile || string(before.Templates) != `{"codex":{}}` {
+		t.Fatalf("startup templates = %s, problems = %v", before.Templates, before.Problems)
+	}
+	p.LoadPlugin(id, true)
+	after := p.Current()
+	if !slices.Equal(after.Problems, before.Problems) || string(after.Templates) != string(before.Templates) {
+		t.Fatalf("refreshed templates = %s, problems = %v", after.Templates, after.Problems)
+	}
+	put(t, root, templatesFile, `{"extra":{}}`)
+	if result := p.Reload(); !result.Applied {
+		t.Fatalf("reload after fixing the file = %+v", result)
+	}
+	fixed := p.Current()
+	if len(fixed.Problems) != 0 || string(fixed.Templates) != `{"codex":{},"extra":{}}` {
+		t.Fatalf("reloaded templates = %s, problems = %v", fixed.Templates, fixed.Problems)
 	}
 }

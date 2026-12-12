@@ -138,6 +138,27 @@ func TestBootstrapCarriesTheRoomConfigWithinItsBound(t *testing.T) {
 	}
 }
 
+func largeConfigSections() (templates, ownSettings string) {
+	entries := make([]string, 32)
+	for i := range entries {
+		entries[i] = fmt.Sprintf(`"choice-%d":{"adapter":"codex-app-server","base_instructions":"%s"}`, i, strings.Repeat(`\u003c`, 16_000))
+	}
+	templates = "{" + strings.Join(entries, ",") + "}"
+	ownSettings = `{"text":"` + strings.Repeat(`\u003c`, 256<<10-11) + `"}`
+	return templates, ownSettings
+}
+
+func TestDecodeBootstrapCarriesCombinedTemplatesWithEscapedText(t *testing.T) {
+	templates, ownSettings := largeConfigSections()
+	sections := `"sections":{"templates":` + templates + `,"plugin":` + ownSettings + `}`
+	bootstrap := strings.Replace(bootstrapJSON(t), `"session_handle"`, `"config":{"revision":"aaaaaaaaaaaa",`+sections+`},"session_handle"`, 1)
+	document, err := DecodeBootstrap(strings.NewReader(bootstrap))
+	if err != nil || document.Config == nil || string(document.Config.Sections["templates"]) != templates ||
+		string(document.Config.Sections["plugin"]) != ownSettings {
+		t.Fatalf("could not read %d bytes of applied templates: %v", len(templates), err)
+	}
+}
+
 func TestDecodeBootstrapRejectsAnotherProjectsSocket(t *testing.T) {
 	const otherProject = "prj_1123456789abcdefghjkmnpqr8"
 	bootstrap := strings.Replace(bootstrapJSON(t), `"project_id":"`+bootstrapProject+`"`, `"project_id":"`+otherProject+`"`, 1)
