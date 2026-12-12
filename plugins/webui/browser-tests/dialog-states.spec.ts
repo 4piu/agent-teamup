@@ -91,6 +91,9 @@ test.describe("First-run app choices", () => {
                     await expect(statusLine).toBeVisible();
                     await expect(dialog.getByRole("button", { name: mode === "create" ? "Create" : "Add", exact: true })).toBeDisabled();
                     if (page.viewportSize()!.width === 390) {
+                        await dialog.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished.catch(() => undefined))));
+                        const choicesRegion = dialog.getByRole("region", { name: "Agent choices", exact: true });
+                        await expect(choicesRegion.getByRole("status")).toHaveText(reason);
                         const geometry = await statusLine.evaluate(element => ({
                             horizontalOverflow: element.scrollWidth - element.clientWidth,
                             verticalOverflow: element.scrollHeight - element.clientHeight,
@@ -100,6 +103,13 @@ test.describe("First-run app choices", () => {
                         expect(geometry.horizontalOverflow, "blocking status fits without ellipsis").toBeLessThanOrEqual(1);
                         expect(geometry.verticalOverflow, "all status lines fit").toBeLessThanOrEqual(1);
                         expect(geometry.height, "blocking status wraps").toBeGreaterThan(geometry.lineHeight);
+                        expect(await choicesRegion.evaluate(element => element.scrollTop), "Choices opens at the top").toBe(0);
+                        const regionBox = (await choicesRegion.boundingBox())!;
+                        const statusBox = (await statusLine.boundingBox())!;
+                        const templateBox = (await template.boundingBox())!;
+                        expect(statusBox.y, "blocking status starts inside Choices").toBeGreaterThanOrEqual(regionBox.y - 1);
+                        expect(statusBox.y + statusBox.height, "blocking status is fully visible without scrolling").toBeLessThanOrEqual(regionBox.y + regionBox.height + 1);
+                        expect(statusBox.y + statusBox.height, "blocking status precedes Template").toBeLessThanOrEqual(templateBox.y + 1);
                     }
                 }
 
