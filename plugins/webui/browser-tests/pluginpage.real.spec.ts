@@ -45,7 +45,7 @@ test(updateTwoTabsTitle, async ({page, context}) => {
     await dialog.getByRole("button", {name: "Update", exact: true}).click();
     await expect(manager.locator(".plugin-state")).toHaveText("Updating…", {timeout: 1000});
     const actions = panel.locator(".plugin-row .plugin-actions").getByRole("button", {
-      name: /^(Enable|Disable|Restart|Remove|Update to .+)$/,
+      name: /^(?!Settings$).*/,
     });
     await expect(actions.first()).toBeVisible();
     for (const button of await actions.all()) await expect(button).toBeDisabled();
