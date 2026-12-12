@@ -14,7 +14,6 @@ usage='usage: install.sh [--channel stable|dev] [--plugins LIST|none] [--dir DIR
 api_base=${TEAMUP_RELEASE_API_BASE:-https://api.github.com/repos/4piu/agent-teamup/releases}
 
 channel=
-channel_given=0
 plugins=
 plugins_given=0
 dir=
@@ -58,7 +57,6 @@ while [ $# -gt 0 ]; do
           esac
           [ -z "$channel" ] || usage_error "--channel may only be specified once"
           channel=$2
-          channel_given=1
           ;;
         --plugins) plugins=$2; plugins_given=1 ;;
         --dir) dir=$2 ;;
@@ -144,153 +142,57 @@ ask_yes_no() { # PROMPT -> sets $answer to 1 or 0; empty takes no
 }
 
 read_recorded_channel() {
-  # Validate the JSON before selecting a release or installing the launcher.
-  # shellcheck disable=SC2016  # awk program
   LC_ALL=C awk '
-function hex(s,   i, n) {
-  s = tolower(s)
-  for (i = 1; i <= length(s); i++) n = n * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1
-  return n
-}
-function utf8(n) {
-  if (n < 128) return sprintf("%c", n)
-  if (n < 2048) return sprintf("%c%c", 192 + int(n / 64), 128 + n % 64)
-  if (n < 65536) return sprintf("%c%c%c", 224 + int(n / 4096), 128 + int(n / 64) % 64, 128 + n % 64)
-  return sprintf("%c%c%c%c", 240 + int(n / 262144), 128 + int(n / 4096) % 64, 128 + int(n / 64) % 64, 128 + n % 64)
-}
-function decode(s,   i, c, n, low, out) {
-  decoded_nul = 0
+function ascii(s,   i, n, j, digit, out) {
   for (i = 2; i < length(s); i++) {
-    c = substr(s, i, 1)
-    if (c == "\\") {
-      c = substr(s, ++i, 1)
-      if (c == "u") {
-        n = hex(substr(s, i + 1, 4))
-        i += 4
-        if (n >= 55296 && n <= 56319 && substr(s, i + 1, 2) == "\\u") {
-          low = hex(substr(s, i + 3, 4))
-          if (low >= 56320 && low <= 57343) {
-            n = 65536 + (n - 55296) * 1024 + low - 56320
-            i += 6
-          }
-        }
-        if (n >= 55296 && n <= 57343) n = 65533
-        if (n == 0) decoded_nul = 1
-        c = utf8(n)
-      } else if (index("bfnrt", c)) {
-        c = substr("\b\f\n\r\t", index("bfnrt", c), 1)
-      }
+    if (substr(s, i, 1) != "\\") {
+      out = out substr(s, i, 1)
+      continue
     }
-    out = out c
+    if (substr(s, ++i, 1) != "u") return ""
+    n = 0
+    for (j = 0; j < 4; j++) {
+      digit = index("0123456789abcdef", tolower(substr(s, ++i, 1))) - 1
+      if (digit < 0) return ""
+      n = n * 16 + digit
+    }
+    if (n < 32 || n > 126) return ""
+    out = out sprintf("%c", n)
   }
   return out
 }
-function invalid() {
-  print "?malformed toolchain JSON"
-  exit
-}
-function next_token(   rest) {
-  rest = substr(input, position)
-  if (match(rest, /^[ \t\r\n]+/)) {
-    position += RLENGTH
-    rest = substr(rest, RLENGTH + 1)
-  }
-  start = position
-  if (rest == "") { token = ""; return }
-  if (match(rest, /^[][{}:,]/) ||
-      match(rest, /^"([^"\\\000-\037]|\\(["\\\/bfnrt]|u[[:xdigit:]][[:xdigit:]][[:xdigit:]][[:xdigit:]]))*"/) ||
-      match(rest, /^(true|false|null|-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?)/)) {
-    token = substr(rest, 1, RLENGTH)
-    position += RLENGTH
-  } else invalid()
-}
-function consume(expected) {
-  if (token != expected) invalid()
-  next_token()
-}
-function read_value(depth,   object, key, raw_key, channel_key, value_start, quoted) {
-  if (token == "") invalid()
-  if (token == "{") {
-    object = ++objects
-    next_token()
-    if (token != "}") {
-      while (1) {
-        if (substr(token, 1, 1) != "\"") invalid()
-        raw_key = token
-        key = decode(raw_key)
-        channel_key = depth == 0 && !decoded_nul && tolower(key) == "channel"
-        if ((object, key) in seen || (channel_key && present)) {
-          if (channel_key) raw_key = "\"channel\""
-          print "?duplicate JSON key " raw_key
-          exit
-        }
-        seen[object, key] = 1
-        next_token()
-        consume(":")
-        value_start = start
-        quoted = substr(token, 1, 1) == "\""
-        read_value(depth + 1)
-        if (channel_key) {
-          present = 1
-          channel_quoted = quoted
-          value = substr(input, value_start, start - value_start)
-          sub(/[ \t\r\n]+$/, "", value)
-        }
-        if (token != ",") break
-        next_token()
-      }
-    }
-    consume("}")
-  } else if (token == "[") {
-    next_token()
-    if (token != "]") {
-      while (1) {
-        read_value(depth + 1)
-        if (token != ",") break
-        next_token()
-      }
-    }
-    consume("]")
-  } else if (token == "}" || token == "]" || token == ":" || token == ",") invalid()
-  else next_token()
-}
-{
-  if (length(input) + length($0) > 1048576) {
-    oversized = 1
-    exit
-  }
-  input = input $0 "\n"
-}
+{ input = input $0 "\n" }
 END {
-  if (oversized) { print "?toolchain exceeds size limit"; exit }
-  position = 1
-  next_token()
-  if (token != "{") invalid()
-  read_value(0)
-  if (token != "") invalid()
-  if (!present) print "=stable"
-  else {
-    if (channel_quoted) value = decode(value)
-    if (channel_quoted && !decoded_nul && (value == "stable" || value == "dev")) print "=" value
-    # Preserve trailing line breaks in unsupported values through shell substitution.
-    else printf "!%s.", value
-  }
+  quoted = "\"([^\"\\\\[:cntrl:]]|\\\\u[[:xdigit:]][[:xdigit:]][[:xdigit:]][[:xdigit:]])*\""
+  sub(/^[[:space:]]*/, "", input)
+  if (!sub(/^\{[[:space:]]*/, "", input) || !match(input, "^" quoted)) exit 1
+  if (ascii(substr(input, 1, RLENGTH)) != "channel") exit 1
+  input = substr(input, RLENGTH + 1)
+  if (!sub(/^[[:space:]]*:[[:space:]]*/, "", input) || !match(input, "^" quoted)) exit 1
+  value = ascii(substr(input, 1, RLENGTH))
+  if (substr(input, RLENGTH + 1) !~ /^[[:space:]]*\}[[:space:]]*$/) exit 1
+  if (value != "stable" && value != "dev") exit 1
+  print value
 }' <"$1"
 }
 
-# A project with a core pin follows its recorded channel unless overridden.
 has_core_pin=0
 pin=${dir:-.}/.teamup/toolchain.json
 if [ -f "${dir:-.}/.teamup/project.json" ] && { [ -e "$pin" ] || [ -L "$pin" ]; }; then
   has_core_pin=1
-  [ -f "$pin" ] && [ -r "$pin" ] || fail "Choose the release channel" "couldn't read the toolchain."
-  recorded=$(read_recorded_channel "$pin") || fail "Choose the release channel" "couldn't read the toolchain."
-  case $recorded in
-    =stable | =dev) channel=${channel:-${recorded#=}} ;;
-    !*.) value=${recorded#!}; fail "Choose the release channel" "unsupported channel ${value%.}" ;;
-    \?*) fail "Choose the release channel" "${recorded#?}" ;;
-    *) fail "Choose the release channel" "couldn't read the toolchain." ;;
+fi
+
+if [ -z "$channel" ]; then
+  case $os in
+    Darwin) settings=$HOME/Library/Application\ Support/teamup/settings.json ;;
+    *) settings=${XDG_CONFIG_HOME:-$HOME/.config}/teamup/settings.json ;;
   esac
+  if [ -e "$settings" ] || [ -L "$settings" ]; then
+    [ -f "$settings" ] && [ -r "$settings" ] ||
+      fail "Choose the release channel" "$settings: couldn't read the settings."
+    channel=$(read_recorded_channel "$settings") ||
+      fail "Choose the release channel" "$settings: expected a single channel field with value stable or dev."
+  fi
 fi
 
 if [ -z "$channel" ]; then
@@ -488,6 +390,8 @@ step() {
   fail "$name" "${reason:-it failed.}"
 }
 
+step "Set the release channel" "$teamup" channel "$channel"
+
 if [ "$use_folder" = 1 ]; then
   if ! mkdir -p "$dir" 2>/dev/null || ! cd "$dir" 2>/dev/null; then
     fail "Set up this folder" "couldn't open $dir."
@@ -498,13 +402,7 @@ if [ "$use_folder" = 1 ]; then
   set -- setup
   if [ "$has_core_pin" = 1 ]; then
     step "Stop the room" "$teamup" stop
-    if [ "$channel_given" = 1 ]; then
-      step "Update Teamup" "$teamup" update --channel "$channel"
-    else
-      step "Update Teamup" "$teamup" update
-    fi
-  else
-    set -- "$@" --channel "$channel"
+    step "Update Teamup" "$teamup" update
   fi
   if [ "$plugins_given" = 1 ]; then set -- "$@" --plugins "$plugins"; fi
   if [ "$have_tty" = 1 ]; then

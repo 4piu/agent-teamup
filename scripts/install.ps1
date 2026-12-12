@@ -74,31 +74,14 @@
             return $answer
         }
 
-        function Assert-UniqueJsonKeys($Element) {
-            if ([string]$Element.Attribute('type').Value -eq 'object') {
-                $keys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-                foreach ($child in $Element.Elements()) {
-                    $key = $child.Name.LocalName
-                    if ($child.Name.NamespaceName -eq 'item') { $key = $child.Attribute('item').Value }
-                    if (!$keys.Add($key)) { throw "duplicate JSON key `"$key`"" }
-                }
-            }
-            foreach ($child in $Element.Elements()) { Assert-UniqueJsonKeys $child }
-        }
-
-        function Read-RecordedChannel([string]$Pin) {
+        function Read-RecordedChannel([string]$Settings) {
             try {
-                $file = Get-Item -LiteralPath $Pin -Force
-                if ($file.PSIsContainer) { throw 'not a file' }
-                if ($file.Length -gt 1048576) { throw 'toolchain exceeds size limit' }
-                $bytes = [IO.File]::ReadAllBytes($file.FullName)
+                $bytes = [IO.File]::ReadAllBytes($Settings)
             } catch {
-                if ($_.Exception.Message -eq 'toolchain exceeds size limit') { throw }
-                throw "couldn't read the toolchain."
+                throw "${Settings}: couldn't read the settings."
             }
             try {
-                # The .NET JSON reader preserves the members of each object,
-                # including duplicate names that ConvertFrom-Json would lose.
+                # Preserve the keys, including duplicate names.
                 Add-Type -AssemblyName System.Runtime.Serialization, System.Xml.Linq
                 $reader = [Runtime.Serialization.Json.JsonReaderWriterFactory]::CreateJsonReader(
                     $bytes, [Xml.XmlDictionaryReaderQuotas]::Max)
@@ -107,21 +90,15 @@
                 } finally {
                     $reader.Dispose()
                 }
-                if ($root.Attribute('type').Value -ne 'object') { throw 'not an object' }
+                if ($root.Attribute('type').Value -cne 'object') { throw 'not an object' }
+                $fields = @($root.Elements())
+                if ($fields.Count -ne 1 -or $fields[0].Name.LocalName -cne 'channel' -or
+                    $fields[0].Attribute('type').Value -cne 'string' -or
+                    $fields[0].Value -cnotin @('stable', 'dev')) { throw 'invalid channel' }
+                return $fields[0].Value
             } catch {
-                throw 'malformed toolchain JSON'
+                throw "${Settings}: expected a single channel field with value stable or dev."
             }
-            Assert-UniqueJsonKeys $root
-            $fields = @($root.Elements() | Where-Object { $_.Name.LocalName -eq 'channel' })
-            if ($fields.Count -eq 0) { return 'stable' }
-            if ($fields.Count -gt 1) { throw 'duplicate JSON key "channel"' }
-            $field = $fields[0]
-            if ($field.Attribute('type').Value -eq 'string' -and $field.Value -cin @('stable', 'dev')) {
-                return $field.Value
-            }
-            $value = $field.Value
-            if ($field.Attribute('type').Value -eq 'null') { $value = 'null' }
-            throw "unsupported channel $value"
         }
 
         function Save-Https([string]$Url, [string]$Destination, [string]$Failure) {
@@ -318,7 +295,7 @@ namespace Teamup.Installer {
             # All child arguments are fixed words or validated values.
             $start = [Diagnostics.ProcessStartInfo]::new($teamup, ($Arguments -join ' '))
             $start.UseShellExecute = $false
-            $start.WorkingDirectory = $Dir
+            $start.WorkingDirectory = if ($Arguments[0] -ceq 'channel') { Split-Path -Parent $teamup } else { $Dir }
             $start.EnvironmentVariables['TEAMUP_INSTALLER_CURRENT_FOLDER'] = '1'
             $start.RedirectStandardOutput = !$Passthrough
             $start.RedirectStandardError = !$Passthrough
@@ -355,7 +332,6 @@ namespace Teamup.Installer {
             return
         }
         $pluginsGiven = $PSBoundParameters.ContainsKey('Plugins')
-        $channelGiven = $PSBoundParameters.ContainsKey('Channel')
         $dirGiven = $PSBoundParameters.ContainsKey('Dir')
         if ($pluginsGiven) {
             $items = @($Plugins -split ',')
@@ -409,10 +385,13 @@ namespace Teamup.Installer {
             }
             $pin = Join-Path $Dir '.teamup\toolchain.json'
             $hasCorePin = [IO.File]::Exists((Join-Path $Dir '.teamup\project.json')) -and (Test-Path -LiteralPath $pin)
-            if ($hasCorePin) {
+            if (!$Channel) {
                 $step = 'Choose the release channel'
-                $recorded = Read-RecordedChannel $pin
-                if (!$Channel) { $Channel = $recorded }
+                if (!$env:APPDATA) { throw "APPDATA isn't set." }
+                $settings = Join-Path $env:APPDATA 'teamup\settings.json'
+                if (Test-Path -LiteralPath $settings) {
+                    $Channel = Read-RecordedChannel $settings
+                }
             }
             $ask = !$Yes -and [Environment]::UserInteractive -and ![Console]::IsInputRedirected
             if (!$Channel) {
@@ -477,6 +456,9 @@ namespace Teamup.Installer {
             [Console]::WriteLine("$tick Install the teamup command")
             $teamup = Join-Path $bin 'teamup.exe'
 
+            $step = 'Set the release channel'
+            Assert-TeamupSuccess (Invoke-Teamup @('channel', $Channel))
+
             $step = 'Update PATH'
             $addedPath = Add-UserPath $bin
 
@@ -488,11 +470,7 @@ namespace Teamup.Installer {
                     $step = 'Stop the room'
                     Assert-TeamupSuccess (Invoke-Teamup @('stop'))
                     $step = 'Update Teamup'
-                    $updateArgs = @('update')
-                    if ($channelGiven) { $updateArgs += @('--channel', $Channel) }
-                    Assert-TeamupSuccess (Invoke-Teamup $updateArgs)
-                } else {
-                    $setupArgs += @('--channel', $Channel)
+                    Assert-TeamupSuccess (Invoke-Teamup @('update'))
                 }
                 if ($pluginsGiven) { $setupArgs += @('--plugins', ($items -join ',')) }
                 if (!$ask) { $setupArgs += '--yes' }

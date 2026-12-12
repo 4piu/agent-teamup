@@ -186,7 +186,8 @@ for sh_name in $shells; do
   expect "setup step printed once" test "$(grep -xcF '✓ Set up this folder' "$out")" = 1
   expect "launcher is mode 0755" "$py" -I -c 'import os, stat, sys; sys.exit(stat.S_IMODE(os.stat(sys.argv[1]).st_mode) != 0o755)' "$home/.local/bin/teamup"
   expect "launcher version" test "$(launcher_version)" = "$stable1"
-  expect "stable channel recorded" test "$(toolchain 'd.get("channel","stable")')" = stable
+  expect "stable channel recorded" test "$(teamup channel)" = stable
+  expect "project pin has no channel" test "$(toolchain '"channel" not in d')" = True
   expect "core at the stable version" test "$(toolchain 'd["core"]["version"]')" = "$stable1"
   expect "Web UI at the stable version" test "$(toolchain 'd["plugins"]["teamup.webui"]["version"]')" = "$stable1"
   expect "Agent manager at the stable version" test "$(toolchain 'd["plugins"]["teamup.session-manager"]["version"]')" = "$stable1"
@@ -205,7 +206,7 @@ expect_rc 0
 expect_line "✓ Download teamup $dev"
 expect_line "✓ Install Web UI"
 expect_no_line "✓ Install Agent manager"
-expect "dev channel recorded" test "$(toolchain 'd["channel"]')" = dev
+expect "dev channel recorded" test "$(teamup channel)" = dev
 expect "core at the dev version" test "$(toolchain 'd["core"]["version"]')" = "$dev"
 expect "Web UI at the dev version" test "$(toolchain 'd["plugins"]["teamup.webui"]["version"]')" = "$dev"
 expect "no Agent manager" test "$(toolchain '"teamup.session-manager" in d["plugins"]')" = False
@@ -257,7 +258,7 @@ expect_order "$channel_question" "$(setup_question)" "$checklist_title" "[x] $we
   "✓ $webui_row" "– $agents_row (not chosen)" "✓ Set up this folder" "✓ Install Teamup" "✓ Install Web UI" "– Install Agent manager (skipped)" \
   "– Connect coding tools (skipped)" "✓ Start the room" "Room running. Open it" "Teamup $stable1 is ready in $proj."
 expect_no_line "✓ Install Agent manager"
-expect "stable chosen by the answer" test "$(toolchain 'd.get("channel","stable")')" = stable
+expect "stable chosen by the answer" test "$(teamup channel)" = stable
 expect "Web UI installed" test "$(toolchain 'd["plugins"]["teamup.webui"]["version"]')" = "$stable1"
 expect "Agent manager declined" test "$(toolchain '"teamup.session-manager" in d["plugins"]')" = False
 stop_rooms
@@ -272,7 +273,7 @@ expect_line "✓ Download teamup $dev"
 expect_line "✓ Install Web UI"
 expect_line "✓ Install Agent manager"
 expect "no folder question with --dir" bash -c '! grep -qF "$2" "$1"' _ "$out" "$(setup_question)"
-expect "dev chosen by the answer" test "$(toolchain 'd["channel"]')" = dev
+expect "dev chosen by the answer" test "$(teamup channel)" = dev
 stop_rooms
 mode=plain
 only_stable
@@ -307,7 +308,7 @@ new_case installer-unbound-child
 with_dev
 run_install sh --channel stable --plugins none --yes --dir "$proj"
 expect_rc 0
-expect "ancestor pinned to stable" test "$(toolchain 'd.get("channel","stable")')" = stable
+expect "ancestor pinned to stable" test "$(toolchain 'd["core"]["version"]')" = "$stable1"
 expect "stop the ancestor before the child install" teamup stop
 
 ancestor=$proj
@@ -323,7 +324,7 @@ expect_line "✓ Set up this folder"
 expect_line "✓ Start the room"
 expect "child has its own project" test -f "$proj/.teamup/project.json"
 if [[ -f $proj/.teamup/toolchain.json ]]; then
-  expect "child pins the requested dev core" test "$(toolchain 'd["channel"] + " " + d["core"]["version"]')" = "dev $dev"
+  expect "child pins the requested dev core" test "$(teamup channel) $(toolchain 'd["core"]["version"]')" = "dev $dev"
 else
   bad "child pins the requested dev core: no child toolchain record"
 fi
@@ -510,42 +511,20 @@ expect_rc 2
 expect "nothing changed (values)" test ! -e "$home/.local"
 expect "temporary folder removed" no_temp_left
 
-new_case a3-retired-project-channel
-mkdir -p "$proj/.teamup"
-printf '{}\n' >"$proj/.teamup/project.json"
-printf '{\n  "channel":\n    "%s"\n}\n' "$retired_channel" >"$proj/.teamup/toolchain.json"
-run_install sh --yes --dir "$proj"
-expect_rc 1
-expect_line "✗ Choose the release channel: unsupported channel $retired_channel"
-expect "launcher not installed" test ! -e "$home/.local"
-
-printf '{"channel": null}\n' >"$proj/.teamup/toolchain.json"
-run_install sh --yes --dir "$proj"
-expect_rc 1
-expect_line "✗ Choose the release channel: unsupported channel null"
-expect "launcher not installed" test ! -e "$home/.local"
-
-new_case a3-invalid-project-pin
-with_dev
-mkdir -p "$proj/.teamup" "$home/.local/bin"
-printf '{}\n' >"$proj/.teamup/project.json"
+new_case invalid-channel-settings
+mkdir -p "$home/.config/teamup" "$home/.local/bin"
+settings=$home/.config/teamup/settings.json
 launcher=$home/.local/bin/teamup
 printf '#!/bin/sh\nprintf "previous launcher\\n"\n' >"$launcher"
 chmod 755 "$launcher"
 cp "$launcher" "$work/previous-launcher"
-printf '{"format_version":2,"platform":"linux_amd64","channel":"%s","channel":"dev"}\n' "$retired_channel" >"$proj/.teamup/toolchain.json"
-run_install sh --yes --dir "$proj"
-expect_rc 1
-expect_line '✗ Choose the release channel: duplicate JSON key "channel"'
-expect "launcher preserved after duplicate pin" cmp -s "$launcher" "$work/previous-launcher"
-for invalid_pin in '{"channel":"\dev"}' '{"channel":'; do
-  printf '%s\n' "$invalid_pin" >"$proj/.teamup/toolchain.json"
+for invalid in '{"channel":null}' '{"channel":"beta"}' '{"channel":"dev","channel":"stable"}' '{"channel":"dev","extra":1}' '{"channel":"\dev"}' '{"channel":'; do
+  printf '%s\n' "$invalid" >"$settings"
   run_install sh --yes --dir "$proj"
   expect_rc 1
-  expect_line '✗ Choose the release channel: malformed toolchain JSON'
-  expect "launcher preserved after malformed pin" cmp -s "$launcher" "$work/previous-launcher"
+  expect_line "✗ Choose the release channel: $settings: expected a single channel field with value stable or dev."
+  expect "launcher preserved after invalid settings" cmp -s "$launcher" "$work/previous-launcher"
 done
-only_stable
 
 new_case a3-tampered
 set_releases "[$(rel v$stable1 false $stable1 '"tamper":true')]"
@@ -611,7 +590,7 @@ only_stable
 new_case a8-stderr-reason
 mkdir -p "$proj/.teamup"
 printf '{}\n' >"$proj/.teamup/project.json"
-printf '%s\n' '{"channel":"stable"}' >"$proj/.teamup/toolchain.json"
+printf '%s\n' '{}' >"$proj/.teamup/toolchain.json"
 fake=$work/case-a8-stderr-reason/fake
 mkdir -p "$fake/pkg"
 cat >"$fake/pkg/teamup" <<'FAKE'
@@ -637,31 +616,26 @@ expect "no stdout line named as the reason" bash -c '! grep -q "^✗.*teamup.web
 expect "temporary folder removed" no_temp_left
 only_stable
 
-# A plain re-run in a dev project stays dev
-new_case a8-dev-rerun
+# The computer's saved channel selects dev even in an unbound folder.
+new_case reuse-saved-channel
 with_dev
-run_install sh --channel dev --plugins webui --yes --dir "$proj"
-expect_rc 0
-# This pin uses both JSON whitespace across lines and an escaped string.
-python3 -I - "$proj/.teamup/toolchain.json" <<'PY'
-import re
-import sys
-from pathlib import Path
-
-pin = Path(sys.argv[1])
-text, count = re.subn(r'"channel": "dev"', lambda _: '"channel":\n    "\\u0064ev"', pin.read_text())
-assert count == 1
-pin.write_text(text)
-PY
-expect "dev pin reformatted" test $? -eq 0
-run_install sh --plugins webui --yes --dir "$proj"
+mkdir -p "$proj" "$home/.config/teamup"
+printf '{\n  "channel": "\\u0064ev"\n}\n' >"$home/.config/teamup/settings.json"
+mode=tty
+dialogue=("$(setup_question)" n)
+run_install sh
 expect_rc 0
 expect_line "✓ Download teamup $dev"
-expect "still dev" test "$(toolchain 'd["channel"]')" = dev
-expect "core still at the dev version" test "$(toolchain 'd["core"]["version"]')" = "$dev"
+expect_no_line "$channel_question"
+expect "launcher kept the dev channel" test "$(teamup channel)" = dev
+expect "no project was initialized" test ! -e "$proj/.teamup"
+mode=plain
+run_install sh --plugins webui --yes --dir "$proj"
+expect_rc 0
+expect "setup uses the dev version" test "$(toolchain 'd["core"]["version"]')" = "$dev"
 run_install sh --channel stable --plugins webui --yes --dir "$proj"
 expect_rc 0
-expect "an explicit channel changes it" test "$(toolchain 'd.get("channel","stable")')" = stable
+expect "an explicit channel changes it" test "$(teamup channel)" = stable
 stop_rooms
 only_stable
 
