@@ -204,8 +204,13 @@ test("refuse core and http; Cancel discards; restart forgets staged file", async
   expect((await discarded).status()).toBe(204);
   expect(readdirSync(join(room.project, ".teamup/run/plugin-packages"))).toEqual([]);
   expect(room.teamup("plugin", "list", "--json")).not.toContain("fixture.configuration");
+  const stagingAgain = page.waitForResponse(response => response.request().method() === "POST"
+    && new URL(response.url()).pathname.endsWith("/api/v1/plugin-packages"));
   await choose(page, panel, file);
-  const stale = page.getByRole("dialog", {name: `Install ${serviceName} 1.0.0?`, exact: true}); await expect(stale).toBeVisible();
+  const restaged = await stagingAgain;
+  expect(restaged.status(), restaged.ok() ? undefined : await restaged.text()).toBe(201);
+  const stale = page.getByRole("dialog", {name: `Install ${serviceName} 1.0.0?`, exact: true});
+  await expect(stale.and(page.locator("dialog[open]:not([inert]):not([data-ending-style])"))).toBeVisible();
   room.stopRoom(); room.startRoom();
   const op = await room.operator(); expect((await room.coreCall("GET", "/v1/plugins", undefined, op)).status).toBe(200);
   await room.coreCall("DELETE", "/v1/session", undefined, op);
