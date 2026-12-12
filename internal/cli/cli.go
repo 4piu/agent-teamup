@@ -833,7 +833,7 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 			if jobBound {
 				_, _ = fmt.Fprintln(stdout, RoomJobNotice)
 			}
-			_, _ = fmt.Fprintln(stdout, RoomRunningLine(root))
+			_, _ = fmt.Fprintln(stdout, RoomRunningLine(ctx, root))
 		})
 		if err != nil {
 			return commandError(stderr, "start server", err)

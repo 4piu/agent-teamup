@@ -28,6 +28,7 @@ var tabNames = [...]string{"Room", "Agents", "Settings", "Plugins", "Help"}
 
 type tuiRow struct {
 	id, name, value, suffix, meaning, allowed, defaultValue, disabled, colour string
+	continuation                                                              []string
 	action, nextStart, heading                                                bool
 	enter                                                                     func() tea.Cmd
 	alternate                                                                 func() tea.Cmd

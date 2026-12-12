@@ -112,7 +112,7 @@ func (m *tuiModel) statusLine() string {
 	state, colour := tuiState(m.roomState())
 	right := m.style(state, colour)
 	if m.data.web.State == "running" {
-		right += "  " + tuiSingleLine(m.data.web.Address)
+		right += "  " + tuiSingleLine(m.data.web.Listen)
 	}
 	right = ansi.Truncate(right, max(1, m.width-9), "…")
 	left := tuiFit("Teamup · "+tuiSingleLine(filepath.Base(m.cwd)), m.width-ansi.StringWidth(right)-1)
@@ -207,12 +207,15 @@ func (m *tuiModel) body() []string {
 		space--
 	}
 	space = max(1, space)
-	offset := max(0, min(m.offset[m.tab], len(rows)-space))
-	if index < offset {
-		offset = max(0, index)
+	rowOffsets := make([]int, len(rows)+1)
+	for i, row := range rows {
+		rowOffsets[i+1] = rowOffsets[i] + 1 + len(row.continuation)
 	}
-	if index >= offset+space {
-		offset = index - space + 1
+	offset := max(0, min(m.offset[m.tab], rowOffsets[len(rows)]-space))
+	if index >= 0 {
+		start := rowOffsets[index]
+		end := min(rowOffsets[index+1], start+space)
+		offset = min(start, max(offset, end-space))
 	}
 	m.offset[m.tab] = offset
 	labelWidth := 0
@@ -226,10 +229,21 @@ func (m *tuiModel) body() []string {
 	if title != "" && height-len(bottom)-len(inline) > 1 {
 		lines = append(lines, m.style(tuiSingleLine(title), "1"))
 	}
-	for i := offset; i < min(len(rows), offset+space); i++ {
-		lines = append(lines, m.rowLine(rows[i], i == index, labelWidth, width))
-		if i == index {
-			lines = append(lines, inline...)
+	for i, row := range rows {
+		start := rowOffsets[i] - offset
+		if start >= space {
+			break
+		}
+		if start >= 0 {
+			lines = append(lines, m.rowLine(row, i == index, labelWidth, width))
+			if i == index {
+				lines = append(lines, inline...)
+			}
+		}
+		for j := max(0, -start-1); j < min(len(row.continuation), space-start-1); j++ {
+			value := tuiSingleLine(row.continuation[j])
+			indent := labelWidth + 4
+			lines = append(lines, strings.Repeat(" ", indent)+ansi.Truncate(value, max(1, width-indent), "…"))
 		}
 	}
 	for len(lines) < height-len(bottom) {

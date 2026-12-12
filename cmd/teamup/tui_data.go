@@ -23,8 +23,9 @@ type tuiRoomStatus struct {
 }
 
 type tuiWebStatus struct {
-	State, Address string
-	Pairing        *webserver.Pairing
+	State, Address, Listen string
+	Addresses              []string
+	Pairing                *webserver.Pairing
 }
 
 type tuiSnapshot struct {

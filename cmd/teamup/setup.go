@@ -267,7 +267,7 @@ func runSetupWithInput(args []string, input *bufio.Reader, interactive bool) err
 	if strings.HasPrefix(startOutput, cli.RoomJobNotice+"\n") {
 		fmt.Fprintln(out, cli.RoomJobNotice)
 	}
-	fmt.Fprintln(out, cli.RoomRunningLine(selected.Root))
+	fmt.Fprintln(out, cli.RoomRunningLine(ctx, selected.Root))
 	return nil
 }
 

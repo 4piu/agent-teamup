@@ -70,7 +70,12 @@ func (m *tuiModel) roomRows() []tuiRow {
 
 	web := m.data.web
 	webRow := m.webServerRow(web, "Start or stop the web page server.")
-	address := tuiRow{id: "address", name: "Address", value: web.Address, meaning: "The address of the web page server."}
+	listen := tuiRow{id: "listen", name: "Listening on", value: web.Listen}
+	address := tuiRow{id: "address", name: "Address", value: web.Address, meaning: "Open the page at this address."}
+	if web.State == "running" && len(web.Addresses) > 1 {
+		address.continuation = web.Addresses[1:]
+		address.meaning = "Open the page at one of these addresses. The first works on this computer, the others from another machine."
+	}
 	pair := tuiRow{id: "pairing", name: "Pairing code", value: tuiPairing(web.Pairing, time.Now()), meaning: "Enter this code to pair a browser with the room."}
 	open := tuiRow{id: "open", name: "Open in browser", action: true, meaning: "Open the room page in your default browser."}
 	open.enter = func() tea.Cmd {
@@ -86,15 +91,18 @@ func (m *tuiModel) roomRows() []tuiRow {
 		}})
 	}
 	if web.State != "running" {
-		address.value, pair.value = "—", "—"
-		address.disabled, pair.disabled, open.disabled = "Start the web page server first.", "Start the web page server first.", "Start the web page server first."
+		listen.value, address.value, pair.value = "—", "—", "—"
+		const stopped = "Start the web page server first."
+		listen.disabled, address.disabled, pair.disabled, open.disabled = stopped, stopped, stopped, stopped
+		address.meaning = ""
 	}
 	if m.firstReads&tuiReadWeb != 0 {
+		listen = tuiPendingRow(listen.id, listen.name)
 		address = tuiPendingRow(address.id, address.name)
 		pair = tuiPendingRow(pair.id, pair.name)
 		open = tuiPendingRow(open.id, open.name)
 	}
-	rows := []tuiRow{room, webRow, address, pair}
+	rows := []tuiRow{room, webRow, listen, address, pair}
 	if !m.hideBrowser {
 		rows = append(rows, open)
 	}

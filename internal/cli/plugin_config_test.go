@@ -165,7 +165,7 @@ func TestSavedRoomAddressUsesThePluginSettings(t *testing.T) {
 		{`{"port":5123.0}`, "http://127.0.0.1:5123/"},
 		{`{"port":51230e-1}`, "http://127.0.0.1:5123/"},
 		{`{"listen_host":"0.0.0.0","port":5123}`, "http://127.0.0.1:5123/"},
-		{`{"listen_host":"::","port":5123}`, "http://127.0.0.1:5123/"},
+		{`{"listen_host":"::","port":5123}`, "http://[::1]:5123/"},
 		{`{"listen_host":"::1","port":5123}`, "http://[::1]:5123/"},
 		{`{"port":5123,"public_url":"https://example.com/room/"}`, "https://example.com/room/"},
 		{`{"port":0}`, ""},

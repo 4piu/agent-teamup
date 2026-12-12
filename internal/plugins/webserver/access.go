@@ -29,22 +29,6 @@ func AccessLines(listen string, explicitListen bool, publicScheme string) []stri
 	}
 }
 
-// DirectHost returns a local browser address for a wildcard listener.
-func DirectHost(listen string, explicitListen bool) string {
-	host, port, err := net.SplitHostPort(listen)
-	if err != nil {
-		return listen
-	}
-	ip, _ := netip.ParseAddr(host)
-	if !ip.IsUnspecified() {
-		return listen
-	}
-	if ip.Is6() && !explicitListen {
-		return net.JoinHostPort("::1", port)
-	}
-	return net.JoinHostPort("127.0.0.1", port)
-}
-
 const startupAccessFile = "startup-access.json"
 
 type startupAccess struct {
@@ -61,16 +45,24 @@ func WriteStartupAccess(directory string, generation Generation, explicitListen 
 }
 
 func StartupAccessLines(directory string, status Document) []string {
+	access, ok := readStartupAccess(directory, status)
+	if !ok {
+		return nil
+	}
+	return AccessLines(status.Listen, access.ExplicitListen, access.PublicScheme)
+}
+
+func readStartupAccess(directory string, status Document) (startupAccess, bool) {
 	file, err := openStatus(filepath.Join(directory, startupAccessFile))
 	if err != nil {
-		return nil
+		return startupAccess{}, false
 	}
 	defer file.Close()
 	var access startupAccess
 	if valid, err := decodeDocument(file, &access); err != nil || !valid || !access.Equal(status.Generation()) {
-		return nil
+		return startupAccess{}, false
 	}
-	return AccessLines(status.Listen, access.ExplicitListen, access.PublicScheme)
+	return access, true
 }
 
 func RemoveStartupAccess(directory string) error {

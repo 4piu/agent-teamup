@@ -109,6 +109,7 @@ func writeWebStatus(output io.Writer, selected project.Project, jsonOutput bool)
 	if err != nil {
 		return err
 	}
+	directory := webserver.DataDirectory(selected.Root)
 	state := "stopped"
 	switch {
 	case status != nil:
@@ -118,22 +119,27 @@ func writeWebStatus(output io.Writer, selected project.Project, jsonOutput bool)
 	}
 	if jsonOutput {
 		document := struct {
-			State   string             `json:"state"`
-			Address string             `json:"address,omitempty"`
-			Listen  string             `json:"listen,omitempty"`
-			Pairing *webserver.Pairing `json:"pairing,omitempty"`
+			State     string             `json:"state"`
+			Address   string             `json:"address,omitempty"`
+			Addresses []string           `json:"addresses,omitempty"`
+			Listen    string             `json:"listen,omitempty"`
+			Pairing   *webserver.Pairing `json:"pairing,omitempty"`
 		}{State: state}
 		if status != nil {
 			pairing := status.Pairing
 			pairing.Code = formattedWebCode(pairing.Code)
 			pairing.Until = pairing.Until.UTC()
-			document.Address, document.Listen, document.Pairing = status.Address, status.Listen, &pairing
+			document.Addresses = status.Addresses(directory)
+			document.Listen, document.Pairing = status.Listen, &pairing
+			if len(document.Addresses) > 0 {
+				document.Address = document.Addresses[0]
+			}
 		}
 		return json.NewEncoder(output).Encode(document)
 	}
 	fmt.Fprintln(output, "Web page server: "+state)
 	if status != nil {
-		writeWebAddress(output, status)
+		writeWebAddress(output, status, directory)
 	}
 	return nil
 }
@@ -145,8 +151,11 @@ func formattedWebCode(code string) string {
 	return ""
 }
 
-func writeWebAddress(output io.Writer, status *webserver.Document) {
-	fmt.Fprintf(output, "Address: %s\n", status.Address)
+func writeWebAddress(output io.Writer, status *webserver.Document, directory string) {
+	fmt.Fprintln(output, "Listening on "+status.Listen)
+	for _, address := range status.Addresses(directory) {
+		fmt.Fprintf(output, "Address: %s\n", address)
+	}
 	until := status.Pairing.Until.Local().Format("15:04:05")
 	switch status.Pairing.State {
 	case "code":
@@ -252,7 +261,7 @@ func startWebServer(ctx context.Context, output io.Writer, selected project.Proj
 		}
 		if status != nil && status.PID == client.PID() {
 			fmt.Fprintln(output, "Web page server started.")
-			writeWebAddress(output, status)
+			writeWebAddress(output, status, webserver.DataDirectory(selected.Root))
 			if client.JobBound() {
 				fmt.Fprintln(output, "It stops when the program that started this command ends, because Windows keeps them together here.")
 			}

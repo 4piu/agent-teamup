@@ -141,7 +141,6 @@ type launcher struct {
 
 	server   *http.Server
 	listener net.Listener
-	host     string // host:port of the direct address
 	listen   string // the bound address as the listener reports it
 	port     string
 	anyHost  bool
@@ -265,10 +264,8 @@ func (launcher *launcher) start(bind func() (net.Listener, error)) (<-chan error
 	launcher.listen = listener.Addr().String()
 	launcher.port = strconv.Itoa(tcpAddress.Port)
 	launcher.aliases = map[string]bool{normalAuthority(launcher.listen): true}
-	launcher.host = launcher.listen
 	if tcpAddress.IP.IsUnspecified() {
 		launcher.anyHost = true
-		launcher.host = webserver.DirectHost(launcher.listen, launcher.options.Listen != "")
 	} else {
 		requested := launcher.settings.Host
 		if launcher.options.Listen != "" {
@@ -278,7 +275,7 @@ func (launcher *launcher) start(bind func() (net.Listener, error)) (<-chan error
 			launcher.aliases[normalAuthority(net.JoinHostPort(requested, launcher.port))] = true
 		}
 	}
-	launcher.entryPath, launcher.publicAddress = "/", "http://"+launcher.host+"/"
+	launcher.entryPath, launcher.publicAddress = "/", webserver.DirectAddress(launcher.listen)
 	if launcher.public != nil {
 		launcher.entryPath, launcher.publicAddress = launcher.public.prefix, launcher.public.text
 	}
@@ -296,7 +293,7 @@ func (launcher *launcher) start(bind func() (net.Listener, error)) (<-chan error
 	launcher.authMu.Lock()
 	launcher.startedAt = launcher.options.Now().UTC()
 	launcher.startPairingLocked(launcher.startedAt)
-	if launcher.options.Background {
+	if launcher.options.Background || launcher.public != nil {
 		generation := webserver.Generation{PID: os.Getpid(), StartedAt: launcher.startedAt}
 		explicit, scheme := launcher.accessOptions()
 		if err := webserver.WriteStartupAccess(launcher.bootstrap.DataPath, generation, explicit, scheme); err != nil {
@@ -353,8 +350,17 @@ func (launcher *launcher) bind() (net.Listener, error) {
 			network = "tcp6"
 		}
 		address = net.JoinHostPort(host, strconv.Itoa(int(launcher.settings.Port)))
-	} else if _, _, err := net.SplitHostPort(address); err != nil {
-		return nil, fmt.Errorf("--listen %q must be HOST:PORT: %w", address, err)
+	} else {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, fmt.Errorf("--listen %q must be HOST:PORT: %w", address, err)
+		}
+		switch host {
+		case "0.0.0.0":
+			network = "tcp4"
+		case "::":
+			network = "tcp6"
+		}
 	}
 	listener, err := net.Listen(network, address)
 	if err != nil {

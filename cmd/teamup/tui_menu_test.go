@@ -103,6 +103,36 @@ func TestMenuWidthAndColour(t *testing.T) {
 	}
 }
 
+func TestMenuAddressBlockKeepsOneSelection(t *testing.T) {
+	m := menuFixture(t)
+	addresses := []string{"http://127.0.0.1:40301/", "http://192.0.2.20:40301/", "http://198.51.100.10:40301/"}
+	m.data.web = tuiWebStatus{State: "running", Listen: "0.0.0.0:40301", Address: addresses[0], Addresses: addresses}
+	m.selectRow("address")
+	lines := strings.Split(m.View(), "\n")
+	menuContains(t, lines[0], "0.0.0.0:40301")
+	for i, line := range lines {
+		column := strings.Index(line, addresses[0])
+		if column < 0 {
+			continue
+		}
+		if !strings.Contains(line, "▸ Address") {
+			t.Fatalf("address block begins on the wrong row: %q", line)
+		}
+		wantColumn := ansi.StringWidth(line[:column])
+		for j, address := range addresses[1:] {
+			continuation := lines[i+j+1]
+			prefix, _, found := strings.Cut(continuation, address)
+			if got := ansi.StringWidth(prefix); !found || got != wantColumn {
+				t.Errorf("%q starts at column %d, want %d", address, got, wantColumn)
+			}
+		}
+		break
+	}
+	menuContains(t, strings.Join(lines, "\n"), addresses...)
+	menuSpecial(m, tea.KeyDown)
+	menuContains(t, m.View(), "▸ Pairing code")
+}
+
 func TestMenuRefreshSelectionAndReadFailure(t *testing.T) {
 	m := menuFixture(t)
 	m.tab = agentsTab
@@ -131,13 +161,13 @@ func TestMenuRefreshSelectionAndReadFailure(t *testing.T) {
 func TestMenuFirstFrameWaitsForReadValues(t *testing.T) {
 	t.Chdir(t.TempDir())
 	executable := testCommand(t, commandFixture{Exit: 1, Cases: []commandFixtureCase{
-		{Contains: "web status --json", Output: `{"state":"running","address":"http://127.0.0.1:8000"}`},
+		{Contains: "web status --json", Output: `{"state":"running","address":"http://127.0.0.1:8000/","addresses":["http://127.0.0.1:8000/"],"listen":"127.0.0.1:8000"}`},
 		{Contains: "status --json", Output: `{"state":"running"}`},
 	}})
 	m := newTUIModel(executable)
 	m.width, m.height, m.noColor, m.hideBrowser = 120, 36, true, false
 	reads := m.Init()().(tea.BatchMsg)
-	roomRows := []string{"Room", "Web page server", "Address", "Pairing code", "Room name", "Auto start and stop", "Stop the room after", "Agents"}
+	roomRows := []string{"Room", "Web page server", "Listening on", "Address", "Pairing code", "Room name", "Auto start and stop", "Stop the room after", "Agents"}
 	for tab, names := range [][]string{roomRows, {""}, {""}, {""}, {"Version", "Release channel"}} {
 		m.tab = tuiTab(tab)
 		frame := m.View()

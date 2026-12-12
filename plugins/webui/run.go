@@ -83,6 +83,12 @@ func writeStartup(instance *launcher) {
 		instance.notice("%s", line)
 	}
 	instance.notice("Press Ctrl-C to stop.")
+	if instance.public == nil {
+		addresses := webserver.ListenerAddresses(instance.listen)
+		if len(addresses) > 1 {
+			instance.notice("From another machine: %s", strings.Join(addresses[1:], ", "))
+		}
+	}
 	instance.printPairingStatus(true)
 }
 

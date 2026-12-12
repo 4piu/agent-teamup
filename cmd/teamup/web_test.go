@@ -165,8 +165,8 @@ func TestWebStatusAndLifecycleCommands(t *testing.T) {
 		if err := webserver.WriteStatus(directory, document); err != nil {
 			t.Fatal(err)
 		}
-		webTestCommand(t, 0, "Web page server: running\nAddress: "+address+"\n"+pairing.text+"\n", "", "status")
-		webTestCommand(t, 0, `{"state":"running","address":"`+address+`","listen":"127.0.0.1:8123","pairing":{`+pairing.json+`,"until":"2026-12-10T16:12:13Z"}}`+"\n", "", "status", "--json")
+		webTestCommand(t, 0, "Web page server: running\nListening on 127.0.0.1:8123\nAddress: "+address+"\n"+pairing.text+"\n", "", "status")
+		webTestCommand(t, 0, `{"state":"running","address":"`+address+`","addresses":["`+address+`"],"listen":"127.0.0.1:8123","pairing":{`+pairing.json+`,"until":"2026-12-10T16:12:13Z"}}`+"\n", "", "status", "--json")
 	}
 
 	raw, err := json.Marshal(document)
