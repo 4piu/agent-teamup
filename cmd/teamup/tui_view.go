@@ -136,6 +136,45 @@ func (m *tuiModel) confirmationFits(title string) bool {
 	return m.width >= 40 && m.height >= 10 && len(m.confirmationLines(title))+3 <= m.bodyHeight()
 }
 
+func (m *tuiModel) rowSpace(reserved int) int {
+	space := m.bodyHeight() - reserved
+	if m.pageTitle() != "" && space > 1 {
+		space--
+	}
+	return max(1, space)
+}
+
+func (m *tuiModel) bottomHelp(help []string) []string {
+	if m.helpWidth() != 0 || len(help) == 0 {
+		return nil
+	}
+	bottom := tuiWrap(strings.Join(help, " · "), m.width)
+	limit := 2
+	if m.tab == pluginsTab && m.pluginID != "" {
+		limit = max(limit, m.bodyHeight()-3)
+	}
+	if len(bottom) > limit {
+		bottom = bottom[:limit]
+		bottom[limit-1] = ansi.Truncate(bottom[limit-1]+"…", m.width, "…")
+	}
+	for i, line := range bottom {
+		title := strings.TrimPrefix(line, help[0])
+		if i == 0 && title != line {
+			bottom[i] = m.style(help[0], "1") + m.style(title, "2")
+		} else {
+			bottom[i] = m.style(line, "2")
+		}
+	}
+	return bottom
+}
+
+func (m *tuiModel) rowScrollLimit(row tuiRow) int {
+	if len(row.continuation) == 0 {
+		return 0
+	}
+	return max(0, 1+len(row.continuation)-m.rowSpace(len(m.bottomHelp(m.rowHelp(row)))))
+}
+
 func (m *tuiModel) body() []string {
 	height := m.bodyHeight()
 	if m.dialog != nil {
@@ -182,31 +221,11 @@ func (m *tuiModel) body() []string {
 	var bottom, inline []string
 	if m.dialog != nil {
 		inline = m.inlineDialog(width, height)
-	} else if side == 0 && len(help) != 0 {
-		bottom = tuiWrap(strings.Join(help, " · "), width)
-		limit := 2
-		if m.tab == pluginsTab && m.pluginID != "" {
-			limit = max(limit, height-3)
-		}
-		if len(bottom) > limit {
-			bottom = bottom[:limit]
-			bottom[limit-1] = ansi.Truncate(bottom[limit-1]+"…", width, "…")
-		}
-		for i, line := range bottom {
-			title := strings.TrimPrefix(line, help[0])
-			if i == 0 && title != line {
-				bottom[i] = m.style(help[0], "1") + m.style(title, "2")
-			} else {
-				bottom[i] = m.style(line, "2")
-			}
-		}
+	} else {
+		bottom = m.bottomHelp(help)
 	}
 	title := m.pageTitle()
-	space := height - len(bottom) - len(inline)
-	if title != "" && space > 1 {
-		space--
-	}
-	space = max(1, space)
+	space := m.rowSpace(len(bottom) + len(inline))
 	rowOffsets := make([]int, len(rows)+1)
 	for i, row := range rows {
 		rowOffsets[i+1] = rowOffsets[i] + 1 + len(row.continuation)
@@ -214,8 +233,14 @@ func (m *tuiModel) body() []string {
 	offset := max(0, min(m.offset[m.tab], rowOffsets[len(rows)]-space))
 	if index >= 0 {
 		start := rowOffsets[index]
-		end := min(rowOffsets[index+1], start+space)
-		offset = min(start, max(offset, end-space))
+		end := rowOffsets[index+1]
+		if end-start > space {
+			m.rowScroll = min(m.rowScroll, end-start-space)
+			offset = start + m.rowScroll
+		} else {
+			m.rowScroll = 0
+			offset = min(start, max(offset, end-space))
+		}
 	}
 	m.offset[m.tab] = offset
 	labelWidth := 0
@@ -243,7 +268,11 @@ func (m *tuiModel) body() []string {
 		for j := max(0, -start-1); j < min(len(row.continuation), space-start-1); j++ {
 			value := tuiSingleLine(row.continuation[j])
 			indent := labelWidth + 4
-			lines = append(lines, strings.Repeat(" ", indent)+ansi.Truncate(value, max(1, width-indent), "…"))
+			prefix := strings.Repeat(" ", indent)
+			if i == index && start+j+1 == 0 {
+				prefix = "▸ " + prefix[2:]
+			}
+			lines = append(lines, prefix+ansi.Truncate(value, max(1, width-indent), "…"))
 		}
 	}
 	for len(lines) < height-len(bottom) {

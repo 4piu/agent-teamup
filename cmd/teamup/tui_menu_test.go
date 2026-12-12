@@ -133,6 +133,50 @@ func TestMenuAddressBlockKeepsOneSelection(t *testing.T) {
 	menuContains(t, m.View(), "▸ Pairing code")
 }
 
+func TestMenuScrollsEntireAddressBlock(t *testing.T) {
+	m := menuFixture(t)
+	m.width, m.height = 90, 16
+	var addresses []string
+	for i := 1; i <= 25; i++ {
+		addresses = append(addresses, "http://192.0.2."+strconv.Itoa(i)+":40301/")
+	}
+	m.data.web = tuiWebStatus{State: "running", Listen: "0.0.0.0:40301", Address: addresses[0], Addresses: addresses}
+	m.selectRow("listen")
+	m.View()
+
+	for _, step := range []struct {
+		key tea.KeyType
+		end string
+	}{
+		{tea.KeyDown, "pairing"},
+		{tea.KeyUp, "listen"},
+	} {
+		seen := make(map[string]bool)
+		for range len(addresses) + 2 {
+			menuSpecial(m, step.key)
+			view := m.View()
+			if *m.selection() == step.end {
+				break
+			}
+			if *m.selection() != "address" {
+				t.Fatalf("selected %q while scrolling the Address block", *m.selection())
+			}
+			menuContains(t, view, "▸ ")
+			for _, address := range addresses {
+				seen[address] = seen[address] || strings.Contains(view, address)
+			}
+		}
+		if *m.selection() != step.end {
+			t.Fatalf("selected %q after scrolling, want %q", *m.selection(), step.end)
+		}
+		for _, address := range addresses {
+			if !seen[address] {
+				t.Errorf("%s was hidden while scrolling %s", address, step.key)
+			}
+		}
+	}
+}
+
 func TestMenuRefreshSelectionAndReadFailure(t *testing.T) {
 	m := menuFixture(t)
 	m.tab = agentsTab

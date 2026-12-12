@@ -355,11 +355,11 @@ func (launcher *launcher) bind() (net.Listener, error) {
 		if err != nil {
 			return nil, fmt.Errorf("--listen %q must be HOST:PORT: %w", address, err)
 		}
-		switch host {
-		case "0.0.0.0":
-			network = "tcp4"
-		case "::":
+		if ip := net.ParseIP(host); ip.IsUnspecified() {
 			network = "tcp6"
+			if ip.To4() != nil {
+				network = "tcp4"
+			}
 		}
 	}
 	listener, err := net.Listen(network, address)

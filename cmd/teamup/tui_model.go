@@ -67,6 +67,7 @@ type tuiModel struct {
 	tab                                        tuiTab
 	selected                                   [len(tabNames)]string
 	offset                                     [len(tabNames)]int
+	rowScroll                                  int
 	groups                                     map[string]bool
 	agentID, agentRow                          string
 	pluginID, pluginRow                        string
@@ -252,6 +253,7 @@ func (m *tuiModel) key(key tea.KeyMsg) tea.Cmd {
 			delta = -1
 		}
 		m.tab = tuiTab((int(m.tab) + delta + len(tabNames)) % len(tabNames))
+		m.rowScroll = 0
 		m.alternate = false
 		return m.requestRefresh()
 	case "esc":
@@ -259,12 +261,18 @@ func (m *tuiModel) key(key tea.KeyMsg) tea.Cmd {
 	case "up":
 		if m.alternate {
 			m.alternate = false
+		} else if m.rowScroll > 0 {
+			m.rowScroll--
 		} else if index > 0 {
-			m.selectRow(rows[index-1].id)
-			m.alternate = rows[index-1].alternate != nil
+			previous := rows[index-1]
+			m.selectRow(previous.id)
+			m.rowScroll = m.rowScrollLimit(previous)
+			m.alternate = previous.alternate != nil
 		}
 	case "down":
-		if index >= 0 && rows[index].alternate != nil && !m.alternate {
+		if index >= 0 && m.rowScroll < m.rowScrollLimit(rows[index]) {
+			m.rowScroll++
+		} else if index >= 0 && rows[index].alternate != nil && !m.alternate {
 			m.alternate = true
 		} else if index >= 0 && index+1 < len(rows) {
 			m.selectRow(rows[index+1].id)
@@ -299,7 +307,10 @@ func (m *tuiModel) selection() *string {
 	return &m.selected[m.tab]
 }
 
-func (m *tuiModel) selectRow(id string) { *m.selection() = id }
+func (m *tuiModel) selectRow(id string) {
+	*m.selection() = id
+	m.rowScroll = 0
+}
 
 func (m *tuiModel) rowIndex(rows []tuiRow) int {
 	for i, row := range rows {
