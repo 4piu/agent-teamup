@@ -212,7 +212,7 @@ func (m *tuiModel) pluginEnableRow(plugin plugins.PluginStatus) tuiRow {
 }
 
 func (m *tuiModel) pluginRestartRow(plugin plugins.PluginStatus, running bool) tuiRow {
-	row := tuiRow{id: "restart", name: "Restart ▸", action: true, meaning: "Stops it and starts it again, to apply an update or settings."}
+	row := tuiRow{id: "restart", name: "Restart", action: true, meaning: "Stops it and starts it again, to apply an update or settings."}
 	if !running {
 		row.disabled = "Start the room first."
 		return row

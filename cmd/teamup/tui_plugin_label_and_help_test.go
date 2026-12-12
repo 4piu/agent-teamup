@@ -99,3 +99,23 @@ func TestMenuPluginStateExplainsFailureAndDisabledActionAtNarrowWidth(t *testing
 	m.selectRow("enabled")
 	menuContains(t, m.View(), "Start the room first.")
 }
+
+func TestMenuPluginRestartRowShowsOneActionArrow(t *testing.T) {
+	m := menuFixture(t)
+	m.tab = pluginsTab
+	m.data.plugins = []plugins.PluginStatus{{
+		PluginID: plugins.SessionManagerPluginID, Enabled: true,
+	}}
+	menuEnter(t, m, plugins.SessionManagerPluginID)
+
+	for _, state := range []string{"running", "not_running"} {
+		t.Run(state, func(t *testing.T) {
+			m.data.room.State = state
+			row := menuRow(t, m, "restart")
+			line := m.rowLine(row, false, 16, 60)
+			if got := strings.Join(strings.Fields(line), " "); got != "Restart ▸" {
+				t.Errorf("Restart row = %q, want %q", got, "Restart ▸")
+			}
+		})
+	}
+}
