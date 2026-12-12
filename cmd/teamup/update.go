@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/packageacquire"
 	"github.com/4piu/agent-teamup/internal/parentexit"
 	"github.com/4piu/agent-teamup/internal/project"
@@ -36,11 +37,15 @@ func updateExitStatus(err error, stderr io.Writer) int {
 	if !errors.Is(err, errUpdateAlreadyReported) && !errors.Is(err, errUpdateInterrupted) {
 		_, _ = fmt.Fprintf(stderr, "teamup: %v\n", err)
 	}
+	var settingsErr channelSettingsError
+	if errors.As(err, &settingsErr) {
+		return 4
+	}
 	return 1
 }
 
 // runUpdate brings the teamup command, the core and every installed
-// first-party plugin up to the newest release in the project's channel.
+// first-party plugin to the release selected by the computer's channel.
 // It reports one line per part.
 func runUpdate(args []string) error {
 	var update updateOptions
@@ -70,8 +75,11 @@ func runUpdate(args []string) error {
 		removeOldLauncher()
 	}
 	selected, err := currentProject()
+	if isNoProject(err) && update.handover == nil {
+		return updateProject(project.Project{}, update, os.Stdout, os.Stderr)
+	}
 	if err != nil {
-		return fmt.Errorf("update requires an initialized project: %w", err)
+		return err
 	}
 	if update.handover != nil {
 		// The parent holds acquisition until this process exits. The pipe
@@ -189,13 +197,6 @@ type updatePart struct {
 	label, pkg, installed string
 }
 
-// updateParts lists what `teamup update` and the update notice cover, in
-// order: the teamup command, the core, then installed first-party plugins by
-// ID.
-func updateParts(ctx context.Context, doc toolchain.Document, pinned bool) []updatePart {
-	return append([]updatePart{launcherUpdatePart(ctx)}, remainingUpdateParts(doc, pinned)...)
-}
-
 func launcherUpdatePart(ctx context.Context) updatePart {
 	return updatePart{"teamup", "teamup", installedManagerVersionCtx(ctx)}
 }
@@ -224,26 +225,31 @@ type updateOptions struct {
 }
 
 func updateProject(selected project.Project, update updateOptions, stdout, stderr io.Writer) error {
-	channel := update.channel
-	apiBase := os.Getenv("TEAMUP_RELEASE_API_BASE")
-	doc, readErr := toolchain.Read(selected.Root)
-	pinned := readErr == nil
-	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-		return readErr
-	}
-	if update.handover == nil && pinned && channel != "" && doc.Channel != channel {
-		if err := toolchain.Update(selected.Root, func(d *toolchain.Document) error { d.Channel = channel; return nil }); err != nil {
+	var effective string
+	if update.handover != nil {
+		effective = update.handover.channel
+	} else if update.channel != "" {
+		if err := writeChannel(update.channel); err != nil {
+			return err
+		}
+		effective = update.channel
+	} else {
+		var err error
+		effective, err = readChannel()
+		if err != nil {
 			return err
 		}
 	}
-	effective := channel
-	if update.handover != nil {
-		effective = update.handover.channel
+	apiBase := os.Getenv("TEAMUP_RELEASE_API_BASE")
+	var parts []updatePart
+	if selected.Root != "" {
+		doc, readErr := toolchain.Read(selected.Root)
+		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+			return readErr
+		}
+		parts = remainingUpdateParts(doc, readErr == nil)
 	}
-	if effective == "" {
-		effective = doc.ReleaseChannel()
-	}
-	parts := remainingUpdateParts(doc, pinned)
+	requested := launcherReleaseSelector(buildinfo.Version)
 	savedInstallOut, savedReport := installOut, installReport
 	installOut, installReport = io.Discard, stderr
 	defer func() { installOut, installReport = savedInstallOut, savedReport }()
@@ -252,7 +258,7 @@ func updateProject(selected project.Project, update updateOptions, stdout, stder
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		launcher := launcherUpdatePart(ctx)
 		cancel()
-		line, launcherCopy, err := updateOne(selected, apiBase, effective, launcher, "", nil)
+		line, version, launcherCopy, err := updateOne(selected, apiBase, effective, launcher, "latest", nil)
 		if err != nil {
 			failed = true
 			var older *olderLauncherRunning
@@ -263,6 +269,9 @@ func updateProject(selected project.Project, update updateOptions, stdout, stder
 			}
 		} else {
 			_, _ = fmt.Fprintln(stdout, line)
+			if version != "" {
+				requested = version
+			}
 			if launcherCopy != "" {
 				defer os.RemoveAll(filepath.Dir(launcherCopy))
 				err := continueInUpdatedLauncher(launcherCopy, selected.Root, effective, update, stdout, stderr)
@@ -276,12 +285,8 @@ func updateProject(selected project.Project, update updateOptions, stdout, stder
 			}
 		}
 	}
-	initialChannel := ""
-	if !pinned {
-		initialChannel = channel
-	}
 	for i, part := range parts {
-		line, _, err := updateOne(selected, apiBase, effective, part, initialChannel, update.handover.checkParent)
+		line, _, _, err := updateOne(selected, apiBase, effective, part, requested, update.handover.checkParent)
 		if errors.Is(err, errUpdateInterrupted) {
 			for _, remaining := range parts[i:] {
 				_, _ = fmt.Fprintf(stderr, "%s: %v\n", remaining.label, errUpdateInterrupted)
@@ -366,41 +371,45 @@ func serveUpdateHandover(request io.Reader, grant io.Writer) {
 	}
 }
 
-func updateOne(selected project.Project, apiBase, channel string, part updatePart, initialChannel string, checkParent func() error) (string, string, error) {
+// updateOne reports the installed version when it publishes the launcher.
+func updateOne(selected project.Project, apiBase, channel string, part updatePart, requested string, checkParent func() error) (line, version, launcherCopy string, err error) {
 	if checkParent != nil {
 		if err := checkParent(); err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
 	}
-	release, err := packageacquire.ResolveRelease(context.Background(), nil, apiBase, channel, part.pkg, "latest")
+	if requested != "latest" && requested == part.installed {
+		return fmt.Sprintf("%s: up to date (%s)", part.label, part.installed), "", "", nil
+	}
+	release, err := packageacquire.ResolveRelease(context.Background(), nil, apiBase, channel, part.pkg, requested)
 	if checkParent != nil {
 		if parentErr := checkParent(); parentErr != nil {
-			return "", "", parentErr
+			return "", "", "", parentErr
 		}
 	}
-	if errors.Is(err, packageacquire.ErrReleaseNotFound) {
-		return fmt.Sprintf("%s: no %s release for this computer", part.label, channel), "", nil
+	if requested == "latest" && errors.Is(err, packageacquire.ErrReleaseNotFound) {
+		return fmt.Sprintf("%s: no %s release for this computer", part.label, channel), "", "", nil
 	}
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	if release.Version == part.installed {
-		return fmt.Sprintf("%s: up to date (%s)", part.label, part.installed), "", nil
+		return fmt.Sprintf("%s: up to date (%s)", part.label, part.installed), "", "", nil
 	}
-	launcherCopy := ""
 	if part.pkg == "teamup" {
 		launcherCopy, err = installManager(selected, release)
+		version = release.Version
 	} else {
-		err = installResolved(selected, part.pkg, release, part.pkg+"@"+release.Version, initialChannel, checkParent)
+		err = installResolved(selected, part.pkg, release, part.pkg+"@"+release.Version, true, checkParent)
 	}
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	old := part.installed
 	if old == "" {
 		old = "none"
 	}
-	return fmt.Sprintf("%s: %s → %s", part.label, old, release.Version), launcherCopy, nil
+	return fmt.Sprintf("%s: %s → %s", part.label, old, release.Version), version, launcherCopy, nil
 }
 
 // installManager replaces ~/.local/bin/teamup atomically with a release's
@@ -411,6 +420,13 @@ func installManager(selected project.Project, release packageacquire.Release) (s
 		return "", err
 	}
 	stateDir := filepath.Join(selected.Root, ".teamup")
+	if selected.Root == "" {
+		stateDir, err = project.CreatePrivateTempDirectory(os.TempDir(), "teamup-update-")
+		if err != nil {
+			return "", err
+		}
+		defer os.RemoveAll(stateDir)
+	}
 	path, _, cleanup, err := packageacquire.Download(context.Background(), nil, release.ArchiveURL, stateDir, expected)
 	defer cleanup()
 	if err != nil {
@@ -458,7 +474,7 @@ func installManager(selected project.Project, release packageacquire.Release) (s
 		return "", err
 	}
 	var launcherCopy string
-	if canHandOver {
+	if canHandOver && selected.Root != "" {
 		// Keep a private copy of the executable that passed the probe. The
 		// shared launcher can change immediately after publication.
 		dir, err := project.CreatePrivateTempDirectory(stateDir, ".update-launcher-")

@@ -101,74 +101,41 @@ func TestUpdateNoticeLine(t *testing.T) {
 	}
 }
 
-func TestUpdateNoticeOmitsSourceBuilds(t *testing.T) {
+func TestUpdateNoticeOnlyChecksLauncherForTheSelectedChannel(t *testing.T) {
 	var requests atomic.Int32
 	var fail atomic.Bool
-	// A four-digit major version exercises the launcher exclusion even
-	// though the version comparator accepts the non-semver value "dev".
-	const latest = "1000.2.0"
+	const latest = "2.0.0"
 	t.Setenv("TEAMUP_RELEASE_API_BASE", releaseSource(t, &requests, &fail, latest, "teamup", "core", "webui", "session-manager"))
 	home := t.TempDir()
 	localAppData := setInstallFixtureHome(t, home)
-	copyTestCommand(t, installedLauncherFixturePath(home, localAppData), commandFixture{
-		Default: `{"manager":{"version":"dev"}}`,
-	})
-	selected, err := project.Init(context.Background(), t.TempDir())
-	if err != nil {
+	launcher := installedLauncherFixturePath(home, localAppData)
+	copyTestCommand(t, launcher, commandFixture{Default: `{"manager":{"version":"dev"}}`})
+	root := t.TempDir()
+	updates, ok := checkForUpdates(root, "stable")
+	if !ok || len(updates) != 0 {
+		t.Fatalf("source build produced an update notice: %v, answered=%v", updates, ok)
+	}
+	replacement := filepath.Join(filepath.Dir(launcher), programName("replacement"))
+	copyTestCommand(t, replacement, commandFixture{Default: `{"manager":{"version":"1.0.0"}}`})
+	if err := os.Remove(launcher); err != nil {
 		t.Fatal(err)
 	}
-	root := selected.Root
-	digest := strings.Repeat("a", 64)
-	source := t.TempDir()
-	doc := toolchain.Document{
-		FormatVersion: toolchain.FormatVersion,
-		Platform:      toolchain.Platform,
-		Core: toolchain.Core{
-			Source: "dir", SourceRef: source, Version: "1.0.0-dev",
-			Commit: "abc", BuildTime: "now", ExecutableSHA256: digest,
-		},
-		Plugins:         map[string]toolchain.Plugin{},
-		PluginRevisions: map[string]int64{},
+	if err := os.Rename(replacement, launcher); err != nil {
+		t.Fatal(err)
 	}
-	for _, id := range []string{"teamup.webui", "teamup.session-manager"} {
-		doc.Plugins[id] = toolchain.Plugin{
-			Source: "dir", SourceRef: source, Version: "1.0.0-dev", Revision: 1,
-			Manifest:       ".teamup/programs/plugins/" + id + "/bundle/manifest.json",
-			ManifestSHA256: digest, ExecutableSHA256: digest, BundleSHA256: digest,
+	for i, channel := range []string{"stable", "stable", "dev"} {
+		updates, ok := checkForUpdates(root, channel)
+		want := updateNotice{"teamup", "1.0.0", latest}
+		if !ok || len(updates) != 1 || updates[0] != want {
+			t.Fatalf("launcher update notice = %v, answered=%v, want [%v]", updates, ok, want)
 		}
-		doc.PluginRevisions[id] = 1
-	}
-	if err := toolchain.Create(root, doc); err != nil {
-		t.Fatal(err)
-	}
-
-	updates, ok := checkForUpdates(root)
-	if !ok || updateLine(updates) != "" || string(withUpdatesField([]byte("{}"), updates, ok)) != "{\"updates\":[]}\n" {
-		t.Errorf("source builds produced an update notice: %v, answered=%v", updates, ok)
-	}
-	cachePath := filepath.Join(root, ".teamup", "run", "update-check.json")
-	cache, err := os.ReadFile(cachePath)
-	if err != nil || requests.Load() != 1 {
-		t.Fatalf("first status cache: %v, release reads=%d", err, requests.Load())
-	}
-
-	if err := toolchain.Update(root, func(doc *toolchain.Document) error {
-		plugin := doc.Plugins["teamup.webui"]
-		plugin.Source, plugin.SourceRef = "release", "teamup.webui@1.0.0"
-		plugin.Version, plugin.ArchiveSHA256 = "1.0.0", digest
-		plugin.Origin = toolchain.Origin{}
-		doc.Plugins["teamup.webui"] = plugin
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	updates, ok = checkForUpdates(root)
-	want := updateNotice{"teamup.webui", "1.0.0", latest}
-	if !ok || len(updates) != 1 || updates[0] != want {
-		t.Errorf("mixed build update notice = %v, answered=%v, want [%v]", updates, ok, want)
-	}
-	if current, err := os.ReadFile(cachePath); err != nil || string(current) != string(cache) || requests.Load() != 1 {
-		t.Errorf("status did not reuse the release cache: %v, release reads=%d", err, requests.Load())
+		cache, fresh := readUpdateCache(root, channel, time.Now())
+		if !fresh || len(cache) != 1 || cache["teamup"] != latest {
+			t.Fatalf("unexpected %s cache: %v, fresh=%v", channel, cache, fresh)
+		}
+		if got, want := requests.Load(), []int32{1, 1, 2}[i]; got != want {
+			t.Errorf("%s release reads=%d, want %d", channel, got, want)
+		}
 	}
 }
 
@@ -393,7 +360,7 @@ func runStatus(t *testing.T, fixture commandFixture, updates func(string) ([]upd
 	t.Chdir(selected.Root)
 	oldCore, oldUpdates := statusCore, statusUpdates
 	statusCore = func() (string, error) { return core, nil }
-	statusUpdates = updates
+	statusUpdates = func(root, _ string) ([]updateNotice, bool) { return updates(root) }
 	t.Cleanup(func() { statusCore, statusUpdates = oldCore, oldUpdates })
 	outFile, _ := os.CreateTemp(t.TempDir(), "out")
 	errFile, _ := os.CreateTemp(t.TempDir(), "err")
@@ -417,10 +384,10 @@ func runStatus(t *testing.T, fixture commandFixture, updates func(string) ([]upd
 // unreachable source changes nothing.
 func TestStatusCommandWiring(t *testing.T) {
 	found := func(string) ([]updateNotice, bool) {
-		return []updateNotice{{"core", "1.0.0", "1.1.0"}}, true
+		return []updateNotice{{"teamup", "1.0.0", "1.1.0"}}, true
 	}
 	out, errOut, err := runStatus(t, commandFixture{Default: "Room: x\n"}, found)
-	if err != nil || errOut != "" || out != "Room: x\nUpdate available: core 1.0.0 → 1.1.0. Run: teamup update\n" {
+	if err != nil || errOut != "" || out != "Room: x\nUpdate available: teamup 1.0.0 → 1.1.0. Run: teamup update\n" {
 		t.Fatalf("plain: %q %q %v", out, errOut, err)
 	}
 	out, _, err = runStatus(t, commandFixture{Default: "{\"state\":\"running\"}\n"}, found, "--json")
@@ -490,11 +457,11 @@ func TestUpdateNoticeWholeCheckIsBounded(t *testing.T) {
 	// A fresh cache, so the only slow read is the installed command.
 	writeUpdateCache(selected.Root, updateCheckFile{CheckedAt: time.Now().UTC(), Channel: "stable", Newest: map[string]string{"teamup": "1.2.0", "core": "1.2.0"}})
 	start := time.Now()
-	updates, ok := checkForUpdates(selected.Root)
+	updates, ok := checkForUpdates(selected.Root, "stable")
 	if took := time.Since(start); took > updateCheckTimeout+2*time.Second {
 		t.Fatalf("the check took %v", took)
 	}
-	if !ok || len(updates) != 1 || updates[0] != (updateNotice{"core", "1.0.0", "1.2.0"}) {
+	if !ok || len(updates) != 0 {
 		t.Fatalf("updates %v ok=%v", updates, ok)
 	}
 }

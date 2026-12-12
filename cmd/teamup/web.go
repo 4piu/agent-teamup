@@ -282,6 +282,9 @@ type webRoomEndpoint struct {
 }
 
 func ensureWebRoom(ctx context.Context, root string) (webRoomEndpoint, error) {
+	if err := moveBeforeCore("server"); err != nil {
+		return webRoomEndpoint{}, err
+	}
 	core, err := prepareCore()
 	if err != nil {
 		return webRoomEndpoint{}, err

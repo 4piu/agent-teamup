@@ -31,13 +31,13 @@ type Options struct {
 	CallerDir                               string
 	SourceCommit                            string
 	SourceDirty                             *bool
-	// InitialChannel is recorded only when creating the first core pin.
-	InitialChannel    string
-	LifecycleLockHeld bool
+	// UpdateWhileRunning lets an explicit release update replace the next-start pin.
+	UpdateWhileRunning bool
+	LifecycleLockHeld  bool
 	// Out receives the install's own report; nil means standard output.
 	Out              io.Writer
 	DeferredDocument *toolchain.Document
-	// Activation receives what a deferred install needs for ReportInstalled.
+	// Activation receives the data needed to call ReportInstalled after publication.
 	Activation *Activation
 }
 
@@ -191,7 +191,7 @@ func Install(options Options) error {
 	if err := localruntime.PreparePathsAfterLock(paths); err != nil {
 		return err
 	}
-	if err := requireQuiescent(paths.DescriptorPath); err != nil {
+	if err := checkServerInstallation(paths.DescriptorPath, options.UpdateWhileRunning); err != nil {
 		return err
 	}
 
@@ -303,22 +303,23 @@ func Install(options Options) error {
 		_ = recoverPending(*projectRoot, target)
 		return err
 	}
+	activation := Activation{At: activated, HadPrevious: oldExists}
 	if options.DeferredDocument != nil {
 		options.DeferredDocument.Core = core
-		if options.Activation != nil {
-			*options.Activation = Activation{At: activated, HadPrevious: oldExists}
-		}
 		err = nil
 	} else if oldExists {
 		err = toolchain.Update(*projectRoot, func(doc *toolchain.Document) error { doc.Core = core; return nil })
 	} else {
-		err = toolchain.Create(*projectRoot, toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform, Channel: options.InitialChannel, Core: core, Plugins: map[string]toolchain.Plugin{}})
+		err = toolchain.Create(*projectRoot, toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform, Core: core, Plugins: map[string]toolchain.Plugin{}})
 	}
 	if err != nil {
 		_ = recoverPending(*projectRoot, target)
 		return fmt.Errorf("publish toolchain: %w", err)
 	}
 	if options.DeferredDocument != nil {
+		if options.Activation != nil {
+			*options.Activation = activation
+		}
 		return nil
 	}
 	if err := toolchain.VerifyCore(*projectRoot, target); err != nil {
@@ -328,15 +329,16 @@ func Install(options Options) error {
 		return fmt.Errorf("finalize installation: %w", err)
 	}
 	plugininstall.MaintainLocked(context.Background(), *projectRoot, os.Stderr)
+	if options.Activation != nil {
+		*options.Activation = activation
+		return nil
+	}
 	out := options.Out
 	if out == nil {
 		out = os.Stdout
 	}
 	fmt.Fprintf(out, "installed teamup-core %s (%s) at %s\n", identity.Version, digest, target)
-	refreshOpenCodePlugin(out, *projectRoot, target)
-	if oldExists {
-		reportStaleConnectors(out, "/proc", target, activated)
-	}
+	ReportInstalled(out, *projectRoot, activation)
 	return nil
 }
 
@@ -392,7 +394,7 @@ func canonicalProjectPath(callerDir, path string) (string, error) {
 	return filepath.Clean(resolved), nil
 }
 
-func requireQuiescent(path string) error {
+func checkServerInstallation(path string, updateWhileRunning bool) error {
 	descriptor, err := localruntime.ReadDescriptor(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -407,7 +409,7 @@ func requireQuiescent(path string) error {
 			return err
 		}
 	}
-	if processState == localruntime.LiveProcessSame {
+	if processState == localruntime.LiveProcessSame && !updateWhileRunning {
 		return errors.New("project server is active; stop it before installing")
 	}
 	return nil

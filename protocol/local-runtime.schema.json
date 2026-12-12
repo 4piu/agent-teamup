@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Health": {
+      "description": "Response from the room's local GET /health endpoint.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["project_root", "project_root_device", "project_root_inode", "protocol_version", "project_id", "instance_nonce", "state", "manual_hold", "phase", "last_use_at", "idle_deadline_at"],
+      "properties": {
+        "project_root": {"type": "string"},
+        "project_root_device": {"type": "integer", "minimum": 0},
+        "project_root_inode": {"type": "integer", "minimum": 0},
+        "protocol_version": {"type": "integer", "minimum": 1},
+        "project_id": {"type": "string"},
+        "instance_nonce": {"type": "string"},
+        "state": {"enum": ["starting", "ready", "stopping"]},
+        "version": {"type": "string", "minLength": 1, "description": "Build version of the running core. Older servers omit it."},
+        "manual_hold": {"type": "boolean"},
+        "phase": {"type": ["string", "null"]},
+        "last_use_at": {"type": ["string", "null"]},
+        "idle_deadline_at": {"type": ["string", "null"]}
+      }
+    },
+    "Status": {
+      "description": "Successful teamup status --json output.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["project_id", "state", "pid", "socket_path", "compatibility", "reachable", "live_data_available", "manual_hold", "phase", "last_use_at", "idle_deadline_at"],
+      "properties": {
+        "project_id": {"type": "string"},
+        "state": {"type": "string"},
+        "pid": {"type": "integer", "minimum": 0},
+        "socket_path": {"type": "string"},
+        "compatibility": {"type": "string"},
+        "reachable": {"type": "boolean"},
+        "live_data_available": {"type": "boolean"},
+        "on_demand": {"type": "boolean"},
+        "manual_hold": {"type": "boolean"},
+        "process_start_ticks": {"type": "integer", "minimum": 0},
+        "protocol_version": {"type": "integer", "minimum": 1},
+        "running_version": {"type": "string", "minLength": 1, "description": "Version reported by the verified room health response, when available."},
+        "phase": {"type": ["string", "null"]},
+        "last_use_at": {"type": ["string", "null"]},
+        "idle_deadline_at": {"type": ["string", "null"]},
+        "release": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["installed", "teamup"],
+          "properties": {
+            "installed": {"type": "string", "minLength": 1},
+            "teamup": {"type": "string", "minLength": 1}
+          }
+        },
+        "updates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["part", "installed", "newest"],
+            "properties": {
+              "part": {"const": "teamup"},
+              "installed": {"type": "string", "minLength": 1},
+              "newest": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -72,7 +73,7 @@ func packageProject(t *testing.T) (*PluginPackages, *packageAdmin) {
 	if _, err := project.Init(context.Background(), root); err != nil {
 		t.Fatal(err)
 	}
-	if err := toolchain.Create(root, toolchain.Document{FormatVersion: 2, Platform: toolchain.Platform, Core: toolchain.Core{Source: "local", SourceRef: root, Version: "test", Commit: "test", BuildTime: "test", ExecutableSHA256: strings.Repeat("0", 64)}}); err != nil {
+	if err := toolchain.Create(root, toolchain.Document{FormatVersion: 2, Platform: toolchain.Platform, Core: toolchain.Core{Source: "local", SourceRef: root, Version: "1.2.3", Commit: "test", BuildTime: "test", ExecutableSHA256: strings.Repeat("0", 64)}}); err != nil {
 		t.Fatal(err)
 	}
 	registry, err := plugins.NewProjectRegistry(root, plugins.ReferenceCheckerFunc(func(context.Context, string) error { return nil }))
@@ -80,7 +81,7 @@ func packageProject(t *testing.T) (*PluginPackages, *packageAdmin) {
 		t.Fatal(err)
 	}
 	admin := &packageAdmin{registry: registry}
-	return NewPluginPackages(root, admin, registry), admin
+	return NewPluginPackages(root, "1.2.3", admin, registry), admin
 }
 func pluginArchive(t *testing.T, id, version, kind string, protocol int) []byte {
 	t.Helper()
@@ -111,7 +112,7 @@ func releaseSource(t *testing.T, p *PluginPackages, id string, data []byte, badC
 	t.Helper()
 	count := &atomic.Int32{}
 	var source *httptest.Server
-	name := "teamup-" + strings.TrimPrefix(id, "teamup.") + "_1.2.3_linux_amd64.tar.gz"
+	name := "teamup-" + strings.TrimPrefix(id, "teamup.") + "_1.2.3_" + packageacquire.Platform() + ".tar.gz"
 	sum := sha256.Sum256(data)
 	digest := hex.EncodeToString(sum[:])
 	if badChecksum {
@@ -657,39 +658,47 @@ func TestNoProtectReleaseShape(t *testing.T) {
 	}
 }
 
-// The room's release read follows the project's channel at each read.
-func TestPluginReleaseReadFollowsProjectChannel(t *testing.T) {
+func TestPluginReleasesFollowTheRunningCoreAfterThePinMoves(t *testing.T) {
 	p, _ := packageProject(t)
-	const dev = "0.1.1-dev.202612060600"
-	release := func(tag string, pre bool, version string) map[string]any {
-		name := "teamup-webui_" + version + "_" + packageacquire.Platform() + ".tar.gz"
-		return map[string]any{"tag_name": tag, "prerelease": pre, "assets": []any{
-			map[string]string{"name": name, "browser_download_url": "https://example.test/" + name},
-			map[string]string{"name": name + ".sha256", "browser_download_url": "https://example.test/" + name + ".sha256"},
-		}}
+	const next = "2.0.0"
+	if err := toolchain.Update(p.root, func(d *toolchain.Document) error {
+		d.Core.Version = next
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
-	source := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode([]any{release("dev", true, dev), release("v0.1.0", false, "0.1.0")})
-	}))
-	defer source.Close()
-	p.client, p.apiBase = source.Client(), source.URL
-	newest := func() string {
-		t.Helper()
-		v, e := p.releases(context.Background())
-		if e != nil {
-			t.Fatal(e)
-		}
-		return v.(packageacquire.PluginCatalog).Plugins[0].NewestVersion
+	const id = "teamup.webui"
+	releaseSource(t, p, id, pluginArchive(t, id, p.coreVersion, "client", plugins.PluginProtocolVersion), false, false)
+	result, failure := p.releases(t.Context())
+	if failure != nil {
+		t.Fatal(failure)
 	}
-	if got := newest(); got != "0.1.0" {
-		t.Fatalf("stable project offered %s", got)
+	catalog := result.(packageacquire.PluginCatalog)
+	if len(catalog.Plugins) != 1 || catalog.Plugins[0].NewestVersion != p.coreVersion || !slices.Equal(catalog.Plugins[0].Versions, []string{p.coreVersion}) {
+		t.Fatalf("catalog for running core = %+v", catalog)
 	}
-	for channel, want := range map[string]string{toolchain.ChannelDev: dev, toolchain.ChannelStable: "0.1.0"} {
-		if err := toolchain.Update(p.root, func(d *toolchain.Document) error { d.Channel = channel; return nil }); err != nil {
-			t.Fatal(err)
-		}
-		if got := newest(); got != want {
-			t.Fatalf("%s project offered %s, want %s", channel, got, want)
-		}
+	body := installBody(id)
+	body.Version = next
+	if _, failure := p.install(t.Context(), session.Session{}, body); failure == nil || failure.Code != "release_not_found" {
+		t.Fatalf("install for the next-start core returned %+v", failure)
+	}
+	if _, failure := p.install(t.Context(), session.Session{}, installBody(id)); failure != nil {
+		t.Fatal(failure)
+	}
+	doc, err := toolchain.Read(p.root)
+	if err != nil || doc.Plugins[id].Version != p.coreVersion {
+		t.Fatalf("selected plugin = %+v, %v", doc.Plugins[id], err)
+	}
+
+	pin, err := os.ReadFile(toolchain.Path(p.root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin = bytes.Replace(pin, []byte("{"), []byte(`{"channel":"dev",`), 1)
+	if err := os.WriteFile(toolchain.Path(p.root), pin, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, failure := p.releases(t.Context()); failure == nil || !strings.Contains(failure.Message, "channel") {
+		t.Fatalf("catalog accepted a removed field: %+v", failure)
 	}
 }

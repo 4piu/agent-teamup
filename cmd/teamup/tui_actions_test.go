@@ -78,7 +78,7 @@ func TestMenuActionsRunExactArgumentsWithoutTerminal(t *testing.T) {
 			}
 			m.data.config = menuConfigFixture(t)
 			m.data.plugins = []plugins.PluginStatus{{PluginID: "teamup.webui"}, {PluginID: plugins.SessionManagerPluginID, Enabled: true}}
-			m.data.version.channel = "stable"
+			m.data.version.Manager.Channel = "stable"
 			m.data.room.Updates = []updateNotice{{Part: "teamup", Installed: "1.0.0", Newest: "2.0.0"}, {Part: "teamup.webui", Newest: "2.0.0"}, {Part: plugins.SessionManagerPluginID, Newest: "2.0.0"}}
 			if strings.HasPrefix(test.name, "connect ") {
 				path := filepath.Join(t.TempDir(), programName(test.row))

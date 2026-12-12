@@ -26,11 +26,7 @@ import (
 const FormatVersion = 2
 const Platform = runtime.GOOS + "_" + runtime.GOARCH
 
-// Release channels a project may follow; an absent channel is stable.
-const (
-	ChannelStable = "stable"
-	ChannelDev    = "dev"
-)
+var ErrProjectChannelRemoved = errors.New(`toolchain.json: "channel" is no longer kept per project; remove that line (the channel is now set for the whole computer with teamup channel)`)
 
 const maxDocumentBytes = 1 << 20
 
@@ -47,7 +43,6 @@ var idPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 type Document struct {
 	FormatVersion   int               `json:"format_version"`
 	Platform        string            `json:"platform"`
-	Channel         string            `json:"channel,omitempty"`
 	Core            Core              `json:"core"`
 	Plugins         map[string]Plugin `json:"plugins,omitempty"`
 	PluginRevisions map[string]int64  `json:"plugin_revisions,omitempty"`
@@ -186,12 +181,7 @@ func Read(root string) (Document, error) {
 		return Document{}, errors.New("toolchain has trailing data")
 	}
 	if wire.Channel != nil {
-		if err := json.Unmarshal(wire.Channel, &doc.Channel); err != nil || bytes.Equal(wire.Channel, []byte("null")) {
-			return Document{}, fmt.Errorf("unsupported channel %s", wire.Channel)
-		}
-		if doc.Channel == "" {
-			return Document{}, errors.New("unsupported channel ")
-		}
+		return Document{}, ErrProjectChannelRemoved
 	}
 	if err := doc.Validate(); err != nil {
 		return Document{}, err
@@ -253,18 +243,7 @@ func Create(root string, doc Document) error {
 	return write(root, doc, true)
 }
 
-// ReleaseChannel is the channel the project follows: stable unless recorded.
-func (doc Document) ReleaseChannel() string {
-	if doc.Channel == "" {
-		return ChannelStable
-	}
-	return doc.Channel
-}
-
 func (doc Document) Validate() error {
-	if doc.Channel != "" && doc.Channel != ChannelStable && doc.Channel != ChannelDev {
-		return fmt.Errorf("unsupported channel %s", doc.Channel)
-	}
 	if len(doc.Plugins) > 256 || len(doc.PluginRevisions) > 256 {
 		return errors.New("toolchain plugin selection limit exceeded")
 	}

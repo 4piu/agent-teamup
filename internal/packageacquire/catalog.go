@@ -87,3 +87,33 @@ type ReleaseHTTPError struct{ Status int }
 func (e *ReleaseHTTPError) Error() string {
 	return fmt.Sprintf("release metadata returned HTTP %d", e.Status)
 }
+
+// ReadPluginCatalogAtVersion lists the first-party plugin packages belonging
+// to one core release on this computer.
+func ReadPluginCatalogAtVersion(ctx context.Context, client *http.Client, apiBase, version string) PluginCatalog {
+	result := PluginCatalog{State: "none", Plugins: []PluginReleases{}}
+	if apiBase == "" {
+		apiBase = GitHubReleaseAPI
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	document, err := readExactRelease(ctx, client, apiBase, version)
+	if errors.Is(err, ErrReleaseNotFound) {
+		return result
+	}
+	if err != nil {
+		result.State = "unreachable"
+		return result
+	}
+	for _, name := range []string{"webui", "session-manager"} {
+		if _, ok := releaseAssets(document, name, version, Platform()); ok {
+			result.Plugins = append(result.Plugins, PluginReleases{
+				PluginID: "teamup." + name, NewestVersion: version, Versions: []string{version},
+			})
+		}
+	}
+	if len(result.Plugins) != 0 {
+		result.State = "available"
+	}
+	return result
+}

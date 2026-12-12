@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -126,16 +127,18 @@ func TestUpdateBothChannels(t *testing.T) {
 		}
 	}
 	legacyLauncher := buildUpdateStub(t, stable)
-	webName := "teamup-webui_" + stable + "_" + platform + ".tar.gz"
-	files[webName] = updateWebUIArchive(t, stable)
-	files[webName+".sha256"] = fmt.Appendf(nil, "%x  %s\n", sha256.Sum256(files[webName]), webName)
+	for _, version := range []string{stable, devVersion} {
+		webName := "teamup-webui_" + version + "_" + platform + ".tar.gz"
+		files[webName] = updateWebUIArchive(t, version)
+		files[webName+".sha256"] = fmt.Appendf(nil, "%x  %s\n", sha256.Sum256(files[webName]), webName)
+	}
 	var server *httptest.Server
 	requestStarted := make(chan struct{}, 1)
 	finishRequest := make(chan struct{})
 	// A newer stable release whose command asset is really the old build
 	// (so it reports another version) and whose core is sound.
 	const broken = "0.1.2"
-	failing := false
+	var failing, refuseDevCore atomic.Bool
 	built := filepath.Join(work, toolchain.ProgramName("teamup-core-"+broken))
 	buildVersioned(t, "./cmd/teamup-core", built, broken)
 	coreName := "teamup-core_" + broken + "_" + platform + ".tar.gz"
@@ -151,7 +154,8 @@ func TestUpdateBothChannels(t *testing.T) {
 		for _, name := range []string{"teamup_" + version + "_" + platform + ".tar.gz", "teamup-core_" + version + "_" + platform + ".tar.gz"} {
 			assets = append(assets, map[string]string{"name": name, "browser_download_url": server.URL + "/assets/" + name})
 		}
-		if version == stable {
+		if version == stable || version == devVersion {
+			webName := "teamup-webui_" + version + "_" + platform + ".tar.gz"
 			for _, name := range []string{webName, webName + ".sha256"} {
 				assets = append(assets, map[string]string{"name": name, "browser_download_url": server.URL + "/assets/" + name})
 			}
@@ -161,7 +165,7 @@ func TestUpdateBothChannels(t *testing.T) {
 	}
 	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.URL.Path == "/lock-check":
+		case r.URL.Path == "/lock-check/tags/dev":
 			select {
 			case requestStarted <- struct{}{}:
 			default:
@@ -173,10 +177,18 @@ func TestUpdateBothChannels(t *testing.T) {
 			}
 		case r.URL.Path == "/releases":
 			list := []any{release("dev", true, devVersion), release("v0.1.0", false, stable)}
-			if failing {
+			if failing.Load() {
 				list = append(list, release("v"+broken, false, broken))
 			}
 			_ = json.NewEncoder(w).Encode(list)
+		case r.URL.Path == "/releases/tags/dev":
+			_ = json.NewEncoder(w).Encode(release("dev", true, devVersion))
+		case r.URL.Path == "/releases/tags/v"+stable:
+			_ = json.NewEncoder(w).Encode(release("v"+stable, false, stable))
+		case r.URL.Path == "/releases/tags/v"+broken:
+			_ = json.NewEncoder(w).Encode(release("v"+broken, false, broken))
+		case r.URL.Path == "/assets/teamup-core_"+devVersion+"_"+platform+".tar.gz" && refuseDevCore.Load():
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		case strings.HasPrefix(r.URL.Path, "/assets/"):
 			_, _ = w.Write(files[strings.TrimPrefix(r.URL.Path, "/assets/")])
 		case strings.HasPrefix(r.URL.Path, "/sums/"):
@@ -190,6 +202,7 @@ func TestUpdateBothChannels(t *testing.T) {
 	t.Setenv("TEAMUP_RELEASE_API_BASE", server.URL+"/releases")
 	home := t.TempDir()
 	localAppData := setInstallFixtureHome(t, home)
+	useTestConfig(t)
 	if err := os.MkdirAll(localAppData, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -206,9 +219,9 @@ func TestUpdateBothChannels(t *testing.T) {
 		if got := strings.Split(strings.TrimSpace(stdout.String()), "\n"); strings.Join(got, "|") != strings.Join(want, "|") {
 			t.Fatalf("update %q output:\n%s\nwant %q", channel, stdout.String(), want)
 		}
-		doc, err := toolchain.Read(selected.Root)
-		if err != nil || doc.Channel != wantChannel {
-			t.Fatalf("channel %q (%v), want %q", doc.Channel, err, wantChannel)
+		saved, err := readChannel()
+		if err != nil || saved != wantChannel {
+			t.Fatalf("channel %q (%v), want %q", saved, err, wantChannel)
 		}
 	}
 	// The first update goes through the real command and the real standard
@@ -233,7 +246,7 @@ func TestUpdateBothChannels(t *testing.T) {
 	if want := "teamup: none → " + stable + "\ncore: none → " + stable + "\n"; string(written) != want {
 		t.Fatalf("standard output:\n%s\nwant:\n%s", written, want)
 	}
-	step("", "", "teamup: up to date ("+stable+")", "core: up to date ("+stable+")")
+	step("", "stable", "teamup: up to date ("+stable+")", "core: up to date ("+stable+")")
 	step("dev", "dev", "teamup: "+stable+" → "+devVersion, "core: "+stable+" → "+devVersion)
 	step("", "dev", "teamup: up to date ("+devVersion+")", "core: up to date ("+devVersion+")")
 	step("stable", "stable", "teamup: "+devVersion+" → "+stable, "core: "+devVersion+" → "+stable)
@@ -283,7 +296,7 @@ func TestUpdateBothChannels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	failing = true
+	failing.Store(true)
 	var stdout, stderr bytes.Buffer
 	if err := updateProject(selected, updateOptions{}, &stdout, &stderr); err == nil {
 		t.Fatalf("a failed part must fail the update:\n%s%s", stdout.String(), stderr.String())
@@ -299,14 +312,20 @@ func TestUpdateBothChannels(t *testing.T) {
 		t.Fatalf("a failed update changed the teamup command (%v)", err)
 	}
 
-	t.Run("running room exits 1", func(t *testing.T) {
-		failing = false
+	t.Run("running room updates its pins independently", func(t *testing.T) {
+		failing.Store(false)
 		t.Setenv("PATH", filepath.Dir(target)+string(os.PathListSeparator)+os.Getenv("PATH"))
+		archive := filepath.Join(t.TempDir(), "webui.tar.gz")
+		if err := os.WriteFile(archive, updateWebUIArchive(t, stable), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := runInstall([]string{archive}); err != nil {
+			t.Fatal(err)
+		}
 		paths, err := localruntime.ResolvePaths(selected.Root, selected.Binding.ProjectID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		// The install guard checks the descriptor's process identity.
 		descriptor, err := localruntime.NewDescriptor(paths.ProjectRoot, paths.ProjectID, paths.SocketPath, localruntime.StateReady)
 		if err != nil {
 			t.Fatal(err)
@@ -315,39 +334,75 @@ func TestUpdateBothChannels(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(paths.DescriptorPath, raw, 0600); err != nil {
+		if err := os.WriteFile(paths.DescriptorPath, raw, 0o600); err != nil {
 			t.Fatal(err)
 		}
-
-		errFile, err := os.CreateTemp(t.TempDir(), "stderr")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer errFile.Close()
-		originalStderr := os.Stderr
-		os.Stderr = errFile
-		defer func() { os.Stderr = originalStderr }()
+		refuseDevCore.Store(true)
+		defer refuseDevCore.Store(false)
+		stdout, stderr := captureUpdateOutput(t)
 		code := runCommand([]string{"update", "--channel", "dev"})
-		output, err := os.ReadFile(errFile.Name())
-		if err != nil {
-			t.Fatal(err)
+		if code != 1 || !strings.Contains(readUpdateOutput(t, stderr), "core: ") {
+			t.Fatalf("failed core download exit = %d, stderr = %s", code, readUpdateOutput(t, stderr))
 		}
-		const want = "core: project server is active; stop it before installing\nteamup: update did not finish\n"
-		if string(output) != want {
-			t.Fatalf("stderr = %q, want %q", output, want)
-		}
-		if code != 1 {
-			t.Fatalf("running-room update exit = %d, want 1", code)
+		want := fmt.Sprintf("teamup: %s → %s\nteamup.webui: %s → %s\n", stable, devVersion, stable, devVersion)
+		if got := readUpdateOutput(t, stdout); got != want {
+			t.Fatalf("partial update stdout = %q, want %q", got, want)
 		}
 		doc, err := toolchain.Read(selected.Root)
+		if err != nil || doc.Core.Version != broken || doc.Plugins["teamup.webui"].Version != devVersion {
+			t.Fatalf("partial update pins = %+v, %v", doc, err)
+		}
+		refuseDevCore.Store(false)
+		execUpdate := exec.CommandContext(t.Context(), target, "update")
+		execUpdate.Dir = selected.Root
+		output, err := execUpdate.Output()
 		if err != nil {
+			t.Fatalf("retry while running: %v", err)
+		}
+		want = fmt.Sprintf("teamup: up to date (%s)\ncore: %s → %s\nteamup.webui: up to date (%s)\n", devVersion, broken, devVersion, devVersion)
+		if string(output) != want {
+			t.Fatalf("successful update stdout = %q, want %q", output, want)
+		}
+		doc, err = toolchain.Read(selected.Root)
+		if err != nil || doc.Core.Version != devVersion {
+			t.Fatalf("core after retry = %+v, %v", doc.Core, err)
+		}
+	})
+
+	t.Run("outside a project only updates the launcher", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		stdout, stderr := captureUpdateOutput(t)
+		if code := runCommand([]string{"update"}); code != 0 {
+			t.Fatalf("update exit = %d: %s", code, readUpdateOutput(t, stderr))
+		}
+		if got, want := readUpdateOutput(t, stdout), "teamup: up to date ("+devVersion+")\n"; got != want {
+			t.Fatalf("outside project update = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("setup uses the dev launcher release despite a newer stable release", func(t *testing.T) {
+		failing.Store(true)
+		defer failing.Store(false)
+		if err := writeChannel("stable"); err != nil {
 			t.Fatal(err)
 		}
-		if doc.Core.Version != broken {
-			t.Fatalf("core changed to %q, want %q", doc.Core.Version, broken)
+		root := t.TempDir()
+		launcher := filepath.Join(work, toolchain.ProgramName("teamup-"+devVersion))
+		command := exec.CommandContext(t.Context(), launcher, "setup", "--plugins", "webui", "--connect", "none", "--yes")
+		command.Dir = root
+		if output, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("setup with a dev launcher: %v\n%s", err, output)
 		}
-		if got := installedManagerVersion(); got != devVersion {
-			t.Fatalf("launcher version = %q, want %q", got, devVersion)
+		t.Cleanup(func() {
+			stop := exec.Command(launcher, "stop", "--force")
+			stop.Dir = root
+			if output, err := stop.CombinedOutput(); err != nil {
+				t.Errorf("stop fixture room: %v\n%s", err, output)
+			}
+		})
+		doc, err := toolchain.Read(root)
+		if err != nil || doc.Core.Version != devVersion || doc.Plugins["teamup.webui"].Version != devVersion {
+			t.Fatalf("setup pinned %+v, %v", doc, err)
 		}
 	})
 
@@ -501,7 +556,7 @@ func testUpdateParentDeath(t *testing.T, manager string, selected project.Projec
 	default:
 	}
 	doc, err := toolchain.Read(selected.Root)
-	if err != nil || doc.Channel != "" || doc.Core.Version != "1.0.0" ||
+	if err != nil || doc.Core.Version != "1.0.0" ||
 		doc.Plugins["teamup.session-manager"].Version != "1.0.0" || doc.Plugins["teamup.webui"].Version != "1.0.0" {
 		t.Fatalf("interrupted update changed the project selection: %+v, %v", doc, err)
 	}

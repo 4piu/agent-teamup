@@ -18,7 +18,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
-const setupUsage = "teamup setup [--from DIR | --core SOURCE] [--channel stable|dev] [--plugins LIST|none] [--connect LIST|none] [--yes]"
+const setupUsage = "teamup setup [--from DIR | --core SOURCE] [--plugins LIST|none] [--connect LIST|none] [--yes]"
 
 var setupConnectors = []string{"claude", "codex", "opencode", "copilot", "antigravity"}
 
@@ -36,7 +36,6 @@ var setupPlugins = []struct {
 
 type setupOptions struct {
 	install             []string
-	channel             string
 	plugins, connectors []string
 	yes                 bool
 }
@@ -60,7 +59,7 @@ func parseSetup(args []string) (setupOptions, error) {
 		}
 		i++
 		value := args[i]
-		if flag != "--channel" && (value == "" || strings.HasPrefix(value, "--")) {
+		if value == "" || strings.HasPrefix(value, "--") {
 			return options, invalid
 		}
 		switch flag {
@@ -72,11 +71,6 @@ func parseSetup(args []string) (setupOptions, error) {
 			if flag == "--from" {
 				options.install = []string{"install", "--from", value}
 			}
-		case "--channel":
-			if value != toolchain.ChannelStable && value != toolchain.ChannelDev {
-				return options, usageError("--channel must be stable or dev")
-			}
-			options.channel = value
 		case "--plugins", "--connect":
 			allowed := setupConnectors
 			target := &options.connectors
@@ -177,6 +171,10 @@ func runSetupWithInput(args []string, input *bufio.Reader, interactive bool) err
 		return err
 	}
 
+	if _, err := readChannel(); err != nil {
+		return err
+	}
+
 	ctx := context.Background()
 	selected, projectErr := currentProject()
 	initialized := projectErr == nil
@@ -218,7 +216,7 @@ func runSetupWithInput(args []string, input *bufio.Reader, interactive bool) err
 	}
 
 	installed := toolchain.VerifyCore(selected.Root, corePath(selected.Root)) == nil
-	err = setupCore(selected, options, installed, pinErr)
+	err = setupCore(options, installed, pinErr)
 	if err := printSetupResult(out, "Install Teamup", installed, err); err != nil {
 		return err
 	}
@@ -268,20 +266,9 @@ func runSetupWithInput(args []string, input *bufio.Reader, interactive bool) err
 	return nil
 }
 
-func setupCore(selected project.Project, options setupOptions, installed bool, pinErr error) error {
+func setupCore(options setupOptions, installed bool, pinErr error) error {
 	if pinErr != nil && !errors.Is(pinErr, os.ErrNotExist) {
 		return pinErr
-	}
-	recordChannel := func() error {
-		return toolchain.Update(selected.Root, func(doc *toolchain.Document) error {
-			doc.Channel = options.channel
-			return nil
-		})
-	}
-	if options.channel != "" && pinErr == nil {
-		if err := recordChannel(); err != nil {
-			return err
-		}
 	}
 	if installed {
 		return nil
@@ -289,14 +276,7 @@ func setupCore(selected project.Project, options setupOptions, installed bool, p
 	if options.install == nil {
 		options.install = []string{"install", "core@latest"}
 	}
-	if options.channel == "" || pinErr == nil {
-		return setupChild(options.install...)
-	}
-
-	savedOut, savedReport := installOut, installReport
-	installOut, installReport = io.Discard, io.Discard
-	defer func() { installOut, installReport = savedOut, savedReport }()
-	return installWithChannel(options.install[1:], options.channel)
+	return setupChild(options.install...)
 }
 
 func runSetupPlugin(out io.Writer, step, name string, installed, chosen bool, run func(...string) error) error {

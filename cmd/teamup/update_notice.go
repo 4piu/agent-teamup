@@ -10,12 +10,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/packageacquire"
+	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 
 	"github.com/4piu/agent-teamup/internal/project"
@@ -33,6 +34,11 @@ type updateNotice struct {
 	Part      string `json:"part"`
 	Installed string `json:"installed"`
 	Newest    string `json:"newest"`
+}
+
+type releaseDifference struct {
+	Installed string `json:"installed"`
+	Teamup    string `json:"teamup"`
 }
 
 type updateCheckFile struct {
@@ -65,6 +71,10 @@ func (c childExit) Error() string { return fmt.Sprintf("the core exited with sta
 // notice: one line after the status block, or an `updates` field in --json.
 // The status block is complete before the release read starts.
 func runStatusWithNotice(args []string) error {
+	channel, err := readChannel()
+	if err != nil {
+		return err
+	}
 	path, err := statusCore()
 	if err != nil {
 		return err
@@ -94,9 +104,14 @@ func runStatusWithNotice(args []string) error {
 		return runErr
 	}
 	var updates []updateNotice
+	var difference *releaseDifference
 	answered := false
 	if selected, err := currentProject(); err == nil {
-		updates, answered = statusUpdates(selected.Root)
+		difference = projectReleaseDifference(selected.Root, captured.Bytes(), jsonOutput)
+		if !jsonOutput && difference != nil {
+			_, _ = fmt.Fprintf(os.Stdout, "This project runs Teamup %s; teamup is %s. It moves at the room's next start.\n", difference.Installed, difference.Teamup)
+		}
+		updates, answered = statusUpdates(selected.Root, channel)
 	}
 	if !jsonOutput {
 		if line := updateLine(updates); answered && line != "" {
@@ -104,25 +119,60 @@ func runStatusWithNotice(args []string) error {
 		}
 		return nil
 	}
-	_, _ = os.Stdout.Write(withUpdatesField(captured.Bytes(), updates, answered))
+	out := captured.Bytes()
+	if difference != nil {
+		out = withStatusField(out, "release", difference)
+	}
+	_, _ = os.Stdout.Write(withUpdatesField(out, updates, answered))
 	return nil
+}
+
+func projectReleaseDifference(root string, output []byte, jsonOutput bool) *releaseDifference {
+	if buildinfo.Version == "dev" {
+		return nil
+	}
+	doc, err := toolchain.Read(root)
+	if err != nil || doc.Core.Source == "dir" {
+		return nil
+	}
+	var status runtimecore.Status
+	if jsonOutput {
+		_ = json.Unmarshal(output, &status)
+	} else {
+		status, _, _ = runtimecore.InspectPassive(context.Background(), root)
+	}
+	installed := doc.Core.Version
+	if status.State == "running" && status.RunningVersion != "" {
+		installed = status.RunningVersion
+	}
+	if installed == buildinfo.Version {
+		return nil
+	}
+	return &releaseDifference{Installed: installed, Teamup: buildinfo.Version}
 }
 
 // withUpdatesField adds `updates` to the core's JSON object, leaving every
 // other byte as the core wrote it. Output that isn't an object is returned
 // unchanged.
 func withUpdatesField(out []byte, updates []updateNotice, answered bool) []byte {
-	if !answered || !json.Valid(out) {
+	if !answered {
+		return out
+	}
+	if updates == nil {
+		updates = []updateNotice{}
+	}
+	return withStatusField(out, "updates", updates)
+}
+
+func withStatusField(out []byte, name string, value any) []byte {
+	if !json.Valid(out) {
 		return out
 	}
 	trimmed := bytes.TrimRight(out, " \t\r\n")
 	if len(trimmed) < 2 || trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' {
 		return out
 	}
-	if updates == nil {
-		updates = []updateNotice{}
-	}
-	field, err := json.Marshal(updates)
+	field, err := json.Marshal(value)
 	if err != nil {
 		return out
 	}
@@ -131,7 +181,7 @@ func withUpdatesField(out []byte, updates []updateNotice, answered bool) []byte 
 	if bytes.HasSuffix(body, []byte("{")) {
 		separator = ""
 	}
-	merged := append(append(append([]byte{}, body...), []byte(separator+`"updates":`)...), field...)
+	merged := append(append(append([]byte{}, body...), []byte(separator+`"`+name+`":`)...), field...)
 	merged = append(merged, '}', '\n')
 	if !json.Valid(merged) {
 		return out
@@ -152,28 +202,15 @@ func updateLine(updates []updateNotice) string {
 
 // checkForUpdates reads update availability from the cache or one release read. ok is
 // false when there is no answer; the caller then shows nothing.
-func checkForUpdates(root string) (updates []updateNotice, ok bool) {
-	doc, err := toolchain.Read(root)
-	if err != nil {
-		return nil, false
-	}
-	// One 5 s bound covers the whole check: the installed-version read and
-	// the release read. A part whose installed version can't be
-	// read inside it is left out.
+func checkForUpdates(root, channel string) (updates []updateNotice, ok bool) {
+	// One bound covers both the installed-version read and the release read.
 	ctx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
 	defer cancel()
-	// Keep release lookup and cache coverage the same for every installed part.
-	updates, ok = updatesFor(ctx, root, doc.ReleaseChannel(), updateParts(ctx, doc, true))
-	return slices.DeleteFunc(updates, func(notice updateNotice) bool {
-		switch notice.Part {
-		case "teamup":
-			return notice.Installed == "dev"
-		case "core":
-			return doc.Core.Source == "dir"
-		default:
-			return doc.Plugins[notice.Part].Source == "dir"
-		}
-	}), ok
+	part := launcherUpdatePart(ctx)
+	if part.installed == "dev" {
+		return []updateNotice{}, true
+	}
+	return updatesFor(ctx, root, channel, []updatePart{part})
 }
 
 func updatesFor(ctx context.Context, root, channel string, parts []updatePart) (updates []updateNotice, ok bool) {

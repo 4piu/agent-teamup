@@ -40,7 +40,7 @@ func testDeferredActivationRollback(t *testing.T, oldCore, newCore string, local
 	if _, err := project.Init(context.Background(), root); err != nil {
 		t.Fatal(err)
 	}
-	if err := Install(Options{ProjectRoot: root, BinaryPath: oldCore, SourceKind: "file", SourceRef: oldCore, CallerDir: root, InitialChannel: toolchain.ChannelDev}); err != nil {
+	if err := Install(Options{ProjectRoot: root, BinaryPath: oldCore, SourceKind: "file", SourceRef: oldCore, CallerDir: root}); err != nil {
 		t.Fatal(err)
 	}
 	target := filepath.Join(root, ".teamup", "programs", "core", toolchain.ProgramName("teamup-core"))
@@ -66,9 +66,7 @@ func testDeferredActivationRollback(t *testing.T, oldCore, newCore string, local
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pending.Channel != toolchain.ChannelDev {
-		t.Fatalf("first pin channel = %q, want %q", pending.Channel, toolchain.ChannelDev)
-	}
+
 	if err := Install(Options{ProjectRoot: root, BinaryPath: newCore, SourceKind: "file", SourceRef: newCore, CallerDir: root, DeferredDocument: &pending}); err != nil {
 		t.Fatal(err)
 	}

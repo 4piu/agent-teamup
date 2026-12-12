@@ -135,6 +135,9 @@ func run(args []string) error {
 const installerCurrentFolder = "TEAMUP_INSTALLER_CURRENT_FOLDER"
 
 func dispatch(args []string) error {
+	if err := moveBeforeCore(args[0]); err != nil {
+		return err
+	}
 	path, err := prepareCore()
 	if err != nil {
 		return err

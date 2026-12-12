@@ -144,10 +144,9 @@ func pathContains(dir string) bool {
 }
 
 type fromOptions struct {
-	initialChannel string
-	source         string
-	core           bool
-	plugins        []string
+	source  string
+	core    bool
+	plugins []string
 }
 
 func parseFrom(args []string) (fromOptions, bool, error) {
@@ -260,7 +259,7 @@ func installFrom(selected project.Project, o fromOptions) error {
 	defer lifecycle.Release()
 	pending, err := toolchain.Read(selected.Root)
 	if errors.Is(err, os.ErrNotExist) {
-		pending = toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform, Channel: o.initialChannel, Plugins: map[string]toolchain.Plugin{}, PluginRevisions: map[string]int64{}}
+		pending = toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform, Plugins: map[string]toolchain.Plugin{}, PluginRevisions: map[string]int64{}}
 	} else if err != nil {
 		return err
 	}
@@ -323,10 +322,7 @@ func installFrom(selected project.Project, o fromOptions) error {
 		}
 	}
 	plugininstall.MaintainLocked(ctx, selected.Root, os.Stderr)
-	out := io.Writer(os.Stdout)
-	if o.initialChannel != "" {
-		out = installOut
-	}
+	out := os.Stdout
 	if o.core {
 		coreinstall.ReportInstalled(out, selected.Root, activation)
 		fmt.Fprintf(out, "Installed core from %s at %.12s%s.\n", source.path, source.commit, dirtySuffix(source.dirty))

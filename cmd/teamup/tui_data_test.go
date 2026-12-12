@@ -21,7 +21,7 @@ func TestMenuRendersCommandJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := toolchain.Create(m.cwd, toolchain.Document{
-		FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform, Channel: "dev",
+		FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
 		Core: toolchain.Core{Source: "local", SourceRef: t.TempDir(), Version: "1.0.0", Commit: "abc", BuildTime: "now", ExecutableSHA256: strings.Repeat("a", 64)},
 	}); err != nil {
 		t.Fatal(err)
@@ -33,13 +33,13 @@ func TestMenuRendersCommandJSON(t *testing.T) {
 		Cases: []commandFixtureCase{
 			{Contains: "plugin status --json", Output: `{"plugins":[{"plugin_id":"teamup.webui","enabled":true}]}`},
 			{Contains: "web status --json", Output: `{"state":"running","address":"http://web.example.test:8123","pairing":{"state":"code","code":"JS0N-TEST","until":"2100-01-01T00:00:00Z"}}`},
-			{Contains: "status --json", Output: `{"state":"running","updates":[{"part":"teamup.webui","installed":"1.0.0","newest":"2.0.0"},{"part":"core","installed":"1.0.0","newest":"2.0.0"}]}`},
+			{Contains: "status --json", Output: `{"state":"running","updates":[{"part":"teamup.webui","installed":"1.0.0","newest":"2.0.0"},{"part":"teamup","installed":"1.0.0","newest":"2.0.0"}]}`},
 			{Contains: "config show --json", Output: `{"configuration":{"revision":"0123456789ab","entries":[{"key":"display_name","label":"Room name","saved":"JSON room","default":"","group":"room","unit":"text","meaning":"The room name."}]}}`},
 			{Contains: "agent list --json", Output: `{"members":[{"id":"member","kind":"agent","display_name":"JSON Agent","control_mode":"managed","membership":"active","presence":"online","worker":{"state":"running","host_id":"host","adapter":"codex-app-server","model":"fixture-model","effort":"low"}},{"id":"pending","kind":"agent","display_name":"Pending Helper","control_mode":"managed","membership":"active","presence":"offline"}]}`},
 			{Contains: "agent history pending --limit 1 --json"},
 			{Contains: "agent hosts --json"},
 			{Contains: "plugin list --json", Output: `{"plugins":[{"plugin_id":"teamup.webui","observed_version":"1.0.0","source_kind":"release"}]}`},
-			{Contains: "version --json", Output: `{"manager":{"version":"v1.0.0"}}`},
+			{Contains: "version --json", Output: `{"manager":{"version":"v1.0.0","channel":"dev"}}`},
 		},
 	})
 	command := m.requestRefresh()
@@ -290,7 +290,7 @@ func TestMenuReadFailureClosesActionDialog(t *testing.T) {
 				t.Run(read, func(t *testing.T) {
 					m := menuFixture(t)
 					m.tab = tc.tab
-					m.data.room.Updates = []updateNotice{{Part: "core", Installed: "1.0.0", Newest: "2.0.0"}}
+					m.data.room.Updates = []updateNotice{{Part: "teamup", Installed: "1.0.0", Newest: "2.0.0"}}
 					never := int64(0)
 					m.data.config = httpapi.ConfigDocument{
 						Revision: "config-revision",
@@ -428,7 +428,7 @@ func TestMenuFirstStoppedStatusDoesNotDispatchAgentReads(t *testing.T) {
 func TestMenuUnrelatedReadFailureKeepsOpenDialog(t *testing.T) {
 	m := menuFixture(t)
 	m.tab = helpTab
-	m.data.room.Updates = []updateNotice{{Part: "core", Installed: "1.0.0", Newest: "2.0.0"}}
+	m.data.room.Updates = []updateNotice{{Part: "teamup", Installed: "1.0.0", Newest: "2.0.0"}}
 	menuEnter(t, m, "update")
 	before := m.dialog
 	if before == nil || before.kind != "confirm" {
@@ -476,7 +476,7 @@ func TestMenuHostsStopClosesEarlyAgentRemoval(t *testing.T) {
 func TestMenuRefreshClosesDialogWhenItsRowDisappears(t *testing.T) {
 	m := menuFixture(t)
 	m.tab = helpTab
-	m.data.room.Updates = []updateNotice{{Part: "core", Installed: "1.0.0", Newest: "2.0.0"}}
+	m.data.room.Updates = []updateNotice{{Part: "teamup", Installed: "1.0.0", Newest: "2.0.0"}}
 	menuEnter(t, m, "update")
 	if m.dialog == nil {
 		t.Fatal("fixture did not open the update confirmation")

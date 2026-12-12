@@ -33,13 +33,20 @@ func readChannel() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	file, err := os.Open(path)
+	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		// A dangling link is an unreadable setting, not an absent one.
+		// A dangling link is an unreadable setting.
 		if _, statErr := os.Lstat(path); errors.Is(statErr, os.ErrNotExist) {
 			return packageacquire.ChannelStable, nil
 		}
 	}
+	if err != nil {
+		return "", settingsError(path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", settingsError(path, errors.New("not a regular file"))
+	}
+	file, err := os.Open(path)
 	if err != nil {
 		return "", settingsError(path, err)
 	}

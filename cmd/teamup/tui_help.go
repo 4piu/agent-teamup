@@ -9,26 +9,18 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
-	"github.com/4piu/agent-teamup/internal/toolchain"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
 type tuiVersion struct {
-	Manager buildinfo.Info
-	channel string
+	Manager struct {
+		buildinfo.Info
+		Channel string `json:"channel"`
+	}
 }
 
 func readTUIVersion(executable, dir string, snapshot *tuiSnapshot) {
 	snapshot.versionErr = tuiRead(executable, dir, &snapshot.version, "version", "--json")
-	if snapshot.versionErr != nil {
-		return
-	}
-	doc, err := toolchain.Read(dir)
-	if err != nil {
-		snapshot.versionErr = err
-		return
-	}
-	snapshot.version.channel = doc.ReleaseChannel()
 }
 
 func (m *tuiModel) helpRows() []tuiRow {
@@ -38,7 +30,7 @@ func (m *tuiModel) helpRows() []tuiRow {
 	}
 	rows := []tuiRow{report}
 	for _, update := range m.data.room.Updates {
-		if update.Part != "teamup" && update.Part != "core" {
+		if update.Part != "teamup" {
 			continue
 		}
 		rows = append(rows, tuiRow{id: "update", name: "Update Teamup", value: update.Installed + " → " + update.Newest, action: true, meaning: "Install the latest Teamup release.", enter: func() tea.Cmd {
@@ -55,7 +47,7 @@ func (m *tuiModel) helpRows() []tuiRow {
 			tuiPendingRow("remove-project", "Remove Teamup from this folder"),
 		)
 	}
-	version, channel := m.data.version.Manager.Version, m.data.version.channel
+	version, channel := m.data.version.Manager.Version, m.data.version.Manager.Channel
 	versionLabel := version
 	if channel != "" {
 		versionLabel += " (" + channel + ")"

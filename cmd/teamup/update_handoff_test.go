@@ -147,9 +147,9 @@ func TestUpdateContinuesInPublishedLauncher(t *testing.T) {
 			if code != wantCode {
 				t.Fatalf("exit = %d, want %d", code, wantCode)
 			}
-			doc, err := toolchain.Read(selected.Root)
-			if err != nil || doc.Channel != "dev" {
-				t.Fatalf("project channel = %q, read error = %v", doc.Channel, err)
+			channel, err := readChannel()
+			if err != nil || channel != "dev" {
+				t.Fatalf("computer channel = %q, read error = %v", channel, err)
 			}
 			if _, err := os.Stat(updateCheckPath(selected.Root)); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("update-check cache after update: %v", err)
@@ -301,7 +301,7 @@ func TestUpdateHandoffKeepsProjectAcquisitionLocked(t *testing.T) {
 		t.Fatal("another command acquired the project lock during the handover")
 	}
 	doc, err := toolchain.Read(selected.Root)
-	if err != nil || doc.Channel != "dev" || doc.Core.Version != "1.0.0" ||
+	if err != nil || doc.Core.Version != "1.0.0" ||
 		doc.Plugins["teamup.session-manager"].Version != "1.0.0" || doc.Plugins["teamup.webui"].Version != "1.0.0" {
 		t.Fatalf("second update touched the project during the handover: %+v, %v", doc, err)
 	}
@@ -317,9 +317,9 @@ func TestUpdateHandoffKeepsProjectAcquisitionLocked(t *testing.T) {
 	if err := <-competingDone; err != nil {
 		t.Fatalf("second update failed after the first child exited: %v\n%s", err, &competitorOutput)
 	}
-	doc, err = toolchain.Read(selected.Root)
-	if err != nil || doc.Channel != "stable" {
-		t.Fatalf("second update did not write its channel after the handover: %q (%v)", doc.Channel, err)
+	channel, err := readChannel()
+	if err != nil || channel != "stable" {
+		t.Fatalf("second update did not write its channel after the handover: %q (%v)", channel, err)
 	}
 	lock, err := localruntime.TryAcquireLifecycleLock(paths.AcquisitionLock)
 	if err != nil {
@@ -330,16 +330,16 @@ func TestUpdateHandoffKeepsProjectAcquisitionLocked(t *testing.T) {
 
 func TestUpdateRejectsStandaloneContinuation(t *testing.T) {
 	stub := buildUpdateStub(t, handoffFixtureVersion)
-	selected, _ := prepareUpdateHandoff(t, stub)
+	prepareUpdateHandoff(t, stub)
 	t.Setenv("TEAMUP_UPDATE_HANDOVER_FD", "")
 	stdout, stderr := captureUpdateOutput(t)
 	code := runCommand([]string{"update", "--continue-update", "--channel", "dev"})
 	if code != 1 || readUpdateOutput(t, stdout) != "" {
 		t.Fatalf("standalone continuation exit=%d\nstdout: %s\nstderr: %s", code, readUpdateOutput(t, stdout), readUpdateOutput(t, stderr))
 	}
-	doc, err := toolchain.Read(selected.Root)
-	if err != nil || doc.Channel != "" {
-		t.Fatalf("standalone continuation changed the channel to %q (%v)", doc.Channel, err)
+	channel, err := readChannel()
+	if err != nil || channel != "stable" {
+		t.Fatalf("standalone continuation changed the channel to %q (%v)", channel, err)
 	}
 }
 
@@ -367,6 +367,7 @@ func prepareUpdateHandoff(t *testing.T, stub string) (project.Project, string) {
 	t.Helper()
 	home := t.TempDir()
 	localAppData := setInstallFixtureHome(t, home)
+	useTestConfig(t)
 	if err := os.MkdirAll(localAppData, 0700); err != nil {
 		t.Fatal(err)
 	}

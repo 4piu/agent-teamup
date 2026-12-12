@@ -176,31 +176,18 @@ func TestChannelRecordAndRefusal(t *testing.T) {
 	if err := Create(root, doc); err != nil {
 		t.Fatal(err)
 	}
-	read, err := Read(root)
-	if err != nil || read.Channel != "" || read.ReleaseChannel() != ChannelStable {
-		t.Fatalf("absent channel is stable: %+v %v", read, err)
-	}
-	if err := Update(root, func(d *Document) error { d.Channel = ChannelDev; return nil }); err != nil {
-		t.Fatal(err)
-	}
-	if read, err = Read(root); err != nil || read.ReleaseChannel() != ChannelDev {
-		t.Fatalf("recorded channel: %+v %v", read, err)
-	}
 	data, err := os.ReadFile(Path(root))
 	if err != nil {
 		t.Fatal(err)
 	}
-	const retiredChannel = "night" + "ly"
-	for _, channel := range []string{"beta", retiredChannel, ""} {
-		bad := strings.Replace(string(data), `"channel": "dev"`, `"channel": "`+channel+`"`, 1)
-		if bad == string(data) {
-			t.Fatalf("channel not in document: %s", data)
-		}
+	const remedy = `toolchain.json: "channel" is no longer kept per project; remove that line (the channel is now set for the whole computer with teamup channel)`
+	for _, value := range []string{`"stable"`, `"dev"`, `null`, `"beta"`} {
+		bad := strings.Replace(string(data), "{", `{"channel": `+value+",", 1)
 		if err := os.WriteFile(Path(root), []byte(bad), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Read(root); err == nil || err.Error() != "unsupported channel "+channel {
-			t.Fatalf("unsupported channel %q: %v", channel, err)
+		if _, err := Read(root); err == nil || err.Error() != remedy {
+			t.Fatalf("read removed channel with value %s: %v", value, err)
 		}
 	}
 }

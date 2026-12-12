@@ -35,7 +35,7 @@ func TestCopyguardQuiescenceForeignLiveDescriptor(t *testing.T) {
 	if err := os.WriteFile(paths.DescriptorPath, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	err = requireQuiescent(paths.DescriptorPath)
+	err = checkServerInstallation(paths.DescriptorPath, false)
 	want := "Another copy of this room is running from " + foreign + ". Stop it there with teamup stop before using this copy."
 	if err == nil || err.Error() != want {
 		t.Fatalf("quiescence=%v, want %s", err, want)

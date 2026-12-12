@@ -33,6 +33,7 @@ const stopTimeout = 5 * time.Second
 
 // Status is a non-secret snapshot of one project runtime.
 type Status struct {
+	RunningVersion    string `json:"running_version,omitempty"`
 	ProjectID         string `json:"project_id"`
 	State             string `json:"state"`
 	PID               int    `json:"pid"`
@@ -863,6 +864,7 @@ func statusFrom(resolved resolvedProject, descriptor localruntime.Descriptor, he
 		PID:               descriptor.PID,
 		SocketPath:        descriptor.SocketPath,
 		ProcessStartTicks: descriptor.ProcessStartTicks,
+		RunningVersion:    health.Version,
 		ProtocolVersion:   descriptor.ProtocolVersion,
 		Compatibility:     "compatible",
 		Reachable:         true,

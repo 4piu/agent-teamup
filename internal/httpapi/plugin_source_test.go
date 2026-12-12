@@ -409,7 +409,7 @@ func TestPluginSourceRoomStartStopAndCA(t *testing.T) {
 	if f != nil {
 		t.Fatal(f)
 	}
-	restarted := NewPluginPackages(p.root, p.admin, p.registry)
+	restarted := NewPluginPackages(p.root, p.coreVersion, p.admin, p.registry)
 	if err := restarted.Start(); err != nil {
 		t.Fatal(err)
 	}

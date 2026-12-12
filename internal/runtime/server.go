@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/activity"
+	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/httpapi"
@@ -56,6 +57,7 @@ const (
 )
 
 type healthDocument struct {
+	Version           string `json:"version,omitempty"`
 	ProjectRoot       string `json:"project_root"`
 	ProjectRootDevice uint64 `json:"project_root_device"`
 	ProjectRootInode  uint64 `json:"project_root_inode"`
@@ -567,7 +569,7 @@ func (server *childServer) initializeDomain() error {
 	server.repository = repository
 	server.plugins = pluginRepository
 	server.pluginHost = pluginHost
-	server.pluginPackages = httpapi.NewPluginPackages(server.projectRoot, pluginHost, registry)
+	server.pluginPackages = httpapi.NewPluginPackages(server.projectRoot, buildinfo.Version, pluginHost, registry)
 	server.pluginPackages.ConfigInstalled = roomConfig.loadInstalledPlugin
 	if err := server.pluginPackages.Start(); err != nil {
 		_ = store.Close()
@@ -642,6 +644,7 @@ func testServiceSessionConfig() (session.Config, error) {
 func (server *childServer) health(writer http.ResponseWriter, request *http.Request) {
 	server.mu.Lock()
 	document := healthDocument{
+		Version:     buildinfo.Version,
 		ProjectRoot: server.projectRoot, ProjectRootDevice: server.projectRootDevice, ProjectRootInode: server.projectRootInode,
 		ProtocolVersion: localruntime.ProtocolVersion,
 		ProjectID:       server.projectID,

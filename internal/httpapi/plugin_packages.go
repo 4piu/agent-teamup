@@ -29,6 +29,7 @@ type PluginPackages struct {
 	// ConfigInstalled loads settings after room publication, before enable/restart.
 	ConfigInstalled func(string)
 	root            string
+	coreVersion     string
 	apiBase         string
 	client          *http.Client
 	admin           PluginAdministration
@@ -40,7 +41,6 @@ type PluginPackages struct {
 	catalogMu       sync.Mutex
 	catalog         packageacquire.PluginCatalog
 	catalogAt       time.Time
-	catalogChannel  string
 	stageMu         sync.Mutex
 	checking        bool
 	staged          *stagedPluginPackage
@@ -68,8 +68,8 @@ type pluginInstallAnswer struct {
 
 var packageKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._~-]{1,128}$`)
 
-func NewPluginPackages(root string, admin PluginAdministration, registry *plugins.Registry) *PluginPackages {
-	return &PluginPackages{publish: plugininstall.InstallBundleLocked, root: root, apiBase: os.Getenv("TEAMUP_RELEASE_API_BASE"), admin: admin, registry: registry, controls: map[string]int{}, answers: map[string]packageAnswer{}, now: time.Now}
+func NewPluginPackages(root, coreVersion string, admin PluginAdministration, registry *plugins.Registry) *PluginPackages {
+	return &PluginPackages{publish: plugininstall.InstallBundleLocked, root: root, coreVersion: coreVersion, apiBase: os.Getenv("TEAMUP_RELEASE_API_BASE"), admin: admin, registry: registry, controls: map[string]int{}, answers: map[string]packageAnswer{}, now: time.Now}
 }
 func packageFailure(status int, code, message string) *apiError {
 	return &apiError{Status: status, Code: code, Message: message}
@@ -139,16 +139,16 @@ func (p *PluginPackages) locks() (func(), *apiError) {
 	return func() { lifecycle.Release(); acquisition.Release() }, nil
 }
 
-// channel is the release channel the project follows, read at each use. A project without a pin yet follows stable.
-func (p *PluginPackages) channel() (string, error) {
-	doc, err := toolchain.Read(p.root)
-	if errors.Is(err, os.ErrNotExist) {
-		return toolchain.ChannelStable, nil
+func (p *PluginPackages) checkToolchain() *apiError {
+	_, err := toolchain.Read(p.root)
+	if err == nil {
+		return nil
 	}
-	if err != nil {
-		return "", err
+	failure := mapError(err)
+	if errors.Is(err, toolchain.ErrProjectChannelRemoved) {
+		failure.Message = err.Error()
 	}
-	return doc.ReleaseChannel(), nil
+	return &failure
 }
 
 func (p *PluginPackages) releases(ctx context.Context) (any, *apiError) {
@@ -157,16 +157,13 @@ func (p *PluginPackages) releases(ctx context.Context) (any, *apiError) {
 		e := mapError(err)
 		return nil, &e
 	}
-	channel, err := p.channel()
-	if err != nil {
-		e := mapError(err)
-		return nil, &e
+	if failure := p.checkToolchain(); failure != nil {
+		return nil, failure
 	}
 	p.catalogMu.Lock()
 	defer p.catalogMu.Unlock()
-	if p.catalogAt.IsZero() || p.catalogChannel != channel || time.Since(p.catalogAt) >= 10*time.Minute {
-		p.catalogChannel = channel
-		p.catalog = packageacquire.ReadPluginCatalog(ctx, p.client, p.apiBase, channel)
+	if p.catalogAt.IsZero() || time.Since(p.catalogAt) >= 10*time.Minute {
+		p.catalog = packageacquire.ReadPluginCatalogAtVersion(ctx, p.client, p.apiBase, p.coreVersion)
 		if p.catalog.State != "unreachable" {
 			p.catalogAt = time.Now()
 		} else {
@@ -197,12 +194,13 @@ func (p *PluginPackages) install(ctx context.Context, actor session.Session, bod
 		}
 	}
 	name := strings.TrimPrefix(body.PluginID, "teamup.")
-	channel, err := p.channel()
-	if err != nil {
-		e := mapError(err)
-		return nil, &e
+	if failure := p.checkToolchain(); failure != nil {
+		return nil, failure
 	}
-	release, err := packageacquire.ResolveRelease(ctx, p.client, p.apiBase, channel, name, body.Version)
+	if body.Version != p.coreVersion || body.Version == "dev" {
+		return nil, packageFailure(404, "release_not_found", "That version isn't available.")
+	}
+	release, err := packageacquire.ResolveRelease(ctx, p.client, p.apiBase, packageacquire.ChannelStable, name, body.Version)
 	if err != nil {
 		var status *packageacquire.ReleaseHTTPError
 		if errors.As(err, &status) && status.Status != 404 {
