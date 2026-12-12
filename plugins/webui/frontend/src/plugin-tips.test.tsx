@@ -38,6 +38,26 @@ describe("plugin list row", () => {
     await list([plugin("custom.both", {restart_needed: true, runtime_reason: "stop_unconfirmed"})]);
     expect([...document.getElementById(tips("warning")[0].getAttribute("aria-describedby")!)!.querySelectorAll("p")].map((p) => p.textContent)).toEqual(["Update installed — Restart to apply", "Check for a leftover process, then Restart again."]);
   });
+  it.each([
+    {last_failure: "unexpected_process_exit"},
+    {runtime_reason: "future_reason"},
+    {last_failure: "unexpected_process_exit", runtime_reason: "future_reason"},
+  ])("explains a stopped plugin without exposing its codes on the row (%o)", async codes => {
+    await list([plugin("custom.failed", {runtime_state: "exited", ...codes})]);
+    expect(host.querySelector(".plugin-state")?.textContent).toBe("Enabled · Stopped");
+    expect(tips("warning")).toHaveLength(1);
+    expect(description(tips("warning")[0])).toBe(
+      "It stopped after a problem. Restart it to try again; Diagnostics has the details.",
+    );
+  });
+  it.each([
+    {enabled: false, runtime_state: "exited", last_failure: "unexpected_process_exit"},
+    {runtime_state: "running", last_failure: "unexpected_process_exit"},
+    {runtime_state: "stopped"},
+  ] satisfies Partial<PluginStatus>[])("omits the failure note when it does not apply (%o)", async state => {
+    await list([plugin("custom.plugin", state)]);
+    expect(tips("warning")).toHaveLength(0);
+  });
   it("shows no ⚠ for a healthy plugin", async () => {
     await list([plugin("custom.fine")]);
     expect(tips("warning")).toHaveLength(0);
@@ -50,6 +70,13 @@ describe("plugin list row", () => {
 });
 
 describe("plugin details", () => {
+  it("shows the reported failure and reason codes in diagnostics", async () => {
+    await card(plugin("custom.failed", {
+      runtime_state: "exited", last_failure: "unexpected_process_exit", runtime_reason: "future_reason",
+    }));
+    expect(host.textContent).toContain("unexpected_process_exit");
+    expect(host.textContent).toContain("future_reason");
+  });
   it("puts the update notice behind a ⚠ on the title", async () => {
     await card(plugin("custom.restart", {restart_needed: true}));
     expect(tips("warning")).toHaveLength(1);

@@ -138,10 +138,15 @@ function pluginNames(id: string): [string, string] | undefined {
   return keys && [t(keys[0]), t(keys[1])];
 }
 
-/** Teamup's own plugins by their plain names, any other by its package's display name, else its ID. */
-/** The reasons behind a plugin row's ⚠: what to do about an installed update or a process that may be left over. */
+/** The reasons behind a plugin row's warning. */
 function rowWarning(plugin: PluginStatus, client: boolean): ReactNode {
-  const lines = [plugin.enabled && !client && plugin.restart_needed ? t("runtime.warn.updateInstalledRestart") : "", plugin.runtime_reason === "stop_unconfirmed" ? t("runtime.warn.leftover") : ""].filter(Boolean);
+  const stoppedAfterProblem = plugin.enabled && !client && plugin.runtime_state !== "running"
+    && (plugin.last_failure || plugin.runtime_reason);
+  const lines = [
+    plugin.enabled && !client && plugin.restart_needed ? t("runtime.warn.updateInstalledRestart") : "",
+    plugin.runtime_reason === "stop_unconfirmed" ? t("runtime.warn.leftover") : "",
+    stoppedAfterProblem ? t("runtime.warn.stoppedAfterProblem") : "",
+  ].filter(Boolean);
   return lines.length ? lines.map(line => <p key={line}>{line}</p>) : null;
 }
 
@@ -199,10 +204,11 @@ export function PluginList({runtime, controller, config, membersAvailable}: {run
       const newer = release && pluginUpdateAvailable(plugin, release);
       const settings = config?.plugin_settings?.[plugin.plugin_id];
       const expanded = openSettings === plugin.plugin_id;
+      const warning = rowWarning(plugin, client);
       const running = !changing && !pending && plugin.runtime_reason !== "stop_unconfirmed"
         && (client ? webui : plugin.enabled && plugin.runtime_state === "running");
       return <li key={plugin.plugin_id} className="plugin-row">
-        <div className="plugin-copy"><strong>{name}</strong>{/* A warning outranks a client note on the row: row warnings need a room-run plugin (`!client`) or a stopped-unconfirmed one, which a client's answer note never accompanies. */}{rowWarning(plugin, client) ? <InfoTip kind="warning" label={name}>{rowWarning(plugin, client)}</InfoTip> : runtime.clientNotes?.[plugin.plugin_id] ? <InfoTip kind="info" label={name}>{say(runtime.clientNotes[plugin.plugin_id])}</InfoTip> : null}{purpose && <span className="hint"> {purpose}</span>}</div>
+        <div className="plugin-copy"><strong>{name}</strong>{warning ? <InfoTip kind="warning" label={name}>{warning}</InfoTip> : runtime.clientNotes?.[plugin.plugin_id] ? <InfoTip kind="info" label={name}>{say(runtime.clientNotes[plugin.plugin_id])}</InfoTip> : null}{purpose && <span className="hint"> {purpose}</span>}</div>
         <Badge className="plugin-state" tone={running ? "success" : "neutral"}>{changing ? t("runtime.pendingLabel", {label: releaseLabelText(changing)}) : pending ? t("runtime.pendingLabel", {label: valueText("runtime.pending", pending)}) : pluginStateText(plugin)}</Badge>
         {plugin.observed_version && <p className="hint plugin-version">{!client && plugin.running_version && plugin.running_version !== plugin.observed_version ? t("runtime.versionRunning", {version: plugin.observed_version, running: plugin.running_version}) : t("runtime.version", {version: plugin.observed_version})}</p>}
         {(!client || newer || builtFromSource || !webui || settings) && <div className="plugin-actions">
@@ -334,10 +340,6 @@ export function pluginStateText(plugin: PluginStatus): string {
       ? t("runtime.state.onAvail", {availability: pluginAvailabilityText(availability)})
       : t("runtime.state.on");
   }
-  const {last_failure: failure, runtime_reason: reason} = plugin;
-  if (failure && reason) return t("runtime.state.notRunningBoth", {failure, reason});
-  if (failure) return t("runtime.state.notRunningFailure", {failure});
-  if (reason) return t("runtime.state.notRunningReason", {reason});
   return t("runtime.state.notRunning");
 }
 
