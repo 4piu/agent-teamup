@@ -32,7 +32,7 @@ import (
 const webServerCode = `[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}`
 
 var (
-	webStartLines     = regexp.MustCompile(`^Web page server started\.\nListening on 127\.0\.0\.1:[0-9]+\.\nAddress: (http://127\.0\.0\.1:[0-9]+/)\nPairing code: (` + webServerCode + `) \(until ([0-9]{2}:[0-9]{2}:[0-9]{2})\)(?:\n|$)`)
+	webStartLines     = regexp.MustCompile(`^Web page server started\.\nListening on 127\.0\.0\.1:[0-9]+\nAddress: (http://127\.0\.0\.1:[0-9]+/)\nPairing code: (` + webServerCode + `) \(until ([0-9]{2}:[0-9]{2}:[0-9]{2})\)(?:\n|$)`)
 	webForegroundLine = regexp.MustCompile(`Teamup Web UI: (http://127\.0\.0\.1:[0-9]+/) · pairing code (` + webServerCode + `) \(until [0-9]{2}:[0-9]{2}:[0-9]{2}\)`)
 )
 

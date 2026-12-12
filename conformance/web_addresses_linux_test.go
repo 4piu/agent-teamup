@@ -142,15 +142,18 @@ func TestWildcardPageListsThisComputersAddresses(t *testing.T) {
 	want := append([]string{fmt.Sprintf("http://127.0.0.1:%d/", port)}, others...)
 
 	started := string(menuCommand(t, r.run, "web", "start"))
-	if !strings.Contains(started, fmt.Sprintf("\nListening on 0.0.0.0:%d, every network.\n", port)) {
+	if !strings.Contains(started, fmt.Sprintf("\nListening on 0.0.0.0:%d\n", port)) {
 		t.Errorf("web start does not say what it listens on:\n%s", started)
+	}
+	if strings.Contains(started, "every network") {
+		t.Errorf("the listener line carries no suffix:\n%s", started)
 	}
 	if got := addressLines(started); !sameList(got, want) {
 		t.Errorf("web start addresses = %v, want %v", got, want)
 	}
 
 	status := string(menuCommand(t, r.run, "web", "status"))
-	if !strings.HasPrefix(status, "Web page server: running\nListening on 0.0.0.0:"+fmt.Sprint(port)+", every network.\n") {
+	if !strings.HasPrefix(status, "Web page server: running\nListening on 0.0.0.0:"+fmt.Sprint(port)+"\n") {
 		t.Errorf("web status does not lead with the listener:\n%s", status)
 	}
 	if got := addressLines(status); !sameList(got, want) {
@@ -202,8 +205,8 @@ func TestSpecificHostAndPublicAddressPages(t *testing.T) {
 	r.save(t, fmt.Sprintf(`{"listen_host":"127.0.0.1","port":%d}`, port))
 	started := string(menuCommand(t, r.run, "web", "start"))
 	only := fmt.Sprintf("http://127.0.0.1:%d/", port)
-	if got := addressLines(started); !sameList(got, []string{only}) || strings.Contains(started, "every network") {
-		t.Errorf("a page on 127.0.0.1 must print its one address and no `every network`; got %v:\n%s", got, started)
+	if got := addressLines(started); !sameList(got, []string{only}) || strings.Contains(started, ", every network") {
+		t.Errorf("a page on 127.0.0.1 must print its one address and no the wildcard suffix; got %v:\n%s", got, started)
 	}
 	if document := r.statusJSON(t); !sameList(document.Addresses, []string{only}) || document.Address != only {
 		t.Errorf("web status --json for a page on 127.0.0.1 = %+v, want only %s", document, only)
@@ -218,7 +221,7 @@ func TestSpecificHostAndPublicAddressPages(t *testing.T) {
 	if got := addressLines(started); !sameList(got, []string{public}) {
 		t.Errorf("a public address must replace the list; web start printed %v:\n%s", got, started)
 	}
-	if !strings.Contains(started, fmt.Sprintf("Listening on 0.0.0.0:%d, every network.", next)) {
+	if !strings.Contains(started, fmt.Sprintf("\nListening on 0.0.0.0:%d\n", next)) {
 		t.Errorf("web start still shows the listener when a public address is set:\n%s", started)
 	}
 	if document := r.statusJSON(t); !sameList(document.Addresses, []string{public}) || document.Address != public {
