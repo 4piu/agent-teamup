@@ -26,7 +26,6 @@ codex	supported	extended	runnable	no	2	gpt-5.6-luna	plugins/session-manager	./in
 codex	supported	extended	runnable	no	1	gpt-5.6-luna	plugins/session-manager	./internal/codex	TestLiveNativeResumeAfterWorkspaceMove	TEAMUP_CODEX_RELOCATION_LIVE=1
 codex	supported	extended	runnable	yes	0	none	plugins/session-manager	./internal/codex	TestLiveCodexManagerCrash	TEAMUP_RUN_CODEX_MANAGER_CRASH_LIVE=1
 codex	supported	extended	runnable	no	0	none	plugins/session-manager	./internal/codex	TestLiveCodexThreadListPages	TEAMUP_CODEX_THREAD_LIST_LIVE=1;TEAMUP_CODEX_THREAD_LIST_CWD=
-codex	supported	extended	runnable	yes	4	gpt-5.6-luna	.	./cmd/teamup-core	TestLiveCodexAutomaticRecoveryAndMailboxReading	TEAMUP_RUN_CODEX_RECOVERY_MAILBOX_LIVE=1
 copilot	supported	extended	runnable	no	6	none	plugins/session-manager	./internal/acp	TestLiveCopilotTaskLifecycle	TEAMUP_RUN_COPILOT_TASK_LIVE=1
 opencode	supported	smoke	runnable	no	3	opencode/big-pickle	.	./cmd/teamup-core	TestLiveOpenCodeProjectPluginRoundTripResumeAndIsolation	TEAMUP_RUN_OPENCODE_LIVE=1;TEAMUP_OPENCODE_LIVE_MODEL=
 opencode	supported	smoke	runnable	no	0	none	plugins/session-manager	./internal/opencode	TestLiveOwnedServiceLifecycleAndExactSession	TEAMUP_OPENCODE_LIVE=1

@@ -28,8 +28,6 @@ cgo	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveClaudeBYOCRoundTri
 cgo	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveClaudeNativeSessionMessageDelivery
 # reason: credentialed Claude compatibility gate is opt-in; authority: credential/model grant; owner: connector/live owner
 cgo	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveClaudeTmuxCompatibilityDelivery
-# reason: account-backed Codex recovery gate is opt-in; authority: credential/model grant; owner: connector/live owner
-cgo	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveCodexAutomaticRecoveryAndMailboxReading
 # reason: native OpenCode mailbox gate is opt-in; authority: installed-harness live grant; owner: connector/live owner
 cgo	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodePersistentNormalPriorityMailbox
 # reason: OpenCode project-plugin gate is opt-in; authority: installed-harness live grant; owner: connector/live owner
@@ -150,8 +148,6 @@ plain	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveClaudeBYOCRoundT
 plain	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveClaudeNativeSessionMessageDelivery
 # reason: credentialed Claude compatibility gate is opt-in; authority: credential/model grant; owner: connector/live owner
 plain	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveClaudeTmuxCompatibilityDelivery
-# reason: account-backed Codex recovery gate is opt-in; authority: credential/model grant; owner: connector/live owner
-plain	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveCodexAutomaticRecoveryAndMailboxReading
 # reason: native OpenCode mailbox gate is opt-in; authority: installed-harness live grant; owner: connector/live owner
 plain	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodePersistentNormalPriorityMailbox
 # reason: OpenCode project-plugin gate is opt-in; authority: installed-harness live grant; owner: connector/live owner
@@ -272,8 +268,6 @@ race	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveClaudeBYOCRoundTr
 race	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveClaudeNativeSessionMessageDelivery
 # reason: credentialed Claude compatibility gate is opt-in; authority: credential/model grant; owner: connector/live owner
 race	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveClaudeTmuxCompatibilityDelivery
-# reason: account-backed Codex recovery gate is opt-in; authority: credential/model grant; owner: connector/live owner
-race	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveCodexAutomaticRecoveryAndMailboxReading
 # reason: native OpenCode mailbox gate is opt-in; authority: installed-harness live grant; owner: connector/live owner
 race	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodePersistentNormalPriorityMailbox
 # reason: OpenCode project-plugin gate is opt-in; authority: installed-harness live grant; owner: connector/live owner
