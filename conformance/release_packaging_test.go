@@ -63,6 +63,15 @@ func TestBaseReleaseIsReproducible(t *testing.T) {
 	}) {
 		return
 	}
+	config := t.TempDir()
+	settingsDir := filepath.Join(config, "teamup")
+	if err := os.Mkdir(settingsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(settingsDir, "settings.json"), []byte(`{"channel":"dev"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", config)
 	first := buildReleaseFromExport(t, repository, version, commit, epochText)
 	second := buildReleaseFromExport(t, repository, version, commit, epochText)
 
@@ -147,12 +156,16 @@ func TestBaseReleaseIsReproducible(t *testing.T) {
 	var managerInfo struct {
 		Manager struct {
 			releaseVersion
-			UpdateHandover bool `json:"update_handover"`
+			Channel        string `json:"channel"`
+			UpdateHandover bool   `json:"update_handover"`
 		} `json:"manager"`
 		CoreStatus string `json:"core_status"`
 	}
 	if err := json.Unmarshal(managerOutput, &managerInfo); err != nil || managerInfo.Manager.releaseVersion != want || !managerInfo.Manager.UpdateHandover || managerInfo.CoreStatus != "no_project" {
 		t.Fatalf("manager version = %#v, %v; want manager %#v with update handover and without a project", managerInfo, err, want)
+	}
+	if managerInfo.Manager.Channel != "dev" {
+		t.Fatalf("manager's channel = %q, want dev from user settings", managerInfo.Manager.Channel)
 	}
 	noticeCommand := exec.Command(binaryPath, "licenses")
 	noticeOutput, err := noticeCommand.Output()

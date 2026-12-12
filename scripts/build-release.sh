@@ -121,11 +121,12 @@ if [[ $platform == "$host_platform" ]]; then
   expected_json="{\"name\":\"teamup\",\"version\":\"${version}\",\"commit\":\"${commit}\",\"build_time\":\"${build_time}\"}"
   actual_json=$($binary version --json)
   [[ $actual_json == "$expected_json" ]] || fail "built executable reports unexpected version metadata"
-  manager_json=$(cd -- "$work_dir" && "$manager" version --json)
+  # Probe the default channel independently of the build user's settings.
+  manager_json=$(cd -- "$work_dir" && XDG_CONFIG_HOME="$work_dir/config" "$manager" version --json)
   # The standalone manager also states whether its build can be trusted to name one
   # exact tree (internal/buildinfo.CurrentIdentity); a release stamped with its full
   # commit and built with -buildvcs=false is clean.
-  expected_manager_object="${expected_json%\}},\"dirty\":false,\"update_handover\":true}"
+  expected_manager_object="${expected_json%\}},\"dirty\":false,\"channel\":\"stable\",\"update_handover\":true}"
   expected_manager_json="{\"schema_version\":1,\"manager\":$expected_manager_object,\"core_status\":\"no_project\"}"
   [[ $manager_json == "$expected_manager_json" ]] || fail "built standalone manager reports unexpected version metadata"
   $binary licenses >"$work_dir/embedded-notices"
