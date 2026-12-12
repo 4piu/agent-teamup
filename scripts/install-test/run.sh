@@ -565,48 +565,64 @@ expect_line "✗ Download teamup: couldn't reach the release list."
 expect "the release source isn't printed" bash -c '! grep -q "127.0.0.1" "$1"' _ "$out"
 expect "temporary folder removed" no_temp_left
 
-# Run again updates, and a later run adds a plugin
-new_case a4-update
+# A folder that already has Teamup is left alone: the installer moves only the
+# launcher, asks nothing about the folder, and the folder moves to the launcher's
+# release when its room next starts.
+installed_pinned_line() { printf 'Teamup %s is installed. %s moves to it when its room next starts. A room running now keeps its version until then.' "$1" "$proj"; }
+room_field() { # KEY : a field of the running room's status
+  teamup status --json | python3 -I -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"
+}
+folder_files() { (cd "$proj" && find .teamup -type f -not -path '.teamup/data/*' -not -path '.teamup/run/*' -not -path '.teamup/logs/*' | LC_ALL=C sort | xargs sha256sum); }
+
+new_case a4-existing-project
 run_install sh --yes --plugins webui --dir "$proj"
 expect_rc 0
 expect "agent manager absent at first" test "$(toolchain '"teamup.session-manager" in d["plugins"]')" = False
+expect "the room runs" test "$(room_field state)" = running
+room_before=$(room_field pid)
+version_before=$(room_field running_version)
+folder_files >"$work/case-$case_name/folder-before"
 with_newer
 run_install sh --yes --plugins webui,agents --dir "$proj"
 expect_rc 0
 expect_line "✓ Download teamup $stable2"
+expect_line "$(installed_pinned_line "$stable2")"
+expect_no_line "✓ Install Agent manager"
+expect_no_line "✓ Set up this folder"
 expect "launcher updated" test "$(launcher_version)" = "$stable2"
-expect "core updated" test "$(toolchain 'd["core"]["version"]')" = "$stable2"
-expect "Web UI updated" test "$(toolchain 'd["plugins"]["teamup.webui"]["version"]')" = "$stable2"
-expect "Agent manager added at the newest" test "$(toolchain 'd["plugins"]["teamup.session-manager"]["version"]')" = "$stable2"
+expect "core stays pinned" test "$(toolchain 'd["core"]["version"]')" = "$stable1"
+expect "Web UI stays pinned" test "$(toolchain 'd["plugins"]["teamup.webui"]["version"]')" = "$stable1"
+expect "Agent manager not added" test "$(toolchain '"teamup.session-manager" in d["plugins"]')" = False
+expect "the room keeps its process" test "$(room_field pid)" = "$room_before"
+expect "the room keeps its version" test "$(room_field running_version)" = "$version_before"
+expect "the folder's files are unchanged" cmp "$work/case-$case_name/folder-before" <(folder_files)
 mode=tty
-update_question="Update Teamup in $proj and restart it? [y/N]"
-dialogue=("$update_question" y)
+dialogue=()
 run_install sh --channel stable
 expect_rc 0
-expect_order "$update_question" "Teamup $stable2 is ready in $proj."
-expect "did not offer fresh setup" bash -c '! grep -qF "$2" "$1"' _ "$out" "$(setup_question)"
+expect_line "$(installed_pinned_line "$stable2")"
+expect_no_line "Update Teamup in $proj and restart it? [y/N]"
+expect_no_line "$(setup_question)"
+expect_no_line "$channel_question"
+expect "the room still keeps its process" test "$(room_field pid)" = "$room_before"
+expect "the folder's files are still unchanged" cmp "$work/case-$case_name/folder-before" <(folder_files)
 mode=plain
 stop_rooms
 only_stable
 
-# A step's reason is its last stderr line, never a stdout line.
-# A stand-in launcher whose `update` prints success lines to stdout around a failure on stderr.
-new_case a8-stderr-reason
+# The installer never runs the launcher's update or stop for a folder that already has Teamup.
+new_case a8-no-update-call
 mkdir -p "$proj/.teamup"
 printf '{}\n' >"$proj/.teamup/project.json"
 printf '%s\n' '{}' >"$proj/.teamup/toolchain.json"
-fake=$work/case-a8-stderr-reason/fake
+fake=$work/case-a8-no-update-call/fake
 mkdir -p "$fake/pkg"
 cat >"$fake/pkg/teamup" <<'FAKE'
 #!/bin/sh
+printf '%s\n' "$*" >>"$HOME/launcher-calls"
 case $1 in
-  init) mkdir -p .teamup && : >.teamup/project.json ;;
-  update)
-    echo "teamup: up to date (0.9.0)"
-    echo "core: download failed: boom" >&2
-    echo "teamup.webui: 0.1.0 -> 0.9.0"
-    echo "teamup: update did not finish" >&2
-    exit 1 ;;
+  channel) exit 0 ;;
+  *) echo "core: download failed: boom" >&2; exit 1 ;;
 esac
 FAKE
 chmod 755 "$fake/pkg/teamup"
@@ -614,9 +630,9 @@ tar -czf "$fake/teamup_0.9.0_"$platform".tar.gz" -C "$fake/pkg" teamup
 (cd "$fake" && sha256sum teamup_0.9.0_"$platform".tar.gz >SHA256SUMS && rm -rf pkg)
 set_releases "[$(rel v0.9.0 false 0.9.0 | sed "s|$work/r-0.9.0|$fake|")]"
 run_install sh --yes --dir "$proj"
-expect_rc 1
-expect_line "✗ Update Teamup: core: download failed: boom"
-expect "no stdout line named as the reason" bash -c '! grep -q "^✗.*teamup.webui" "$1"' _ "$out"
+expect_rc 0
+expect_line "$(installed_pinned_line 0.9.0)"
+expect "the launcher is only asked for the channel" test "$(cat "$home/launcher-calls")" = "channel stable"
 expect "temporary folder removed" no_temp_left
 only_stable
 
