@@ -173,8 +173,14 @@ func checkMoveArtifact(root string, artifact installArtifact, protocol int, doc 
 		if err != nil {
 			return 0, err
 		}
-		_, err = toolchain.ProbeCore(artifact.path)
-		return info.PluginProtocol, err
+		build, err := toolchain.ProbeCore(artifact.path)
+		if err != nil {
+			return 0, err
+		}
+		if build.Version != artifact.version {
+			return 0, fmt.Errorf("core build version %s does not match selected release %s", build.Version, artifact.version)
+		}
+		return info.PluginProtocol, nil
 	}
 	if protocol == 0 {
 		path := corePath(root)

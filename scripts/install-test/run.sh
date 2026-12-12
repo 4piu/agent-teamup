@@ -105,6 +105,10 @@ new_case() { # NAME
   home=$work/case-$1/home
   proj=$work/case-$1/proj
   out=$work/case-$1/out
+  case $platform in
+    darwin_*) config=$home/Library/Application\ Support ;;
+    *) config=$home/.config ;;
+  esac
   rm -rf "$work/case-$1"
   mkdir -p "$home" "$work/case-$1/tmp"
 }
@@ -512,8 +516,8 @@ expect "nothing changed (values)" test ! -e "$home/.local"
 expect "temporary folder removed" no_temp_left
 
 new_case invalid-channel-settings
-mkdir -p "$home/.config/teamup" "$home/.local/bin"
-settings=$home/.config/teamup/settings.json
+mkdir -p "$config/teamup" "$home/.local/bin"
+settings=$config/teamup/settings.json
 launcher=$home/.local/bin/teamup
 printf '#!/bin/sh\nprintf "previous launcher\\n"\n' >"$launcher"
 chmod 755 "$launcher"
@@ -619,8 +623,8 @@ only_stable
 # The computer's saved channel selects dev even in an unbound folder.
 new_case reuse-saved-channel
 with_dev
-mkdir -p "$proj" "$home/.config/teamup"
-printf '{\n  "channel": "\\u0064ev"\n}\n' >"$home/.config/teamup/settings.json"
+mkdir -p "$proj" "$config/teamup"
+printf '{\n  "channel": "\\u0064ev"\n}\n' >"$config/teamup/settings.json"
 mode=tty
 dialogue=("$(setup_question)" n)
 run_install sh

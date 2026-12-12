@@ -229,6 +229,11 @@ func runSetupWithInput(args []string, input *bufio.Reader, interactive bool) err
 		}
 	}
 
+	// The connector and start steps share one attempt to move the project.
+	if err := moveBeforeCore("start"); err != nil {
+		return err
+	}
+
 	if len(options.connectors) == 0 {
 		fmt.Fprintln(out, "– Connect coding tools (skipped)")
 	} else {
@@ -241,7 +246,7 @@ func runSetupWithInput(args []string, input *bufio.Reader, interactive bool) err
 				continue
 			}
 			connected = false
-			if err = setupChild("connector", connector, "install"); err != nil {
+			if _, err = setupCoreChildOutput("connector", connector, "install"); err != nil {
 				err = fmt.Errorf("%s: %w", connector, err)
 				break
 			}
@@ -254,7 +259,7 @@ func runSetupWithInput(args []string, input *bufio.Reader, interactive bool) err
 	_, state, _ := runtimecore.InspectPassive(ctx, selected.Root)
 	var startOutput string
 	if state != runtimecore.PassiveServerRunning {
-		startOutput, err = setupChildOutput("start")
+		startOutput, err = setupCoreChildOutput("start")
 	}
 	if err := printSetupResult(out, "Start the room", state == runtimecore.PassiveServerRunning, err); err != nil {
 		return err
@@ -315,17 +320,28 @@ func setupChildOutput(args ...string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cmd := exec.Command(executable, args...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	stdout, err := cmd.Output()
+	return setupCommandOutput(exec.Command(executable, args...), (*exec.Cmd).Run)
+}
+
+func setupCoreChildOutput(args ...string) (string, error) {
+	executable, err := prepareCore()
 	if err != nil {
-		for _, detail := range []string{stderr.String(), string(stdout)} {
+		return "", err
+	}
+	_ = os.Unsetenv(installerCurrentFolder)
+	return setupCommandOutput(exec.Command(executable, args...), runCoreCommand)
+}
+
+func setupCommandOutput(cmd *exec.Cmd, run func(*exec.Cmd) error) (string, error) {
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := run(cmd); err != nil {
+		for _, detail := range []string{stderr.String(), stdout.String()} {
 			if detail = strings.TrimSpace(detail); detail != "" {
 				return "", errors.New(detail)
 			}
 		}
 		return "", err
 	}
-	return string(stdout), nil
+	return stdout.String(), nil
 }

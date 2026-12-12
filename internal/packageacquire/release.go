@@ -93,13 +93,28 @@ func resolveRelease(ctx context.Context, client *http.Client, apiBase, channel, 
 		}
 		return best, nil
 	}
-	document, err := readExactRelease(ctx, client, apiBase, requested)
+	return resolveExactRelease(ctx, client, apiBase, packageName, requested, platform)
+}
+
+// ResolveExactRelease selects the requested version without a release channel.
+func ResolveExactRelease(ctx context.Context, client *http.Client, apiBase, packageName, version string) (Release, error) {
+	if !KnownPackage(packageName) {
+		return Release{}, fmt.Errorf("unknown first-party package %q", packageName)
+	}
+	if apiBase == "" {
+		apiBase = GitHubReleaseAPI
+	}
+	return resolveExactRelease(ctx, client, apiBase, packageName, version, Platform())
+}
+
+func resolveExactRelease(ctx context.Context, client *http.Client, apiBase, packageName, version, platform string) (Release, error) {
+	document, err := readExactRelease(ctx, client, apiBase, version)
 	if err != nil {
 		return Release{}, err
 	}
-	result, ok := releaseAssets(document, packageName, requested, platform)
+	result, ok := releaseAssets(document, packageName, version, platform)
 	if !ok {
-		return Release{}, unavailableVersion(requested)
+		return Release{}, unavailableVersion(version)
 	}
 	return result, nil
 }

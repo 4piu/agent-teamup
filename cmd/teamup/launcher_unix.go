@@ -13,6 +13,8 @@ func runCore(path string, args []string) error {
 	return syscall.Exec(path, append([]string{path}, args...), os.Environ())
 }
 
+func runCoreCommand(command *exec.Cmd) error { return command.Run() }
+
 func launcherPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {

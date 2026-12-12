@@ -438,6 +438,33 @@ func TestStatusCommandWiring(t *testing.T) {
 	}
 }
 
+func TestStatusUsesTheVerifiedRunningVersionWithPinnedFallback(t *testing.T) {
+	original := buildinfo.Version
+	buildinfo.Version = "1.2.0"
+	t.Cleanup(func() { buildinfo.Version = original })
+	selected := webTestProject(t)
+	if err := toolchain.Create(selected.Root, toolchain.Document{
+		FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
+		Core: toolchain.Core{Source: "local", SourceRef: selected.Root, Version: buildinfo.Version,
+			Commit: "abc", BuildTime: "now", ExecutableSHA256: strings.Repeat("a", 64)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	legacy := []byte(`{"state":"running"}`)
+	if got := projectReleaseDifference(selected.Root, legacy, true); got != nil {
+		t.Fatalf("legacy health with current pin produced a release difference: %+v", got)
+	}
+	running := []byte(`{"state":"running","running_version":"1.1.0"}`)
+	got := projectReleaseDifference(selected.Root, running, true)
+	if want := (releaseDifference{Installed: "1.1.0", Teamup: "1.2.0"}); got == nil || *got != want {
+		t.Fatalf("release difference = %+v, want %+v", got, want)
+	}
+	rendered := withStatusField(running, "release", got)
+	if !strings.Contains(string(rendered), `"release":{"installed":"1.1.0","teamup":"1.2.0"}`) {
+		t.Fatalf("status output = %s", rendered)
+	}
+}
+
 // The whole check, from `checkForUpdates`, answers within the 5 s
 // bound when the installed teamup command hangs; that part is left out and
 // the others still show.

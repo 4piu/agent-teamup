@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -58,4 +60,34 @@ func TestLocalRuntimeReportsTheRunningBuildVersion(t *testing.T) {
 	if health["version"] != build.Version || status.(map[string]any)["running_version"] != build.Version {
 		t.Fatalf("build %q, health %q, status %s", build.Version, health["version"], statusRaw)
 	}
+	ensureRaw := h.run(t, project, "server", "ensure", "--json")
+	var ensure map[string]json.RawMessage
+	if err := json.Unmarshal(ensureRaw, &ensure); err != nil {
+		t.Fatalf("parse ensure: %v (%s)", err, ensureRaw)
+	}
+	if _, present := ensure["running_version"]; present {
+		t.Fatalf("server ensure changed shape: %s", ensureRaw)
+	}
+
+	t.Run("retired project channel", func(t *testing.T) {
+		stopped := h.project(t, "stopped")
+		pin := filepath.Join(stopped, ".teamup", "toolchain.json")
+		raw, err := os.ReadFile(pin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacy := append([]byte(`{"channel":"dev",`), bytes.TrimSpace(raw)[1:]...)
+		if err := os.WriteFile(pin, legacy, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		const remedy = `toolchain.json: "channel" is no longer kept per project; remove that line (the channel is now set for the whole computer with teamup channel)`
+		for _, executable := range []string{h.manager, h.executableFor(stopped)} {
+			command := exec.Command(executable, "start")
+			command.Dir, command.Env = stopped, h.env
+			output, err := command.CombinedOutput()
+			if err == nil || !strings.Contains(string(output), remedy) {
+				t.Errorf("%s start: %v, %s", filepath.Base(executable), err, output)
+			}
+		}
+	})
 }

@@ -96,10 +96,6 @@ func TestChannelFiltering(t *testing.T) {
 		if err != nil || got.Version != c.want {
 			t.Fatalf("%s: %+v %v", c.channel, got, err)
 		}
-		catalog := ReadPluginCatalog(context.Background(), server.Client(), server.URL, c.channel)
-		if catalog.State != "available" || catalog.Plugins[0].NewestVersion != c.want {
-			t.Fatalf("%s catalog: %+v", c.channel, catalog)
-		}
 	}
 	// A dev older than the newest stable loses to the stable.
 	server = releaseServer(t,
@@ -133,9 +129,6 @@ func TestResolveUsesThisComputersAsset(t *testing.T) {
 	server := releaseServer(t, fakeRelease("v0.1.0", false, false, "0.1.0", "plan9_mips"))
 	if _, err := ResolveRelease(context.Background(), server.Client(), server.URL, ChannelStable, "core", "latest"); err == nil || !strings.Contains(err.Error(), "no stable release for this computer") {
 		t.Fatalf("no asset: %v", err)
-	}
-	if catalog := ReadPluginCatalog(context.Background(), server.Client(), server.URL, ChannelStable); catalog.State != "none" {
-		t.Fatalf("catalog %+v", catalog)
 	}
 }
 

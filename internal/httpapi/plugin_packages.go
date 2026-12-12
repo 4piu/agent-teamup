@@ -163,7 +163,7 @@ func (p *PluginPackages) releases(ctx context.Context) (any, *apiError) {
 	p.catalogMu.Lock()
 	defer p.catalogMu.Unlock()
 	if p.catalogAt.IsZero() || time.Since(p.catalogAt) >= 10*time.Minute {
-		p.catalog = packageacquire.ReadPluginCatalogAtVersion(ctx, p.client, p.apiBase, p.coreVersion)
+		p.catalog = packageacquire.ReadPluginCatalog(ctx, p.client, p.apiBase, p.coreVersion)
 		if p.catalog.State != "unreachable" {
 			p.catalogAt = time.Now()
 		} else {
@@ -200,7 +200,7 @@ func (p *PluginPackages) install(ctx context.Context, actor session.Session, bod
 	if body.Version != p.coreVersion || body.Version == "dev" {
 		return nil, packageFailure(404, "release_not_found", "That version isn't available.")
 	}
-	release, err := packageacquire.ResolveRelease(ctx, p.client, p.apiBase, packageacquire.ChannelStable, name, body.Version)
+	release, err := packageacquire.ResolveExactRelease(ctx, p.client, p.apiBase, name, body.Version)
 	if err != nil {
 		var status *packageacquire.ReleaseHTTPError
 		if errors.As(err, &status) && status.Status != 404 {

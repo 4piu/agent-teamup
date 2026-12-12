@@ -10,12 +10,12 @@ import (
 	"time"
 )
 
-func TestPluginCatalogStatesAndOrdering(t *testing.T) {
+func TestPluginCatalogStatesAndExactVersion(t *testing.T) {
 	for _, code := range []int{404, 503, 403, 429} {
 		t.Run(fmt.Sprint(code), func(t *testing.T) {
 			source := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(code) }))
 			defer source.Close()
-			result := ReadPluginCatalog(context.Background(), source.Client(), source.URL, ChannelStable)
+			result := ReadPluginCatalog(context.Background(), source.Client(), source.URL, "1.0.0")
 			want := "unreachable"
 			if code == 404 {
 				want = "none"
@@ -25,31 +25,36 @@ func TestPluginCatalogStatesAndOrdering(t *testing.T) {
 			}
 		})
 	}
+	const version = "1.0.1"
 	source := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `[`)
-		for i := 1; i <= 25; i++ {
-			if i > 1 {
-				fmt.Fprint(w, ",")
-			}
-			version := fmt.Sprintf("1.0.%d", i)
-			fmt.Fprint(w, fakeRelease("v"+version, false, false, version, Platform(), "webui"))
+		if r.URL.Path != "/tags/v"+version {
+			http.NotFound(w, r)
+			return
 		}
-		fmt.Fprint(w, `]`)
+		fmt.Fprint(w, fakeRelease("v"+version, false, false, version, Platform(), "webui"))
 	}))
 	defer source.Close()
-	result := ReadPluginCatalog(context.Background(), source.Client(), source.URL, ChannelStable)
-	if result.State != "available" || len(result.Plugins) != 1 || len(result.Plugins[0].Versions) != 20 || result.Plugins[0].Versions[0] != "1.0.25" || result.Plugins[0].Versions[19] != "1.0.6" {
+	result := ReadPluginCatalog(context.Background(), source.Client(), source.URL, version)
+	if result.State != "available" || len(result.Plugins) != 1 {
 		t.Fatalf("catalog %+v", result)
 	}
+	plugin := result.Plugins[0]
+	if plugin.NewestVersion != version || len(plugin.Versions) != 1 || plugin.Versions[0] != version {
+		t.Fatalf("plugin %+v", plugin)
+	}
+
 }
 
 type catalogTransport func(*http.Request) (*http.Response, error)
 
 func (f catalogTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 func TestPluginCatalogFilteringAndDeadline(t *testing.T) {
-	for _, body := range []string{`[]`, `[{"tag_name":"v1.0.0","draft":true}]`, `[{"tag_name":"v1.0.0","prerelease":true}]`, `[{"tag_name":"v1.0.0-rc.1"}]`, fmt.Sprintf(`[{"tag_name":"v1.0.0","assets":[{"name":"teamup-webui_1.0.0_%s.tar.gz","browser_download_url":"https://example.test/a"}]}]`, Platform())} {
+	for _, body := range []string{
+		`{}`, `{"tag_name":"v1.0.0","draft":true}`, `{"tag_name":"v1.0.0","prerelease":true}`, `{"tag_name":"v1.0.0-rc.1"}`,
+		fmt.Sprintf(`{"tag_name":"v1.0.0","assets":[{"name":"teamup-webui_1.0.0_%s.tar.gz","browser_download_url":"https://example.test/a"}]}`, Platform()),
+	} {
 		source := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) }))
-		got := ReadPluginCatalog(context.Background(), source.Client(), source.URL, ChannelStable)
+		got := ReadPluginCatalog(context.Background(), source.Client(), source.URL, "1.0.0")
 		source.Close()
 		if got.State != "none" || len(got.Plugins) != 0 {
 			t.Fatalf("body %s => %+v", body, got)
@@ -63,7 +68,7 @@ func TestPluginCatalogFilteringAndDeadline(t *testing.T) {
 			}
 			return nil, failure
 		})}
-		if got := ReadPluginCatalog(context.Background(), client, "https://example.test/releases", ChannelStable); got.State != "unreachable" {
+		if got := ReadPluginCatalog(context.Background(), client, "https://example.test/releases", "1.0.0"); got.State != "unreachable" {
 			t.Fatalf("network %+v", got)
 		}
 	}

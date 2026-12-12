@@ -17,6 +17,10 @@ import (
 func runCore(path string, args []string) error {
 	command := exec.Command(path, args...)
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return runCoreCommand(command)
+}
+
+func runCoreCommand(command *exec.Cmd) error {
 	// The console sends Ctrl+C to both processes. Keep the launcher alive
 	// so that the core can handle it and return its own exit status.
 	interrupts := make(chan os.Signal, 1)

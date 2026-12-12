@@ -816,6 +816,7 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		} else if err != nil {
 			return commandError(stderr, "ensure server", err)
 		}
+		status.RunningVersion = ""
 		if !writeServerStatus(stdout, stderr, status, jsonOutput) {
 			return ExitFailure
 		}
