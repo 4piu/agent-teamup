@@ -11,7 +11,7 @@ const plugin = resolve(".");
 const host = "page-error-reports-ingest.test";
 const dsn = `https://page_error_reportsfakepublickey@${host}/400`;
 const reportsInitiallyEnabled = false;
-const disclosure = "Sends this page's errors and slow moments to the Teamup developers.";
+const disclosure = "Sends errors and slow moments to the developers.";
 const switchName = "Error reports";
 type Report = {path: string; auth: string; body: string; status: number; refusal?: string};
 
@@ -345,7 +345,7 @@ test("Settings General and Room, bounds and accessibility", async ({page}) => {
     for (const tab of ["General", "Room"] as const) {
       const dialog = await settings(page, tab);
       if (tab === "General") {
-        await expect(dialog.getByText("Error reports", {exact: true})).toBeVisible();
+        await expect(dialog.locator("legend").and(dialog.getByText(switchName, {exact: true}))).toBeVisible();
         await expect(toggle(dialog)).toBeEnabled();
         await expect(toggle(dialog)).toBeChecked({checked: reportsInitiallyEnabled});
         await expectReportDisclosure(page, dialog);

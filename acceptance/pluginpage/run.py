@@ -55,7 +55,11 @@ try:
         for cwd, target, source in [(repo, "teamup", "./cmd/teamup"), (repo, "teamup-core", "./cmd/teamup-core"),
                                     (repo / "plugins/webui", "teamup-webui", "./cmd/teamup-webui"),
                                     (repo / "plugins/session-manager", "session-manager/teamup-session-manager", "./cmd/teamup-session-manager")]:
-            command = ["go", "build", "-p=2", "-o", str(scratch / "inputs" / target), source]
+            command = ["go", "build", "-p=2"]
+            if suite == "pluginpage" and target == "teamup-core":
+                # The room offers only its own version. Match the local release fixture.
+                command += ["-ldflags", "-X github.com/4piu/agent-teamup/internal/buildinfo.Version=0.2.0"]
+            command += ["-o", str(scratch / "inputs" / target), source]
             out.write(json.dumps(command) + "\n"); out.flush()
             subprocess.run(command, cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT, check=True)
         command = ["go", "build", "-p=2", "-tags=acceptance", "-o", str(scratch / "inputs/fake-claude"), "./acceptance/followup/fake-claude"]

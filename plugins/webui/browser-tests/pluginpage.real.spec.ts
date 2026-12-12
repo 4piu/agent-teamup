@@ -264,7 +264,9 @@ test(lostInstallAnswerTitle, async ({page}) => {
     const failure = panel.getByRole("alert").filter({hasText: "This change may have finished. Check the version shown before trying again."});
     await expect(failure).toBeVisible();
     await expect.poll(() => firstResult).toMatchObject({status: 200});
-    expect(requests).toHaveLength(1);
+    expect(requests).toEqual([expect.objectContaining({
+      plugin_id: "teamup.session-manager", version: "0.2.0", idempotency_key: expect.any(String),
+    })]);
     expect(pluginReads, "lost answer rereads installed plugins").toBeGreaterThan(readsBefore);
     const replay = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/plugin-releases:install"));
     await failure.getByRole("button", {name: "Retry", exact: true}).click();
@@ -272,6 +274,7 @@ test(lostInstallAnswerTitle, async ({page}) => {
     expect(requests[1]).toEqual(requests[0]);
     expect(await (await replay).json()).toEqual((firstResult as {body: unknown}).body);
     await expect(failure).toHaveCount(0);
+    expect(requests).toHaveLength(2);
     const after = JSON.parse(readFileSync(join(room.project, ".teamup/toolchain.json"), "utf8"));
     expect(after.plugins["teamup.session-manager"].version).toBe("0.2.0");
     expect(after.plugin_revisions["teamup.session-manager"]).toBe(before.plugin_revisions["teamup.session-manager"] + 1);
