@@ -277,14 +277,19 @@ func testBootstrapFor(t *testing.T, socketPath, projectID string) ClientBootstra
 		t.Fatal(err)
 	}
 	config := filepath.Join(root, ".teamup", "data", "plugins", webUIPluginID)
+	schemaPath, err := filepath.Abs("schemas/plugin.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
 	return ClientBootstrap{
-		ConfigPath:      &config,
-		DataPath:        config,
-		ProtocolVersion: supportedProtocolVersion,
-		ProjectID:       projectID,
-		ProjectRoot:     root,
-		SocketPath:      socketPath,
-		PluginID:        webUIPluginID,
+		settingsSchemaPath: schemaPath,
+		ConfigPath:         &config,
+		DataPath:           config,
+		ProtocolVersion:    supportedProtocolVersion,
+		ProjectID:          projectID,
+		ProjectRoot:        root,
+		SocketPath:         socketPath,
+		PluginID:           webUIPluginID,
 	}
 }
 

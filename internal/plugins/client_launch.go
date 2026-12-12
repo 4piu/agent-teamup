@@ -12,9 +12,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/parentexit"
+	"github.com/4piu/agent-teamup/internal/plugins/webserver"
 )
 
 const (
@@ -194,6 +196,12 @@ func startClientProcess(
 	defer writePipe.Close()
 	command := exec.Command(manifest.Entrypoint.Executable, append(append([]string(nil), manifest.Entrypoint.Arguments...), arguments...)...)
 	command.Env = clientBootstrapEnvironment(os.Environ())
+	if manifest.PluginID == "teamup.webui" {
+		if path, declared := manifest.ConfigSchemas[configprovider.PluginFile(manifest.PluginID)]; declared {
+			schema := filepath.Join(filepath.Dir(manifest.Path), path)
+			command.Env = append(command.Env, webserver.SettingsSchemaEnvironment+"="+schema)
+		}
+	}
 	command.Stdout, command.Stderr = stdout, stderr
 	if err := parentexit.Inherit(command, readPipe, ClientBootstrapFDEnvironment); err != nil {
 		readPipe.Close()

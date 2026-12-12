@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/4piu/agent-teamup/internal/plugins/webserver"
 )
 
 const (
@@ -28,6 +30,8 @@ type ClientBootstrap struct {
 	PluginID        string  `json:"plugin_id"`
 	ConfigPath      *string `json:"config_path"`
 	DataPath        string  `json:"data_path"`
+
+	settingsSchemaPath string
 }
 
 func ReadClientBootstrap(reader io.Reader) (ClientBootstrap, error) {
@@ -113,5 +117,7 @@ func ReadInheritedClientBootstrap() (ClientBootstrap, error) {
 		return ClientBootstrap{}, err
 	}
 	_ = os.Unsetenv(clientBootstrapEnvironment)
+	bootstrap.settingsSchemaPath = os.Getenv(webserver.SettingsSchemaEnvironment)
+	_ = os.Unsetenv(webserver.SettingsSchemaEnvironment)
 	return bootstrap, nil
 }

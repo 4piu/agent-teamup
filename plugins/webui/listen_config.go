@@ -2,11 +2,11 @@ package webui
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -15,9 +15,6 @@ import (
 )
 
 const listenSettingsFolder = ".teamup/config"
-
-//go:embed schemas/plugin.schema.json
-var listenSettingsSchema []byte
 
 type listenSettings struct {
 	Host      string         `json:"listen_host"`
@@ -34,7 +31,15 @@ func (launcher *launcher) loadSavedListenSettings() error {
 	if data == nil {
 		return errors.New("file is missing")
 	}
-	if err := configprovider.CheckPluginFileAgainst(listenSettingsSchema, data); err != nil {
+	path := launcher.bootstrap.settingsSchemaPath
+	if !canonicalAbsolutePath(path) {
+		return errors.New("the Web UI bundle did not supply its settings schema path")
+	}
+	schema, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read the installed settings schema: %w", err)
+	}
+	if err := configprovider.CheckPluginFileAgainst(schema, data); err != nil {
 		return err
 	}
 	saved := launcher.settings

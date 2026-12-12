@@ -185,6 +185,40 @@ func TestSavedListenSettingsMustBeReadableAndValidBeforeBind(t *testing.T) {
 	}
 }
 
+func TestListenSettingsUseTheInstalledBundleDeclaration(t *testing.T) {
+	// Hold the port until the fixture is ready to observe a successful bind on the old launcher.
+	probe, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer probe.Close()
+	port := probe.Addr().(*net.TCPAddr).Port
+	if port <= 1024 {
+		t.Fatalf("need an unprivileged port, got %d", port)
+	}
+	bootstrap := newListenRoom(t, &listenRoom{settings: map[string]any{"port": port}})
+	bootstrap.settingsSchemaPath = filepath.Join(t.TempDir(), "site-settings.schema.json")
+	schema := []byte(`{"type":"object","properties":{"port":{"type":"integer","maximum":1024}}}`)
+	if err := os.WriteFile(bootstrap.settingsSchemaPath, schema, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	instance, err := newLauncher(bootstrap, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := probe.Close(); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := instance.bindConfigured(t.Context())
+	if listener != nil {
+		_ = listener.Close()
+		t.Fatalf("bound %s despite the installed schema's port maximum", listener.Addr())
+	}
+	if err == nil || !strings.Contains(err.Error(), "Couldn't read the web page settings: .teamup/config/plugin.webui.json: /port: maximum:") {
+		t.Fatalf("settings error = %v", err)
+	}
+}
+
 func TestRoomSettingsSaveTheChosenPortAndReuseIt(t *testing.T) {
 	room := &listenRoom{settings: map[string]any{"listen_host": "localhost", "port": json.Number("0.0")}, stale: 1}
 	bootstrap := newListenRoom(t, room)
