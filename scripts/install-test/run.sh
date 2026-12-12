@@ -569,9 +569,6 @@ expect "temporary folder removed" no_temp_left
 # launcher, asks nothing about the folder, and the folder moves to the launcher's
 # release when its room next starts.
 installed_pinned_line() { printf 'Teamup %s is installed. %s moves to it when its room next starts. A room running now keeps its version until then.' "$1" "$proj"; }
-room_field() { # KEY : a field of the running room's status
-  teamup status --json | python3 -I -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"
-}
 room_state() { # "running <pid> <version>" from a successful status, or nothing
   teamup status --json | python3 -I -c '
 import json, sys
