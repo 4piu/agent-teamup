@@ -396,7 +396,7 @@ namespace Teamup.Installer {
             $ask = !$Yes -and [Environment]::UserInteractive -and ![Console]::IsInputRedirected
             if (!$Channel) {
                 $Channel = 'stable'
-                if ($ask -and (Read-Choice 'Channel: stable or dev? [stable]' @('stable', 'dev')) -eq 'dev') {
+                if (!$hasCorePin -and $ask -and (Read-Choice 'Channel: stable or dev? [stable]' @('stable', 'dev')) -eq 'dev') {
                     $Channel = 'dev'
                 }
             }

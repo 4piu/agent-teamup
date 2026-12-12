@@ -197,7 +197,7 @@ fi
 
 if [ -z "$channel" ]; then
   channel=stable
-  if [ "$have_tty" = 1 ]; then
+  if [ "$has_core_pin" = 0 ] && [ "$have_tty" = 1 ]; then
     while :; do
       ask "Channel: stable or dev? [stable]"
       case $reply in
