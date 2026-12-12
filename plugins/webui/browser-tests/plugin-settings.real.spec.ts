@@ -87,6 +87,9 @@ test("plugin state badges follow disable and enable through the browser", async 
   });
   try {
     await agent.getByRole("button", {name: "Enable", exact: true}).click();
+    const badge = agent.locator(".plugin-state");
+    await expect(badge).toHaveText("Enabled · Running, starting");
+    observations.push({source: "page badge", elapsed_ms: Date.now() - started, value: await badge.textContent() ?? undefined});
     await expect.poll(async () => {
       const result = await room.coreCall<{plugins: Array<{plugin_id: string; service_availability?: string}>}>(
         "GET", "/v1/plugins", undefined, operator,
@@ -96,8 +99,8 @@ test("plugin state badges follow disable and enable through the browser", async 
       return value;
     }, {timeout: 15_000}).toBe("ready");
     // The Plugins tab's background read runs every 30 seconds.
-    await expect(agent.locator(".plugin-state")).toHaveText("Enabled · Running", {timeout: 40_000});
-    observations.push({source: "page badge", elapsed_ms: Date.now() - started, value: await agent.locator(".plugin-state").textContent() ?? undefined});
+    await expect(badge).toHaveText("Enabled · Running", {timeout: 40_000});
+    observations.push({source: "page badge", elapsed_ms: Date.now() - started, value: await badge.textContent() ?? undefined});
     await expect(web.locator(".plugin-state")).toHaveText("Running");
   } finally {
     await room.coreCall("DELETE", "/v1/session", undefined, operator);
