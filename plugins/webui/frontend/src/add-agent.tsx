@@ -121,13 +121,14 @@ export function AddAgentForm({ controller, onClose, mode }: {
     const valid = Boolean(ready && name.trim() && !problem && "value" in compactChoice && (mode === "create" ? folder.trim() && chosen && (!efforts.length || efforts.includes(effort)) : adapter?.candidates.some(item => item.conversation === conversation)));
     const placeholder = state === "loading" ? t("addAgent.loading") : t("addAgent.unavailable");
     const unavailable = host ? unavailableApps(appliedTemplates, host) : "";
-    const wrapStatus = state === "no_app" || (state === "no_template" && Boolean(unavailable));
+    const blockingStatus = state === "no_app" || (state === "no_template" && Boolean(unavailable));
     const status = state === "failed" ? t("addAgent.statusFailed")
         : state === "no_host" ? t("addAgent.statusNoHost")
         : state === "many_hosts" ? t("addAgent.statusManyHosts")
         : state === "no_app" ? t("addAgent.statusNoApp")
         : state === "no_template" ? unavailable || t("addAgent.statusNoTemplate")
         : ready ? [unavailable, mode === "add_existing" && listStale ? t("addAgent.listStale") : ""].filter(Boolean).join(" ") : "";
+    const statusLine = <p key="status" className="agent-choice-status" role="status" data-wrap={blockingStatus || undefined} title={status}>{status}</p>;
     async function submit() {
         if (busy || command && !terminal)
             return;
@@ -159,7 +160,7 @@ export function AddAgentForm({ controller, onClose, mode }: {
         }
     }
     return <form className="compact-form" onSubmit={event => { event.preventDefault(); if (valid || uncertain)
-        void submit(); }}><div className="add-agent-content" role="region" aria-label={t("addAgent.choices")} tabIndex={0}><fieldset className="add-agent-entry" disabled={locked}>
+        void submit(); }}><div className="add-agent-content" role="region" aria-label={t("addAgent.choices")} tabIndex={0}>{blockingStatus && statusLine}<fieldset className="add-agent-entry" disabled={locked}>
   <label>{t("addAgent.template")}<Select disabled={locked || !ready} value={selected?.key ?? ""} onChange={event => setTemplate(event.target.value)}>{ready ? templates.map(item => <option key={item.key} value={item.key}>{item.key}</option>) : <option value="">{placeholder}</option>}</Select></label>
   <p className="agent-app">{t("addAgent.app", {app: selected ? adapterName(selected.value.adapter) : placeholder})}</p>
   {mode === "create" ? <>
@@ -171,7 +172,7 @@ export function AddAgentForm({ controller, onClose, mode }: {
   {mode === "add_existing" && <AutocompactFields app={adapter ? adapterName(adapter.adapter) : t("addAgent.thisApp")} range={adapter?.autocompact} placeholder={!ready ? placeholder : undefined} value={autocompact} onChange={setAutocompact}/>}
   <div className="add-agent-input"><label>{t("addAgent.name")}<Input className="ui-input" required value={name} aria-invalid={nameProblem ? true : undefined} title={nameProblem || undefined} onChange={event => setName(event.target.value)}/></label><p className="agent-choice-status" role="alert" title={nameProblem || undefined}>{nameProblem}</p></div>
   <div className="add-agent-input"><label>{t("addAgent.description")}<Input className="ui-input" value={description} aria-invalid={descriptionProblem ? true : undefined} title={descriptionProblem || undefined} onChange={event => setDescription(event.target.value)}/></label><p className="agent-choice-status" role="alert" title={descriptionProblem || undefined}>{descriptionProblem}</p></div>
- </fieldset><p className="agent-choice-status" role="status" data-wrap={wrapStatus || undefined} title={status}>{status}</p></div>
+ </fieldset>{!blockingStatus && statusLine}</div>
  {(error || command) && <div className="add-agent-result">{error && <Alert tone="error" title={say(error)}/>}{command && <WorkerCommandStatus command={command} creating={name.trim()}/>}</div>}
  <div className="dialog-actions"><Button type="button" variant="outline" onClick={onClose}>{t("addAgent.cancel")}</Button><span className="disabled-reason" title={problem || undefined}><Button type="submit" disabled={busy || !uncertain && (!valid || Boolean(command && !terminal))}>{uncertain ? t("addAgent.retrySame") : mode === "create" ? t("addAgent.create") : t("addAgent.add")}</Button></span></div></form>;
 }

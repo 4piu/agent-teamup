@@ -51,10 +51,24 @@ for (const mode of ["create", "add_existing"] as const) {
         const picker = label(element, "Template").querySelector("select")!;
         expect(picker.disabled).toBe(true);
         expect(picker.selectedOptions[0].text).toBe("Unavailable");
-        expect(element.querySelector('[role="status"]')?.textContent).toBe(
+        const status = element.querySelector('[role="status"]')!;
+        expect(status.textContent).toBe(
             "No app for agents is installed here. Install Codex, Claude Code, OpenCode, Copilot or Antigravity, then try again.",
         );
+        expect(status.parentElement?.firstElementChild).toBe(status);
         expect(element.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+    });
+
+    it.each([true, false])(`${mode} places host reasons according to whether an app is available (%s)`, async available => {
+        const claude = available ? adapter : {...adapter, available: false, unavailable_reason: "Claude unavailable."};
+        const codex = {...adapter, adapter: "codex-app-server" as const, available: false, unavailable_reason: "Codex unavailable."};
+        const {element} = await mount([{...host, report: {...host.report!, adapters: [claude, codex]}}], {}, mode);
+        const status = element.querySelector('[role="status"]')!;
+        expect(status.textContent).toContain(available
+            ? "Codex unavailable. Trying again…"
+            : "Claude unavailable. Trying again… Codex unavailable. Trying again…");
+        const choices = status.parentElement!;
+        expect(available ? choices.lastElementChild : choices.firstElementChild).toBe(status);
     });
 
     async function readyForm() {
