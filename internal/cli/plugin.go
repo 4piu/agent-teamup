@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/4piu/agent-teamup/internal/plugins"
+	"github.com/4piu/agent-teamup/internal/plugins/webserver"
+	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
 func runPlugin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -250,13 +252,35 @@ func runProjectPluginCommand(ctx context.Context, operation, pluginID string, js
 	return writeProjectPluginHuman(stdout, stderr, operation, output)
 }
 
-// runtimeWithReason is the runtime state, qualified by its reason if any.
-func runtimeWithReason(plugin map[string]any) string {
-	state := pluginVersion(plugin, "runtime_state")
-	if reason, ok := plugin["runtime_reason"].(string); ok && reason != "" {
-		return state + "(" + reason + ")"
+func localPluginWebAddress() string {
+	paths, err := runtimecore.ProjectPaths(context.Background(), "")
+	if err != nil {
+		return ""
 	}
-	return state
+	_, status, err := webserver.Inspect(paths.ProjectRoot, paths.ProjectID)
+	if err != nil || status == nil {
+		return ""
+	}
+	return status.Address
+}
+
+func pluginStatusWords(plugin map[string]any) string {
+	text := func(field string) string {
+		value, _ := plugin[field].(string)
+		return value
+	}
+	enabled, _ := plugin["enabled"].(bool)
+	status := plugins.PluginStatus{
+		PluginID: text("plugin_id"), ComponentKind: plugins.ComponentKind(text("component_kind")),
+		Enabled: enabled, RuntimeState: plugins.RuntimeState(text("runtime_state")),
+		ServiceAvailability: plugins.ServiceAvailability(text("service_availability")),
+		RuntimeReason:       text("runtime_reason"), LastFailure: text("last_failure"),
+	}
+	address := ""
+	if status.PluginID == "teamup.webui" && status.ComponentKind == plugins.ComponentClient {
+		address = localPluginWebAddress()
+	}
+	return plugins.PluginStateWords(status, address)
 }
 
 func writeProjectPluginHuman(stdout, stderr io.Writer, operation string, output map[string]any) int {
@@ -271,10 +295,11 @@ func writeProjectPluginHuman(stdout, stderr io.Writer, operation string, output 
 				if plugin == nil {
 					return commandError(stderr, "write plugin output", errors.New("local API returned invalid plugin status"))
 				}
-				_, _ = fmt.Fprintf(stdout, "%v\tstate=%v\tenabled=%v\tselected=%s\tpinned=%s\trunning=%s\truntime=%s\trestart-needed=%v\n",
-					plugin["plugin_id"], plugin["state"], plugin["enabled"], pluginVersion(plugin, "observed_version"),
-					pluginVersion(plugin, "pinned_version"), pluginVersion(plugin, "running_version"),
-					runtimeWithReason(plugin), plugin["restart_needed"])
+				_, _ = fmt.Fprintf(stdout, "%v\t%s\t%s", plugin["plugin_id"], pluginStatusWords(plugin), pluginVersion(plugin, "observed_version"))
+				if plugin["restart_needed"] == true {
+					_, _ = fmt.Fprint(stdout, "\trestart needed")
+				}
+				_, _ = fmt.Fprintln(stdout)
 			}
 			return ExitOK
 		}
@@ -309,7 +334,9 @@ func writeProjectPluginHuman(stdout, stderr io.Writer, operation string, output 
 	if restartNeeded, ok := plugin["restart_needed"].(bool); ok && restartNeeded {
 		_, _ = fmt.Fprintf(stdout, "Update installed: `teamup plugin restart %v` applies the selected bundle.\n", plugin["plugin_id"])
 	}
-	if enabled, ok := plugin["enabled"].(bool); ok {
+	if operation == "status" {
+		_, _ = fmt.Fprintln(stdout, "State: "+pluginStatusWords(plugin))
+	} else if enabled, ok := plugin["enabled"].(bool); ok {
 		_, _ = fmt.Fprintf(stdout, "Enabled: %t\n", enabled)
 	}
 	if availability, ok := plugin["service_availability"].(string); ok && availability != "" {

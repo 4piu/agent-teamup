@@ -131,18 +131,32 @@ func configShow(ctx context.Context, jsonOutput bool, stdout, stderr io.Writer) 
 			document.Problems = append(document.Problems, p.String())
 		}
 	}
-	paths, err := runtimecore.ProjectPaths(ctx, "")
-	if err != nil {
-		return commandError(stderr, "read plugin settings", err)
+	var plugins map[string]configprovider.PluginSettingsSection
+	if running {
+		if document.PluginSettings == nil {
+			return commandError(stderr, "read plugin settings", errors.New("the configuration response is missing plugin settings"))
+		}
+		plugins = *document.PluginSettings
+	} else {
+		paths, err := runtimecore.ProjectPaths(ctx, "")
+		if err != nil {
+			return commandError(stderr, "read plugin settings", err)
+		}
+		plugins, err = plugininstall.PluginSettingsDisplay(paths.ProjectRoot, document.Plugins)
+		if err != nil {
+			return commandError(stderr, "read plugin settings", err)
+		}
 	}
-	plugins, err := pluginSettingsDisplay(paths.ProjectRoot, document.Plugins, jsonOutput)
-	if err != nil {
-		return commandError(stderr, "read plugin settings", err)
+	if jsonOutput {
+		if err := addUndeclaredPluginSettings(plugins, document.Plugins); err != nil {
+			return commandError(stderr, "read plugin settings", err)
+		}
 	}
+	document.PluginSettings = nil
 	if jsonOutput {
 		configuration := struct {
 			httpapi.ConfigDocument
-			Plugins map[string]pluginSettings `json:"plugins"`
+			Plugins map[string]configprovider.PluginSettingsSection `json:"plugins"`
 		}{document, plugins}
 		_ = json.NewEncoder(stdout).Encode(map[string]any{"running": running, "configuration": configuration})
 		return ExitOK
@@ -189,50 +203,29 @@ func configShow(ctx context.Context, jsonOutput bool, stdout, stderr io.Writer) 
 	return ExitOK
 }
 
-type pluginSettings struct {
-	Short   string                         `json:"short"`
-	File    string                         `json:"file"`
-	Entries []configprovider.PluginSetting `json:"entries"`
-}
-
-func pluginSettingsDisplay(root string, values map[string]json.RawMessage, includeUndeclared bool) (map[string]pluginSettings, error) {
-	schemas, err := plugininstall.DeclaredConfigSchemas(root)
-	if err != nil {
-		return nil, err
-	}
-	display := make(map[string]pluginSettings)
-	for _, schema := range schemas {
-		if schema.Problem != "" || schema.File != configprovider.PluginFile(schema.BundleID) {
+func addUndeclaredPluginSettings(display map[string]configprovider.PluginSettingsSection, values map[string]json.RawMessage) error {
+	for id, data := range values {
+		if _, declared := display[id]; declared {
 			continue
 		}
-		entries, err := configprovider.PluginSettings(schema.Schema, values[schema.BundleID])
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", schema.File, err)
+		var saved map[string]json.RawMessage
+		if err := json.Unmarshal(data, &saved); err != nil {
+			return fmt.Errorf("%s: %w", configprovider.PluginFile(id), err)
 		}
-		display[schema.BundleID] = pluginSettings{Short: configprovider.PluginShortName(schema.BundleID), File: schema.File, Entries: entries}
-	}
-	if includeUndeclared {
-		for id, data := range values {
-			if _, declared := display[id]; declared {
-				continue
-			}
-			var saved map[string]json.RawMessage
-			if err := json.Unmarshal(data, &saved); err != nil {
-				return nil, fmt.Errorf("%s: %w", configprovider.PluginFile(id), err)
-			}
-			keys := make([]string, 0, len(saved))
-			for key := range saved {
-				keys = append(keys, key)
-			}
-			sort.Strings(keys)
-			entries := make([]configprovider.PluginSetting, 0, len(keys))
-			for _, key := range keys {
-				entries = append(entries, configprovider.PluginSetting{Key: key, Value: saved[key]})
-			}
-			display[id] = pluginSettings{Short: configprovider.PluginShortName(id), File: configprovider.PluginFile(id), Entries: entries}
+		keys := make([]string, 0, len(saved))
+		for key := range saved {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		entries := make([]configprovider.PluginSetting, 0, len(keys))
+		for _, key := range keys {
+			entries = append(entries, configprovider.PluginSetting{Key: key, Kind: "other", Value: saved[key]})
+		}
+		display[id] = configprovider.PluginSettingsSection{
+			Short: configprovider.PluginShortName(id), File: configprovider.PluginFile(id), Entries: entries,
 		}
 	}
-	return display, nil
+	return nil
 }
 
 func compactConfigJSON(raw json.RawMessage) string {

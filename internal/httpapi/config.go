@@ -55,12 +55,13 @@ func ShownWith(key string) *string {
 
 // ConfigDocument is the answer to GET /v1/config.
 type ConfigDocument struct {
-	FilesEdited *bool                      `json:"files_edited,omitempty"`
-	Problems    []string                   `json:"problems"`
-	Revision    string                     `json:"revision"`
-	Entries     []ConfigEntry              `json:"entries"`
-	Templates   json.RawMessage            `json:"templates"`
-	Plugins     map[string]json.RawMessage `json:"plugins"`
+	FilesEdited    *bool                                            `json:"files_edited,omitempty"`
+	Problems       []string                                         `json:"problems"`
+	Revision       string                                           `json:"revision"`
+	Entries        []ConfigEntry                                    `json:"entries"`
+	Templates      json.RawMessage                                  `json:"templates"`
+	Plugins        map[string]json.RawMessage                       `json:"plugins"`
+	PluginSettings *map[string]configprovider.PluginSettingsSection `json:"plugin_settings,omitempty"`
 	// Members lists each member's override file (key to value). The folder view
 	// only: an agent reads its own values in entries.
 	Members map[string]map[string]int64 `json:"members,omitempty"`

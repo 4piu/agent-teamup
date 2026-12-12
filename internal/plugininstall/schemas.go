@@ -1,12 +1,14 @@
 package plugininstall
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 
+	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
@@ -70,4 +72,30 @@ func DeclaredConfigSchemas(projectRoot string) ([]HostSchema, error) {
 		}
 	}
 	return out, nil
+}
+
+// PluginSettingsDisplay combines the selected bundles' settings schemas with
+// the supplied configuration values, using the schema defaults for absent keys.
+func PluginSettingsDisplay(root string, values map[string]json.RawMessage) (map[string]configprovider.PluginSettingsSection, error) {
+	schemas, err := DeclaredConfigSchemas(root)
+	if err != nil {
+		return nil, err
+	}
+	display := make(map[string]configprovider.PluginSettingsSection)
+	for _, schema := range schemas {
+		if schema.Problem != "" || schema.File != configprovider.PluginFile(schema.BundleID) {
+			continue
+		}
+		if configprovider.CheckHostSchema(schema.Schema) != nil {
+			continue
+		}
+		entries, err := configprovider.PluginSettings(schema.Schema, values[schema.BundleID])
+		if err != nil {
+			continue
+		}
+		display[schema.BundleID] = configprovider.PluginSettingsSection{
+			Short: configprovider.PluginShortName(schema.BundleID), File: schema.File, Entries: entries,
+		}
+	}
+	return display, nil
 }

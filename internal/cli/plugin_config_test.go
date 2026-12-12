@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/configprovider"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -85,7 +86,7 @@ func TestStoppedConfigSetsTheLongestPluginPrefixAndDisplaysSchemaOrder(t *testin
 	code, out, diagnostic := run("show", "--json")
 	var document struct {
 		Configuration struct {
-			Plugins map[string]pluginSettings `json:"plugins"`
+			Plugins map[string]configprovider.PluginSettingsSection `json:"plugins"`
 		} `json:"configuration"`
 	}
 	if code != ExitOK || json.Unmarshal([]byte(out), &document) != nil || len(document.Configuration.Plugins) != 2 {

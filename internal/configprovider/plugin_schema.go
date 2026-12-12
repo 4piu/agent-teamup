@@ -10,9 +10,17 @@ import (
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 )
 
+// PluginSettingsSection describes the settings file for a selected plugin.
+type PluginSettingsSection struct {
+	Short   string          `json:"short"`
+	File    string          `json:"file"`
+	Entries []PluginSetting `json:"entries"`
+}
+
 // PluginSetting is one documented top-level plugin setting in schema order.
 type PluginSetting struct {
 	Key         string          `json:"key"`
+	Kind        string          `json:"kind"`
 	Value       json.RawMessage `json:"value"`
 	Default     json.RawMessage `json:"default,omitempty"`
 	Title       string          `json:"title,omitempty"`
@@ -51,13 +59,24 @@ func PluginSettings(schema, values []byte) ([]PluginSetting, error) {
 	for _, key := range keys {
 		var property struct {
 			PluginSetting
-			DeclaredUnit string `json:"x-teamup-unit"`
+			DeclaredUnit string          `json:"x-teamup-unit"`
+			Type         json.RawMessage `json:"type"`
+			Enum         json.RawMessage `json:"enum"`
+			Const        json.RawMessage `json:"const"`
 		}
 		if err := json.Unmarshal(properties[key], &property); err != nil {
 			return nil, fmt.Errorf("%s: %w", key, err)
 		}
 		entry := property.PluginSetting
 		entry.Key, entry.Value, entry.Unit = key, saved[key], property.DeclaredUnit
+		entry.Kind = "other"
+		var kind string
+		if property.Enum == nil && property.Const == nil && json.Unmarshal(property.Type, &kind) == nil {
+			switch kind {
+			case "integer", "number", "string", "boolean":
+				entry.Kind = kind
+			}
+		}
 		if entry.Value == nil {
 			entry.Value = entry.Default
 		}

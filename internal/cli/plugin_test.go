@@ -99,7 +99,7 @@ func TestProjectPluginHumanOutputDistinguishesBundleStates(t *testing.T) {
 	for _, expected := range []string{
 		"Selected bundle: 2.0.0", "Selected manifest: /new/manifest.json",
 		"Launched bundle: 1.0.0", "Launched manifest: /old/manifest.json",
-		"Running bundle: none", "Runtime: exited",
+		"Running bundle: none", "Runtime: exited", "State: Enabled · Stopped",
 		"Update installed: `teamup plugin restart fixture.service` applies the selected bundle.",
 	} {
 		if !strings.Contains(stdout.String(), expected) {
@@ -108,7 +108,7 @@ func TestProjectPluginHumanOutputDistinguishesBundleStates(t *testing.T) {
 	}
 	stdout.Reset()
 	if code := writeProjectPluginHuman(&stdout, &stderr, "status", map[string]any{"plugins": []any{plugin}}); code != ExitOK ||
-		!strings.Contains(stdout.String(), "selected=2.0.0\tpinned=1.0.0\trunning=none\truntime=exited\trestart-needed=true") {
+		!strings.Contains(stdout.String(), "fixture.service\tEnabled · Stopped\t2.0.0\trestart needed") {
 		t.Fatalf("list exit=%d output=%q diagnostic=%q", code, stdout.String(), stderr.String())
 	}
 	plugin["runtime_state"], plugin["runtime_reason"] = "stopping", "stop_unconfirmed"
@@ -120,7 +120,7 @@ func TestProjectPluginHumanOutputDistinguishesBundleStates(t *testing.T) {
 	}
 	stdout.Reset()
 	if code := writeProjectPluginHuman(&stdout, &stderr, "status", map[string]any{"plugins": []any{plugin}}); code != ExitOK ||
-		!strings.Contains(stdout.String(), "runtime=stopping(stop_unconfirmed)") {
+		!strings.Contains(stdout.String(), "Stopping — the old process isn't confirmed gone, so nothing was started") {
 		t.Fatalf("unconfirmed stop list output=%q", stdout.String())
 	}
 }

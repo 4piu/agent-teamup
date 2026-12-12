@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/4piu/agent-teamup/internal/logrotate"
 	"path/filepath"
 	"sort"
 	"time"
@@ -16,6 +15,8 @@ import (
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/httpapi"
+	"github.com/4piu/agent-teamup/internal/logrotate"
+	"github.com/4piu/agent-teamup/internal/plugininstall"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/storage"
@@ -237,6 +238,12 @@ func (c *roomConfig) Document(_ context.Context, memberID string) httpapi.Config
 		}
 		return document
 	}
+	display, err := plugininstall.PluginSettingsDisplay(c.projectRoot, document.Plugins)
+	if err != nil {
+		document.Problems = append(document.Problems, "Couldn't read plugin settings: "+err.Error())
+		display = map[string]configprovider.PluginSettingsSection{}
+	}
+	document.PluginSettings = &display
 	edited := c.provider.FilesEdited()
 	document.FilesEdited = &edited
 	if len(state.Members) > 0 {
