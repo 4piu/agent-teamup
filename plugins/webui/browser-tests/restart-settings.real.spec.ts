@@ -11,6 +11,8 @@ let room:RealBrowserRoom;
 let reads:Array<{path:string;status:number}>;
 test.beforeEach(async({page},info)=>{
  room=new RealBrowserRoom(`${info.project.name}-${info.testId.replace(/[^a-zA-Z0-9_-]/g,"_")}`,pluginRoot);await room.start(pluginRoot);
+ // The room reads a plugin's settings file only for an installed plugin: install the candidate session manager (left disabled; these cases need no worker).
+ const managerBundle=process.env.TEAMUP_REAL_BROWSER_SESSION_MANAGER_BUNDLE;expect(managerBundle,"setup: TEAMUP_REAL_BROWSER_SESSION_MANAGER_BUNDLE must name the candidate bundle").toBeTruthy();room.teamup("install",resolve(managerBundle!));
  reads=[];page.on("response",r=>{const path=new URL(r.url()).pathname;if(path.includes("/api/v1/"))reads.push({path,status:r.status()});});
 });
 test.afterEach(async({},info)=>{await info.attach("attachment-settings-restart-reads.json",{body:JSON.stringify({stage:"room and page",reads},null,2),contentType:"application/json"});if(room)await room.cleanup();});
