@@ -164,13 +164,13 @@ function ascii(s,   i, n, j, digit, out) {
 { input = input $0 "\n" }
 END {
   quoted = "\"([^\"\\\\[:cntrl:]]|\\\\u[[:xdigit:]][[:xdigit:]][[:xdigit:]][[:xdigit:]])*\""
-  sub(/^[[:space:]]*/, "", input)
-  if (!sub(/^\{[[:space:]]*/, "", input) || !match(input, "^" quoted)) exit 1
+  sub(/^[ \t\r\n]*/, "", input)
+  if (!sub(/^\{[ \t\r\n]*/, "", input) || !match(input, "^" quoted)) exit 1
   if (ascii(substr(input, 1, RLENGTH)) != "channel") exit 1
   input = substr(input, RLENGTH + 1)
-  if (!sub(/^[[:space:]]*:[[:space:]]*/, "", input) || !match(input, "^" quoted)) exit 1
+  if (!sub(/^[ \t\r\n]*:[ \t\r\n]*/, "", input) || !match(input, "^" quoted)) exit 1
   value = ascii(substr(input, 1, RLENGTH))
-  if (substr(input, RLENGTH + 1) !~ /^[[:space:]]*\}[[:space:]]*$/) exit 1
+  if (substr(input, RLENGTH + 1) !~ /^[ \t\r\n]*\}[ \t\r\n]*$/) exit 1
   if (value != "stable" && value != "dev") exit 1
   print value
 }' <"$1"

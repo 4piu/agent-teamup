@@ -387,7 +387,7 @@ func updateOne(selected project.Project, apiBase, channel string, part updatePar
 			return "", "", "", parentErr
 		}
 	}
-	if requested == "latest" && errors.Is(err, packageacquire.ErrReleaseNotFound) {
+	if errors.Is(err, packageacquire.ErrReleaseNotFound) {
 		return fmt.Sprintf("%s: no %s release for this computer", part.label, channel), "", "", nil
 	}
 	if err != nil {

@@ -138,7 +138,7 @@ func TestUpdateBothChannels(t *testing.T) {
 	// A newer stable release whose command asset is really the old build
 	// (so it reports another version) and whose core is sound.
 	const broken = "0.1.2"
-	var failing, refuseDevCore atomic.Bool
+	var failing, refuseDevCore, omitDevCore atomic.Bool
 	built := filepath.Join(work, toolchain.ProgramName("teamup-core-"+broken))
 	buildVersioned(t, "./cmd/teamup-core", built, broken)
 	coreName := "teamup-core_" + broken + "_" + platform + ".tar.gz"
@@ -152,6 +152,9 @@ func TestUpdateBothChannels(t *testing.T) {
 	release := func(tag string, prerelease bool, version string) map[string]any {
 		assets := []map[string]string{}
 		for _, name := range []string{"teamup_" + version + "_" + platform + ".tar.gz", "teamup-core_" + version + "_" + platform + ".tar.gz"} {
+			if omitDevCore.Load() && version == devVersion && strings.HasPrefix(name, "teamup-core_") {
+				continue
+			}
 			assets = append(assets, map[string]string{"name": name, "browser_download_url": server.URL + "/assets/" + name})
 		}
 		if version == stable || version == devVersion {
@@ -377,6 +380,32 @@ func TestUpdateBothChannels(t *testing.T) {
 		}
 		if got, want := readUpdateOutput(t, stdout), "teamup: up to date ("+devVersion+")\n"; got != want {
 			t.Fatalf("outside project update = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("missing exact core asset is reported without failing update", func(t *testing.T) {
+		selected, err := project.Init(t.Context(), t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir(selected.Root)
+		olderCore := filepath.Join(work, toolchain.ProgramName("teamup-core-"+stable))
+		if err := runInstall([]string{olderCore}); err != nil {
+			t.Fatal(err)
+		}
+		omitDevCore.Store(true)
+		defer omitDevCore.Store(false)
+		command := exec.CommandContext(t.Context(), target, "update")
+		var stderr bytes.Buffer
+		command.Stderr = &stderr
+		output, err := command.Output()
+		want := fmt.Sprintf("teamup: up to date (%s)\ncore: no dev release for this computer\n", devVersion)
+		if err != nil || string(output) != want || stderr.Len() != 0 {
+			t.Fatalf("update = %v, stdout = %q, stderr = %q, want stdout %q", err, output, &stderr, want)
+		}
+		doc, err := toolchain.Read(selected.Root)
+		if err != nil || doc.Core.Version != stable {
+			t.Fatalf("core pin changed: %+v, %v", doc.Core, err)
 		}
 	})
 

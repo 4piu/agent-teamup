@@ -522,7 +522,7 @@ launcher=$home/.local/bin/teamup
 printf '#!/bin/sh\nprintf "previous launcher\\n"\n' >"$launcher"
 chmod 755 "$launcher"
 cp "$launcher" "$work/previous-launcher"
-for invalid in '{"channel":null}' '{"channel":"beta"}' '{"channel":"dev","channel":"stable"}' '{"channel":"dev","extra":1}' '{"channel":"\dev"}' '{"channel":'; do
+for invalid in '{"channel":null}' '{"channel":"beta"}' '{"channel":"dev","channel":"stable"}' '{"channel":"dev","extra":1}' '{"channel":"\dev"}' '{"channel":' $'{\v"channel":"dev"}' $'{"channel"\f:"dev"}'; do
   printf '%s\n' "$invalid" >"$settings"
   run_install sh --yes --dir "$proj"
   expect_rc 1

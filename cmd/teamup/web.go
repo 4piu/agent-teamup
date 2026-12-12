@@ -93,6 +93,11 @@ func runWebCommand(args []string, stdout, stderr io.Writer) int {
 		err = startWebServer(ctx, stdout, selected, selections.arguments)
 	}
 	if err != nil {
+		var settingsErr channelSettingsError
+		if errors.As(err, &settingsErr) {
+			fmt.Fprintf(stderr, "teamup: %v\n", err)
+			return 4
+		}
 		fmt.Fprintln(stderr, err)
 		return 1
 	}

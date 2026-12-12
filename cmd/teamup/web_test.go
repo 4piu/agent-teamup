@@ -12,7 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/management"
+	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/plugins/webserver"
 	"github.com/4piu/agent-teamup/internal/project"
 )
@@ -48,6 +51,44 @@ func TestWebCommandUsage(t *testing.T) {
 			t.Errorf("web start %v: exit %d, stdout %q, stderr %q", arguments, got, &stdout, &stderr)
 		}
 	}
+}
+
+func TestWebStartReportsInvalidReleaseChannelBeforeMoving(t *testing.T) {
+	webTestProject(t)
+	settings := useTestConfig(t)
+	if err := writeChannel("stable"); err != nil {
+		t.Fatal(err)
+	}
+	original := buildinfo.Version
+	t.Cleanup(func() { buildinfo.Version = original })
+	buildinfo.Version = "1.1.0"
+	versionJSON, err := json.Marshal(buildinfo.Current())
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe, err := json.Marshal(management.CurrentCore(plugins.PluginProtocolVersion))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	core := filepath.Join(dir, programName("teamup-core"))
+	copyTestCommand(t, core, commandFixture{Default: string(probe), Cases: []commandFixtureCase{
+		{Contains: "version --json", Output: string(versionJSON)},
+	}})
+	webUI := filepath.Join(dir, "webui.tar.gz")
+	if err := os.WriteFile(webUI, updateWebUIArchive(t, buildinfo.Version), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{core, webUI} {
+		if err := runInstall([]string{path}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(settings, []byte(`{"channel":"bogus"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	buildinfo.Version = "1.2.0"
+	webTestCommand(t, 4, "", "teamup: "+settings+": channel must be stable or dev\n", "start")
 }
 
 func TestWebStatusAndLifecycleCommands(t *testing.T) {

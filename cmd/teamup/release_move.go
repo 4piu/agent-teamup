@@ -173,6 +173,9 @@ func checkMoveArtifact(root string, artifact installArtifact, protocol int, doc 
 		if err != nil {
 			return 0, err
 		}
+		if err := checkEntryProtocol(info, "<folder>"); err != nil {
+			return 0, err
+		}
 		build, err := toolchain.ProbeCore(artifact.path)
 		if err != nil {
 			return 0, err
