@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,14 +23,17 @@ import (
 const updateUsage = "usage: teamup update [--channel stable|dev]"
 const continueUpdateArg = "--continue-update"
 const updateHandoverFD = "TEAMUP_UPDATE_HANDOVER_FD"
+const updateHandoverRequestFD = "TEAMUP_UPDATE_HANDOVER_REQUEST_FD"
+const updateProceed = byte(1)
 
 var errUpdateAlreadyReported = errors.New("the updated teamup command reported an update failure")
+var errUpdateInterrupted = errors.New("the update was interrupted; run teamup update again")
 
 func updateExitStatus(err error, stderr io.Writer) int {
 	if err == nil {
 		return 0
 	}
-	if !errors.Is(err, errUpdateAlreadyReported) {
+	if !errors.Is(err, errUpdateAlreadyReported) && !errors.Is(err, errUpdateInterrupted) {
 		_, _ = fmt.Fprintf(stderr, "teamup: %v\n", err)
 	}
 	return 1
@@ -41,11 +45,12 @@ func updateExitStatus(err error, stderr io.Writer) int {
 func runUpdate(args []string) error {
 	var update updateOptions
 	if len(args) > 0 && args[0] == continueUpdateArg {
-		channel, err := readUpdateHandover()
+		handover, err := readUpdateHandover()
 		if err != nil {
 			return usageError(updateUsage)
 		}
-		update.handoverChannel = channel
+		defer handover.close()
+		update.handover = handover
 		args = args[1:]
 	}
 	for i := 0; i < len(args); i++ {
@@ -61,53 +66,94 @@ func runUpdate(args []string) error {
 		}
 		update.channel = args[i]
 	}
-	if update.handoverChannel == "" {
+	if update.handover == nil {
 		removeOldLauncher()
 	}
 	selected, err := currentProject()
 	if err != nil {
 		return fmt.Errorf("update requires an initialized project: %w", err)
 	}
+	if update.handover != nil {
+		// The parent holds acquisition until this process exits. The pipe
+		// authorizes each part and lets us stop if that owner disappears.
+		err := updateProject(selected, update, os.Stdout, os.Stderr)
+		if errors.Is(err, errUpdateInterrupted) {
+			clearUpdateCheck(selected.Root)
+		}
+		return err
+	}
 	release, err := acquireProject(selected)
 	if err != nil {
 		return err
 	}
 	defer release()
-	handedOver := false
-	defer func() {
-		if !handedOver {
-			clearUpdateCheck(selected.Root)
-		}
-	}()
-	update.releaseForHandover = func() {
-		// The continuation takes its own acquisition lock before touching the
-		// project, so it also owns the lock if the original launcher exits.
-		handedOver = true
-		release()
-	}
+	defer clearUpdateCheck(selected.Root)
 	return updateProject(selected, update, os.Stdout, os.Stderr)
 }
 
-func readUpdateHandover() (string, error) {
-	channelError := errors.New("invalid update handover")
-	pipe, err := parentexit.ReadInherited(os.Getenv(updateHandoverFD), "update-handover")
-	if err != nil || pipe == nil {
-		return "", channelError
+type updateHandover struct {
+	channel     string
+	grant       *os.File
+	grantReader *bufio.Reader
+	request     *os.File
+}
+
+func readUpdateHandover() (*updateHandover, error) {
+	grant, err := inheritedUpdatePipe(updateHandoverFD)
+	if err != nil {
+		return nil, err
 	}
-	defer pipe.Close()
-	_ = os.Unsetenv(updateHandoverFD)
+	request, err := inheritedUpdatePipe(updateHandoverRequestFD)
+	if err != nil {
+		_ = grant.Close()
+		return nil, err
+	}
+	handover := &updateHandover{grant: grant, grantReader: bufio.NewReaderSize(grant, len("stable")+1), request: request}
+	line, err := handover.grantReader.ReadSlice('\n')
+	channel, complete := strings.CutSuffix(string(line), "\n")
+	if err != nil || !complete || !packageacquire.ValidChannel(channel) {
+		handover.close()
+		return nil, errors.New("invalid update handover channel")
+	}
+	handover.channel = channel
+	return handover, nil
+}
+
+func inheritedUpdatePipe(key string) (*os.File, error) {
+	value := os.Getenv(key)
+	_ = os.Unsetenv(key)
+	pipe, err := parentexit.ReadInherited(value, key)
+	if err != nil {
+		return nil, err
+	}
+	if pipe == nil {
+		return nil, errors.New("missing update handover pipe")
+	}
 	info, err := pipe.Stat()
 	if err != nil || info.Mode()&os.ModeNamedPipe == 0 {
-		return "", channelError
+		_ = pipe.Close()
+		return nil, errors.New("invalid update handover pipe")
 	}
-	// A grant is sent only after start. The bounded read rejects an absent,
-	// truncated or invalid channel before the child touches the project.
-	grant, err := io.ReadAll(io.LimitReader(pipe, int64(len("stable")+1)))
-	channel := string(grant)
-	if err != nil || !packageacquire.ValidChannel(channel) {
-		return "", channelError
+	return pipe, nil
+}
+
+func (handover *updateHandover) close() {
+	_ = handover.request.Close()
+	_ = handover.grant.Close()
+}
+
+func (handover *updateHandover) checkParent() error {
+	if handover == nil {
+		return nil
 	}
-	return channel, nil
+	if _, err := handover.request.Write([]byte{updateProceed}); err != nil {
+		return errUpdateInterrupted
+	}
+	response, err := handover.grantReader.ReadByte()
+	if err != nil || response != updateProceed {
+		return errUpdateInterrupted
+	}
+	return nil
 }
 
 // installedManagerVersion is the version of the teamup command that
@@ -173,9 +219,8 @@ func remainingUpdateParts(doc toolchain.Document, pinned bool) []updatePart {
 }
 
 type updateOptions struct {
-	channel            string
-	handoverChannel    string
-	releaseForHandover func()
+	channel  string
+	handover *updateHandover
 }
 
 func updateProject(selected project.Project, update updateOptions, stdout, stderr io.Writer) error {
@@ -186,14 +231,14 @@ func updateProject(selected project.Project, update updateOptions, stdout, stder
 	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 		return readErr
 	}
-	if pinned && channel != "" && doc.Channel != channel {
+	if update.handover == nil && pinned && channel != "" && doc.Channel != channel {
 		if err := toolchain.Update(selected.Root, func(d *toolchain.Document) error { d.Channel = channel; return nil }); err != nil {
 			return err
 		}
 	}
-	effective := update.handoverChannel
-	if effective == "" {
-		effective = channel
+	effective := channel
+	if update.handover != nil {
+		effective = update.handover.channel
 	}
 	if effective == "" {
 		effective = doc.ReleaseChannel()
@@ -203,11 +248,11 @@ func updateProject(selected project.Project, update updateOptions, stdout, stder
 	installOut, installReport = io.Discard, stderr
 	defer func() { installOut, installReport = savedInstallOut, savedReport }()
 	failed := false
-	if update.handoverChannel == "" {
+	if update.handover == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		launcher := launcherUpdatePart(ctx)
 		cancel()
-		line, launcherCopy, err := updateOne(selected, apiBase, effective, launcher)
+		line, launcherCopy, err := updateOne(selected, apiBase, effective, launcher, "", nil)
 		if err != nil {
 			failed = true
 			var older *olderLauncherRunning
@@ -231,22 +276,24 @@ func updateProject(selected project.Project, update updateOptions, stdout, stder
 			}
 		}
 	}
-	for _, part := range parts {
-		line, _, err := updateOne(selected, apiBase, effective, part)
+	initialChannel := ""
+	if !pinned {
+		initialChannel = channel
+	}
+	for i, part := range parts {
+		line, _, err := updateOne(selected, apiBase, effective, part, initialChannel, update.handover.checkParent)
+		if errors.Is(err, errUpdateInterrupted) {
+			for _, remaining := range parts[i:] {
+				_, _ = fmt.Fprintf(stderr, "%s: %v\n", remaining.label, errUpdateInterrupted)
+			}
+			return errUpdateInterrupted
+		}
 		if err != nil {
 			failed = true
 			_, _ = fmt.Fprintf(stderr, "%s: %v\n", part.label, err)
 			continue
 		}
 		_, _ = fmt.Fprintln(stdout, line)
-		if part.pkg == "core" && !pinned && channel != "" {
-			// A project without a pin has nowhere to record the channel until
-			// its core is installed.
-			if err := toolchain.Update(selected.Root, func(d *toolchain.Document) error { d.Channel = channel; return nil }); err != nil {
-				failed = true
-				_, _ = fmt.Fprintf(stderr, "channel: %v\n", err)
-			}
-		}
 	}
 	if failed {
 		return errors.New("update did not finish")
@@ -255,12 +302,18 @@ func updateProject(selected project.Project, update updateOptions, stdout, stder
 }
 
 func continueInUpdatedLauncher(launcher, root, effective string, update updateOptions, stdout, stderr io.Writer) error {
-	reader, writer, err := os.Pipe()
+	grantReader, grantWriter, err := os.Pipe()
 	if err != nil {
 		return err
 	}
-	defer reader.Close()
-	defer writer.Close()
+	defer grantReader.Close()
+	defer grantWriter.Close()
+	requestReader, requestWriter, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer requestReader.Close()
+	defer requestWriter.Close()
 	args := []string{"update", continueUpdateArg}
 	if update.channel != "" {
 		args = append(args, "--channel", update.channel)
@@ -268,30 +321,63 @@ func continueInUpdatedLauncher(launcher, root, effective string, update updateOp
 	command := exec.Command(launcher, args...)
 	command.Dir = root
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, stdout, stderr
-	if err := parentexit.Inherit(command, reader, updateHandoverFD); err != nil {
+	if err := parentexit.Inherit(command, grantReader, updateHandoverFD); err != nil {
+		return err
+	}
+	if err := parentexit.Inherit(command, requestWriter, updateHandoverRequestFD); err != nil {
 		return err
 	}
 	if err := command.Start(); err != nil {
 		return err
 	}
-	_ = reader.Close()
-	_, err = io.WriteString(writer, effective)
-	_ = writer.Close()
-	if err != nil {
+	_ = grantReader.Close()
+	_ = requestWriter.Close()
+	if _, err := io.WriteString(grantWriter, effective+"\n"); err != nil {
+		_ = grantWriter.Close()
 		_ = command.Wait()
 		return err
 	}
-	if update.releaseForHandover != nil {
-		update.releaseForHandover()
-	}
-	if err := command.Wait(); err != nil {
+	// A child must ask for permission at each boundary. A queued grant
+	// cannot tell a resumed child that a parent already gone is still alive.
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		defer grantWriter.Close()
+		serveUpdateHandover(requestReader, grantWriter)
+	}()
+	waitErr := command.Wait()
+	_ = requestReader.Close()
+	<-served
+	if waitErr != nil {
 		return errUpdateAlreadyReported
 	}
 	return nil
 }
 
-func updateOne(selected project.Project, apiBase, channel string, part updatePart) (string, string, error) {
+func serveUpdateHandover(request io.Reader, grant io.Writer) {
+	var message [1]byte
+	for {
+		if _, err := io.ReadFull(request, message[:]); err != nil || message[0] != updateProceed {
+			return
+		}
+		if _, err := grant.Write(message[:]); err != nil {
+			return
+		}
+	}
+}
+
+func updateOne(selected project.Project, apiBase, channel string, part updatePart, initialChannel string, checkParent func() error) (string, string, error) {
+	if checkParent != nil {
+		if err := checkParent(); err != nil {
+			return "", "", err
+		}
+	}
 	release, err := packageacquire.ResolveRelease(context.Background(), nil, apiBase, channel, part.pkg, "latest")
+	if checkParent != nil {
+		if parentErr := checkParent(); parentErr != nil {
+			return "", "", parentErr
+		}
+	}
 	if errors.Is(err, packageacquire.ErrReleaseNotFound) {
 		return fmt.Sprintf("%s: no %s release for this computer", part.label, channel), "", nil
 	}
@@ -305,7 +391,7 @@ func updateOne(selected project.Project, apiBase, channel string, part updatePar
 	if part.pkg == "teamup" {
 		launcherCopy, err = installManager(selected, release)
 	} else {
-		err = installResolved(selected, part.pkg, release, part.pkg+"@"+release.Version, "")
+		err = installResolved(selected, part.pkg, release, part.pkg+"@"+release.Version, initialChannel, checkParent)
 	}
 	if err != nil {
 		return "", "", err

@@ -283,10 +283,10 @@ func installWithChannel(args []string, channel string) (result error) {
 		if len(args) == 3 {
 			return usageError("--sha256 applies to archive/download bytes, not an unpacked plugin directory")
 		}
-		return installPlugin(selected, absolute, plugininstall.Source{Kind: "local", Reference: absolute}, "", "")
+		return installPlugin(selected, absolute, plugininstall.Source{Kind: "local", Reference: absolute}, "", "", nil)
 	}
 	if strings.HasSuffix(source, ".tar.gz") || strings.HasSuffix(source, ".zip") {
-		return installArchive(selected, absolute, plugininstall.Source{Kind: "local", Reference: absolute}, optionalSHA(args), "", "", channel)
+		return installArchive(selected, absolute, plugininstall.Source{Kind: "local", Reference: absolute}, optionalSHA(args), "", "", channel, nil)
 	}
 	var out io.Writer
 	if channel != "" {
@@ -357,7 +357,7 @@ func installURL(selected project.Project, source, expected, channel string) erro
 		}
 		_, _ = fmt.Fprintf(out, "Trusting explicit HTTPS source without an independent checksum; downloaded SHA-256 %s.\n", digest)
 	}
-	return installArchive(selected, path, plugininstall.Source{Kind: "url", Reference: source, ArchiveSHA256: digest}, digest, "", "", channel)
+	return installArchive(selected, path, plugininstall.Source{Kind: "url", Reference: source, ArchiveSHA256: digest}, digest, "", "", channel, nil)
 }
 
 // installOut receives the progress lines of an install; `teamup update`
@@ -402,26 +402,36 @@ func installReleaseOnChannel(selected project.Project, name, version, channel st
 	if err != nil {
 		return err
 	}
-	return installResolved(selected, name, release, name+"@"+version, initialChannel)
+	return installResolved(selected, name, release, name+"@"+version, initialChannel, nil)
 }
 
 // installResolved downloads, verifies and installs one resolved release asset.
-func installResolved(selected project.Project, name string, release packageacquire.Release, selector, initialChannel string) error {
+func installResolved(selected project.Project, name string, release packageacquire.Release, selector, initialChannel string, checkParent func() error) error {
 	expected, err := packageacquire.ReleaseChecksum(context.Background(), nil, release.ChecksumURL, release.ArchiveName)
+	if checkParent != nil {
+		if parentErr := checkParent(); parentErr != nil {
+			return parentErr
+		}
+	}
 	if err != nil {
 		return err
 	}
 	path, digest, cleanup, err := packageacquire.Download(context.Background(), nil, release.ArchiveURL,
 		filepath.Join(selected.Root, ".teamup"), expected)
 	defer cleanup()
+	if checkParent != nil {
+		if parentErr := checkParent(); parentErr != nil {
+			return parentErr
+		}
+	}
 	if err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(installOut, "Resolved %s@%s; verified published SHA-256 %s.\n", name, release.Version, digest)
-	return installArchive(selected, path, plugininstall.Source{Kind: "release", Reference: selector, ArchiveSHA256: digest}, digest, release.Version, name, initialChannel)
+	return installArchive(selected, path, plugininstall.Source{Kind: "release", Reference: selector, ArchiveSHA256: digest}, digest, release.Version, name, initialChannel, checkParent)
 }
 
-func installArchive(selected project.Project, archive string, source plugininstall.Source, expected, version, packageName, initialChannel string) error {
+func installArchive(selected project.Project, archive string, source plugininstall.Source, expected, version, packageName, initialChannel string, beforeCommit func() error) error {
 	kind, artifact, digest, cleanup, err := packageacquire.Unpack(archive, filepath.Join(selected.Root, ".teamup"))
 	defer cleanup()
 	if err != nil {
@@ -437,7 +447,7 @@ func installArchive(selected project.Project, archive string, source plugininsta
 		if packageName == "core" {
 			return errors.New("core release asset contains a plugin bundle")
 		}
-		return installPlugin(selected, artifact, source, version, packageName)
+		return installPlugin(selected, artifact, source, version, packageName, beforeCommit)
 	}
 	if packageName != "" && packageName != "core" {
 		return errors.New("plugin release asset contains a core executable")
@@ -452,6 +462,11 @@ func installArchive(selected project.Project, archive string, source plugininsta
 	archiveSHA := ""
 	if source.Kind != "local" {
 		archiveSHA = digest
+	}
+	if beforeCommit != nil {
+		if err := beforeCommit(); err != nil {
+			return err
+		}
 	}
 	return coreinstall.Install(coreinstall.Options{ProjectRoot: selected.Root, BinaryPath: artifact,
 		SourceKind: source.Kind, SourceRef: source.Reference, ArchiveSHA256: archiveSHA, CallerDir: selected.Root, InitialChannel: initialChannel, Out: installReport})
@@ -469,7 +484,7 @@ func loadPluginSourceManifest(bundle string) (plugins.Manifest, error) {
 	return plugins.LoadBundleManifest(root)
 }
 
-func installPlugin(selected project.Project, bundle string, source plugininstall.Source, version, packageName string) error {
+func installPlugin(selected project.Project, bundle string, source plugininstall.Source, version, packageName string, beforeCommit func() error) error {
 	path, err := toolchain.CoreForLaunch(selected.Root, corePath(selected.Root))
 	if err != nil {
 		return fmt.Errorf("install a project core before a plugin: %w", err)
@@ -491,6 +506,11 @@ func installPlugin(selected project.Project, bundle string, source plugininstall
 		}
 		if packageName != "" && manifest.PluginID != "teamup."+packageName {
 			return errors.New("plugin bundle identity does not match selected release package")
+		}
+	}
+	if beforeCommit != nil {
+		if err := beforeCommit(); err != nil {
+			return err
 		}
 	}
 	result, err := plugininstall.InstallBundle(context.Background(), selected.Root, bundle, source)

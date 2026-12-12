@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/packageacquire"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
@@ -22,6 +24,7 @@ import (
 
 const updateTestLauncher = `package main
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -43,18 +46,36 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	grant := os.NewFile(uintptr(handle), "handover")
-	channel, err := io.ReadAll(grant)
-	grant.Close()
-	if err != nil || string(channel) != "dev" {
+	grant := bufio.NewReader(os.NewFile(uintptr(handle), "handover"))
+	channel, err := grant.ReadString('\n')
+	if err != nil || channel != "dev\n" {
 		panic(fmt.Sprintf("unexpected handover grant %q (%v)", channel, err))
 	}
+	handle, err = strconv.ParseUint(os.Getenv("TEAMUP_UPDATE_HANDOVER_REQUEST_FD"), 10, 64)
+	if err != nil {
+		panic(err)
+	}
+	request := os.NewFile(uintptr(handle), "handover-request")
 	cwd, err := os.Getwd()
 	if err != nil {
 		panic(err)
 	}
 	if _, err := os.Stat(".teamup/run/update-check.json"); err != nil {
 		panic(err)
+	}
+	if marker := os.Getenv("TEAMUP_TEST_UPDATE_PAUSE"); marker != "" {
+		if err := os.WriteFile(marker, nil, 0600); err != nil {
+			panic(err)
+		}
+		if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
+			panic(err)
+		}
+	}
+	if _, err := request.Write([]byte{1}); err != nil {
+		panic(err)
+	}
+	if reply, err := grant.ReadByte(); err != nil || reply != 1 {
+		panic(fmt.Sprintf("unexpected handover reply %d (%v)", reply, err))
 	}
 	executable, err := os.Executable()
 	if err != nil {
@@ -76,9 +97,6 @@ func main() {
 	fmt.Fprintln(os.Stderr, "remaining update diagnostic")
 	code, err := strconv.Atoi(os.Getenv("TEAMUP_TEST_UPDATE_EXIT"))
 	if err != nil {
-		panic(err)
-	}
-	if err := os.Remove(".teamup/run/update-check.json"); err != nil {
 		panic(err)
 	}
 	os.Exit(code)
@@ -217,6 +235,99 @@ func TestUpdateHandoffIgnoresReplacementAtInstalledPath(t *testing.T) {
 	requirePublishedUpdateStub(t, target, replacement)
 }
 
+func TestUpdateHandoffKeepsProjectAcquisitionLocked(t *testing.T) {
+	stub := buildUpdateStub(t, handoffFixtureVersion)
+	otherLauncher := filepath.Join(t.TempDir(), toolchain.ProgramName("competing-launcher"))
+	buildVersioned(t, "./cmd/teamup", otherLauncher, "1.0.0", "-overlay", updateReleaseTLSOverlay(t))
+	selected, _ := prepareUpdateHandoff(t, stub)
+	marker := filepath.Join(t.TempDir(), "continuation-paused")
+	t.Setenv("TEAMUP_TEST_UPDATE_PAUSE", marker)
+	t.Setenv("TEAMUP_TEST_UPDATE_REPORT", filepath.Join(t.TempDir(), "invocation.json"))
+	t.Setenv("TEAMUP_TEST_UPDATE_EXIT", "0")
+	paths, err := localruntime.ResolvePathsForLock(selected.Root, selected.Binding.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdin, resume, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	defer resume.Close()
+	oldStdin := os.Stdin
+	os.Stdin = stdin
+	defer func() { os.Stdin = oldStdin }()
+	stdout, stderr := captureUpdateOutput(t)
+	done := make(chan int, 1)
+	go func() {
+		done <- runCommand([]string{"update", "--channel", "dev"})
+	}()
+
+	var paused bool
+	for until := time.Now().Add(10 * time.Second); time.Now().Before(until); {
+		if _, err := os.Stat(marker); err == nil {
+			paused = true
+			break
+		}
+		select {
+		case code := <-done:
+			t.Fatalf("update exited %d before the continuation paused\n%s%s", code, readUpdateOutput(t, stdout), readUpdateOutput(t, stderr))
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	if !paused {
+		t.Fatal("continuation never paused")
+	}
+	// A second real command must wait for both halves of this update.
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	competitor := exec.CommandContext(ctx, otherLauncher, "update", "--channel", "stable")
+	competitor.Dir = selected.Root
+	var competitorOutput bytes.Buffer
+	competitor.Stdout, competitor.Stderr = &competitorOutput, &competitorOutput
+	if err := competitor.Start(); err != nil {
+		t.Fatal(err)
+	}
+	competingDone := make(chan error, 1)
+	go func() { competingDone <- competitor.Wait() }()
+	select {
+	case err := <-competingDone:
+		t.Fatalf("second update finished during the first handover: %v\n%s", err, &competitorOutput)
+	case <-time.After(250 * time.Millisecond):
+	}
+	if lock, err := localruntime.TryAcquireLifecycleLock(paths.AcquisitionLock); err == nil {
+		_ = lock.Release()
+		t.Fatal("another command acquired the project lock during the handover")
+	}
+	doc, err := toolchain.Read(selected.Root)
+	if err != nil || doc.Channel != "dev" || doc.Core.Version != "1.0.0" ||
+		doc.Plugins["teamup.session-manager"].Version != "1.0.0" || doc.Plugins["teamup.webui"].Version != "1.0.0" {
+		t.Fatalf("second update touched the project during the handover: %+v, %v", doc, err)
+	}
+	_ = resume.Close()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("update exited %d\n%s%s", code, readUpdateOutput(t, stdout), readUpdateOutput(t, stderr))
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("update did not finish after resuming the continuation")
+	}
+	if err := <-competingDone; err != nil {
+		t.Fatalf("second update failed after the first child exited: %v\n%s", err, &competitorOutput)
+	}
+	doc, err = toolchain.Read(selected.Root)
+	if err != nil || doc.Channel != "stable" {
+		t.Fatalf("second update did not write its channel after the handover: %q (%v)", doc.Channel, err)
+	}
+	lock, err := localruntime.TryAcquireLifecycleLock(paths.AcquisitionLock)
+	if err != nil {
+		t.Fatalf("project lock was not released after the update: %v", err)
+	}
+	_ = lock.Release()
+}
+
 func TestUpdateRejectsStandaloneContinuation(t *testing.T) {
 	stub := buildUpdateStub(t, handoffFixtureVersion)
 	selected, _ := prepareUpdateHandoff(t, stub)
@@ -291,7 +402,7 @@ func prepareUpdateHandoff(t *testing.T, stub string) (project.Project, string) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	trustServer(t, server)
+	trustUpdateReleaseFixture(t, server)
 	t.Setenv("TEAMUP_RELEASE_API_BASE", server.URL+"/releases")
 	t.Chdir(selected.Root)
 	writeUpdateCache(selected.Root, updateCheckFile{CheckedAt: time.Now(), Channel: "stable", Newest: map[string]string{"core": "9.9.9"}})

@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,11 +19,13 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/packageacquire"
+	"github.com/4piu/agent-teamup/internal/parentexit"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
@@ -159,7 +162,10 @@ func TestUpdateBothChannels(t *testing.T) {
 	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/lock-check":
-			requestStarted <- struct{}{}
+			select {
+			case requestStarted <- struct{}{}:
+			default:
+			}
 			select {
 			case <-finishRequest:
 				_, _ = fmt.Fprint(w, "[]")
@@ -180,8 +186,7 @@ func TestUpdateBothChannels(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	trustServer(t, server)
-	t.Setenv("TEAMUP_TEST_UPDATE_CA", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})))
+	trustUpdateReleaseFixture(t, server)
 	t.Setenv("TEAMUP_RELEASE_API_BASE", server.URL+"/releases")
 	home := t.TempDir()
 	localAppData := setInstallFixtureHome(t, home)
@@ -346,51 +351,15 @@ func TestUpdateBothChannels(t *testing.T) {
 		}
 	})
 
-	t.Run("continuation owns acquisition while resolving releases", func(t *testing.T) {
+	t.Run("parent exit interrupts the active and remaining parts", func(t *testing.T) {
 		selected, err := project.Init(t.Context(), t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}
+		pinUpdateParts(t, selected, "teamup.session-manager", "teamup.webui")
 		t.Setenv("TEAMUP_RELEASE_API_BASE", server.URL+"/lock-check")
-		paths, err := localruntime.ResolvePathsForLock(selected.Root, selected.Binding.ProjectID)
-		if err != nil {
-			t.Fatal(err)
-		}
 		manager := filepath.Join(work, toolchain.ProgramName("teamup-"+devVersion))
-		var stdout, stderr bytes.Buffer
-		done := make(chan error, 1)
-		go func() {
-			done <- continueInUpdatedLauncher(manager, selected.Root, "dev", updateOptions{}, &stdout, &stderr)
-		}()
-
-		var failure error
-		select {
-		case <-requestStarted:
-			if lock, err := localruntime.TryAcquireLifecycleLock(paths.AcquisitionLock); err == nil {
-				_ = lock.Release()
-				failure = errors.New("continuation resolved releases without owning acquisition")
-			}
-		case err := <-done:
-			close(finishRequest)
-			t.Fatalf("continuation exited before resolving releases: %v\n%s%s", err, &stdout, &stderr)
-		case <-time.After(10 * time.Second):
-			failure = errors.New("continuation did not reach the release service")
-		}
-		close(finishRequest)
-		if err := <-done; err != nil {
-			t.Fatalf("continuation failed: %v\n%s%s", err, &stdout, &stderr)
-		}
-		if failure != nil {
-			t.Fatal(failure)
-		}
-		if got, want := stdout.String(), "core: no dev release for this computer\n"; got != want {
-			t.Fatalf("stdout = %q, want %q", got, want)
-		}
-		lock, err := localruntime.TryAcquireLifecycleLock(paths.AcquisitionLock)
-		if err != nil {
-			t.Fatalf("continuation did not release acquisition: %v", err)
-		}
-		_ = lock.Release()
+		testUpdateParentDeath(t, manager, selected, requestStarted, finishRequest)
 	})
 
 	t.Run("replacing the launcher with an older release keeps the remaining update in this process", func(t *testing.T) {
@@ -403,6 +372,145 @@ func TestUpdateBothChannels(t *testing.T) {
 		checkRemainingParts(t, "teamup: "+devVersion+" → "+stable)
 		requirePublishedUpdateStub(t, target, legacyLauncher)
 	})
+}
+
+// The fixture process owns the parent ends of the pipes. Killing it gives
+// the real launcher the same pipe failure as killing an update parent, while
+// the test can still collect the launcher's exit status.
+func TestUpdateHandoverPipeOwner(t *testing.T) {
+	if os.Getenv("TEAMUP_TEST_HANDOVER_OWNER") != "1" {
+		return
+	}
+	grant, err := inheritedUpdatePipe("TEAMUP_TEST_HANDOVER_GRANT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer grant.Close()
+	request, err := inheritedUpdatePipe("TEAMUP_TEST_HANDOVER_REQUEST")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer request.Close()
+	selected, err := currentProject()
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := acquireProject(selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if _, err := io.WriteString(grant, "dev\n"); err != nil {
+		t.Fatal(err)
+	}
+	serveUpdateHandover(request, grant)
+}
+
+func testUpdateParentDeath(t *testing.T, manager string, selected project.Project, requestStarted, finishRequest chan struct{}) {
+	t.Helper()
+	var resumeRequest sync.Once
+	resume := func() { resumeRequest.Do(func() { close(finishRequest) }) }
+	defer resume()
+	grantRead, grantWrite, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer grantRead.Close()
+	defer grantWrite.Close()
+	requestRead, requestWrite, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer requestRead.Close()
+	defer requestWrite.Close()
+	fixture, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	parent := exec.CommandContext(ctx, fixture, "-test.run=^TestUpdateHandoverPipeOwner$")
+	parent.Dir = selected.Root
+	parent.Env = append(parent.Environ(), "TEAMUP_TEST_HANDOVER_OWNER=1")
+	parent.Stderr = os.Stderr
+	if err := parentexit.Inherit(parent, grantWrite, "TEAMUP_TEST_HANDOVER_GRANT"); err != nil {
+		t.Fatal(err)
+	}
+	if err := parentexit.Inherit(parent, requestRead, "TEAMUP_TEST_HANDOVER_REQUEST"); err != nil {
+		t.Fatal(err)
+	}
+	if err := parent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	parentWaited := false
+	defer func() {
+		if !parentWaited {
+			_ = parent.Process.Kill()
+			_ = parent.Wait()
+		}
+	}()
+	_ = grantWrite.Close()
+	_ = requestRead.Close()
+
+	child := exec.CommandContext(ctx, manager, "update", continueUpdateArg)
+	child.Dir = selected.Root
+	var stdout, stderr bytes.Buffer
+	child.Stdout, child.Stderr = &stdout, &stderr
+	if err := parentexit.Inherit(child, grantRead, updateHandoverFD); err != nil {
+		t.Fatal(err)
+	}
+	if err := parentexit.Inherit(child, requestWrite, updateHandoverRequestFD); err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	_ = grantRead.Close()
+	_ = requestWrite.Close()
+	done := make(chan error, 1)
+	go func() { done <- child.Wait() }()
+	select {
+	case <-requestStarted:
+	case err := <-done:
+		t.Fatalf("continuation exited before pausing in the release request: %v\n%s%s", err, &stdout, &stderr)
+	case <-ctx.Done():
+		t.Fatal("continuation never reached the paused release request")
+	}
+	if err := parent.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = parent.Wait()
+	parentWaited = true
+	// Let the paused request return only after the lock and pipe owner died.
+	resume()
+
+	err = <-done
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("interrupted child exit = %v, want 1\n%s%s", err, &stdout, &stderr)
+	}
+	const want = "core: the update was interrupted; run teamup update again\n" +
+		"teamup.session-manager: the update was interrupted; run teamup update again\n" +
+		"teamup.webui: the update was interrupted; run teamup update again\n"
+	if got := stderr.String(); got != want || stdout.Len() != 0 {
+		t.Fatalf("interrupted child stdout = %q, stderr = %q, want only %q on stderr", &stdout, got, want)
+	}
+	select {
+	case <-requestStarted:
+		t.Fatal("child started another release request after its parent died")
+	default:
+	}
+	doc, err := toolchain.Read(selected.Root)
+	if err != nil || doc.Channel != "" || doc.Core.Version != "1.0.0" ||
+		doc.Plugins["teamup.session-manager"].Version != "1.0.0" || doc.Plugins["teamup.webui"].Version != "1.0.0" {
+		t.Fatalf("interrupted update changed the project selection: %+v, %v", doc, err)
+	}
+}
+
+func trustUpdateReleaseFixture(t *testing.T, server *httptest.Server) {
+	t.Helper()
+	trustServer(t, server)
+	t.Setenv("TEAMUP_TEST_UPDATE_CA", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})))
 }
 
 // updateReleaseTLSOverlay equips the versioned test launchers with the fake
