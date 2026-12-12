@@ -3,7 +3,7 @@ import {beginBrowserRename} from "./trusted-browser-helpers";
 import {expect,test,type Page,type BrowserContext}from './csp-test';
 import {spawn,execFileSync,type ChildProcess}from "node:child_process";
 import {createConnection}from "node:net";
-import {copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,writeFileSync,appendFileSync}from "node:fs";
+import {cpSync, copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,writeFileSync,appendFileSync}from "node:fs";
 import {join,resolve,relative,dirname,isAbsolute}from "node:path";
 import {fileURLToPath}from "node:url";
 const enabled=process.env.TEAMUP_RUN_TRUSTED_CLIENTS_REAL==="1";
@@ -63,6 +63,7 @@ test.beforeAll(async()=>{
  manager=join(bin,"teamup");const core=join(bin,"teamup-core"),webui=join(bundle,"teamup-webui");
  command("go",["build","-o",manager,"./cmd/teamup"],repoRoot);command("go",["build","-o",core,"./cmd/teamup-core"],repoRoot);command("go",["build","-o",webui,"./cmd/teamup-webui"],pluginRoot);
  copyFileSync(join(pluginRoot,"manifest.json"),join(bundle,"manifest.json"));copyFileSync(join(pluginRoot,"THIRD_PARTY_NOTICES.txt"),join(bundle,"THIRD_PARTY_NOTICES.txt"));
+ for(const dir of ["schemas","config-defaults"])cpSync(join(pluginRoot,dir),join(bundle,dir),{recursive:true});
  command(manager,["init",project],project);projectID=JSON.parse(readFileSync(join(project,".teamup","project.json"),"utf8")).project_id;
  writeFileSync(join(root,"ownership.json"),JSON.stringify({root,project,projectID,manager,core,webui,env_isolation:"Inherited TEAMUP_* removed; XDG dirs isolated; existing offline Go caches reused; HOME unchanged; no credentials copied."},null,2));
  command(manager,["install",core],project);command(manager,["install",bundle],project);command(manager,["start"],project);

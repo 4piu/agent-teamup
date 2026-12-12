@@ -97,9 +97,9 @@ function applyCandidateMigration50() {
 }
 test("address redirect then uploaded replacement: fingerprint, progress, provenance and restart", async ({page}) => {
   const first = room.servicePackage("1.0.0"), next = room.servicePackage("1.1.0");
-  const config = join(room.project, ".teamup/config/plugins"); mkdirSync(config, {recursive: true});
+  const config = join(room.project, ".teamup/config"); mkdirSync(config, {recursive: true});
   const state = join(room.root, "service-state"); mkdirSync(state);
-  writeFileSync(join(config, "fixture.configuration.json"), JSON.stringify({state_dir: state}), {mode: 0o600});
+  writeFileSync(join(config, "plugin.fixture.configuration.json"), JSON.stringify({state_dir: state}), {mode: 0o600});
   room.stopRoom(); room.startRoom(); // the room reads plugin configuration when it starts
   const panel = await openPlugins(page, room);
   await expect(panel.getByRole("heading", {name: "Install a plugin", exact: true})).toBeVisible();
@@ -138,9 +138,9 @@ test("address redirect then uploaded replacement: fingerprint, progress, provena
 });
 test("an installed plugin's row and Disable dialog use its package's display name", async ({page}) => {
   const file = room.servicePackage("1.0.0");
-  const config = join(room.project, ".teamup/config/plugins"); mkdirSync(config, {recursive: true});
+  const config = join(room.project, ".teamup/config"); mkdirSync(config, {recursive: true});
   const state = join(room.root, "service-state"); mkdirSync(state);
-  writeFileSync(join(config, "fixture.configuration.json"), JSON.stringify({state_dir: state}), {mode: 0o600});
+  writeFileSync(join(config, "plugin.fixture.configuration.json"), JSON.stringify({state_dir: state}), {mode: 0o600});
   room.stopRoom(); room.startRoom(); // the room reads plugin configuration when it starts
   const panel = await openPlugins(page, room);
   await choose(page, panel, file);

@@ -11,12 +11,12 @@ Run: `go test -tags acceptance ./acceptance/plugin-settings -count=1 -v`
 
 | Test | Cases | Route |
 |---|---|---|
-| `TestA1InstallWritesDefaults` | install writes one short file per plugin | CLI install, read `.teamup/config/` |
-| `TestA2PortSavedAndRoomLine` | page saves its port; room line and status screen | `web start`, `web stop`, `stop`, `start`, bare `teamup` |
-| `TestA3ListenHost` | `config set` running and stopped; any-address bind | CLI; GET from the machine's non-loopback IPv4 |
-| `TestA4Refusals` | refusals, file unchanged | CLI, room running and stopped |
-| `TestA5ListenOverride` | `--listen` is for this run only | CLI |
-| `TestA6ConfigShow` | text and `--json` listing | CLI |
-| `TestA7OldFolder` | `config/plugins/` refused visibly | CLI |
-| `TestA8InstallRefusals` | wrong schema key; shared short name | CLI install of a modified bundle |
-| `TestA9PortWriteRefused` | port write refused with 500 | real launcher on its bootstrap, real room behind a pass-through proxy that answers only the port `PUT` with 500 |
+| `TestInstallWritesPluginSettingsFiles` | install writes one short file per plugin | CLI install, read `.teamup/config/` |
+| `TestPageSavesItsPortAndRoomLineShowsIt` | page saves its port; room line and status screen | `web start`, `web stop`, `stop`, `start`, bare `teamup` |
+| `TestListenHostSetRunningAndStopped` | `config set` running and stopped; any-address bind | CLI; GET from the machine's non-loopback IPv4 |
+| `TestSettingRefusalsLeaveTheFileAlone` | refusals, file unchanged | CLI, room running and stopped |
+| `TestListenOverrideIsForOneRun` | `--listen` is for this run only | CLI |
+| `TestConfigShowListsPluginSettings` | text and `--json` listing | CLI |
+| `TestOldPluginFolderIsRefused` | `config/plugins/` refused visibly | CLI |
+| `TestInstallRefusalsChangeNothing` | wrong schema key; shared short name | CLI install of a modified bundle |
+| `TestRefusedPortWriteKeepsServing` | port write refused with 500 | real launcher on its bootstrap, real room behind a pass-through proxy that answers only the port `PUT` with 500 |

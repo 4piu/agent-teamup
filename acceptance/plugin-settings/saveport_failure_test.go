@@ -39,11 +39,11 @@ func (l *lockedLog) String() string {
 	return l.buf.String()
 }
 
-// A-9: the room refuses the port write (a proxy answers 500 for that one
+// the room refuses the port write (a proxy answers 500 for that one
 // request). The real launcher talks to the real room through the proxy; every
 // other request is passed through unchanged. The page serves, the stated line
 // prints, and the file keeps port 0.
-func TestA9PortWriteRefused(t *testing.T) {
+func TestRefusedPortWriteKeepsServing(t *testing.T) {
 	s := newSandbox(t)
 	s.installPlugins("session-manager", "webui")
 	s.must("start")
@@ -128,8 +128,8 @@ func TestA9PortWriteRefused(t *testing.T) {
 	cmd.Env = append(append([]string{}, s.env...), "TEAMUP_CLIENT_BOOTSTRAP_FD=3", "PATH="+bin+":"+os.Getenv("PATH"))
 	cmd.ExtraFiles = []*os.File{input}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	var log lockedLog
-	cmd.Stdout, cmd.Stderr = &log, &log
+	var log, stderrLog lockedLog
+	cmd.Stdout, cmd.Stderr = &log, io.MultiWriter(&log, &stderrLog)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -181,11 +181,11 @@ func TestA9PortWriteRefused(t *testing.T) {
 	}
 	line := regexp.MustCompile(fmt.Sprintf(`Couldn't save port %d in plugin\.webui\.json: .+\. The next start picks a free port again\.`, bound))
 	deadline = time.Now().Add(10 * time.Second)
-	for !line.MatchString(log.String()) && time.Now().Before(deadline) {
+	for !line.MatchString(stderrLog.String()) && time.Now().Before(deadline) {
 		time.Sleep(100 * time.Millisecond)
 	}
-	if !line.MatchString(log.String()) {
-		t.Fatalf("launcher printed no `Couldn't save port %d in plugin.webui.json: <reason>. The next start picks a free port again.`:\n%s", bound, log.String())
+	if !line.MatchString(stderrLog.String()) {
+		t.Fatalf("launcher printed no `Couldn't save port %d in plugin.webui.json: <reason>. The next start picks a free port again.` on stderr:\nstderr:\n%s\nstdout and stderr:\n%s", bound, stderrLog.String(), log.String())
 	}
 	mu.Lock()
 	seen := append([]string(nil), refusedBodies...)

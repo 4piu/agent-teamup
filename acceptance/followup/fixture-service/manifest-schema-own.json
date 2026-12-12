@@ -54,6 +54,6 @@
     "files": "Reads command files from and writes results to the test-owned state directory named in its own configuration section."
   },
   "config_schemas": {
-    "plugins/fu.changes.json": "schema.json"
+    "plugin.fu.changes.json": "schema.json"
   }
 }

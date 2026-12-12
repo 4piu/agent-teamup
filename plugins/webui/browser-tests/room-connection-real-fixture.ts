@@ -51,6 +51,7 @@ export class RealBrowserRoom {
     copyFileSync(required("TEAMUP_REAL_BROWSER_CORE_BIN"), this.core, 0);
     copyFileSync(required("TEAMUP_REAL_BROWSER_WEBUI_BIN"), this.webui, 0);
     for (const name of ["manifest.json", "THIRD_PARTY_NOTICES.txt"]) copyFileSync(join(this.productPluginRoot, name), join(this.bundle, name));
+    for (const dir of ["schemas", "config-defaults"]) cpSync(join(this.productPluginRoot, dir), join(this.bundle, dir), {recursive: true}); // the packaged settings schema and defaults
     for (const path of [this.manager, this.core, this.webui]) execFileSync("chmod", ["0700", path]);
   }
 

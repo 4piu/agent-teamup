@@ -50,7 +50,7 @@ export class PluginReleaseServer {
     const manifest = JSON.parse(readFileSync(join(source, "manifest.json"), "utf8")); manifest.plugin_version = version;
     writeFileSync(join(bundle, "manifest.json"), JSON.stringify(manifest));
     copyFileSync(join(source, manifest.entrypoint.executable), join(bundle, manifest.entrypoint.executable));
-    for (const extra of ["schemas", "THIRD_PARTY_NOTICES.txt"]) if (existsSync(join(source, extra))) cpSync(join(source, extra), join(bundle, extra), {recursive: true});
+    for (const extra of ["schemas", "config-defaults", "THIRD_PARTY_NOTICES.txt"]) if (existsSync(join(source, extra))) cpSync(join(source, extra), join(bundle, extra), {recursive: true});
     const filename = `teamup-${name}_${version}_linux_amd64.tar.gz`, path = join(this.root, filename);
     execFileSync("tar", ["-czf", path, "-C", this.root, bundleName]);
     const bytes = readFileSync(path); this.assets.set(`/${filename}`, bytes);

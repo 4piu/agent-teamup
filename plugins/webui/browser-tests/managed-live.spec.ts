@@ -3,7 +3,7 @@ import {pairFromTerminal} from "./auth-helpers";
 import {expect, test, type Page} from "./csp-test";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 import {execFileSync, spawn, type ChildProcess} from "node:child_process";
-import {copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {cpSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {delimiter, dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -163,6 +163,7 @@ test.beforeAll(async () => {
   process.env.PATH = `${binaries}${delimiter}${process.env.PATH ?? ""}`;
   for (const [root, bundle] of [[managerRoot, managerBundle], [pluginRoot, webuiBundle]]) {
     for (const name of ["manifest.json", "THIRD_PARTY_NOTICES.txt"]) copyFileSync(join(root, name), join(bundle, name));
+    for (const dir of ["schemas", "config-defaults"]) cpSync(join(root, dir), join(bundle, dir), {recursive: true}); // the packaged settings schema and defaults
   }
   teamup("init", project);
   teamup("install", core);

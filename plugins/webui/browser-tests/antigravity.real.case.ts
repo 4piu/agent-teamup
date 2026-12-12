@@ -17,13 +17,13 @@ class AntigravityRoom extends RealBrowserRoom {
     const source = resolve(plugin, "../..", "plugins/session-manager");
     cpSync(join(source, "schemas"), join(bundle, "schemas"), {recursive:true});
     for (const name of ["manifest.json", "THIRD_PARTY_NOTICES.txt"]) copyFileSync(join(source, name), join(bundle, name));
+    cpSync(join(source, "config-defaults"), join(bundle, "config-defaults"), {recursive:true});
     copyFileSync(process.env.ANTIGRAVITY_HOST_BIN!, join(bundle, "teamup-session-manager"));
     this.fake = join(this.root, "bin", "agy");
     copyFileSync(resolve(plugin, "../../acceptance/antigravity/fake-agy.py"), this.fake);
     if (process.env.ANTIGRAVITY_NATIVE_MODELS) copyFileSync(process.env.ANTIGRAVITY_NATIVE_MODELS, join(dirname(this.fake), "native-models.tsv"));
     const config = join(this.project, ".teamup/config");
-    mkdirSync(join(config, "plugins"), {recursive:true});
-    writeFileSync(join(config, "plugins/teamup.session-manager.json"), JSON.stringify({
+    writeFileSync(join(config, "plugin.session-manager.json"), JSON.stringify({
       claude_binary:"/bin/false", codex_binary:"/bin/false", copilot_binary:"/bin/false", opencode_binary:"/bin/false",
       antigravity_binary:this.fake, teamup_binary:this.manager
     }), {mode:0o600});

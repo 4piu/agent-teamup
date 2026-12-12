@@ -1,7 +1,7 @@
 import {expect, test} from "./csp-test";
 import {spawn, execFileSync, type ChildProcess} from "node:child_process";
 import {createHash} from "node:crypto";
-import {copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {cpSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {join, resolve} from "node:path";
 import {pairFromTerminal} from "./auth-helpers";
 
@@ -43,6 +43,7 @@ test.beforeAll(async () => {
   run("go", ["build", "-o", core, "./cmd/teamup-core"], source!);
   run("go", ["build", "-o", join(bundle, "teamup-webui"), "./cmd/teamup-webui"], join(source!, "plugins/webui"));
   for (const name of ["manifest.json", "THIRD_PARTY_NOTICES.txt"]) copyFileSync(join(source!, "plugins/webui", name), join(bundle, name));
+  for (const dir of ["schemas", "config-defaults"]) cpSync(join(source!, "plugins/webui", dir), join(bundle, dir), {recursive: true}); // the packaged settings schema and defaults
   writeFileSync(join(evidence!, "build.json"), JSON.stringify({productHead, root,
     sha256: Object.fromEntries([manager, core, join(bundle, "teamup-webui")].map(path => [path, createHash("sha256").update(readFileSync(path)).digest("hex")])),
     assets: "embedded committed assets; no frontend rebuild", modelCalls: 0}, null, 2));

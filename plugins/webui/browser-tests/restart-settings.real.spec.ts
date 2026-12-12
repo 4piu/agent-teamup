@@ -15,8 +15,8 @@ test.beforeEach(async({page},info)=>{
 });
 test.afterEach(async({},info)=>{await info.attach("attachment-settings-restart-reads.json",{body:JSON.stringify({stage:"room and page",reads},null,2),contentType:"application/json"});if(room)await room.cleanup();});
 async function setPolicy(value:string|undefined,info:TestInfo){
- const directory=join(room.project,".teamup","config","plugins");mkdirSync(directory,{recursive:true,mode:0o700});
- writeFileSync(join(directory,"teamup.session-manager.json"),JSON.stringify(value===undefined?{}:{restart_policy:{default:value}}),{mode:0o600});
+ const directory=join(room.project,".teamup","config");mkdirSync(directory,{recursive:true,mode:0o700});
+ writeFileSync(join(directory,"plugin.session-manager.json"),JSON.stringify(value===undefined?{}:{restart_policy:{default:value}}),{mode:0o600});
  const op=await room.coreCall<{session_handle:string}>("POST","/v1/sessions/operator",{attach_human:false,connector_protocol:1});expect(op.status,"setup: operator bootstrap").toBe(201);
  try{
   const reload=await room.coreCall<{outcome:string}>("POST","/v1/config:reload",undefined,op.body.session_handle);expect(reload.status,"setup: plugin reload").toBe(200);expect(reload.body.outcome,"setup: plugin section applied").toBe("applied");

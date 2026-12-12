@@ -122,7 +122,7 @@ for (const outcome of ["applied", "unchanged", "refused"] as const) test(`Reload
     writeFileSync(settingsFile(), '{"format_version":2,"connection_timeout_ms":"broken"}');
     // the real provider refuses the plugin override and
     // Settings retains its complete, localized field problem line.
-    const pluginFile = join(room.project, ".teamup", "config", "plugins", "teamup.session-manager.json");
+    const pluginFile = join(room.project, ".teamup", "config", "plugin.session-manager.json");
     mkdirSync(dirname(pluginFile), {recursive: true});
     writeFileSync(pluginFile, JSON.stringify({codex_binary: "x".repeat(1025)}));
   }
@@ -137,7 +137,7 @@ for (const outcome of ["applied", "unchanged", "refused"] as const) test(`Reload
   await expect(panel).toContainText(outcome === "applied" ? "Reloaded." : "Reload refused:");
   expect(result.outcome).toBe(outcome); if (outcome === "refused") for (const problem of result.problems) await expect(panel).toContainText(problem);
   if (outcome === "refused") {
-    const problem = "plugins/teamup.session-manager.json: /codex_binary: maxLength: got 1,025, want 1,024";
+    const problem = "plugin.session-manager.json: /codex_binary: maxLength: got 1,025, want 1,024";
     expect(result.problems, "settings-refusals-3: real reload includes the exact plugin refusal").toContain(problem);
     await expect(panel).toContainText(problem);
   }

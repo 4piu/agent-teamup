@@ -6,7 +6,7 @@ import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 import {chooseStatus, openProjectRename} from "./preference-controls";
 import {execFileSync, spawn, type ChildProcess} from "node:child_process";
 import {createHash} from "node:crypto";
-import {copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {cpSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {request as unixRequest} from "node:http";
 import {tmpdir} from "node:os";
 import {dirname, join, resolve} from "node:path";
@@ -112,6 +112,7 @@ test.beforeAll(async () => {
   run("go", ["build", "-o", join(bundle, "teamup-webui"), "./cmd/teamup-webui"], pluginRoot);
   copyFileSync(join(pluginRoot, "manifest.json"), join(bundle, "manifest.json"));
   copyFileSync(join(pluginRoot, "THIRD_PARTY_NOTICES.txt"), join(bundle, "THIRD_PARTY_NOTICES.txt"));
+  for (const dir of ["schemas", "config-defaults"]) cpSync(join(pluginRoot, dir), join(bundle, dir), {recursive: true}); // the packaged settings schema and defaults
   teamup("init", project);
   teamup("install", core);
   teamup("install", bundle);

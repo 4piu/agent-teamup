@@ -108,8 +108,8 @@ export class PluginPageRoom extends RealBrowserRoom {
   }
   async startTwoWorkers(): Promise<{operator: string; memberIDs: string[]}> {
     const fake = join(this.root, "bin", "fake-claude"); copyFileSync(required("PLUGINPAGE_FAKE_CLAUDE"), fake);
-    const config = join(this.project, ".teamup/config"); mkdirSync(join(config, "plugins"), {recursive: true});
-    writeFileSync(join(config, "plugins/teamup.session-manager.json"), JSON.stringify({claude_binary: fake, restart_policy: {default: "last_state"}}), {mode: 0o600});
+    const config = join(this.project, ".teamup/config"); mkdirSync(config, {recursive: true});
+    writeFileSync(join(config, "plugin.session-manager.json"), JSON.stringify({claude_binary: fake, restart_policy: {default: "last_state"}}), {mode: 0o600});
     writeFileSync(join(config, "templates.json"), JSON.stringify({"pp-worker": {adapter: "claude-stream-json", model: "sonnet", reasoning_effort: "medium"}}), {mode: 0o600});
     // Restart the scratch room to load the plugin-owned launch configuration.
     this.stopRoom(); this.startRoom();

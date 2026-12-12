@@ -23,8 +23,8 @@ func wantJSON(t *testing.T, raw string) map[string]any {
 	return m
 }
 
-// A-1: a fresh project's installs write one short file per plugin.
-func TestA1InstallWritesDefaults(t *testing.T) {
+// a fresh project's installs write one short file per plugin.
+func TestInstallWritesPluginSettingsFiles(t *testing.T) {
 	s := newSandbox(t)
 	s.installPlugins("session-manager", "webui")
 	names := s.configNames()
@@ -67,8 +67,8 @@ func TestA1InstallWritesDefaults(t *testing.T) {
 	}
 }
 
-// A-2: the page saves the port it picked, and the room line shows it.
-func TestA2PortSavedAndRoomLine(t *testing.T) {
+// the page saves the port it picked, and the room line shows it.
+func TestPageSavesItsPortAndRoomLineShowsIt(t *testing.T) {
 	s := newSandbox(t)
 	s.installPlugins("session-manager", "webui")
 	s.must("start")
@@ -105,9 +105,9 @@ func TestA2PortSavedAndRoomLine(t *testing.T) {
 	}
 }
 
-// A-3: a listen host set with the room running and stopped, then the page
+// a listen host set with the room running and stopped, then the page
 // binds every address and answers on another address of the machine.
-func TestA3ListenHost(t *testing.T) {
+func TestListenHostSetRunningAndStopped(t *testing.T) {
 	s := newSandbox(t)
 	s.installPlugins("session-manager", "webui")
 	other := otherAddress(t)
@@ -143,8 +143,8 @@ func TestA3ListenHost(t *testing.T) {
 	}
 }
 
-// A-4: refusals name the file and key and leave the file alone.
-func TestA4Refusals(t *testing.T) {
+// refusals name the file and key and leave the file alone.
+func TestSettingRefusalsLeaveTheFileAlone(t *testing.T) {
 	for _, running := range []bool{true, false} {
 		name := "stopped"
 		if running {
@@ -160,8 +160,8 @@ func TestA4Refusals(t *testing.T) {
 			for _, c := range []struct{ key, value string }{{"webui.port", "70000"}, {"webui.colour", "red"}} {
 				out, errOut := s.refused("config", "set", c.key, c.value)
 				field := strings.TrimPrefix(c.key, "webui.")
-				if problemLine(out+"\n"+errOut, "plugin.webui.json", field) == "" {
-					t.Fatalf("%s: no problem line naming plugin.webui.json and %s:\n%s%s", c.key, field, out, errOut)
+				if problemLine(errOut, "plugin.webui.json", field) == "" {
+					t.Fatalf("%s: no problem line on stderr naming plugin.webui.json and %s:\nstdout:\n%s\nstderr:\n%s", c.key, field, out, errOut)
 				}
 			}
 			_, errOut := s.refused("config", "set", "nosuch.key", "1")
@@ -175,8 +175,8 @@ func TestA4Refusals(t *testing.T) {
 	}
 }
 
-// A-5: --listen overrides this run only.
-func TestA5ListenOverride(t *testing.T) {
+// --listen overrides this run only.
+func TestListenOverrideIsForOneRun(t *testing.T) {
 	s := newSandbox(t)
 	s.installPlugins("session-manager", "webui")
 	s.must("start")
@@ -195,8 +195,8 @@ func TestA5ListenOverride(t *testing.T) {
 	}
 }
 
-// A-6: config show lists every plugin key in the stated form.
-func TestA6ConfigShow(t *testing.T) {
+// config show lists every plugin key in the stated form.
+func TestConfigShowListsPluginSettings(t *testing.T) {
 	s := newSandbox(t)
 	s.installPlugins("session-manager", "webui")
 	s.must("start")
@@ -295,8 +295,8 @@ func TestA6ConfigShow(t *testing.T) {
 	}
 }
 
-// A-7: the old folder is refused visibly and nothing in it applies.
-func TestA7OldFolder(t *testing.T) {
+// the old folder is refused visibly and nothing in it applies.
+func TestOldPluginFolderIsRefused(t *testing.T) {
 	s := newSandbox(t)
 	s.installPlugins("session-manager", "webui")
 	old := filepath.Join(s.project, ".teamup", "config", "plugins")
@@ -370,8 +370,8 @@ func (s *sandbox) bundleWithManifest(from, id string, schemaKey string) string {
 	return renamed
 }
 
-// A-8: a wrong schema key and a shared short name are refused before any change.
-func TestA8InstallRefusals(t *testing.T) {
+// a wrong schema key and a shared short name are refused before any change.
+func TestInstallRefusalsChangeNothing(t *testing.T) {
 	s := newSandbox(t)
 	s.installPlugins("session-manager", "webui")
 	before := snapshot(t, filepath.Join(s.project, ".teamup"))

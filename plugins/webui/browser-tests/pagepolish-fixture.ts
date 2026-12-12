@@ -1,6 +1,6 @@
 // One scratch room and Web UI built from this checkout.
 import {execFileSync, spawn, type ChildProcess} from "node:child_process";
-import {appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {cpSync, appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {request as unixRequest} from "node:http";
 import {tmpdir} from "node:os";
 import {dirname, join, resolve} from "node:path";
@@ -59,6 +59,7 @@ export class PolishRoom {
       this.run("go", ["build", "-o", join(bundle, "teamup-webui"), "./cmd/teamup-webui"], pluginRoot);
     }
     for (const name of ["manifest.json", "THIRD_PARTY_NOTICES.txt"]) copyFileSync(join(pluginRoot, name), join(bundle, name));
+    for (const dir of ["schemas", "config-defaults"]) cpSync(join(pluginRoot, dir), join(bundle, dir), {recursive: true}); // the packaged settings schema and defaults
     this.teamup("init", this.project); this.teamup("install", core); this.teamup("install", bundle);
     this.teamup("start");
     this.roomID = (JSON.parse(readFileSync(join(this.project, ".teamup", "project.json"), "utf8")) as {project_id: string}).project_id;
