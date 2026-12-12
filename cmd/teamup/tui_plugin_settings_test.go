@@ -63,3 +63,32 @@ func TestMenuPluginNumberKeepsFractionalUnits(t *testing.T) {
 		t.Fatalf("value = %q, error = %v", value, err)
 	}
 }
+
+func TestMenuPluginPortRoundTripsExponentNotation(t *testing.T) {
+	m := menuFixture(t)
+	m.tab = pluginsTab
+	m.data.config.Revision = "revision"
+	m.data.plugins = []plugins.PluginStatus{{PluginID: "teamup.webui", ComponentKind: plugins.ComponentClient}}
+	m.data.pluginSettings = map[string]configprovider.PluginSettingsSection{
+		"teamup.webui": {Short: "webui", Entries: []configprovider.PluginSetting{
+			{Key: "port", Title: "Page port", Kind: "integer", Unit: "port", Value: json.RawMessage("4.4581e4")},
+		}},
+	}
+	menuEnter(t, m, "teamup.webui")
+	row := menuRow(t, m, "setting:port")
+	if row.value != "44581" {
+		t.Errorf("port row = %q, want 44581", row.value)
+	}
+	menuEnter(t, m, row.id)
+	if got := m.input.Value(); got != "44581" {
+		t.Errorf("port input = %q, want 44581", got)
+	}
+	menuSpecial(m, tea.KeyEnter)
+	if m.cancel == nil {
+		t.Fatalf("unchanged port did not save: %s", m.result)
+	}
+	t.Cleanup(m.cancel)
+	if !slices.Equal(m.command.args, []string{"config", "set", "webui.port", "44581"}) {
+		t.Fatalf("save: %+v", m.command)
+	}
+}

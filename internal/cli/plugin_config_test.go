@@ -55,7 +55,7 @@ func addTestPluginSettings(t *testing.T, root, id, file, schema string) {
 func TestStoppedConfigSetsTheLongestPluginPrefixAndDisplaysSchemaOrder(t *testing.T) {
 	file, run := stoppedProject(t)
 	root := filepath.Dir(filepath.Dir(filepath.Dir(file)))
-	const schema = `{"type":"object","additionalProperties":false,"properties":{"size":{"type":"integer","title":"Size","description":"The number of items to show.","default":3,"minimum":1,"maximum":5,"x-teamup-unit":"count"},"label":{"type":"string","title":"Label","description":"The label shown above the items.","default":"List"}}}`
+	const schema = `{"type":"object","additionalProperties":false,"properties":{"size":{"type":"integer","title":"Size","description":"The number of items to show.","default":3,"minimum":1,"maximum":5,"x-teamup-unit":"count"},"label":{"type":"string","title":"Label","description":"The label shown above the items.","default":"List","x-teamup-unit":"widgets"}}}`
 	digest := strings.Repeat("0", 64)
 	if err := toolchain.Create(root, toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
 		Core: toolchain.Core{Source: "local", SourceRef: root, Version: "fixture", Commit: "fixture", BuildTime: "fixture", ExecutableSHA256: digest}}); err != nil {
@@ -100,6 +100,9 @@ func TestStoppedConfigSetsTheLongestPluginPrefixAndDisplaysSchemaOrder(t *testin
 	if size.Key != "size" || size.Kind != "integer" || string(size.Value) != "5" || string(size.Default) != "3" || size.Title != "Size" ||
 		size.Unit != "count" || string(size.Minimum) != "1" || string(size.Maximum) != "5" {
 		t.Fatalf("size entry: %+v", size)
+	}
+	if label := plugin.Entries[1]; label.Key != "label" || label.Unit != "" {
+		t.Fatalf("label entry: %+v", label)
 	}
 	t.Run("running room uses the full ID and reports each problem", func(t *testing.T) {
 		var routes []string

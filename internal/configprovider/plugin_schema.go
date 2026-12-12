@@ -68,7 +68,11 @@ func PluginSettings(schema, values []byte) ([]PluginSetting, error) {
 			return nil, fmt.Errorf("%s: %w", key, err)
 		}
 		entry := property.PluginSetting
-		entry.Key, entry.Value, entry.Unit = key, saved[key], property.DeclaredUnit
+		entry.Key, entry.Value, entry.Unit = key, saved[key], ""
+		switch property.DeclaredUnit {
+		case "duration_ms", "bytes", "count", "port":
+			entry.Unit = property.DeclaredUnit
+		}
 		entry.Kind = "other"
 		var kind string
 		if property.Enum == nil && property.Const == nil && json.Unmarshal(property.Type, &kind) == nil {

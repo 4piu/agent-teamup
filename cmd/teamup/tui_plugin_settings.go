@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"math/big"
 	"strconv"
 	"strings"
 
@@ -69,13 +70,25 @@ func tuiPluginValue(raw json.RawMessage, unit string) string {
 	case string(raw) == "false":
 		return "Off"
 	}
-	if n, err := json.Number(raw).Int64(); err == nil {
+	if n, ok := tuiPluginInteger(raw); ok {
 		return tuiFormatNumber(n, unit, nil)
 	}
 	if units := tuiUnits(unit); len(units) != 0 && strings.ContainsRune("-0123456789", rune(raw[0])) {
 		return string(raw) + " " + units[0].name + "s"
 	}
 	return string(raw)
+}
+
+// JSON Schema accepts decimal and exponent spellings of whole numbers.
+func tuiPluginInteger(raw json.RawMessage) (int64, bool) {
+	if n, err := json.Number(raw).Int64(); err == nil {
+		return n, true
+	}
+	value, ok := new(big.Rat).SetString(string(raw))
+	if !ok || !value.IsInt() || !value.Num().IsInt64() {
+		return 0, false
+	}
+	return value.Num().Int64(), true
 }
 
 func (m *tuiModel) editPluginSetting(key string, setting configprovider.PluginSetting) tea.Cmd {
@@ -97,7 +110,7 @@ func (m *tuiModel) editPluginSetting(key string, setting configprovider.PluginSe
 		})
 	default:
 		factor := int64(1)
-		if current, err := json.Number(setting.Value).Int64(); err == nil {
+		if current, ok := tuiPluginInteger(setting.Value); ok {
 			factor = tuiDisplayUnit(current, setting.Unit).factor
 		}
 		return m.edit(setting.Title, tuiPluginValue(setting.Value, setting.Unit), func(text string) tea.Cmd {

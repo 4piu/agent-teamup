@@ -33,3 +33,26 @@ func TestPluginSettingsKindsUseOnlyUnconstrainedScalarTypes(t *testing.T) {
 		t.Fatalf("applied and fallback values: %+v", entries)
 	}
 }
+
+func TestPluginSettingsOmitsUnknownUnits(t *testing.T) {
+	schema := []byte(`{"properties":{
+		"duration":{"type":"integer","x-teamup-unit":"duration_ms"},
+		"size":{"type":"integer","x-teamup-unit":"bytes"},
+		"items":{"type":"integer","x-teamup-unit":"count"},
+		"port":{"type":"integer","x-teamup-unit":"port"},
+		"custom":{"type":"integer","x-teamup-unit":"widgets","unit":"port"},
+		"plain":{"type":"integer","unit":"port"}
+	}}`)
+	entries, err := PluginSettings(schema, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var units []string
+	for _, entry := range entries {
+		units = append(units, entry.Unit)
+	}
+	want := []string{"duration_ms", "bytes", "count", "port", "", ""}
+	if !reflect.DeepEqual(units, want) {
+		t.Fatalf("setting units = %q, want %q", units, want)
+	}
+}
