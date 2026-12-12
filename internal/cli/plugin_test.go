@@ -193,3 +193,39 @@ func assertPluginJSONError(t *testing.T, args []string, wantExit int, wantCode, 
 		t.Fatalf("diagnostic leaked %q: %s", redacted, stderr.String())
 	}
 }
+
+func TestPluginStatusShowsPlainAvailability(t *testing.T) {
+	for _, tc := range []struct {
+		raw, state, detail string
+	}{
+		{"", "Enabled · Running", ""},
+		{"ready", "Enabled · Running", "ready"},
+		{"awaiting_health", "Enabled · Running, starting", "starting"},
+		{"not_ready", "Enabled · Running, not ready", "not ready"},
+		{"offline", "Enabled · Running, offline", "offline"},
+		{"stale", "Enabled · Running, not answering", "not answering"},
+		{"future_state", "Enabled · Running, status unknown", "status unknown"},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			plugin := map[string]any{
+				"plugin_id": "fixture.service", "enabled": true, "runtime_state": "running",
+				"service_availability": tc.raw,
+			}
+			var stdout, stderr bytes.Buffer
+			list := map[string]any{"plugins": []any{plugin}}
+			if code := writeProjectPluginHuman(&stdout, &stderr, "status", list); code != ExitOK ||
+				stdout.String() != "fixture.service\t"+tc.state+"\tnone\n" {
+				t.Errorf("list: exit %d, output %q, diagnostic %q", code, stdout.String(), stderr.String())
+			}
+			stdout.Reset()
+			detail := map[string]any{"plugin": plugin}
+			if code := writeProjectPluginHuman(&stdout, &stderr, "status", detail); code != ExitOK ||
+				!strings.Contains(stdout.String(), "State: "+tc.state+"\n") {
+				t.Errorf("detail: exit %d, output %q, diagnostic %q", code, stdout.String(), stderr.String())
+			}
+			if tc.detail != "" && !strings.Contains(stdout.String(), "Service availability: "+tc.detail+"\n") {
+				t.Errorf("missing plain availability %q in %q", tc.detail, stdout.String())
+			}
+		})
+	}
+}

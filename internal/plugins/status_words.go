@@ -19,7 +19,7 @@ func PluginStateWords(status PluginStatus, webAddress string) string {
 	case status.RuntimeState == RuntimeRunning:
 		words := "Enabled · Running"
 		if status.ServiceAvailability != "" && status.ServiceAvailability != ServiceAvailabilityReady {
-			words += ", " + string(status.ServiceAvailability)
+			words += ", " + ServiceAvailabilityWords(status.ServiceAvailability)
 		}
 		return words
 	default:
@@ -31,5 +31,23 @@ func PluginStateWords(status PluginStatus, webAddress string) string {
 			words += " — " + status.RuntimeReason
 		}
 		return words
+	}
+}
+
+// ServiceAvailabilityWords formats the availability shown in human status output.
+func ServiceAvailabilityWords(availability ServiceAvailability) string {
+	switch availability {
+	case ServiceAvailabilityAwaitingHealth:
+		return "starting"
+	case ServiceAvailabilityNotReady:
+		return "not ready"
+	case ServiceAvailabilityOffline:
+		return "offline"
+	case ServiceAvailabilityStale:
+		return "not answering"
+	case ServiceAvailabilityReady:
+		return "ready"
+	default:
+		return "status unknown"
 	}
 }
