@@ -1,5 +1,7 @@
 import { expect, test, type Locator, type Page } from "./csp-test";
 import { workerFixture, fixtureHost, openAddWorker, mock } from "./worker-fixture";
+import AxeBuilder from "./axe";
+import { expectLayoutBounds } from "./bounds";
 // at These are caller cases; real-server
 // acceptance requires the reviewed combined candidate and committed assets.
 test.afterEach(async ({ request }) => { await request.post(`${mock}/test/reset`); });
@@ -39,6 +41,80 @@ const status = {
     many_hosts: "More than one agent manager found. Can't choose yet.",
     no_template: "No template uses an app on this machine."
 };
+const noApp = "No app for agents is installed here. Install Codex, Claude Code, OpenCode, Copilot or Antigravity, then try again.";
+const builtInAdapters = {
+    codex: "codex-app-server",
+    claude: "claude-stream-json",
+    opencode: "opencode-service",
+    copilot: "copilot-acp",
+    antigravity: "antigravity-acp"
+};
+
+test.describe("First-run app choices", () => {
+    for (const mode of ["create", "add_existing"] as const) {
+        for (const choices of ["no applied templates", "only Claude Code available", "all apps unavailable"] as const) {
+            const dialogName = mode === "create" ? "Create agent" : "Add existing conversation";
+
+            test(`${dialogName} with ${choices}`, async ({ page }, info) => {
+                const hasBuiltIns = choices !== "no applied templates";
+                const hasAvailableApp = choices === "only Claude Code available";
+                const fixture = await workerFixture(page);
+                fixture.templates = hasBuiltIns ? Object.fromEntries(Object.entries(builtInAdapters).map(([name, adapter]) => [
+                    name, { adapter, sandbox: "danger-full-access", approval_policy: "never" }
+                ])) : {};
+                const [host] = fixture.hosts;
+                const claudeReason = "Claude Code couldn't answer the agent manager. Check that Claude Code is running on this host.";
+                const codexReason = "Codex isn't installed on this host.";
+                const unavailable = (adapter: string, reason: string) => ({
+                    adapter, available: false, unavailable_reason: reason,
+                    capabilities: { compact: false, stop_task: false, change_model: false },
+                    models: [], default_model: null, default_effort: null, remove_options: [], candidates: []
+                });
+                const adapters = choices === "all apps unavailable" ? [unavailable(builtInAdapters.claude, claudeReason)] : host.report.adapters;
+                const hostReport = { ...host, report: { ...host.report, adapters: [...adapters, unavailable(builtInAdapters.codex, codexReason)] } };
+                await page.route(url => url.pathname.endsWith("/api/v1/hosts"), route => route.fulfill({ json: { hosts: [hostReport] } }));
+                const registered = await page.request.post(`${mock}/test/hosts`, { data: { hosts: [hostReport] } });
+                expect(registered.ok()).toBe(true);
+
+                const dialog = await openAddWorker(page, mode);
+                const template = select(dialog, "Template");
+                const statusLine = dialog.getByRole("status");
+                if (hasAvailableApp) {
+                    await expect(template).toBeEnabled();
+                    await expect(template.locator("option")).toHaveText(["claude"]);
+                    await expect(template).toHaveValue("claude");
+                    await expect(dialog.getByText("App: Claude Code", { exact: true })).toBeVisible();
+                    await expect(statusLine).toHaveText(`${codexReason} Trying again…`);
+                } else {
+                    const reason = hasBuiltIns ? `${codexReason} Trying again… ${claudeReason} Trying again…` : noApp;
+                    await expect(statusLine).toHaveText(reason);
+                    await expect(statusLine).toBeVisible();
+                    await expect(dialog.getByRole("button", { name: mode === "create" ? "Create" : "Add", exact: true })).toBeDisabled();
+                    if (page.viewportSize()!.width === 390) {
+                        const geometry = await statusLine.evaluate(element => ({
+                            horizontalOverflow: element.scrollWidth - element.clientWidth,
+                            verticalOverflow: element.scrollHeight - element.clientHeight,
+                            height: element.clientHeight,
+                            lineHeight: Number.parseFloat(getComputedStyle(element).lineHeight)
+                        }));
+                        expect(geometry.horizontalOverflow, "blocking status fits without ellipsis").toBeLessThanOrEqual(1);
+                        expect(geometry.verticalOverflow, "all status lines fit").toBeLessThanOrEqual(1);
+                        expect(geometry.height, "blocking status wraps").toBeGreaterThan(geometry.lineHeight);
+                    }
+                }
+
+                const scope = ".add-agent[role=dialog][data-open]";
+                await expect(page.locator(scope)).toHaveCount(1);
+                await dialog.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished.catch(() => undefined))));
+                await expectLayoutBounds(page, info, info.title, scope);
+                const scan = await new AxeBuilder({ page }).include(scope).options({ resultTypes: ["violations"] }).analyze();
+                expect(scan.violations).toEqual([]);
+                expect(fixture.posts).toHaveLength(0);
+            });
+        }
+    }
+});
+
 for (const mode of ["create", "add_existing"] as const) {
     for (const state of ["ready", "failed", "no_host", "many_hosts", "no_template"] as const) {
         test(`${mode} keeps its form, draft and geometry from loading to ${state}`, async ({ page }) => {
