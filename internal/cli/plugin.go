@@ -347,9 +347,6 @@ func writeProjectPluginHuman(stdout, stderr io.Writer, operation string, output 
 		_, _ = fmt.Fprintf(stdout, "Enabled: %t\n", enabled)
 	}
 	if availability, ok := plugin["service_availability"].(string); ok && availability != "" {
-		if operation == "status" {
-			availability = plugins.ServiceAvailabilityWords(plugins.ServiceAvailability(availability))
-		}
 		_, _ = fmt.Fprintf(stdout, "Service availability: %s\n", availability)
 	}
 	if failure, ok := plugin["last_failure"].(string); ok && failure != "" {

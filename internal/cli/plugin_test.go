@@ -197,15 +197,15 @@ func assertPluginJSONError(t *testing.T, args []string, wantExit int, wantCode, 
 
 func TestPluginStatusShowsPlainAvailability(t *testing.T) {
 	for _, tc := range []struct {
-		raw, state, detail string
+		raw, state string
 	}{
-		{"", "Enabled · Running", ""},
-		{"ready", "Enabled · Running", "ready"},
-		{"awaiting_health", "Enabled · Running, starting", "starting"},
-		{"not_ready", "Enabled · Running, not ready", "not ready"},
-		{"offline", "Enabled · Running, offline", "offline"},
-		{"stale", "Enabled · Running, not answering", "not answering"},
-		{"future_state", "Enabled · Running, status unknown", "status unknown"},
+		{"", "Enabled · Running"},
+		{"ready", "Enabled · Running"},
+		{"awaiting_health", "Enabled · Running, starting"},
+		{"not_ready", "Enabled · Running, not ready"},
+		{"offline", "Enabled · Running, offline"},
+		{"stale", "Enabled · Running, not answering"},
+		{"future_state", "Enabled · Running, status unknown"},
 	} {
 		t.Run(tc.raw, func(t *testing.T) {
 			plugin := map[string]any{
@@ -224,8 +224,11 @@ func TestPluginStatusShowsPlainAvailability(t *testing.T) {
 				!strings.Contains(stdout.String(), "State: "+tc.state+"\n") {
 				t.Errorf("detail: exit %d, output %q, diagnostic %q", code, stdout.String(), stderr.String())
 			}
-			if tc.detail != "" && !strings.Contains(stdout.String(), "Service availability: "+tc.detail+"\n") {
-				t.Errorf("missing plain availability %q in %q", tc.detail, stdout.String())
+			if tc.raw == "" && strings.Contains(stdout.String(), "Service availability:") {
+				t.Errorf("unexpected service availability line in %q", stdout.String())
+			}
+			if tc.raw != "" && !strings.Contains(stdout.String(), "Service availability: "+tc.raw+"\n") {
+				t.Errorf("missing raw service availability %q in %q", tc.raw, stdout.String())
 			}
 		})
 	}
