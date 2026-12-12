@@ -9,6 +9,7 @@ package conformance
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -151,7 +152,7 @@ func (api *externalAPI) requestRaw(method, path string, body any, handle string)
 		api.t.Fatalf("public API %s %s: %v", method, path, err)
 	}
 	defer response.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(response.Body, 2<<20))
+	data, err := io.ReadAll(io.LimitReader(response.Body, 16<<20))
 	if err != nil {
 		api.t.Fatal(err)
 	}
@@ -171,9 +172,21 @@ type templatesRoom struct {
 // folder's templates.json, or empty for no file.
 func newTemplatesRoom(t *testing.T, name, folderTemplates string) *templatesRoom {
 	t.Helper()
+	return newTemplatesRoomWithBundle(t, name, folderTemplates, "")
+}
+
+// newTemplatesRoomWithBundle is newTemplatesRoom with the bundle's own
+// config-defaults/templates.json replaced by bundleTemplates when given.
+func newTemplatesRoomWithBundle(t *testing.T, name, folderTemplates, bundleTemplates string) *templatesRoom {
+	t.Helper()
 	h := newConformanceHarness(t)
 	h.env = replaceEnvironment(h.env, "TEAMUP_TEST_IDLE_TIMEOUT=5m")
 	manager := buildTerminalMenuBundle(t, h.root, "session-manager", []string{"plugin.schema.json", "templates.schema.json"})
+	if bundleTemplates != "" {
+		if err := os.WriteFile(filepath.Join(filepath.Dir(manager), "config-defaults", "templates.json"), []byte(bundleTemplates), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	bin := filepath.Join(h.root, "apps")
 	codexHome := filepath.Join(h.root, "codex-home")
 	for _, dir := range []string{bin, codexHome} {
@@ -276,5 +289,54 @@ func TestRoomStartedWithABrokenTemplatesFileKeepsTheBuiltIns(t *testing.T) {
 	}
 	if status != http.StatusOK || json.Unmarshal(body, &document) != nil || !strings.Contains(strings.Join(document.Problems, "\n"), "templates.json") {
 		t.Errorf("the problem with templates.json must be listed in the configuration's problems: %d %v", status, document.Problems)
+	}
+}
+
+// bigTemplates is a templates file close to the per-file limit whose strings
+// grow the most when the room encodes them, with names prefixed by prefix. A third of the
+// entries are codex ones so an agent can be created from them.
+func bigTemplates(prefix string, count int) (text string, names []string) {
+	filler := strings.Repeat("<", 16384) // one byte in the file, six once the room encodes it for a service
+	entries := make([]string, 0, count)
+	for i := 0; i < count; i++ {
+		name := fmt.Sprintf("%s-%d", prefix, i)
+		names = append(names, name)
+		entries = append(entries, fmt.Sprintf(`%q:{"adapter":"codex-app-server","model":"fixture-model","sandbox":"read-only","approval_policy":"never","base_instructions":%q}`, name, filler))
+	}
+	return "{" + strings.Join(entries, ",") + "}", names
+}
+
+// The bundle's and the folder's templates files at their size limit, with the
+// settings file, reach the Agent manager together and the room still starts.
+func TestRoomWithLargeTemplatesFromBothSourcesStarts(t *testing.T) {
+	bundleText, bundleNames := bigTemplates("bundle-big", 15)
+	folderText, folderNames := bigTemplates("folder-big", 15)
+	if len(bundleText) > 256<<10 || len(folderText) > 256<<10 {
+		t.Fatalf("fixture precondition: a templates file is over the per-file limit (%d, %d)", len(bundleText), len(folderText))
+	}
+	r := newTemplatesRoomWithBundle(t, "builtin-large", folderText, bundleText)
+	keys, _ := templateKeys(t, configTemplates(t, r))
+	if want := len(bundleNames) + len(folderNames); len(keys) != want {
+		t.Fatalf("applied templates = %d, want the bundle's %d and the folder's %d: %v", len(keys), len(bundleNames), len(folderNames), keys)
+	}
+	work := filepath.Join(r.h.root, "work")
+	if err := os.Mkdir(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, template := range []string{bundleNames[0], folderNames[0]} {
+		name := "large-" + template
+		out, err := r.run("agent", "create", "--template", template, "--folder", work, "--model", "fixture-model", "--effort", "medium", "--name", name, "--json")
+		if err != nil {
+			t.Fatalf("agent create --template %s: %v\n%s", template, err, out)
+		}
+		var state string
+		for deadline := time.Now().Add(90 * time.Second); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
+			if state = r.agentWorkerState(t, name); state == "running" {
+				break
+			}
+		}
+		if state != "running" {
+			t.Errorf("the agent made from %s never joined: worker state %q", template, state)
+		}
 	}
 }
