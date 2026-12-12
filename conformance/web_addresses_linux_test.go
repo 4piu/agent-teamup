@@ -275,7 +275,11 @@ func TestMenuShowsTheListenerAndEveryAddress(t *testing.T) {
 	menuCommand(t, r.run, "web", "start")
 
 	menu, openedLog := r.menuWithBrowserOpener(t, 110, 36)
-	screen := menu.wait("[Room]", "Web page server", "Listening on", "Address", "Pairing code", "Open in browser")
+	menu.wait("[Room]", "Web page server", "Listening on", "Address", "Pairing code", "Open in browser")
+	menu.waitForScreen(15*time.Second, "the room's state in the top bar", func(screen string) bool {
+		return strings.Contains(strings.SplitN(screen, "\n", 2)[0], "Running")
+	})
+	screen := menu.screen()
 	lines := strings.Split(screen, "\n")
 	// The top bar shows the listener while the page runs.
 	if bar := lineWith(lines, "Teamup", "Running", listener); bar != 0 {
@@ -322,7 +326,11 @@ func TestMenuShowsOneAddressForAPageOnOneHost(t *testing.T) {
 	address := fmt.Sprintf("http://127.0.0.1:%d/", port)
 	listener := fmt.Sprintf("127.0.0.1:%d", port)
 	menu, _ := r.menuWithBrowserOpener(t, 110, 36)
-	screen := menu.wait("[Room]", "Listening on", listener, "Address", address)
+	menu.wait("[Room]", "Listening on", listener, "Address", address)
+	menu.waitForScreen(15*time.Second, "the room's state in the top bar", func(screen string) bool {
+		return strings.Contains(strings.SplitN(screen, "\n", 2)[0], "Running")
+	})
+	screen := menu.screen()
 	lines := strings.Split(screen, "\n")
 	if bar := lineWith(lines, "Teamup", "Running", listener); bar != 0 {
 		t.Errorf("the top bar must show the listener %s:\n%s", listener, screen)

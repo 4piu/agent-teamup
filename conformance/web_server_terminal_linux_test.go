@@ -456,7 +456,7 @@ func testWebServerCodeExpiry(t *testing.T, run func(...string) ([]byte, error), 
 // its one address and the pairing code.
 func webStatusText(address, code, until string) string {
 	listen := strings.TrimSuffix(strings.TrimPrefix(address, "http://"), "/")
-	return "Web page server: running\nListening on " + listen + ".\nAddress: " + address + "\nPairing code: " + code + " (until " + until + ")\n"
+	return "Web page server: running\nListening on " + listen + "\nAddress: " + address + "\nPairing code: " + code + " (until " + until + ")\n"
 }
 
 func waitWebCondition(t *testing.T, timeout time.Duration, condition string, ready func() bool) {
