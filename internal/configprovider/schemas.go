@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -209,7 +210,7 @@ func CheckHostSchema(data []byte) error {
 
 // CheckPluginFileAgainst validates a plugin settings file against a host
 // schema as the provider validates a plugin file. It returns the first
-// failing location, or nil.
+// problem in JSON pointer byte order, or nil.
 func CheckPluginFileAgainst(schema, data []byte) error {
 	compiled, err := compileSchema(schema)
 	if err != nil {
@@ -222,7 +223,12 @@ func CheckPluginFileAgainst(schema, data []byte) error {
 	if len(problems) == 0 {
 		return nil
 	}
-	p := problems[0]
+	p := slices.MinFunc(problems, func(a, b Problem) int {
+		if order := strings.Compare(a.Key, b.Key); order != 0 {
+			return order
+		}
+		return strings.Compare(a.Reason, b.Reason)
+	})
 	if p.Key == "" {
 		return errors.New(strings.TrimPrefix(p.Reason, ": "))
 	}
