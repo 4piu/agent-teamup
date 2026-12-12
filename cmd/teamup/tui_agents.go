@@ -12,6 +12,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/cli"
+	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/project"
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -474,34 +475,46 @@ func (m *tuiModel) creationRows() []tuiRow {
 func (m *tuiModel) chooseApp() tea.Cmd {
 	var templates map[string]struct{ Adapter string }
 	_ = json.Unmarshal(m.data.config.Templates, &templates)
-	c := m.creation
-	options := []tuiChoice{}
+	appNames := make(map[string]string, len(tuiApps))
 	for _, app := range tuiApps {
-		var ids []string
-		for id, template := range templates {
-			if tuiAppForAdapter(template.Adapter) == app.id {
-				ids = append(ids, id)
+		appNames[app.id] = app.name
+	}
+	available := map[string]bool{}
+	for _, host := range m.data.hosts {
+		if host.Report != nil {
+			for _, adapter := range host.Report.Adapters {
+				available[adapter.Adapter] = available[adapter.Adapter] || adapter.Available
 			}
 		}
-		slices.Sort(ids)
-		for _, id := range ids {
-			option := tuiChoice{label: app.name, value: id}
-			if len(ids) > 1 {
-				option.hint = id
-			}
-			options = append(options, option)
+	}
+	var options []tuiChoice
+	counts := map[string]int{}
+	for _, id := range configprovider.TemplateIDs(m.data.config.Templates) {
+		adapter := templates[id].Adapter
+		if !available[adapter] {
+			continue
+		}
+		app := tuiAppForAdapter(adapter)
+		label := appNames[app]
+		if label == "" {
+			label = adapter
+		}
+		counts[label]++
+		options = append(options, tuiChoice{label: label, value: id})
+	}
+	for i := range options {
+		if counts[options[i].label] > 1 {
+			options[i].hint = options[i].value
 		}
 	}
-	if len(options) == 0 {
-		m.result = "No agent templates are available."
-		return nil
-	}
+
+	c := m.creation
 	cmd := m.pick("App", c.template, options, func(id string) tea.Cmd {
 		c.template, c.adapter, c.model, c.effort, c.name, c.step = id, templates[id].Adapter, "", "", "", tuiCreateModel
 		c.efforts = nil
-		for _, app := range tuiApps {
-			if app.id == tuiAppForAdapter(c.adapter) {
-				c.app = app.name
+		for _, option := range options {
+			if option.value == id {
+				c.app = option.label
 				break
 			}
 		}
@@ -509,6 +522,24 @@ func (m *tuiModel) chooseApp() tea.Cmd {
 		return m.chooseCreationModel()
 	})
 	m.dialog.back = m.backCreation
+	if len(options) == 0 {
+		m.dialog.emptyText = []string{"No app for agents is installed here. Install Codex, Claude Code, OpenCode, Copilot or Antigravity, then try again."}
+		var reasons []string
+		for _, host := range m.data.hosts {
+			if host.Report == nil {
+				continue
+			}
+			for _, adapter := range host.Report.Adapters {
+				reason := adapter.UnavailableReason
+				if !available[adapter.Adapter] && reason != "" && !slices.Contains(reasons, reason) {
+					reasons = append(reasons, reason)
+				}
+			}
+		}
+		if len(reasons) != 0 {
+			m.dialog.emptyText = append(m.dialog.emptyText, strings.Join(reasons, " "))
+		}
+	}
 	return cmd
 }
 
@@ -541,7 +572,7 @@ func (m *tuiModel) chooseCreationModel() tea.Cmd {
 			continue
 		}
 		for _, adapter := range host.Report.Adapters {
-			if adapter.Adapter != c.adapter {
+			if adapter.Adapter != c.adapter || !adapter.Available {
 				continue
 			}
 			options := tuiModels(adapter.Models, tuiText(adapter.DefaultModel))

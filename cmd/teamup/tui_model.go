@@ -55,6 +55,7 @@ type tuiChoice struct {
 type tuiDialog struct {
 	kind, title    string
 	options        []tuiChoice
+	emptyText      []string
 	index, current int
 	accept         func(string) tea.Cmd
 	back           func()
@@ -628,6 +629,20 @@ func (m *tuiModel) closeDialogWhenViewChanges(dialog *tuiDialog, before tuiReadV
 	after := m.readView()
 	if before.tab != after.tab || before.replacement() != after.replacement() || !after.keepsDialogRow(before.selected) {
 		m.closeDialog()
+		return
+	}
+	if dialog.kind == "pick" && dialog.title == "App" && m.creation != nil {
+		var highlighted string
+		if len(dialog.options) != 0 {
+			highlighted = dialog.options[dialog.index].value
+		}
+		m.chooseApp()
+		for i, option := range m.dialog.options {
+			if option.value == highlighted {
+				m.dialog.index = i
+				break
+			}
+		}
 	}
 }
 

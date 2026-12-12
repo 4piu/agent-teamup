@@ -51,6 +51,9 @@ func (m *tuiModel) View() string {
 			keys = "Enter save · Esc cancel"
 		case "pick":
 			keys = "Enter choose · Esc cancel"
+			if len(m.dialog.emptyText) != 0 {
+				keys = "Esc back"
+			}
 		case "confirm":
 			keys = "Esc back"
 			if m.confirmationFits(m.dialog.title) {
@@ -381,6 +384,13 @@ func (m *tuiModel) inlineDialog(width, height int) []string {
 	case "edit":
 		return []string{tuiFit("["+m.input.View()+"]", width)}
 	case "pick":
+		if len(d.emptyText) > 0 {
+			var lines []string
+			for _, paragraph := range d.emptyText {
+				lines = append(lines, tuiWrap(tuiSingleLine(paragraph), width)...)
+			}
+			return lines[:min(len(lines), max(0, height-1))]
+		}
 		count := max(1, min(len(d.options), height-3))
 		start := max(0, min(d.index-count+1, len(d.options)-count))
 		lines := []string{}

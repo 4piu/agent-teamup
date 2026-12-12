@@ -19,7 +19,7 @@ func menuAgentFixture(m *tuiModel) {
 			{Model: "one", Efforts: []string{"low", "high"}}, {Model: "two"},
 		}},
 	}}}}
-	m.data.config.Templates = json.RawMessage(`{"one-codex":{"adapter":"codex-app-server"},"two-codex":{"adapter":"codex-app-server"}}`)
+	m.data.config.Templates = json.RawMessage(`{"codex":{"adapter":"codex-app-server"},"codex-ro":{"adapter":"codex-app-server"}}`)
 }
 
 func TestMenuManagedAndOwnAgentControls(t *testing.T) {
@@ -50,7 +50,7 @@ func TestMenuCreateStartsWithTemplateAndDefaultModel(t *testing.T) {
 	m.data.agents[0].Name = "Codex agent 1"
 	m.tab = agentsTab
 	menuEnter(t, m, "add")
-	menuContains(t, m.View(), "Add an agent", "Codex", "one-codex", "two-codex", "Enter choose")
+	menuContains(t, m.View(), "Add an agent", "Codex", "codex", "codex-ro", "Enter choose")
 	menuSpecial(m, tea.KeyEnter)
 	if m.dialog.options[0].value != "two" {
 		t.Fatal("default model not first")
@@ -66,7 +66,7 @@ func TestMenuCreateStartsWithTemplateAndDefaultModel(t *testing.T) {
 	m.input.SetValue("Named Helper")
 	menuSpecial(m, tea.KeyEnter)
 	menuSpecial(m, tea.KeyEnter)
-	if !slices.Equal(m.command.args, []string{"agent", "create", "--template", "one-codex", "--folder", m.cwd, "--model", "two", "--name", "Named Helper"}) {
+	if !slices.Equal(m.command.args, []string{"agent", "create", "--template", "codex", "--folder", m.cwd, "--model", "two", "--name", "Named Helper"}) {
 		t.Fatalf("create command %q", m.command.args)
 	}
 	m.cancel()
@@ -133,11 +133,50 @@ func TestMenuCreateSelectsAdvertisedReasoningEffort(t *testing.T) {
 			menuSpecial(m, tea.KeyEnter)
 			menuSpecial(m, tea.KeyEnter)
 			menuSpecial(m, tea.KeyEnter)
-			want := []string{"agent", "create", "--template", "one-codex", "--folder", m.cwd, "--model", "one", "--effort", tc.want, "--name", "Codex agent 1"}
+			want := []string{"agent", "create", "--template", "codex", "--folder", m.cwd, "--model", "one", "--effort", tc.want, "--name", "Codex agent 1"}
 			if !slices.Equal(m.command.args, want) {
 				t.Fatalf("create command %q, want %q", m.command.args, want)
 			}
 			m.cancel()
 		})
+	}
+}
+
+func TestMenuCreateAppPickerUsesAvailableAdaptersInTemplateOrder(t *testing.T) {
+	m := menuFixture(t)
+	menuAgentFixture(m)
+	m.tab = agentsTab
+	m.data.config.Templates = json.RawMessage(`{"claude":{"adapter":"claude-stream-json"},"codex":{"adapter":"codex-app-server"},"copilot":{"adapter":"copilot-acp"},"codex-ro":{"adapter":"codex-app-server"}}`)
+	report := m.data.hosts[0].Report
+	report.Adapters = append(report.Adapters,
+		chat.AdapterCapabilities{Adapter: "claude-stream-json", Available: true},
+		chat.AdapterCapabilities{Adapter: "copilot-acp", UnavailableReason: "Copilot was not found."},
+	)
+	menuEnter(t, m, "add")
+	want := []tuiChoice{
+		{label: "Claude Code", value: "claude"},
+		{label: "Codex", value: "codex", hint: "codex"},
+		{label: "Codex", value: "codex-ro", hint: "codex-ro"},
+	}
+	if m.dialog == nil || !slices.Equal(m.dialog.options, want) {
+		t.Fatalf("App picker = %+v, want %+v", m.dialog, want)
+	}
+	snapshot := m.data
+	report.Adapters[0].Available = false
+	report.Adapters[0].UnavailableReason = "Codex was not found."
+	report.Adapters[1].Available = false
+	report.Adapters[1].UnavailableReason = "Claude Code was not found."
+	_, _ = m.Update(snapshot)
+	if m.dialog == nil || len(m.dialog.options) != 0 {
+		t.Fatalf("App picker still has choices after refresh: %+v", m.dialog)
+	}
+	menuContains(t, m.View(),
+		"No app for agents is installed here. Install Codex, Claude Code, OpenCode,",
+		"Copilot or Antigravity, then try again.",
+		"Codex was not found. Claude Code was not found. Copilot was not found.")
+	snapshot.hosts[0].Report.Adapters[2].Available = true
+	_, _ = m.Update(snapshot)
+	if m.dialog == nil || !slices.Equal(m.dialog.options, []tuiChoice{{label: "Copilot", value: "copilot"}}) {
+		t.Fatalf("App picker did not show the newly available app: %+v", m.dialog)
 	}
 }
