@@ -66,10 +66,11 @@ test("the named tab counts incoming messages and clears when they are read", asy
   await initial;
   await expect(page).toHaveTitle(namedTitle);
 
-  const delivered = unreadSummary(page, 3);
+  const titleUpdated = unreadSummary(page, 3).then(() =>
+    expect.soft(page, "the title updates within one second of the unread summary").toHaveTitle(`(3) ${namedTitle}`, {timeout: 1_000}),
+  );
   await send(3);
-  await delivered;
-  await expect.soft(page, "the title updates within one second of the unread summary").toHaveTitle(`(3) ${namedTitle}`, {timeout: 1_000});
+  await titleUpdated;
 
   await page.getByRole("button", {name: "For you", exact: true}).click();
   await page.getByRole("button", {name: "Mark all as read", exact: true}).click();
@@ -99,14 +100,24 @@ test("the unnamed room puts the count before Teamup", async ({page, room, agent}
   await expect(page).toHaveTitle("(2) Teamup");
 });
 
+test("fresh pairing keeps its own title while messages are waiting", async ({page, room, agent}) => {
+  nameRoom(room);
+  const send = await incomingChannel(room, agent.handle);
+  await send(3);
+
+  await page.goto(room.launchURL);
+  await expect(page.getByRole("textbox", {name: "Enter code", exact: true})).toBeVisible();
+  await expect(page).toHaveTitle("Teamup room");
+});
+
 test("returning to pairing clears the count while messages are still unread", async ({page, room, agent}) => {
   nameRoom(room);
   const send = await incomingChannel(room, agent.handle);
-  await send(2);
-  const loaded = unreadSummary(page, 2);
+  await send(3);
+  const loaded = unreadSummary(page, 3);
   await openRoom(page, room);
   await loaded;
-  await expect.soft(page).toHaveTitle(`(2) ${namedTitle}`, {timeout: 1_000});
+  await expect.soft(page).toHaveTitle(`(3) ${namedTitle}`, {timeout: 1_000});
 
   const panel = await settings(page);
   await panel.getByRole("tab", {name: "Access", exact: true}).click();
