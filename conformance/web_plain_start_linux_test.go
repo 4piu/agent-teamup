@@ -25,6 +25,21 @@ func freeLocalPort(t *testing.T) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
+// requireWebStopped fails unless `web status` succeeds and reports a stopped server.
+func requireWebStopped(t *testing.T, run func(...string) ([]byte, error)) {
+	t.Helper()
+	out, err := run("web", "status", "--json")
+	if err != nil {
+		t.Fatalf("web status --json: %v\n%s", err, out)
+	}
+	var status struct {
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal(out, &status); err != nil || status.State != "stopped" {
+		t.Fatalf("a refused start must leave the web page server stopped: %v, state %q\n%s", err, status.State, out)
+	}
+}
+
 // webListen returns the address the running web page server is bound to.
 func webListen(t *testing.T, run func(...string) ([]byte, error)) string {
 	t.Helper()
@@ -106,9 +121,7 @@ func TestPlainWebStartUsesSavedListener(t *testing.T) {
 			if !strings.HasPrefix(string(out), "Couldn't read the web page settings: ") || !strings.Contains(string(out), "plugin.webui.json") {
 				t.Fatalf("web start with a broken settings file printed %q", out)
 			}
-			if status, _ := run("web", "status"); strings.Contains(string(status), "running") && !strings.Contains(string(status), "not running") {
-				t.Fatalf("web start refused but a server runs:\n%s", status)
-			}
+			requireWebStopped(t, run)
 		})
 	}
 }
@@ -154,13 +167,21 @@ func TestPlainWebStartRefusesWhatTheInstalledSchemaRefuses(t *testing.T) {
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(string(out), "Couldn't read the web page settings: ") || !strings.Contains(string(out), reason) {
 		t.Fatalf("plain web start with a port above the installed schema's maximum: exit %v, output %q, want exit 1 naming %q", err, out, reason)
 	}
-	if status, _ := run("web", "status"); strings.Contains(string(status), "Running") || strings.Contains(string(status), "running at") {
-		t.Fatalf("the refused start left a web page server:\n%s", status)
-	}
+	requireWebStopped(t, run)
 	// A stopped room's `config show` checks the files the same way.
 	menuCommand(t, run, "stop")
-	if shown, _ := run("config", "show"); !strings.Contains(string(shown), reason) {
-		t.Fatalf("config show does not refuse the same file for the same reason %q:\n%s", reason, shown)
+	shown, err := run("config", "show")
+	if err != nil {
+		t.Fatalf("config show on a stopped room: %v\n%s", err, shown)
+	}
+	named := false
+	for _, line := range strings.Split(string(shown), "\n") {
+		if strings.Contains(line, "plugin.webui.json") && strings.Contains(line, reason) {
+			named = true
+		}
+	}
+	if !named {
+		t.Fatalf("config show does not name plugin.webui.json with the same reason %q:\n%s", reason, shown)
 	}
 	address := fmt.Sprintf("127.0.0.1:%d", port)
 	menuCommand(t, run, "web", "start", "--listen", address, "--public-url", "http://"+address+"/")
