@@ -112,3 +112,71 @@ func TestPlainWebStartUsesSavedListener(t *testing.T) {
 		})
 	}
 }
+
+// TestPlainWebStartRefusesWhatTheInstalledSchemaRefuses installs a Web UI
+// bundle whose own schema allows a lower port than the packaged one. The saved
+// port is above it, so `config show` and a plain `web start` must refuse the
+// same file for the same reason; a start with both overrides doesn't read it.
+func TestPlainWebStartRefusesWhatTheInstalledSchemaRefuses(t *testing.T) {
+	h := newConformanceHarness(t)
+	web := buildTerminalMenuBundle(t, h.root, "webui", []string{"plugin.schema.json"})
+	schemaPath := filepath.Join(filepath.Dir(web), "schemas", "plugin.schema.json")
+	schema, err := os.ReadFile(schemaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	strict := strings.Replace(string(schema), `"maximum": 65535`, `"maximum": 1024`, 1)
+	if strict == string(schema) {
+		t.Fatal("the packaged Web UI schema has no port maximum to lower")
+	}
+	if err := os.WriteFile(schemaPath, []byte(strict), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	project := h.project(t, "strict")
+	run := webProjectCommand(h, project, 30*time.Second)
+	t.Cleanup(func() { _, _ = run("web", "stop") })
+	h.installBundle(t, project, web)
+	menuCommand(t, run, "config", "set", "on_demand", "true")
+	menuCommand(t, run, "start")
+
+	port := freeLocalPort(t)
+	if port <= 1024 {
+		t.Skipf("free port %d is not above the schema's maximum", port)
+	}
+	file := filepath.Join(project, ".teamup", "config", "plugin.webui.json")
+	if err := os.WriteFile(file, []byte(fmt.Sprintf("{\"listen_host\":\"127.0.0.1\",\"port\":%d}\n", port)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reason := fmt.Sprintf("/port: maximum: got %s, want 1,024", groupThousands(port))
+
+	var exit *exec.ExitError
+	out, err := run("web", "start")
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(string(out), "Couldn't read the web page settings: ") || !strings.Contains(string(out), reason) {
+		t.Fatalf("plain web start with a port above the installed schema's maximum: exit %v, output %q, want exit 1 naming %q", err, out, reason)
+	}
+	if status, _ := run("web", "status"); strings.Contains(string(status), "Running") || strings.Contains(string(status), "running at") {
+		t.Fatalf("the refused start left a web page server:\n%s", status)
+	}
+	// A stopped room's `config show` checks the files the same way.
+	menuCommand(t, run, "stop")
+	if shown, _ := run("config", "show"); !strings.Contains(string(shown), reason) {
+		t.Fatalf("config show does not refuse the same file for the same reason %q:\n%s", reason, shown)
+	}
+	address := fmt.Sprintf("127.0.0.1:%d", port)
+	menuCommand(t, run, "web", "start", "--listen", address, "--public-url", "http://"+address+"/")
+	if got := webListen(t, run); got != address {
+		t.Fatalf("a start with both overrides listens on %s, want %s", got, address)
+	}
+}
+
+func groupThousands(n int) string {
+	digits := fmt.Sprint(n)
+	var out []byte
+	for i, c := range []byte(digits) {
+		if i > 0 && (len(digits)-i)%3 == 0 {
+			out = append(out, ',')
+		}
+		out = append(out, c)
+	}
+	return string(out)
+}
