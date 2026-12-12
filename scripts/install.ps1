@@ -321,7 +321,7 @@ namespace Teamup.Installer {
         function Assert-TeamupSuccess($Result) {
             if ($Result.Code -eq 0) { return }
             $reason = $Result.Stderr -split '\r?\n' |
-                Where-Object { $_.Trim() -and $_ -cnotmatch 'update did not finish\z' } |
+                Where-Object { $_.Trim() } |
                 Select-Object -Last 1
             if (!$reason) { $reason = 'it failed.' }
             throw $reason
@@ -400,13 +400,9 @@ namespace Teamup.Installer {
                     $Channel = 'dev'
                 }
             }
-            $useFolder = $dirGiven
-            if (!$dirGiven -and $ask) {
-                $question = if ($hasCorePin) {
-                    "Update Teamup in $Dir and restart it? [y/N]"
-                } else {
-                    "Set up Teamup in $Dir and start it? [y/N]"
-                }
+            $useFolder = !$hasCorePin -and $dirGiven
+            if (!$hasCorePin -and !$dirGiven -and $ask) {
+                $question = "Set up Teamup in $Dir and start it? [y/N]"
                 $useFolder = (Read-Choice $question @('y', 'yes', 'n', 'no')) -in @('y', 'yes')
             }
 
@@ -462,16 +458,12 @@ namespace Teamup.Installer {
             $step = 'Update PATH'
             $addedPath = Add-UserPath $bin
 
-            if ($useFolder) {
+            if ($hasCorePin) {
+                [Console]::WriteLine("Teamup $version is installed. $Dir moves to it when its room next starts. A room running now keeps its version until then.")
+            } elseif ($useFolder) {
                 $step = 'Set up this folder'
                 try { $null = [IO.Directory]::CreateDirectory($Dir) } catch { throw "couldn't open $Dir." }
                 $setupArgs = @('setup')
-                if ($hasCorePin) {
-                    $step = 'Stop the room'
-                    Assert-TeamupSuccess (Invoke-Teamup @('stop'))
-                    $step = 'Update Teamup'
-                    Assert-TeamupSuccess (Invoke-Teamup @('update'))
-                }
                 if ($pluginsGiven) { $setupArgs += @('--plugins', ($items -join ',')) }
                 if (!$ask) { $setupArgs += '--yes' }
 

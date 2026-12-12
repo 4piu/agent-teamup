@@ -209,16 +209,14 @@ if [ -z "$channel" ]; then
 fi
 
 use_folder=0
-if [ -n "$dir" ]; then
-  use_folder=1
-elif [ "$have_tty" = 1 ]; then
-  dir=$(pwd)
-  if [ "$has_core_pin" = 1 ]; then
-    ask_yes_no "Update Teamup in $dir and restart it? [y/N]"
-  else
+if [ "$has_core_pin" = 0 ]; then
+  if [ -n "$dir" ]; then
+    use_folder=1
+  elif [ "$have_tty" = 1 ]; then
+    dir=$(pwd)
     ask_yes_no "Set up Teamup in $dir and start it? [y/N]"
+    use_folder=$answer
   fi
-  use_folder=$answer
 fi
 
 # --- download and check --------------------------------------------------
@@ -383,16 +381,16 @@ step() {
   if "$@" >"$tmp/step.out" 2>"$tmp/step.err"; then
     return 0
   fi
-  # The reason is the last line on standard error, never a line from standard
-  # output; `teamup update` ends with a summary line, and the line before it
-  # names the cause.
-  reason=$(sed '/^[[:space:]]*$/d; /update did not finish$/d' "$tmp/step.err" | tail -n 1)
+  reason=$(sed '/^[[:space:]]*$/d' "$tmp/step.err" | tail -n 1)
   fail "$name" "${reason:-it failed.}"
 }
 
 step "Set the release channel" "$teamup" channel "$channel"
 
-if [ "$use_folder" = 1 ]; then
+if [ "$has_core_pin" = 1 ]; then
+  folder=$(CDPATH= cd -- "${dir:-.}" 2>/dev/null && pwd) || folder=${dir:-.}
+  printf 'Teamup %s is installed. %s moves to it when its room next starts. A room running now keeps its version until then.\n' "$version" "$folder"
+elif [ "$use_folder" = 1 ]; then
   if ! mkdir -p "$dir" 2>/dev/null || ! cd "$dir" 2>/dev/null; then
     fail "Set up this folder" "couldn't open $dir."
   fi
@@ -400,10 +398,6 @@ if [ "$use_folder" = 1 ]; then
 
   export TEAMUP_INSTALLER_CURRENT_FOLDER=1
   set -- setup
-  if [ "$has_core_pin" = 1 ]; then
-    step "Stop the room" "$teamup" stop
-    step "Update Teamup" "$teamup" update
-  fi
   if [ "$plugins_given" = 1 ]; then set -- "$@" --plugins "$plugins"; fi
   if [ "$have_tty" = 1 ]; then
     "$teamup" "$@" </dev/tty || exit 1
