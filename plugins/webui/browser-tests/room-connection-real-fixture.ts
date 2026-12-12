@@ -148,6 +148,7 @@ export class RealBrowserRoom {
     const proxySocket = `\0${proxyEndpoint.slice(1)}`;
     const upstreamSocket = `\0teamup-v1-u${process.getuid?.()}-${this.roomID}`;
     let firstRefusalAt = 0, blockEvents = false, reportOldRoom = false;
+    let settingsBootstrapSeen = false;
     const upstreamRequests = new Set<ClientRequest>();
     const downstreamResponses = new Set<ServerResponse>();
     const eventRequests = new Set<ClientRequest>();
@@ -158,7 +159,10 @@ export class RealBrowserRoom {
       incoming.on("end", async () => {
         const body = Buffer.concat(chunks).toString();
         if (fault && await fault(incoming, outgoing, body)) return;
-        const bootstrapRequest = incoming.method === "POST" && incoming.url === "/v1/sessions/operator";
+        // The launcher's first operator session reads its own settings before it serves; only the sessions made for the browser carry the fault.
+        const operatorBootstrap = incoming.method === "POST" && incoming.url === "/v1/sessions/operator";
+        const bootstrapRequest = operatorBootstrap && settingsBootstrapSeen;
+        if (operatorBootstrap) settingsBootstrapSeen = true;
         const changed = mutateProtocol && bootstrapRequest ? body.replace('"connector_protocol":1', '"connector_protocol":0') : body;
         if (mutateProtocol && bootstrapRequest && changed === body) {
           outgoing.destroy(new Error("operator bootstrap did not carry connector_protocol 1")); return;

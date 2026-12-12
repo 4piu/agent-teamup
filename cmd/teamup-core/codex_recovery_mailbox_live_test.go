@@ -340,12 +340,9 @@ func codexRecoveryInstallManager(t *testing.T, harness *runtimeHarness, projectP
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build session manager: %v\n%s", err, output)
 	}
-	for _, name := range []string{"manifest.json", "THIRD_PARTY_NOTICES.txt", "schemas/plugin.schema.json", "schemas/templates.schema.json", "config-defaults/settings.json"} {
+	for _, name := range []string{"manifest.json", "THIRD_PARTY_NOTICES.txt"} {
 		data, err := os.ReadFile(filepath.Join(pluginRoot, name))
 		if err != nil {
-			t.Fatal(err)
-		}
-		if err = os.MkdirAll(filepath.Dir(filepath.Join(bundle, name)), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		if err = os.WriteFile(filepath.Join(bundle, name), data, 0o600); err != nil {
@@ -356,12 +353,16 @@ func codexRecoveryInstallManager(t *testing.T, harness *runtimeHarness, projectP
 	if err != nil {
 		t.Fatal(err)
 	}
+	active := filepath.Join(projectPath, ".teamup", "plugin-config", "teamup.session-manager", "active")
+	if err = os.MkdirAll(active, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	config := map[string]any{
 		"format_version": 1,
 		"profiles": map[string]any{"codex-recovery-live": map[string]any{
 			"adapter": "codex-app-server", "supported_version": "0.153.4",
-			"codex_binary": codexBinary,
-			"model":        "gpt-5.6-luna", "reasoning_effort": "low",
+			"codex_binary": codexBinary, "teamup_binary": harness.projectBinary(projectPath),
+			"model": "gpt-5.6-luna", "reasoning_effort": "low",
 			"sandbox": "danger-full-access", "approval_policy": "never",
 		}},
 	}
@@ -369,7 +370,7 @@ func codexRecoveryInstallManager(t *testing.T, harness *runtimeHarness, projectP
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(filepath.Join(projectPath, ".teamup", "config", "plugin.session-manager.json"), encoded, 0o600); err != nil {
+	if err = os.WriteFile(filepath.Join(active, "session-manager.json"), encoded, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return filepath.Join(filepath.Dir(installed.ManifestPath), "teamup-session-manager")
