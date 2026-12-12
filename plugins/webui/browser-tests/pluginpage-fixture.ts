@@ -41,7 +41,7 @@ export class PluginPageRoom extends RealBrowserRoom {
     if (!this.sourcePlugins.length) {await super.start(pluginRoot); return;}
     this.teamup("init", this.project);
     const seed = required("PLUGINPAGE_SOURCE_SEED");
-    for (const name of ["toolchain.json", "plugin-bundles.json", "programs"]) {
+    for (const name of ["toolchain.json", "plugin-bundles.json", "programs", "config"]) {
       cpSync(join(seed, ".teamup", name), join(this.project, ".teamup", name), {recursive: true, preserveTimestamps: true, verbatimSymlinks: true});
     }
     // The seed was installed by the real --from path without running a room.

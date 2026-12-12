@@ -9,7 +9,8 @@ import {RealBrowserRoom, type ProtocolMismatchLaunch} from "./room-connection-re
 
 const plugin = resolve(".");
 const host = "page-error-reports-ingest.test";
-const dsn = `https://page_error_reportsfakepublickey@${host}/400`;
+const publicKey = "pageErrorReportsFakePublicKey";
+const dsn = `https://${publicKey}@${host}/400`;
 const reportsInitiallyEnabled = false;
 const disclosure = "Sends errors and slow moments to the developers.";
 const switchName = "Error reports";
@@ -275,7 +276,7 @@ test("a non-operator sends reports through the real launcher", async ({page}) =>
   expect(reports.length).toBeGreaterThanOrEqual(3);
   for (const report of reports) {
     expect(report.path).toBe("/api/400/envelope/");
-    expect(report.auth).toContain("sentry_key=page_error_reportsfakepublickey");
+    expect(report.auth).toContain(`sentry_key=${publicKey}`);
     expect(requests).toContain(report.body);
   }
 });

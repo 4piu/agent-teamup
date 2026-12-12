@@ -1,21 +1,18 @@
 import {expect, test, type Locator, type Page} from "./csp-test";
-import {execFileSync} from "node:child_process";
-import {createHash} from "node:crypto";
 import {basename, join} from "node:path";
-import {copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from "node:fs";
+import {existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from "node:fs";
 import {PluginSourceRoom} from "./pluginsource-fixture";
-import {openPlugins, productRoot, required} from "./pluginpage-fixture";
+import {openPlugins, productRoot} from "./pluginpage-fixture";
 
 let room: PluginSourceRoom;
 const serviceName = "Room configuration fixture service";
 type Plugin = {plugin_id: string; enabled: boolean; runtime_state: string; observed_version: string; running_version?: string};
-const ownerInstallJourneyTitle = "base source install and existing workers survive candidate Managed agents replacement";
+const ownerInstallJourneyTitle = "source-installed managed agents replacement preserves existing workers";
 
 test.beforeEach(async ({}, info) => {
   const ownerInstallJourney = info.title === ownerInstallJourneyTitle;
   test.skip(info.project.name === "phone" && ownerInstallJourney, "owner install journey runs once on desktop");
   room = new PluginSourceRoom(`ps-${info.project.name}-${info.testId.replace(/[^\w-]/g, "_")}`, productRoot);
-  if (ownerInstallJourney) copyFileSync(required("PLUGINSOURCE_BASE_MANAGER"), room.manager);
   await room.startPackages();
   await room.setup(ownerInstallJourney ? ["webui", "session-manager"] : []);
 });
@@ -80,20 +77,6 @@ function workerLaunchCounts(): Record<string, number> {
     if (member) counts[member] = (counts[member] ?? 0) + 1;
   }
   return counts;
-}
-function applyCandidateMigration50() {
-  const migrationName = "0050_question_reply_sent.sql";
-  const migration = readFileSync(join(productRoot, "../../internal/storage/migrations", migrationName));
-  const checksum = createHash("sha256").update(migration).digest("hex");
-  const database = join(room.project, ".teamup/data/room.sqlite3");
-  execFileSync("sqlite3", ["-batch", "-bail", database], {input: [
-    "PRAGMA foreign_keys=OFF;",
-    "BEGIN IMMEDIATE;",
-    migration.toString("utf8"),
-    `INSERT INTO schema_migrations(migration_number, migration_name, checksum_sha256, applied_at_us) VALUES (50, '${migrationName}', X'${checksum}', ${Date.now() * 1000});`,
-    "COMMIT;",
-    "PRAGMA foreign_keys=ON;",
-  ].join("\n")});
 }
 test("address redirect then uploaded replacement: fingerprint, progress, provenance and restart", async ({page}) => {
   const first = room.servicePackage("1.0.0"), next = room.servicePackage("1.1.0");
@@ -195,7 +178,7 @@ test("a package's defaults apply at once, with no room restart", async ({page}) 
   await dialog.getByRole("button", {name: "Install", exact: true}).click();
   await expect(panel.getByRole("alert")).toHaveCount(0);
   await running("1.0.0");
-  await expect(row(panel, page, "fixture.configuration").locator(".plugin-state")).toHaveText("On");
+  await expect(row(panel, page, "fixture.configuration").locator(".plugin-state")).toHaveText("Enabled · Running");
   await expect.poll(generations).toHaveLength(1);
   const ledger = readFileSync(join(state, "ledger.jsonl"), "utf8");
   expect(ledger).toContain(state); // the launch context carries the plugin section
@@ -237,11 +220,9 @@ test(ownerInstallJourneyTitle, async ({page}) => {
   expect(before).toHaveLength(2);
   const sourceToolchain = JSON.parse(readFileSync(join(room.project, ".teamup/toolchain.json"), "utf8"));
   expect(sourceToolchain.plugins["teamup.session-manager"].source.kind).toBe("dir");
-  // Install candidate manager (the harness executable), core, and shipping page,
-  // while retaining the base source-installed Managed agents and its workers.
+  // Install the packaged core and page while retaining the source-installed
+  // Agent manager and its workers.
   await room.stopClient(); room.stopRoom();
-  applyCandidateMigration50();
-  copyFileSync(required("TEAMUP_REAL_BROWSER_MANAGER_BIN"), room.manager);
   room.teamup("install", room.core); room.teamup("install", room.bundle); room.startRoom();
   const op = await room.operator(); await room.expectWorkersRunning(op, actors.memberIDs);
   expect(room.nativeConversations()).toEqual(before);

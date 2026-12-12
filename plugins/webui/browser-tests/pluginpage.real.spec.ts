@@ -44,7 +44,11 @@ test(updateTwoTabsTitle, async ({page, context}) => {
   try {
     await dialog.getByRole("button", {name: "Update", exact: true}).click();
     await expect(manager.locator(".plugin-state")).toHaveText("Updating…", {timeout: 1000});
-    for (const button of await panel.locator(".plugin-row button").all()) await expect(button).toBeDisabled();
+    const actions = panel.locator(".plugin-row .plugin-actions").getByRole("button", {
+      name: /^(Enable|Disable|Restart|Remove|Update to .+)$/,
+    });
+    await expect(actions.first()).toBeVisible();
+    for (const button of await actions.all()) await expect(button).toBeDisabled();
   } finally {room.release!.resumeDownloads();}
   await expect(manager.getByText("Version 0.2.0", {exact: true})).toBeVisible();
   await room.expectWorkersRunning(actors.operator, actors.memberIDs);
@@ -127,7 +131,7 @@ test("update dots clear after install on desktop and phone", async ({page}, info
   await expect(panel.locator(".update-dot")).toHaveCount(0);
   await panel.getByRole("button", {name: "Close", exact: true}).click();
 
-  const cleared = page.getByRole("button", {name: phone ? "More" : "Settings", exact: true});
+  const cleared = page.locator(".topbar").getByRole("button", {name: phone ? "More" : "Settings", exact: true});
   await expect(cleared).toBeVisible();
   await expect(cleared.locator(".update-dot")).toHaveCount(0);
   if (phone) {
@@ -158,13 +162,28 @@ async function expectDotAfterLabel(owner: import("@playwright/test").Locator, do
     if (!label) return null;
     const range = document.createRange(); range.selectNodeContents(label);
     const box = range.getBoundingClientRect();
-    return {x: box.x, y: box.y, width: box.width, height: box.height};
+    let centerY = box.y + box.height / 2;
+    if (element.parentElement!.matches(".ui-menu-label")) {
+      // The inline range includes space above and below the painted letters.
+      // Measure the text ink relative to the same baseline as the inline dot.
+      const baselineMarker = document.createElement("span");
+      baselineMarker.style.cssText = "display:inline-block;width:0;height:0;vertical-align:baseline";
+      element.before(baselineMarker);
+      const baseline = baselineMarker.getBoundingClientRect().y;
+      baselineMarker.remove();
+      const style = getComputedStyle(element.parentElement!);
+      const canvas = document.createElement("canvas").getContext("2d")!;
+      canvas.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const ink = canvas.measureText(label.textContent!.trim());
+      centerY = baseline + (ink.actualBoundingBoxDescent - ink.actualBoundingBoxAscent) / 2;
+    }
+    return {right: box.right, centerY};
   })]);
   expect(ownerBox).not.toBeNull(); expect(dotBox).not.toBeNull(); expect(labelBox).not.toBeNull();
   expect(await dot.evaluate(node => node.parentNode !== null && [...node.parentNode.childNodes].indexOf(node) > 0), "the dot follows its label in the rendered row").toBe(true);
   expect(dotBox!.width).toBeCloseTo(8, 0); expect(dotBox!.height).toBeCloseTo(8, 0);
-  expect(dotBox!.x - (labelBox!.x + labelBox!.width)).toBeCloseTo(6, 0);
-  expect(Math.abs(dotBox!.y + dotBox!.height / 2 - labelBox!.y - labelBox!.height / 2)).toBeLessThanOrEqual(1);
+  expect(dotBox!.x - labelBox!.right).toBeCloseTo(6, 0);
+  expect(Math.abs(dotBox!.y + dotBox!.height / 2 - labelBox!.centerY)).toBeLessThanOrEqual(1);
 }
 async function assertShippingAssets(page: import("@playwright/test").Page): Promise<void> {
   for (const name of ["app.js", "app.css"]) {

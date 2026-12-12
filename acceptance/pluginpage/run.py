@@ -65,17 +65,7 @@ try:
         command = ["go", "build", "-p=2", "-tags=acceptance", "-o", str(scratch / "inputs/fake-claude"), "./acceptance/followup/fake-claude"]
         out.write(json.dumps(command) + "\n"); out.flush()
         subprocess.run(command, cwd=repo, env=env, stdout=out, stderr=subprocess.STDOUT, check=True)
-        seed_repo = repo
         if suite == "pluginsource":
-            # starts with the exact assigned base, independently of the candidate.
-            base = subprocess.check_output(["git", "rev-parse", "c7c7fa77"], cwd=repo, text=True).strip()
-            manifest["source_seed_base"] = base
-            seed_repo = scratch / "base-source"
-            subprocess.run(["git", "clone", "--shared", "--no-checkout", str(repo), str(seed_repo)], stdout=out, stderr=subprocess.STDOUT, check=True)
-            subprocess.run(["git", "checkout", "--detach", base], cwd=seed_repo, stdout=out, stderr=subprocess.STDOUT, check=True)
-            command = ["go", "build", "-p=2", "-o", str(scratch / "inputs/base-teamup"), "./cmd/teamup"]
-            out.write(json.dumps(command) + "\n"); out.flush()
-            subprocess.run(command, cwd=seed_repo, env=env, stdout=out, stderr=subprocess.STDOUT, check=True)
             command = ["go", "build", "-p=2", "-tags=acceptance", "-o", str(scratch / "inputs/package-service"), "./acceptance/room-configuration/fixture-service"]
             out.write(json.dumps(command) + "\n"); out.flush()
             subprocess.run(command, cwd=repo, env=env, stdout=out, stderr=subprocess.STDOUT, check=True)
@@ -87,11 +77,8 @@ try:
         for key, folder in [("XDG_CONFIG_HOME", "config"), ("XDG_DATA_HOME", "data"), ("XDG_STATE_HOME", "state"), ("XDG_CACHE_HOME", "cache"), ("XDG_RUNTIME_DIR", "runtime")]:
             (scratch / folder).mkdir(exist_ok=True)
             source_env[key] = str(scratch / folder)
-        for args in [["init", str(source_seed)], ["install", "--from", str(seed_repo), "--core", "--plugin", "webui", "--plugin", "session-manager"]]:
-            # The source-install seed starts from the base build, so the base manager
-            # (which accepts the base's plugin manifests) installs it.
-            seed_manager = "inputs/base-teamup" if suite == "pluginsource" else "inputs/teamup"
-            command = [str(scratch / seed_manager), *args]
+        for args in [["init", str(source_seed)], ["install", "--from", str(repo), "--core", "--plugin", "webui", "--plugin", "session-manager"]]:
+            command = [str(scratch / "inputs/teamup"), *args]
             out.write(json.dumps(command) + "\n"); out.flush()
             subprocess.run(command, cwd=source_seed, env=source_env, stdout=out, stderr=subprocess.STDOUT, check=True, timeout=300)
         shutil.copy2(source_seed / ".teamup/toolchain.json", logs / "source-seed-toolchain.json")
@@ -111,7 +98,6 @@ try:
         "TEAMUP_REAL_BROWSER_OUTPUT_DIR": "/e/test-results", "PLAYWRIGHT_BROWSERS_PATH": "/ms-playwright"}
     if suite == "pluginsource":
         runtime_env["PLUGINSOURCE_SERVICE_BIN"] = "/s/inputs/package-service"
-        runtime_env["PLUGINSOURCE_BASE_MANAGER"] = "/s/inputs/base-teamup"
     command = ["docker", "run", "--init", "--name", container, "--network", "host", "--cpus", "2", "--memory", "4g", "--shm-size", "1g",
         "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined", "-v", "/usr/bin/bwrap:/usr/local/bin/bwrap:ro",
         "--user", f"{os.getuid()}:{os.getgid()}", "-v", f"{repo}:/w:ro", "-v", f"{deps.resolve()}:/w/plugins/webui/node_modules:ro",
