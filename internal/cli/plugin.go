@@ -264,18 +264,21 @@ func localPluginWebAddress() string {
 	return status.Address
 }
 
-func pluginStatusWords(plugin map[string]any) string {
+func pluginStatusFromOutput(plugin map[string]any) plugins.PluginStatus {
 	text := func(field string) string {
 		value, _ := plugin[field].(string)
 		return value
 	}
 	enabled, _ := plugin["enabled"].(bool)
-	status := plugins.PluginStatus{
+	return plugins.PluginStatus{
 		PluginID: text("plugin_id"), ComponentKind: plugins.ComponentKind(text("component_kind")),
 		Enabled: enabled, RuntimeState: plugins.RuntimeState(text("runtime_state")),
 		ServiceAvailability: plugins.ServiceAvailability(text("service_availability")),
 		RuntimeReason:       text("runtime_reason"), LastFailure: text("last_failure"),
 	}
+}
+
+func pluginStatusWords(status plugins.PluginStatus) string {
 	address := ""
 	if status.PluginID == "teamup.webui" && status.ComponentKind == plugins.ComponentClient {
 		address = localPluginWebAddress()
@@ -295,9 +298,13 @@ func writeProjectPluginHuman(stdout, stderr io.Writer, operation string, output 
 				if plugin == nil {
 					return commandError(stderr, "write plugin output", errors.New("local API returned invalid plugin status"))
 				}
-				_, _ = fmt.Fprintf(stdout, "%v\t%s\t%s", plugin["plugin_id"], pluginStatusWords(plugin), pluginVersion(plugin, "observed_version"))
+				status := pluginStatusFromOutput(plugin)
+				_, _ = fmt.Fprintf(stdout, "%v\t%s\t%s", plugin["plugin_id"], pluginStatusWords(status), pluginVersion(plugin, "observed_version"))
 				if plugin["restart_needed"] == true {
 					_, _ = fmt.Fprint(stdout, "\trestart needed")
+				}
+				if plugins.PluginStoppedAfterProblem(status) {
+					_, _ = fmt.Fprint(stdout, "\tstopped after a problem")
 				}
 				_, _ = fmt.Fprintln(stdout)
 			}
@@ -335,7 +342,7 @@ func writeProjectPluginHuman(stdout, stderr io.Writer, operation string, output 
 		_, _ = fmt.Fprintf(stdout, "Update installed: `teamup plugin restart %v` applies the selected bundle.\n", plugin["plugin_id"])
 	}
 	if operation == "status" {
-		_, _ = fmt.Fprintln(stdout, "State: "+pluginStatusWords(plugin))
+		_, _ = fmt.Fprintln(stdout, "State: "+pluginStatusWords(pluginStatusFromOutput(plugin)))
 	} else if enabled, ok := plugin["enabled"].(bool); ok {
 		_, _ = fmt.Fprintf(stdout, "Enabled: %t\n", enabled)
 	}

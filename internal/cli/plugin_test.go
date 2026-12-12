@@ -229,3 +229,27 @@ func TestPluginStatusShowsPlainAvailability(t *testing.T) {
 		})
 	}
 }
+
+func TestPluginStatusKeepsStopCodesInDetail(t *testing.T) {
+	plugin := map[string]any{
+		"plugin_id": "fixture.service", "enabled": true, "runtime_state": "exited",
+		"runtime_reason": "unexpected_process_exit", "last_failure": "start_failure",
+		"restart_needed": true,
+	}
+	var stdout, stderr bytes.Buffer
+	list := map[string]any{"plugins": []any{plugin}}
+	const line = "fixture.service\tEnabled · Stopped\tnone\trestart needed\tstopped after a problem\n"
+	if code := writeProjectPluginHuman(&stdout, &stderr, "status", list); code != ExitOK || stdout.String() != line {
+		t.Errorf("list: exit %d, output %q, diagnostic %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	detail := map[string]any{"plugin": plugin}
+	if code := writeProjectPluginHuman(&stdout, &stderr, "status", detail); code != ExitOK {
+		t.Fatalf("detail: exit %d, diagnostic %q", code, stderr.String())
+	}
+	for _, want := range []string{"State: Enabled · Stopped\n", "Runtime: exited (unexpected_process_exit)\n", "Last service failure: start_failure\n"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("detail missing %q in %q", want, stdout.String())
+		}
+	}
+}

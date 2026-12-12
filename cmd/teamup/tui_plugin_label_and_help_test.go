@@ -80,3 +80,22 @@ func runMenuCommand(t *testing.T, cmd tea.Cmd) tuiCommandResult {
 	}
 	return result
 }
+
+func TestMenuPluginStateExplainsFailureAndDisabledActionAtNarrowWidth(t *testing.T) {
+	m := menuFixture(t)
+	m.tab = pluginsTab
+	m.width, m.height = 60, 20
+	m.data.plugins = []plugins.PluginStatus{{
+		PluginID: plugins.SessionManagerPluginID, Enabled: true, RuntimeReason: "unexpected_process_exit",
+	}}
+	menuEnter(t, m, plugins.SessionManagerPluginID)
+	m.selectRow("state")
+	if got := menuRow(t, m, "state"); got.value != "Enabled · Stopped" ||
+		got.meaning != "It stopped after a problem. Restart it to try again; Diagnostics has the details." {
+		t.Errorf("State row = %+v", got)
+	}
+	menuContains(t, m.View(), "It stopped after a problem.", "Diagnostics has the details.")
+	m.data.room.State = "not_running"
+	m.selectRow("enabled")
+	menuContains(t, m.View(), "Start the room first.")
+}

@@ -185,7 +185,7 @@ func (m *tuiModel) body() []string {
 	} else if side == 0 && len(help) != 0 {
 		bottom = tuiWrap(strings.Join(help, " · "), width)
 		limit := 2
-		if m.tab == pluginsTab && strings.HasPrefix(selected.id, "setting:") {
+		if m.tab == pluginsTab && m.pluginID != "" {
 			limit = max(limit, height-3)
 		}
 		if len(bottom) > limit {

@@ -23,15 +23,15 @@ func PluginStateWords(status PluginStatus, webAddress string) string {
 		}
 		return words
 	default:
-		words := "Enabled · Stopped"
-		if status.LastFailure != "" {
-			words += " (" + status.LastFailure + ")"
-		}
-		if status.RuntimeReason != "" {
-			words += " — " + status.RuntimeReason
-		}
-		return words
+		return "Enabled · Stopped"
 	}
+}
+
+// PluginStoppedAfterProblem reports whether human status should include a failure note.
+func PluginStoppedAfterProblem(status PluginStatus) bool {
+	return status.ComponentKind != ComponentClient &&
+		status.Enabled && status.RuntimeState != RuntimeRunning &&
+		(status.LastFailure != "" || status.RuntimeReason != "")
 }
 
 // ServiceAvailabilityWords formats the availability shown in human status output.

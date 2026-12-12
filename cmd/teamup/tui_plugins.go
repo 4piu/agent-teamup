@@ -158,11 +158,15 @@ func (m *tuiModel) pluginRows() []tuiRow {
 }
 
 func (m *tuiModel) pluginDetail(plugin plugins.PluginStatus) []tuiRow {
-	rows := []tuiRow{{id: "state", name: "State", value: m.pluginWords(plugin)}}
+	state := tuiRow{id: "state", name: "State", value: m.pluginWords(plugin)}
+	running := m.roomState() == "running"
+	if running && m.firstReads&tuiReadPluginStatus == 0 && plugins.PluginStoppedAfterProblem(plugin) {
+		state.meaning = "It stopped after a problem. Restart it to try again; Diagnostics has the details."
+	}
+	rows := []tuiRow{state}
 	switch {
 	case plugin.ComponentKind != plugins.ComponentClient:
 		rows = append(rows, m.pluginEnableRow(plugin))
-		running := m.roomState() == "running"
 		switch {
 		case m.roomState() == "pending" || m.firstReads&tuiReadPluginStatus != 0:
 		case !running || plugin.Enabled:
