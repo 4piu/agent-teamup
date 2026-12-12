@@ -64,7 +64,7 @@ async function saveThroughProxy(page: Page, setting: Locator, pluginID: string, 
   await expect(setting.getByRole("status")).toHaveText(saved);
 }
 
-test("plugin state badges follow disable and enable through the browser", async ({page}) => {
+test("plugin state badges follow disable and enable through the browser", async ({page}, info) => {
   const panel = await openPlugins(page, room);
   const agent = pluginRow(panel, "Agent manager");
   const web = pluginRow(panel, "Web UI");
@@ -76,9 +76,33 @@ test("plugin state badges follow disable and enable through the browser", async 
   const confirmation = page.getByRole("dialog", {name: "Disable Agent manager?", exact: true});
   await confirmation.getByRole("button", {name: "Disable", exact: true}).click();
   await expect(agent.locator(".plugin-state")).toHaveText("Disabled");
-  await agent.getByRole("button", {name: "Enable", exact: true}).click();
-  await expect(agent.locator(".plugin-state")).toHaveText("Enabled · Running");
-  await expect(web.locator(".plugin-state")).toHaveText("Running");
+  const operator = await room.operator();
+  const observations: Array<{source: string; elapsed_ms: number; value: string | undefined}> = [];
+  const started = Date.now();
+  page.on("response", async response => {
+    if (response.request().method() !== "GET" || !new URL(response.url()).pathname.endsWith("/v1/plugins") || !response.ok()) return;
+    const body = await response.json();
+    observations.push({source: "browser proxy", elapsed_ms: Date.now() - started,
+      value: body.plugins.find((plugin: {plugin_id: string}) => plugin.plugin_id === managerID)?.service_availability});
+  });
+  try {
+    await agent.getByRole("button", {name: "Enable", exact: true}).click();
+    await expect.poll(async () => {
+      const result = await room.coreCall<{plugins: Array<{plugin_id: string; service_availability?: string}>}>(
+        "GET", "/v1/plugins", undefined, operator,
+      );
+      const value = result.body.plugins.find(plugin => plugin.plugin_id === managerID)?.service_availability;
+      observations.push({source: "room", elapsed_ms: Date.now() - started, value});
+      return value;
+    }, {timeout: 15_000}).toBe("ready");
+    // The Plugins tab's background read runs every 30 seconds.
+    await expect(agent.locator(".plugin-state")).toHaveText("Enabled · Running", {timeout: 40_000});
+    observations.push({source: "page badge", elapsed_ms: Date.now() - started, value: await agent.locator(".plugin-state").textContent() ?? undefined});
+    await expect(web.locator(".plugin-state")).toHaveText("Running");
+  } finally {
+    await room.coreCall("DELETE", "/v1/session", undefined, operator);
+    await info.attach("agent-manager-state-after-enable", {body: JSON.stringify(observations, null, 2), contentType: "application/json"});
+  }
 });
 
 test("plugin fields show formatted defaults, validate locally and save through the proxy", async ({page}, info) => {
