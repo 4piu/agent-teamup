@@ -34,6 +34,8 @@ One launcher runs per project. Closing its last tab does not stop it. Live trust
 
 Explicit actions can wake the room again, while passive reading leaves it stopped.
 
+The web page server reads `.teamup/config/plugin.webui.json` each time it starts, even if the room is already running. A missing, unreadable or invalid file stops the launch with an error naming the file and the problem. `--listen` and `--public-url` override their respective settings for one run. Supplying both flags skips the file. With either flag alone, the whole file must still pass validation. Restart the web page server to apply saved changes.
+
 | To change | What to do |
 |---|---|
 | Pair or revoke a browser | Open **Settings → Access**. **Pair a browser** shows the code and lets you set expiry for new pairings. **Trusted browsers** lets you rename a browser, change its inactivity limit or revoke it. Trust has no expiry by default. |
@@ -45,7 +47,7 @@ Explicit actions can wake the room again, while passive reading leaves it stoppe
 
 The pairing code changes after use and every ten minutes. Ten wrong guesses block pairing until the scheduled window changes. Pairing successfully does not reset the wrong-guess count.
 
-Plain HTTP on a non-loopback address exposes traffic, pairing codes and browser credentials to the network path. Changing address, port or prefix can require pairing again. See [Recover a room](recovery.md#fix-web-ui-pairing-or-tabs) for browser problems.
+Plain HTTP on a non-loopback address exposes traffic, pairing codes and browser credentials to the network path. The Web UI warns about this under **Page address**. To use HTTPS, set up a reverse proxy and set **Public address** to its HTTPS URL. Changing address, port or prefix can require pairing again. See [Recover a room](recovery.md#fix-web-ui-pairing-or-tabs) for browser problems.
 
 ## Use the Web UI
 
@@ -218,7 +220,13 @@ teamup install 'https://example.com/my-plugin.zip'
 
    Status includes availability, resource access and whether a restart is needed.
 
-3. Open setup for a plugin that needs configuration.
+   The terminal menu's **Plugins** tab and the page's **Settings → Plugins** show the plugin state. A plugin that the room runs shows **Disabled**, **Enabled · Running** or **Enabled · Stopped**. The terminal menu shows **Running at <address>** or **Stopped** for the Web UI. The page shows **Running** for the Web UI that serves it. Other client plugins show **Started from the terminal**. If a running service is still starting or is offline, its state includes that detail.
+
+3. Open the plugin's settings. In the terminal menu (`teamup`), go to **Plugins**, select the plugin and press Enter to see its settings. On the web page, go to **Settings → Plugins** and choose **Settings** on the plugin's row when offered.
+
+   Save your changes. They apply the next time the plugin starts. For Web UI settings, stop and start the web page server.
+
+   To use guided setup from the terminal, run:
 
    ```sh
    teamup plugin configure PLUGIN_ID
@@ -237,6 +245,8 @@ To enable a selected service, use `teamup plugin enable PLUGIN_ID`. It attempts 
 Disable and re-enable to apply settings that require restarting it. If startup fails, the service remains enabled and status shows the failure.
 
 Install seeds `.teamup/config/plugin.<short>.json` from the bundle’s `config-defaults/settings.json` when the file is absent. The short name removes a leading `teamup.` from the plugin ID. Use `teamup config show` to list the settings and `teamup config set <short>.<key> <value>` to change one. Use the publisher’s instructions for private formats. Enter secrets in setup, not as command-line values.
+
+For plugin authors, the bundle manifest's `config_schemas` maps the settings filename to its schema. Give each setting a `title` of up to 40 characters, a `description` and a `default` that matches the bundled defaults. Give numeric settings a `minimum` and `maximum`. Use `x-teamup-unit` where applicable (`duration_ms`, `bytes`, `count` or `port`). The terminal menu and web page use these fields for labels, help, defaults, units and ranges.
 
 A bundle’s declared schemas validate the applicable settings on reload even when the service is disabled. Without a bundle declaring templates, the templates stay on disk and are unused. A broken schema leaves that service unloaded.
 
