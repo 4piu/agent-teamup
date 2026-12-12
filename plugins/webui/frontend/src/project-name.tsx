@@ -2,7 +2,7 @@ import {useEffect, useState} from "react";
 import type {ProjectSettings, ProjectStore} from "./project";
 import {useT} from "./i18n";
 
-/** header and tab title follow the room's running display name. */
+/** The header follows the room's running display name. */
 export function ProjectName({store, projectID}: {store: ProjectStore | undefined; projectID?: string}) {
   const t = useT();
   const [settings, setSettings] = useState<ProjectSettings>(() => store?.current() ?? {displayName: null});
@@ -12,6 +12,5 @@ export function ProjectName({store, projectID}: {store: ProjectStore | undefined
     setSettings(store.current());
     return store.subscribe(() => setSettings(store.current()));
   }, [store]);
-  useEffect(() => { document.title = settings.displayName ? `${settings.displayName} · Teamup` : "Teamup"; }, [settings.displayName]);
   return <div className="project-name">{settings.displayName !== null && <h1 title={projectID ? t("project.id", {id: projectID}) : undefined}>{settings.displayName}</h1>}</div>;
 }
