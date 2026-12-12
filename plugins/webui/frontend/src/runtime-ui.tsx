@@ -1,6 +1,6 @@
 import {inlineScrollEdges, inlineSign, tabIndexForKey} from "./inline-direction";
 import {usePageDirection} from "./language-runtime";
-import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject} from "react";
+import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject} from "react";
 import {roomPermissions} from "./admin";
 import {activityLabel} from "./composition";
 import type {RuntimeView, PluginRelease, StagedPackage} from "./runtime";
@@ -13,6 +13,8 @@ import {formatTime} from "./time-format";
 import {failureShown} from "./failure";
 import {attachmentBytes} from "./bytes";
 import {Presence} from "./presence";
+import {PluginSettingsForm} from "./plugin-settings";
+import type {ConfigDocument} from "./config-settings";
 import {i18n, t, useT} from "./i18n";
 import {say, valueText, type Text} from "./words";
 
@@ -105,6 +107,7 @@ export function RuntimeSections({controller, part}: {controller: RoomController;
   const [runtime, setRuntime] = useState<RuntimeView>(() => controller.runtime.current());
   // The room too, so a card's presence and activity follow live updates.
   const [room, setRoom] = useState(() => controller.current());
+  const config = useSyncExternalStore(controller.configSettings.subscribe, controller.configSettings.current, controller.configSettings.current);
   const snapshot = room.snapshot;
   const allowed = Boolean(snapshot && roomPermissions(snapshot).pluginAdministration);
   useEffect(() => controller.runtime.subscribe(setRuntime), [controller]);
@@ -114,7 +117,7 @@ export function RuntimeSections({controller, part}: {controller: RoomController;
   if (!snapshot || !allowed) return null;
   if (part === "plugins") return <>
     {runtime.error && <Alert tone="error" title={say(runtime.error)} onDismiss={() => controller.runtime.dismissError()} dismissLabel={t("runtime.dismissError")} />}
-    <PluginList runtime={runtime} controller={controller} membersAvailable={room.connection==="connected"&&!room.error} />
+    <PluginList runtime={runtime} controller={controller} config={config.document} membersAvailable={room.connection==="connected"&&!room.error} />
   </>;
   return <div className="diagnostics">
     {runtime.storageError ? <Alert tone="error" title={say(runtime.storageError)} className="storage-notice" />
@@ -164,9 +167,11 @@ export function pluginName(plugin: Pick<PluginStatus, "plugin_id" | "display_nam
  */
 export {newerRelease};
 
-export function PluginList({runtime, controller,membersAvailable}: {runtime: RuntimeView; controller: RoomController;membersAvailable:boolean}) {
+export function PluginList({runtime, controller, config, membersAvailable}: {runtime: RuntimeView; controller: RoomController; config?: ConfigDocument; membersAvailable: boolean}) {
   const t = useT();
   const [error, setError] = useState<Text>();
+  const [openSettings, setOpenSettings] = useState<string>();
+  const formID = useId();
   const [confirmOff, setConfirmOff] = useState<PluginStatus>();
   const [confirm, setConfirm] = useState<{plugin: PluginStatus; version?: string}>();
   const act = (run: () => Promise<void>) => { setError(undefined); void run().catch((cause) => setError(describe(cause))); };
@@ -192,11 +197,15 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
       const webui = plugin.plugin_id === "teamup.webui";
       const release = available && releaseRead.plugins.find(p => p.plugin_id === plugin.plugin_id);
       const newer = release && pluginUpdateAvailable(plugin, release);
+      const settings = config?.plugin_settings?.[plugin.plugin_id];
+      const expanded = openSettings === plugin.plugin_id;
+      const running = !changing && !pending && plugin.runtime_reason !== "stop_unconfirmed"
+        && (client ? webui : plugin.enabled && plugin.runtime_state === "running");
       return <li key={plugin.plugin_id} className="plugin-row">
         <div className="plugin-copy"><strong>{name}</strong>{/* A warning outranks a client note on the row: row warnings need a room-run plugin (`!client`) or a stopped-unconfirmed one, which a client's answer note never accompanies. */}{rowWarning(plugin, client) ? <InfoTip kind="warning" label={name}>{rowWarning(plugin, client)}</InfoTip> : runtime.clientNotes?.[plugin.plugin_id] ? <InfoTip kind="info" label={name}>{say(runtime.clientNotes[plugin.plugin_id])}</InfoTip> : null}{purpose && <span className="hint"> {purpose}</span>}</div>
-        <Badge className="plugin-state">{changing ? t("runtime.pendingLabel", {label: releaseLabelText(changing)}) : pending ? t("runtime.pendingLabel", {label: valueText("runtime.pending", pending)}) : pluginStateText(plugin)}</Badge>
+        <Badge className="plugin-state" tone={running ? "success" : "neutral"}>{changing ? t("runtime.pendingLabel", {label: releaseLabelText(changing)}) : pending ? t("runtime.pendingLabel", {label: valueText("runtime.pending", pending)}) : pluginStateText(plugin)}</Badge>
         {plugin.observed_version && <p className="hint plugin-version">{!client && plugin.running_version && plugin.running_version !== plugin.observed_version ? t("runtime.versionRunning", {version: plugin.observed_version, running: plugin.running_version}) : t("runtime.version", {version: plugin.observed_version})}</p>}
-        {(!client || newer || builtFromSource || !webui) && <div className="plugin-actions">
+        {(!client || newer || builtFromSource || !webui || settings) && <div className="plugin-actions">
           {!client && <>
             {!plugin.enabled && <Button variant="outline" type="button" disabled={disabled} onClick={() => act(() => controller.runtime.pluginEnable(plugin))}>{t("runtime.enable")}</Button>}
             {plugin.enabled && !webui && <Button variant="outline" type="button" disabled={disabled} onClick={() => setConfirmOff(plugin)}>{t("runtime.disable")}</Button>}
@@ -205,7 +214,13 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
           {newer && <Button variant="outline" disabled={allBusy} onClick={() => setConfirm({plugin, version: release.newest_version})}>{t("runtime.updateTo", {version: release.newest_version})}</Button>}
           {builtFromSource && <span className="hint self-center">{t("runtime.builtFromSource")}</span>}
           {!webui && <Button variant="outline" className="plugin-remove" disabled={allBusy} onClick={() => setConfirm({plugin})}>{t("runtime.remove")}</Button>}
+          {settings && <Button variant="outline" aria-expanded={expanded} aria-controls={expanded ? formID : undefined}
+            onClick={() => setOpenSettings(expanded ? undefined : plugin.plugin_id)}>
+            {t("runtime.settings")} <Icon name="caret-down" />
+          </Button>}
         </div>}
+        {expanded && settings && config && <PluginSettingsForm id={formID} pluginID={plugin.plugin_id}
+          revision={config.revision} section={settings} store={controller.configSettings} />}
       </li>;
     })}</ul>}
     {available && releaseRead.plugins.some(p => !runtime.plugins.some(installed => installed.plugin_id === p.plugin_id)) && <>
@@ -302,13 +317,23 @@ function ManagerUpdateImpact({controller,membersAvailable}:{controller:RoomContr
   return <ManagerImpactText impact={impact}/>;
 }
 
-export function pluginStateText(plugin:PluginStatus):string {
-  if(plugin.runtime_reason==="stop_unconfirmed")return t("runtime.state.stopUnconfirmed");
-  if(plugin.component_kind==="client")return t("runtime.state.fromTerminal");
-  if(!plugin.enabled)return t("runtime.state.off");
-  if(plugin.runtime_state==="running")return plugin.service_availability&&plugin.service_availability!=="ready"?t("runtime.state.onAvail",{availability:valueText("runtime.availability", plugin.service_availability)}):t("runtime.state.on");
-  const failure=plugin.last_failure,reason=plugin.runtime_reason;
-  return failure&&reason?t("runtime.state.notRunningBoth",{failure,reason}):failure?t("runtime.state.notRunningFailure",{failure}):reason?t("runtime.state.notRunningReason",{reason}):t("runtime.state.notRunning");
+export function pluginStateText(plugin: PluginStatus): string {
+  if (plugin.runtime_reason === "stop_unconfirmed") return t("runtime.state.stopUnconfirmed");
+  if (plugin.component_kind === "client") {
+    return t(plugin.plugin_id === "teamup.webui" ? "runtime.state.running" : "runtime.state.fromTerminal");
+  }
+  if (!plugin.enabled) return t("runtime.state.off");
+  if (plugin.runtime_state === "running") {
+    const availability = plugin.service_availability;
+    return availability && availability !== "ready"
+      ? t("runtime.state.onAvail", {availability: valueText("runtime.availability", availability)})
+      : t("runtime.state.on");
+  }
+  const {last_failure: failure, runtime_reason: reason} = plugin;
+  if (failure && reason) return t("runtime.state.notRunningBoth", {failure, reason});
+  if (failure) return t("runtime.state.notRunningFailure", {failure});
+  if (reason) return t("runtime.state.notRunningReason", {reason});
+  return t("runtime.state.notRunning");
 }
 
 /** The card's `Running version` row. */

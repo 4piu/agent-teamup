@@ -11,5 +11,5 @@ describe("session manager restart impact",()=>{
  it("never guesses when members are not loaded and reports a known empty set",()=>{expect(restartImpact(undefined).loaded).toBe(false);expect(restartImpact([])).toEqual({loaded:true,working:[],unknown:[],idle:0,offline:0,managed:0});});
 });
 describe("plugin runtime reason copy",()=>{const plugin={plugin_id:"x",enabled:true,restart_needed:false,managed_adapters:[],state:"active",component_kind:"service",runtime_state:"exited"} as PluginStatus;
- it("explains stop_unconfirmed and preserves an unknown reason",()=>{expect(pluginStateText({...plugin,runtime_reason:"stop_unconfirmed"})).toContain("old process isn't confirmed gone");expect(pluginStateText({...plugin,runtime_reason:"future_reason"})).toBe("On, not running — future_reason");});
+ it("explains stop_unconfirmed and preserves an unknown reason",()=>{expect(pluginStateText({...plugin,runtime_reason:"stop_unconfirmed"})).toContain("old process isn't confirmed gone");expect(pluginStateText({...plugin,runtime_reason:"future_reason"})).toBe("Enabled · Stopped — future_reason");});
 });

@@ -1,3 +1,4 @@
+import type {RoomTransport} from "./transport";
 // @vitest-environment jsdom
 import {act, type ReactNode} from "react";
 import {createRoot, type Root} from "react-dom/client";
@@ -84,7 +85,7 @@ it("dismissing plugin read and action errors sends no requests; a later success 
   if(failRead)throw new HTTPError(500,{});return {plugins:[plugin]};
  });
  const runtime=new RuntimeController({fetchJSON,later:()=>1,cancelLater:()=>{}} as never);
- const controller={current:()=>room,subscribe:()=>()=>{},runtime} as unknown as RoomController;
+ const controller={current:()=>room,subscribe:()=>()=>{},runtime,configSettings:new ConfigSettingsStore({} as RoomTransport)} as unknown as RoomController;
  await mount(<RuntimeSections controller={controller} part="plugins"/>);
  let count=fetchJSON.mock.calls.length;await act(async()=>button("Dismiss error")!.click());expect(fetchJSON).toHaveBeenCalledTimes(count);expect(document.querySelector('[role="alert"]')).toBeNull();
  failRead=false;await act(async()=>runtime.refresh());await act(async()=>button("Enable")!.click());expect(document.querySelector('[role="alert"]')).not.toBeNull();

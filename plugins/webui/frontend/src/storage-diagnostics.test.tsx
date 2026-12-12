@@ -1,3 +1,4 @@
+import {ConfigSettingsStore} from "./config-settings";
 // @vitest-environment jsdom
 import {act} from "react";
 import {createRoot, type Root} from "react-dom/client";
@@ -29,7 +30,7 @@ function setup(){
  const later=vi.fn((run:()=>void,_delay:number)=>{timers.push(run);return timers.length;});
  const runtime=new RuntimeController({fetchJSON,later,cancelLater:vi.fn()} as unknown as RoomTransport);
  const room={connection:"connected",snapshot:{caller:{role:"operator"},members:[]}} as unknown as RoomView;
- const controller={runtime,current:()=>room,subscribe:()=>()=>{}} as unknown as RoomController;
+ const controller={runtime,configSettings:new ConfigSettingsStore({} as RoomTransport),current:()=>room,subscribe:()=>()=>{}} as unknown as RoomController;
  return {runtime,controller,fetchJSON,later,timers,setBytes:(n:number)=>{bytes=n;},setThreshold:(n:number)=>{threshold=n;},setFailure:(b:boolean)=>{failure=b;}};
 }
 it("SCALEDISK: Diagnostics first shows the exact 20 GB warning and reads only GETs",async()=>{

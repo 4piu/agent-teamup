@@ -85,3 +85,40 @@
 .settings-body .attachment-list-sentinel { margin-top: calc(var(--space-4) * -1); }
 /* A sticky box keeps clear of its scroller's padding, so it sticks 16 px higher to reach the tab line. */
 .settings-body .attachment-list-head { top: calc(var(--space-4) * -1); padding-top: calc(var(--space-4) + var(--space-1)); }
+
+.plugin-form {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: var(--space-4);
+  inline-size: 100%;
+  max-inline-size: 34rem;
+  min-inline-size: 0;
+  margin-block-start: var(--space-2);
+  padding-block-start: var(--space-4);
+  border-block-start: 1px dashed var(--border);
+}
+.plugin-field {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.plugin-field-label { font-weight: 500; }
+.plugin-field-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+.plugin-field-controls > .ui-input[type="number"] { inline-size: 7rem; }
+.plugin-field-controls > .ui-input[type="text"] { inline-size: 22rem; }
+.plugin-field-controls > :is(.ui-input, .ui-select) { max-inline-size: 100%; }
+.plugin-actions .ui-button[aria-expanded="true"] .icon { rotate: 180deg; }
+.plugin-field-warning, .plugin-field-saved { font-size: var(--text-sm); }
+.plugin-field-warning { color: var(--warning); }
+.plugin-field-saved { color: var(--success); }
+.plugin-field-saved:empty { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; }
+@media (max-width: 639px) {
+  .plugin-field-controls > .ui-button { min-block-size: 44px; }
+}

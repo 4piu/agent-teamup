@@ -13,7 +13,28 @@ export interface ConfigEntry {
   /** the key of a boolean entry whose `true` makes this entry matter; the page shows it only then. */
   shown_with?: string | null;
 }
-export interface ConfigDocument extends ConfigBase {problems: string[]; entries: ConfigEntry[]; files_edited?: boolean}
+export interface PluginSetting {
+  key: string;
+  kind: "integer" | "number" | "string" | "boolean" | "other";
+  title: string;
+  description: string;
+  value: unknown;
+  default: unknown;
+  unit?: "duration_ms" | "bytes" | "count" | "port";
+  minimum?: number;
+  maximum?: number;
+}
+export interface PluginSettingsSection {
+  short: string;
+  file: string;
+  entries: PluginSetting[];
+}
+export interface ConfigDocument extends ConfigBase {
+  problems: string[];
+  entries: ConfigEntry[];
+  files_edited?: boolean;
+  plugin_settings?: Record<string, PluginSettingsSection>;
+}
 
 export const changedElsewhereText = (): string => t("configSettings.changedElsewhere");
 export const formatConfigValue = (value: unknown): string => value === null ? t("configSettings.none") : JSON.stringify(value) ?? t("configSettings.none");
@@ -41,6 +62,9 @@ interface View {
   document?: ConfigDocument;
   error?: Text;
   saving?: string;
+  savingPlugin?: string;
+  pluginWrite?: {previous: string; revision: string};
+  problemsPlugin?: string;
   reloading?: boolean;
   reloadText?: Text;
   reloadProblems?: string[];
@@ -107,22 +131,24 @@ export class ConfigSettingsStore {
       this.confirmed?.(document);this.publish({document,error:undefined});return document;
     } catch (error) {if (request === this.read) {console.warn("Configuration read failed", error);this.publish({error:failureShown(error)});}}
   }
-  async save(edit: ConfigEdit): Promise<ConfigDocument> {
+  async save(edit: ConfigEdit, pluginID?: string): Promise<ConfigDocument> {
     if (this.view.saving || this.view.reloading) throw new OwnWording(words("configSettings.wait"));
     const key = Object.keys(edit.values)[0];
-    this.read++;this.publish({saving:key,problems:[]});
+    const route = pluginID ? `/api/v1/config/plugins/${encodeURIComponent(pluginID)}` : "/api/v1/config/settings";
+    this.read++;this.publish({saving:key,savingPlugin:pluginID,problems:[],problemsPlugin:pluginID});
     try {
-      await this.transport.fetchJSON("/api/v1/config/settings",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(edit)});
+      const result = await this.transport.fetchJSON<{revision: string}>(route,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(edit)});
+      if (pluginID && result?.revision) this.publish({pluginWrite:{previous:edit.expected_revision,revision:result.revision}});
       const document = await this.readBack();
       if (!document) throw new OwnWording(this.view.error ?? words("configSettings.unreadable"));
       return document;
     } catch (error) {this.publish({problems:configSaveFailure(error,key).problems});throw error;}
     finally {
-      this.publish({saving:undefined});this.pump();
+      this.publish({saving:undefined,savingPlugin:undefined});this.pump();
     }
   }
-  async reload(): Promise<void> {
-    if (this.view.saving || this.view.reloading) return;
+  async reload(): Promise<boolean> {
+    if (this.view.saving || this.view.reloading) return false;
     clearTimeout(this.reloadTimer);this.reloadTimer = undefined;
     this.read++;this.publish({reloading:true,reloadText:undefined,reloadProblems:[],problems:[]});
     try {
@@ -130,7 +156,8 @@ export class ConfigSettingsStore {
       this.showReloadResult(words(result.outcome === "applied" ? "configSettings.reloaded" : result.outcome === "unchanged" ? "configSettings.unchanged" : "configSettings.reloadRefused"),result.problems);
       const confirmed = await this.readBack();
       if (confirmed) this.publish({reloadVersion:this.view.reloadVersion+1});
-    } catch (error) {this.showReloadResult(failureShown(error));}
+      return Boolean(confirmed) && result.outcome !== "refused";
+    } catch (error) {this.showReloadResult(failureShown(error));return false;}
     finally {this.publish({reloading:false});this.pump();}
   }
 }

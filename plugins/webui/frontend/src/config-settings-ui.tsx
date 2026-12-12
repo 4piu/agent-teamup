@@ -65,7 +65,7 @@ export function ConfigSettings({store, roomInstructions, restartControl}: {
   const advanced = rows("advanced");
   return <div className="config-settings" ref={root}>
     {view.error && <Alert tone="error" title={say(view.error)} action={{label: t("config.retry"), onClick: () => void store.load()}} />}
-    {[...(document?.problems ?? []), ...view.problems].map((line, index) => <p className="validation-error" role="alert" key={index}>{line}</p>)}
+    {[...(document?.problems ?? []), ...(view.problemsPlugin ? [] : view.problems)].map((line, index) => <p className="validation-error" role="alert" key={index}>{line}</p>)}
     {!document && !view.error && <p role="status">{t("config.loading")}</p>}
     {(document || restartControl) && <FormSection>{rows("room")}{restartControl}{document && roomInstructions}</FormSection>}
     {document && <>
@@ -97,7 +97,7 @@ export function ConfigEntryField({entry, document, store, onSwitch}: {entry: Con
   const [saved,setSaved] = useState(false);
   const lastEdit = useRef<ConfigEdit>(undefined);
   const dirty = draftWire !== base.entry.saved;
-  const saving = view.saving === entry.key;
+  const saving = view.savingPlugin === undefined && view.saving === entry.key;
   const currentDraft = draft;
   const changed = dirty && document.revision !== base.revision;
   const id = useId();
