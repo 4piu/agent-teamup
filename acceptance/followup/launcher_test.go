@@ -203,7 +203,11 @@ func TestLauncherRefusesOlderRoomWithoutRetry(t *testing.T) {
 			raw, _ := json.Marshal(value)
 			body = bytes.NewReader(raw)
 		}
-		request, err := http.NewRequest(method, base.ResolveReference(&url.URL{Path: path}).String(), body)
+		target, err := url.Parse(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request, err := http.NewRequest(method, base.ResolveReference(target).String(), body)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -239,7 +243,8 @@ func TestLauncherRefusesOlderRoomWithoutRetry(t *testing.T) {
 	}
 	check := func() {
 		t.Helper()
-		result := call("GET", pairing.Path+"api/v1/snapshot", nil)
+		// A page request names its tab and load; without them the launcher refuses before the room is asked.
+		result := call("GET", pairing.Path+"api/v1/snapshot?tab=0123456789abcdef0123456789abcdef&load=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", nil)
 		if result.Status != 409 || result.errorCode() != "room_too_old" || result.errorMessage() != newerRoomSentence {
 			t.Fatalf("launcher must answer 409 room_too_old with %q; got %d %s", newerRoomSentence, result.Status, result.Body)
 		}
