@@ -273,7 +273,7 @@ function PackageSource({runtime, controller, membersAvailable}: {runtime: Runtim
       </div>
       <p role="status">{runtime.packageChecking ? t("runtime.checkingPackage") : installing ? t("runtime.installingPackage", {name: packageName(installing), version: installing.plugin_version}) : ""}</p>
       {runtime.packageError && <p role="alert">{say(runtime.packageError)}</p>}
-      <Presence>{pack && <PackageConfirmation pack={pack} runtime={runtime} controller={controller} membersAvailable={membersAvailable}/>}</Presence>
+      <Presence>{pack && <PackageConfirmation key={pack.package_id} pack={pack} runtime={runtime} controller={controller} membersAvailable={membersAvailable}/>}</Presence>
     </div>
   </section>;
 }
@@ -281,7 +281,16 @@ function PackageSource({runtime, controller, membersAvailable}: {runtime: Runtim
 function PackageConfirmation({pack, runtime, controller, membersAvailable}: {pack: StagedPackage; runtime: RuntimeView; controller: RoomController; membersAvailable: boolean}) {
   const t = useT();
   const installed = pack.installed_version !== null;
-  const plugin = runtime.plugins.find(p => p.plugin_id === pack.plugin_id);
+  // Keep the effect shown for this package while the room reconnects.
+  const [{enabled, managerImpact}] = useState(() => {
+    const room = controller.current();
+    return {
+      enabled: Boolean(runtime.plugins.find(plugin => plugin.plugin_id === pack.plugin_id)?.enabled),
+      managerImpact: pack.plugin_id === "teamup.session-manager"
+        ? restartImpact(membersAvailable && room.snapshot ? room.live?.members : undefined)
+        : undefined,
+    };
+  });
   const name = packageName(pack);
   const webui = pack.plugin_id === "teamup.webui";
   const host = pack.source.kind === "url" ? new URL(pack.source.reference).host : null;
@@ -294,15 +303,16 @@ function PackageConfirmation({pack, runtime, controller, membersAvailable}: {pac
     <p className="plugin-source-reference">{t("runtime.fromLine", {source: pack.source.reference})}</p>
     {pack.served_by && servedHost !== host && <p className="plugin-source-reference">{t("runtime.servedByLine", {host: pack.served_by})}</p>}
     <p>{t("runtime.fingerprint")} <code dir="ltr" className="plugin-source-fingerprint">{pack.archive_sha256}</code></p>
-    {installed ? <PluginUpdateEffect pluginID={pack.plugin_id} enabled={Boolean(plugin?.enabled)} controller={controller} membersAvailable={membersAvailable}/>
+    {installed ? <PluginUpdateEffect pluginID={pack.plugin_id} enabled={enabled} controller={controller} membersAvailable={membersAvailable} managerImpact={managerImpact}/>
       : <p>{webui ? t("runtime.startWebui") : t("runtime.enabledAfterInstall")}</p>}
     <p>{t("runtime.trustWarning")}</p>
   </Dialog>;
 }
 
-function PluginUpdateEffect({pluginID, enabled, controller, membersAvailable}: {pluginID: string; enabled: boolean; controller: RoomController; membersAvailable: boolean}) {
+function PluginUpdateEffect({pluginID, enabled, controller, membersAvailable, managerImpact}: {pluginID: string; enabled: boolean; controller: RoomController; membersAvailable: boolean; managerImpact?: RestartImpact}) {
   const t = useT();
   return pluginID === "teamup.webui" ? <p>{t("runtime.webuiUpdateEffect")}</p>
+    : managerImpact ? <ManagerImpactText impact={managerImpact}/>
     : pluginID === "teamup.session-manager" ? <ManagerUpdateImpact controller={controller} membersAvailable={membersAvailable}/>
     : <p>{enabled ? t("runtime.restartsToApply") : t("runtime.staysDisabled")}</p>;
 }

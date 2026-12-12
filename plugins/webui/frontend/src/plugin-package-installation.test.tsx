@@ -22,9 +22,17 @@ async function mount(runtime:RuntimeController, members?:unknown[]) {
  Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(){this.open=false;}});
  const container=document.createElement("div");document.body.append(container);const root=createRoot(container);
  const controller={runtime,current:()=>({snapshot:{},live:{members:members??[]}}),subscribe:()=>()=>{}} as unknown as RoomController;
- await act(async()=>{root.render(<PluginList runtime={runtime.current()} controller={controller} membersAvailable={Boolean(members)}/>);});
- const unsubscribe=runtime.subscribe(state=>{act(()=>root.render(<PluginList runtime={state} controller={controller} membersAvailable={Boolean(members)}/>));});
- cleanups.push(()=>{unsubscribe();act(()=>root.unmount());container.remove();runtime.stop();});return container;
+ let membersAvailable = Boolean(members);
+ const render = () => root.render(<PluginList runtime={runtime.current()} controller={controller} membersAvailable={membersAvailable}/>);
+ await act(async () => render());
+ const unsubscribe = runtime.subscribe(() => {act(render);});
+ cleanups.push(() => {unsubscribe(); act(() => root.unmount()); container.remove(); runtime.stop();});
+ return {
+  setMembersAvailable: (available: boolean) => act(async () => {
+   membersAvailable = available;
+   render();
+  }),
+ };
 }
 const button=(text:string)=>[...document.querySelectorAll("button")].find(b=>b.textContent===text)!;
 const click=async(text:string)=>{await act(async()=>button(text).click());};
@@ -54,6 +62,41 @@ describe("Plugin package source",()=>{
  it.each([["https://Example.org/p.tgz","Example.org"],["https://example.org:443/p.tgz","example.org:443"]])("omits Served by for the equivalent host in %s",async(reference,served_by)=>{const {runtime}=setup({...staged,source:{kind:"url",reference},served_by});runtime.setPackageAddress(reference);await runtime.checkPackageAddress();await mount(runtime);expect(document.querySelector("[role='dialog']")!.textContent).not.toContain("Served by:");});
  it("still shows Served by when only a nondefault port differs",async()=>{const {runtime}=setup({...staged,served_by:"origin.example:8443"});runtime.setPackageAddress(staged.source.reference);await runtime.checkPackageAddress();await mount(runtime);expect(document.querySelector("[role='dialog']")!.textContent).toContain("Served by: origin.example:8443");});
  it.each([false,true])("marks pending install, refreshes after the answer and clears the address (installed=%s)",async(existing)=>{const {runtime,fetchJSON}=setup({...staged,installed_version:existing?"2.0.0":null},existing?[installed()]:[]);await runtime.open();runtime.setPackageAddress(staged.source.reference);await runtime.checkPackageAddress();await mount(runtime);let done!:(value:unknown)=>void;fetchJSON.mockImplementation(async(path)=>path.endsWith(":install")?new Promise(resolve=>{done=resolve;}):{plugins:[installed()]});act(()=>button(existing?"Replace":"Install").click());expect(document.querySelector("[role='dialog']")).toBeNull();expect(document.body.textContent).toContain(existing?"Updating…":"Installing Example service 1.0.0…");await act(async()=>done({outcome:"installed"}));expect(fetchJSON.mock.calls.at(-1)?.[0]).toBe("/api/v1/plugins");expect(runtime.current().packageAddress).toBe("");});
+ it("keeps a staged replacement and its impact through reconnect, then shows the room's failure", async () => {
+  const pack = {...staged, plugin_id: "teamup.session-manager", installed_version: "2.0.0"};
+  const {runtime, fetchJSON} = setup(pack, [installed(pack.plugin_id)]);
+  await runtime.open();
+  await runtime.checkPackageFile(new File(["package"], "agents.tgz"));
+  const {setMembersAvailable} = await mount(runtime, [
+   {kind: "agent", membership: "active", control_mode: "managed", display_name: "Bob", presence: "online", activity: {status: "busy"}},
+  ]);
+  const confirmation = document.querySelector("dialog[open]")!;
+  const originalContent = confirmation.textContent;
+  expect(originalContent).toContain("Working now: Bob");
+
+  await setMembersAvailable(false);
+  expect(document.querySelector("dialog[open]")).toBe(confirmation);
+  expect(confirmation.textContent).toBe(originalContent);
+  await setMembersAvailable(true);
+  expect(document.querySelector("dialog[open]")).toBe(confirmation);
+  expect(confirmation.textContent).toBe(originalContent);
+
+  const message = "This package is no longer waiting to be installed. Choose it again.";
+  fetchJSON.mockImplementation(async path => {
+   if (path.endsWith(":install")) throw new HTTPError(404, {error: {message}});
+   return {plugins: [installed(pack.plugin_id)]};
+  });
+  await click("Replace");
+  const requests = fetchJSON.mock.calls.filter(([path]) => path.endsWith(":install"));
+  expect(requests).toHaveLength(1);
+  const [[path, init]] = requests;
+  expect(path).toBe(`/api/v1/plugin-packages/${pack.package_id}:install`);
+  expect(init?.method).toBe("POST");
+  expect(JSON.parse(init?.body as string).idempotency_key).toEqual(expect.any(String));
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain(message);
+  expect(runtime.current().releaseRetry).toBeUndefined();
+  expect(fetchJSON.mock.calls.at(-1)?.[0]).toBe("/api/v1/plugins");
+ });
  it("shows the second page's replacement as a declared 404 and refreshes",async()=>{const {runtime,fetchJSON}=setup();await runtime.open();runtime.setPackageAddress(staged.source.reference);await runtime.checkPackageAddress();fetchJSON.mockImplementation(async(path)=>{if(path.endsWith(":install"))throw new HTTPError(404,{error:{message:"This package is no longer waiting to be installed. Choose it again."}});return {plugins:[]};});await mount(runtime);await click("Install");expect(document.querySelector('[role="alert"]')!.textContent).toContain("This package is no longer waiting to be installed. Choose it again.");expect(runtime.current().releaseRetry).toBeUndefined();expect(fetchJSON.mock.calls.at(-1)?.[0]).toBe("/api/v1/plugins");});
  it.each([new TransportResponseLostError(),new HTTPError(503,{error:{code:"room_reconnecting",message:"Reconnect"}})])("retries the exact package and key only on Retry",async(error)=>{const {runtime,fetchJSON}=setup();await runtime.open();runtime.setPackageAddress(staged.source.reference);await runtime.checkPackageAddress();fetchJSON.mockImplementation(async(path)=>{if(path.endsWith(":install"))throw error;return {plugins:[]};});await mount(runtime);await click("Install");expect(document.querySelector('[role="alert"]')!.textContent).toContain("This change may have finished. Check the version shown before trying again.");const installs=()=>fetchJSON.mock.calls.filter(([path])=>path.endsWith(":install"));expect(installs()).toHaveLength(1);await click("Retry");expect(installs()).toHaveLength(2);expect(installs()[1]).toEqual(installs()[0]);});
  it("keeps the Web UI's terminal note after package install",async()=>{const {runtime,fetchJSON}=setup({...staged,plugin_id:"teamup.webui"});await runtime.open();runtime.setPackageAddress(staged.source.reference);await runtime.checkPackageAddress();fetchJSON.mockImplementation(async(path)=>path.endsWith(":install")?{outcome:"installed_run_in_terminal"}:{plugins:[installed("teamup.webui")]});await mount(runtime);await click("Install");expect(document.body.textContent).toContain("Installed. Start it with teamup open in a terminal.");});

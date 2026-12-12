@@ -37,3 +37,16 @@ it("gives the page back as it was: a drawer's inert stays, Base UI's transient m
   await act(async () => show(false));
   expect(main.inert).toBe(false);
 });
+
+it("makes a dialog inert as soon as its exit starts", async () => {
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  const show = (open: boolean) => root!.render(<Dialog open={open} title="Install package?" onClose={() => undefined} />);
+  await act(async () => show(true));
+  const dialog = document.querySelector("dialog")!;
+  expect(dialog.hasAttribute("inert")).toBe(false);
+
+  await act(async () => show(false));
+  expect(dialog.isConnected).toBe(true);
+  expect(dialog.hasAttribute("inert")).toBe(true);
+});

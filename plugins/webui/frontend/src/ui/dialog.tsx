@@ -82,7 +82,7 @@ export function Dialog({open: wanted = true, title, context, children, onClose, 
   const [onPage, setOnPage] = useState(shown);
   if (shown && !onPage) setOnPage(true);
   return <DialogPart open={shown} onOpenChange={(next) => { if (!next) onClose(); }} onOpenChangeComplete={(next) => { if (!next) {setOnPage(false);release();} }}>
-    <DialogContent ref={popup} panel={panelClass.test(className ?? "")} className={drawerClass.test(className ?? "") ? `${className} drawer` : className} {...({open: (shown || onPage) || undefined})}
+    <DialogContent ref={popup} panel={panelClass.test(className ?? "")} className={drawerClass.test(className ?? "") ? `${className} drawer` : className} inert={!shown || undefined} {...({open: (shown || onPage) || undefined})}
       // header actions such as Reload precede Close in DOM order, so the contracted control takes focus on open, not the first one.
       initialFocus={() => closeRef.current ?? popup.current?.querySelector<HTMLElement>("[data-autofocus]") ?? true} finalFocus={false}
       onClick={(event) => event.stopPropagation()}>
