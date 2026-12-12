@@ -261,3 +261,20 @@ func TestAgentCreateFromBuiltInTemplates(t *testing.T) {
 		}
 	}
 }
+
+// A room started with a templates.json that breaks the schema still has its
+// built-in choices, and says what is wrong with the file.
+func TestRoomStartedWithABrokenTemplatesFileKeepsTheBuiltIns(t *testing.T) {
+	r := newTemplatesRoom(t, "builtin-broken", `{"codex":{"adapter":"not-an-adapter"}}`)
+	keys, entries := templateKeys(t, configTemplates(t, r))
+	if len(keys) != len(builtInTemplates) || entries["codex"]["adapter"] != "codex-app-server" {
+		t.Errorf("a room started with a refused file must apply the built-ins alone; got keys %v, codex %v", keys, entries["codex"])
+	}
+	status, body := r.api.requestRaw(http.MethodGet, "/v1/config", nil, r.api.operator())
+	var document struct {
+		Problems []string `json:"problems"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &document) != nil || !strings.Contains(strings.Join(document.Problems, "\n"), "templates.json") {
+		t.Errorf("the problem with templates.json must be listed in the configuration's problems: %d %v", status, document.Problems)
+	}
+}
