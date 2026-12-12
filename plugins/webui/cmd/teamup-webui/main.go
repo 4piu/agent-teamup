@@ -40,7 +40,8 @@ func run() int {
 	}
 	var output, diagnostics io.Writer = os.Stdout, os.Stderr
 	terminal := isTerminal(os.Stdout)
-	if os.Getenv("TEAMUP_WEBUI_BACKGROUND") == "1" {
+	background := os.Getenv("TEAMUP_WEBUI_BACKGROUND") == "1"
+	if background {
 		logPath := webserver.LogPath(bootstrap.ProjectRoot)
 		writer := logrotate.New(logPath, func() logrotate.Policy {
 			settings := configprovider.SavedSettings(bootstrap.ProjectRoot)
@@ -51,7 +52,7 @@ func run() int {
 		log.SetOutput(writer)
 		output, diagnostics, terminal = writer, writer, false
 	}
-	options := webui.Options{Output: output, Terminal: terminal, Listen: arguments.listen, PublicURL: arguments.publicURL,
+	options := webui.Options{Output: output, Terminal: terminal, Background: background, Listen: arguments.listen, PublicURL: arguments.publicURL,
 		Wake: webui.ProjectServerWaker(bootstrap.ProjectRoot)}
 	if err := webui.Run(ctx, bootstrap, options); err != nil {
 		fmt.Fprintln(diagnostics, err)

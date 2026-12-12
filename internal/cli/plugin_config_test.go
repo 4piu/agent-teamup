@@ -26,12 +26,18 @@ func addTestPluginSettings(t *testing.T, root, id, file, schema string) {
 	if err := os.WriteFile(filepath.Join(dir, executable), []byte("fixture"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	data := fmt.Sprintf(`{"manifest_version":2,"plugin_id":%q,"component_kind":"client","display_name":"Fixture","plugin_version":%q,"protocol":{"min":2,"max":2},"entrypoint":{"executable":%q,"arguments":[]},"operations":[],"config_schemas":{%q:"settings.schema.json"}}`, id, version, executable, file)
+	declaration := ""
+	if file != "" {
+		declaration = fmt.Sprintf(`,"config_schemas":{%q:"settings.schema.json"}`, file)
+	}
+	data := fmt.Sprintf(`{"manifest_version":2,"plugin_id":%q,"component_kind":"client","display_name":"Fixture","plugin_version":%q,"protocol":{"min":2,"max":2},"entrypoint":{"executable":%q,"arguments":[]},"operations":[]%s}`, id, version, executable, declaration)
 	if err := os.WriteFile(filepath.Join(root, manifest), []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "settings.schema.json"), []byte(schema), 0o600); err != nil {
-		t.Fatal(err)
+	if declaration != "" {
+		if err := os.WriteFile(filepath.Join(dir, "settings.schema.json"), []byte(schema), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := toolchain.Update(root, func(doc *toolchain.Document) error {
 		doc.Plugins[id] = toolchain.Plugin{
@@ -122,16 +128,46 @@ func TestStoppedConfigSetsTheLongestPluginPrefixAndDisplaysSchemaOrder(t *testin
 
 }
 
+func TestConfigurationJSONKeepsSettingsWithoutASchema(t *testing.T) {
+	file, run := stoppedProject(t)
+	root := filepath.Dir(filepath.Dir(filepath.Dir(file)))
+	digest := strings.Repeat("0", 64)
+	const id = "acme.notes"
+	if err := toolchain.Create(root, toolchain.Document{
+		FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
+		Core: toolchain.Core{Source: "local", SourceRef: root, Version: "fixture", Commit: "fixture", BuildTime: "fixture", ExecutableSHA256: digest},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	addTestPluginSettings(t, root, id, "", "")
+	if err := os.WriteFile(filepath.Join(filepath.Dir(file), "plugin.acme.notes.json"), []byte(`{"label":"Notes","enabled":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, diagnostic := run("show", "--json")
+	expected := `"plugins":{"acme.notes":{"short":"acme.notes","file":"plugin.acme.notes.json","entries":[{"key":"enabled","value":true},{"key":"label","value":"Notes"}]}}`
+	if code != ExitOK || diagnostic != "" || !strings.Contains(out, expected) {
+		t.Fatalf("show --json: %d %s %s", code, diagnostic, out)
+	}
+	if code, out, diagnostic := run("show"); code != ExitOK || diagnostic != "" || strings.Contains(out, "acme.notes.") {
+		t.Fatalf("show: %d %s %s", code, diagnostic, out)
+	}
+}
+
 func TestSavedRoomAddressUsesThePluginSettings(t *testing.T) {
 	file, _ := stoppedProject(t)
 	root := filepath.Dir(filepath.Dir(filepath.Dir(file)))
 	for _, test := range []struct{ settings, want string }{
 		{`{"port":5123}`, "http://127.0.0.1:5123/"},
+		{`{"port":5123.0}`, "http://127.0.0.1:5123/"},
+		{`{"port":51230e-1}`, "http://127.0.0.1:5123/"},
 		{`{"listen_host":"0.0.0.0","port":5123}`, "http://127.0.0.1:5123/"},
 		{`{"listen_host":"::","port":5123}`, "http://127.0.0.1:5123/"},
 		{`{"listen_host":"::1","port":5123}`, "http://[::1]:5123/"},
 		{`{"port":5123,"public_url":"https://example.com/room/"}`, "https://example.com/room/"},
 		{`{"port":0}`, ""},
+		{`{"port":5123.00000000000001}`, ""},
+		{`{"port":65536e0}`, ""},
+		{`{"port":"5123"}`, ""},
 	} {
 		if err := os.WriteFile(filepath.Join(filepath.Dir(file), "plugin.webui.json"), []byte(test.settings), 0o600); err != nil {
 			t.Fatal(err)

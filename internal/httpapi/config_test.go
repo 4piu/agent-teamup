@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -248,4 +249,40 @@ func TestUsageWarningRoomEntryAppliesLive(t *testing.T) {
 		}
 	}
 	t.Fatal("missing usage warning setting")
+}
+
+func TestConfigReloadReportsTheIgnoredPluginFolderEvenWithoutChanges(t *testing.T) {
+	fixture, root := newConfigFixture(t)
+	legacy := filepath.Join(root, "plugins")
+	if err := os.Mkdir(legacy, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacy, "x.json"), []byte(`{"value":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	const notice = "config/plugins/: no longer read; move x.json to plugin.x.json"
+	for range 2 {
+		response := fixture.api.request(http.MethodPost, "/v1/config:reload", "", fixture.operator, nil)
+		if response.Code != http.StatusOK {
+			t.Fatalf("reload: %d %s", response.Code, response.Body)
+		}
+		var result ConfigReloadResult
+		decodeResponse(t, response, &result)
+		if result.Outcome != "unchanged" || len(result.Problems) != 0 || len(result.Lines) != 1 || result.Lines[0] != notice {
+			t.Fatalf("reload: %+v", result)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "settings.json"), []byte(`{"format_version":2,"excerpt_bytes":300}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	response := fixture.api.request(http.MethodPost, "/v1/config:reload", "", fixture.operator, nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("reload: %d %s", response.Code, response.Body)
+	}
+	var applied ConfigReloadResult
+	decodeResponse(t, response, &applied)
+	if applied.Outcome != "applied" || len(applied.Problems) != 0 || !slices.Contains(applied.Lines, notice) {
+		t.Fatalf("reload after settings edit: %+v", applied)
+	}
 }

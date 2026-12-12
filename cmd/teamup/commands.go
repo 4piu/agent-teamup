@@ -211,7 +211,13 @@ func runInstall(args []string) error {
 	return installWithChannel(args, "")
 }
 
-func installWithChannel(args []string, channel string) error {
+func installWithChannel(args []string, channel string) (result error) {
+	clearCache := func(root string) {
+		var collision *plugininstall.SettingsFileCollisionError
+		if !errors.As(result, &collision) {
+			clearUpdateCheck(root)
+		}
+	}
 	from, hasFrom, parseErr := parseFrom(args)
 	if parseErr != nil {
 		return parseErr
@@ -221,7 +227,7 @@ func installWithChannel(args []string, channel string) error {
 		if err != nil {
 			return fmt.Errorf("install requires an initialized project: %w", err)
 		}
-		defer clearUpdateCheck(selected.Root)
+		defer clearCache(selected.Root)
 		from.initialChannel = channel
 		return installFrom(selected, from)
 	}
@@ -242,7 +248,7 @@ func installWithChannel(args []string, channel string) error {
 		return err
 	}
 	defer release()
-	defer clearUpdateCheck(selected.Root)
+	defer clearCache(selected.Root)
 	source := args[0]
 	if source == "" {
 		return usageError("install source is empty")

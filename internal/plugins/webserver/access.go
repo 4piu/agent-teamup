@@ -1,9 +1,12 @@
 package webserver
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 )
 
 func AccessLines(listen string, explicitListen bool, publicScheme string) []string {
@@ -40,4 +43,40 @@ func DirectHost(listen string, explicitListen bool) string {
 		return net.JoinHostPort("::1", port)
 	}
 	return net.JoinHostPort("127.0.0.1", port)
+}
+
+const startupAccessFile = "startup-access.json"
+
+type startupAccess struct {
+	Generation
+	ExplicitListen bool   `json:"explicit_listen"`
+	PublicScheme   string `json:"public_scheme"`
+}
+
+// WriteStartupAccess publishes effective startup options before server status.
+func WriteStartupAccess(directory string, generation Generation, explicitListen bool, publicScheme string) error {
+	return writeDocument(filepath.Join(directory, startupAccessFile), startupAccess{
+		Generation: generation, ExplicitListen: explicitListen, PublicScheme: publicScheme,
+	})
+}
+
+func StartupAccessLines(directory string, status Document) []string {
+	file, err := openStatus(filepath.Join(directory, startupAccessFile))
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	var access startupAccess
+	if valid, err := decodeDocument(file, &access); err != nil || !valid || !access.Equal(status.Generation()) {
+		return nil
+	}
+	return AccessLines(status.Listen, access.ExplicitListen, access.PublicScheme)
+}
+
+func RemoveStartupAccess(directory string) error {
+	err := os.Remove(filepath.Join(directory, startupAccessFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }

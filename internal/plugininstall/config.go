@@ -134,6 +134,15 @@ func installConfigDefaults(ctx context.Context, projectRoot, bundle string, rece
 	return syncDirectory(directory)
 }
 
+// SettingsFileCollisionError means selection would make two plugins share a settings file.
+type SettingsFileCollisionError struct {
+	first, second, file string
+}
+
+func (err *SettingsFileCollisionError) Error() string {
+	return fmt.Sprintf("install: %s and %s would share the settings file %s.", err.first, err.second, err.file)
+}
+
 // CheckSettingsFileNames refuses selections that would share one settings file.
 func CheckSettingsFileNames(selected map[string]toolchain.Plugin, incoming ...string) error {
 	ids := make([]string, 0, len(selected)+len(incoming))
@@ -146,7 +155,7 @@ func CheckSettingsFileNames(selected map[string]toolchain.Plugin, incoming ...st
 	for _, id := range ids {
 		file := configprovider.PluginFile(id)
 		if owner := owners[file]; owner != "" && owner != id {
-			return fmt.Errorf("install: %s and %s would share the settings file %s.", owner, id, file)
+			return &SettingsFileCollisionError{first: owner, second: id, file: file}
 		}
 		owners[file] = id
 	}

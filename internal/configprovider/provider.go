@@ -8,7 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -128,12 +128,14 @@ func Open(root string, opts Options) (*Provider, []Problem) {
 		return nil, fatal
 	}
 	state.Problems = append(state.Problems, problems...)
+	state.Problems = append(state.Problems, oldPluginFolderProblem(root)...)
 	return &Provider{root: root, opts: opts, state: state, running: state, digests: digests, pluginSelections: selections}, nil
 }
 
 // Check loads the folder without creating anything, for a stopped room.
 func Check(root string, validators map[string]Validator) (State, []Problem) {
 	state, _, problems := load(root, Options{Validators: validators}, nil)
+	state.Problems = append(state.Problems, oldPluginFolderProblem(root)...)
 	return state, problems
 }
 
@@ -158,7 +160,7 @@ func load(root string, opts Options, selections map[string]string) (State, map[s
 		return State{Room: DefaultRoom()}, nil, []Problem{{File: ".", Reason: err.Error()}}
 	}
 	state, digests, problems := loadSelectedFiles(names, func(name string) ([]byte, bool, error) { return readChecked(root, name) }, opts, selections)
-	return state, digests, append(problems, oldPluginFolderProblem(root)...)
+	return state, digests, problems
 }
 
 func loadSelectedFiles(names []string, read func(string) ([]byte, bool, error), opts Options, selections map[string]string) (State, map[string]string, []Problem) {
@@ -350,20 +352,32 @@ func (p *Provider) Reload() Result {
 	if err != nil {
 		revision := p.state.Revision
 		p.mu.Unlock()
-		return Result{Revision: revision, Problems: []Problem{{File: "toolchain.json", Reason: err.Error()}}}
+		return Result{Revision: revision, Problems: append([]Problem{{File: "toolchain.json", Reason: err.Error()}}, oldPluginFolderProblem(p.root)...)}
 	}
 	next, digests, problems := load(p.root, p.opts, selections)
 	var repaired []string
 	next, digests, problems, repaired = p.repairMembersLocked(next, digests, problems, selections)
+	notices := oldPluginFolderProblem(p.root)
 	if len(problems) > 0 {
 		revision := p.state.Revision
 		p.mu.Unlock()
-		return Result{Problems: problems, Revision: revision}
+		return Result{Problems: append(problems, notices...), Revision: revision}
 	}
-	if next.Revision == p.state.Revision && len(repaired) == 0 && reflect.DeepEqual(p.state.Problems, next.Problems) {
-		revision := p.state.Revision
+	previousProblems := p.state.Problems
+	if last := len(previousProblems) - 1; last >= 0 && previousProblems[last].File == oldPluginFolder {
+		previousProblems = previousProblems[:last]
+	}
+	unchanged := next.Revision == p.state.Revision && len(repaired) == 0 && slices.Equal(previousProblems, next.Problems)
+	next.Problems = append(next.Problems, notices...)
+	if unchanged {
+		p.state.Problems = next.Problems
+		p.pluginSelections = selections
+		change := Change{Revision: p.state.Revision}
+		for _, notice := range notices {
+			change.Lines = append(change.Lines, notice.String())
+		}
 		p.mu.Unlock()
-		return Result{Revision: revision}
+		return Result{Revision: change.Revision, Change: change}
 	}
 	change := p.diffLocked(p.state, next, selections)
 	if next.Revision == p.state.Revision {
@@ -775,5 +789,6 @@ func CheckWithOptions(root string, opts Options) (State, []Problem) {
 	}
 	state, _, problems := load(root, opts, selections)
 	state.Problems = append(state.Problems, problems...)
+	state.Problems = append(state.Problems, oldPluginFolderProblem(root)...)
 	return state, problems
 }

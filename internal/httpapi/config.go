@@ -139,6 +139,7 @@ func (server *Server) reloadConfig(w http.ResponseWriter, r *http.Request, calle
 		document.Outcome, document.Revision, document.Lines = "applied", result.Change.Revision, result.Change.Lines
 	default:
 		document.Outcome = "unchanged"
+		document.Lines = append(document.Lines, result.Change.Lines...)
 	}
 	writeJSON(w, http.StatusOK, document)
 }

@@ -34,7 +34,34 @@ func TestInstalledPluginSettingsUseTheShortFilename(t *testing.T) {
 	if len(p.Current().Problems) != 1 || p.FilesEdited() {
 		t.Fatalf("write lost the warning or left files edited: %+v", p.Current())
 	}
-	if result := p.Reload(); len(result.Problems) != 1 || result.Problems[0].File != "config/plugins/" {
+	put(t, root, "plugin.notes.json", `{"colour":"pink"}`)
+	notice := p.Current().Problems[0].String()
+	if result := p.Reload(); !result.Applied || len(result.Problems) != 0 ||
+		!reflect.DeepEqual(result.Change.Lines, []string{"plugin.notes.json: changed", notice}) {
+		t.Fatalf("reload with a supported edit: %+v", result)
+	}
+	if got := string(p.Current().Plugins["teamup.notes"]); got != `{"colour":"pink"}` {
+		t.Fatalf("supported settings after reload: %s", got)
+	}
+	if result := p.Reload(); result.Applied || len(result.Problems) != 0 || !reflect.DeepEqual(result.Change.Lines, []string{notice}) {
+		t.Fatalf("reload without edits: %+v", result)
+	}
+}
+
+func TestReloadRefreshesSelectionsWithoutAFileChange(t *testing.T) {
+	var selected map[string]string
+	p, problems := Open(newRoot(t), Options{
+		PluginSelections: func() (map[string]string, error) { return selected, nil },
+	})
+	if p == nil {
+		t.Fatal(problems)
+	}
+	revision := p.Current().Revision
+	selected = map[string]string{"acme.notes": "selected"}
+	if result := p.Reload(); result.Applied || result.Revision != revision || len(result.Problems) != 0 {
 		t.Fatalf("reload: %+v", result)
+	}
+	if _, problems, err := p.WriteSection("plugins/acme.notes", revision, map[string]json.RawMessage{"size": json.RawMessage("2")}); err != nil || len(problems) != 0 {
+		t.Fatalf("initial write after selection: %v, %v", err, problems)
 	}
 }

@@ -11,14 +11,16 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/plugins/webserver"
 )
 
 const webUIConfigRoute = "/v1/config/plugins/" + webUIPluginID
 
 type listenSettings struct {
-	Host      string `json:"listen_host"`
-	Port      int    `json:"port"`
-	PublicURL string `json:"public_url"`
+	Host      string         `json:"listen_host"`
+	Port      webserver.Port `json:"port"`
+	PublicURL string         `json:"public_url"`
 }
 
 type roomConfiguration struct {
@@ -54,8 +56,8 @@ func (launcher *launcher) bindConfigured(ctx context.Context) (net.Listener, err
 		if launcher.options.Listen == "" {
 			saved.Host = launcher.settings.Host
 			if err := json.Unmarshal(section, &struct {
-				Host *string `json:"listen_host"`
-				Port *int    `json:"port"`
+				Host *string         `json:"listen_host"`
+				Port *webserver.Port `json:"port"`
 			}{&saved.Host, &saved.Port}); err != nil {
 				return nil, fmt.Errorf("read Web UI listener: %w", err)
 			}

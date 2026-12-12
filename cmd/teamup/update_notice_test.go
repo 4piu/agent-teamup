@@ -15,7 +15,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/buildinfo"
+	"github.com/4piu/agent-teamup/internal/management"
 	"github.com/4piu/agent-teamup/internal/packageacquire"
+	"github.com/4piu/agent-teamup/internal/plugininstall"
+	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
@@ -294,6 +298,68 @@ func TestUpdateAndInstallClearTheCache(t *testing.T) {
 	seed()
 	_ = runInstall([]string{"--from", filepath.Join(t.TempDir(), "missing")})
 	gone("install --from")
+}
+
+func TestInstallPreservesTheUpdateCacheWhenPluginSettingsFilesCollide(t *testing.T) {
+	selected := webTestProject(t)
+	root := selected.Root
+	identity := buildinfo.Current()
+	probe, err := json.Marshal(management.CurrentCore(plugins.PluginProtocolVersion))
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := corePath(root)
+	version, err := json.Marshal(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyTestCommand(t, core, commandFixture{Default: string(probe), Cases: []commandFixtureCase{
+		{Contains: "version --json", Output: string(version)},
+	}})
+	digest, err := toolchain.SHA256File(core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const installedID = "teamup.notes"
+	if err := toolchain.Create(root, toolchain.Document{
+		FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
+		Core: toolchain.Core{Source: "dir", SourceRef: root, Version: identity.Version, Commit: identity.Commit, BuildTime: identity.BuildTime, ExecutableSHA256: digest},
+		Plugins: map[string]toolchain.Plugin{installedID: {
+			Source: "local", SourceRef: root, Version: "1.0.0", Revision: 1,
+			Manifest:       ".teamup/programs/plugins/teamup.notes/1.0.0/" + digest + "/manifest.json",
+			ManifestSHA256: digest, ExecutableSHA256: digest, BundleSHA256: digest,
+		}},
+		PluginRevisions: map[string]int64{installedID: 1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bundle := t.TempDir()
+	executable := toolchain.ProgramName("notes")
+	if err := os.WriteFile(filepath.Join(bundle, executable), []byte("fixture"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := fmt.Sprintf(`{"manifest_version":2,"plugin_id":"notes","component_kind":"client","display_name":"Notes","plugin_version":"1.0.0","protocol":{"min":2,"max":2},"entrypoint":{"executable":%q,"arguments":[]},"operations":[]}`, executable)
+	if err := os.WriteFile(filepath.Join(bundle, "manifest.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundle, "THIRD_PARTY_NOTICES.txt"), []byte("no third-party dependencies"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeUpdateCache(root, updateCheckFile{CheckedAt: time.Now().UTC(), Channel: "stable", Newest: map[string]string{"core": "9.9.9"}})
+	before, err := os.ReadFile(updateCheckPath(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var collision *plugininstall.SettingsFileCollisionError
+	err = runInstall([]string{bundle})
+	if !errors.As(err, &collision) {
+		t.Fatalf("install returned %v", err)
+	}
+	after, err := os.ReadFile(updateCheckPath(root))
+	if err != nil || string(after) != string(before) {
+		t.Fatalf("refused install changed the update cache: %s, %v", after, err)
+	}
 }
 
 // A checked_at in the future is stale.

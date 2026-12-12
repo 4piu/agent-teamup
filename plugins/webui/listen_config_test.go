@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/4piu/agent-teamup/internal/plugins/webserver"
 )
 
 type listenRoom struct {
@@ -22,7 +24,7 @@ type listenRoom struct {
 	read     int
 	attempts []string
 	saved    []int
-	stale    bool
+	stale    int
 	refuse   bool
 }
 
@@ -73,8 +75,8 @@ func (room *listenRoom) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		room.attempts = append(room.attempts, body.Revision)
-		if room.stale {
-			room.stale = false
+		if room.stale > 0 {
+			room.stale--
 			room.revision++
 		}
 		if body.Revision != strconv.Itoa(room.revision) {
@@ -114,7 +116,7 @@ func startConfiguredForTest(t *testing.T, bootstrap ClientBootstrap, options Opt
 }
 
 func TestRoomSettingsSaveTheChosenPortAndReuseIt(t *testing.T) {
-	room := &listenRoom{settings: map[string]any{"listen_host": "localhost", "port": 0}, stale: true}
+	room := &listenRoom{settings: map[string]any{"listen_host": "localhost", "port": json.Number("0.0")}, stale: 1}
 	bootstrap := newListenRoom(t, room)
 	legacy := filepath.Join(*bootstrap.ConfigPath, "listen.json")
 	if err := os.MkdirAll(*bootstrap.ConfigPath, 0o700); err != nil {
@@ -200,5 +202,66 @@ func TestRoomSettingsRefuseAnOccupiedPort(t *testing.T) {
 	}
 	if _, err := instance.start(func() (net.Listener, error) { return instance.bindConfigured(context.Background()) }); err == nil || !strings.Contains(err.Error(), "listen on "+busy.Addr().String()) {
 		t.Fatalf("occupied port returned %v", err)
+	}
+}
+
+func TestRoomSettingsStopRetryingAfterASecondStaleResponse(t *testing.T) {
+	room := &listenRoom{settings: map[string]any{"port": json.Number("0e2")}, stale: 2}
+	previous := launcherLog
+	var log safeBuffer
+	launcherLog = &log
+	t.Cleanup(func() { launcherLog = previous })
+	instance, _ := startConfiguredForTest(t, newListenRoom(t, room), Options{})
+
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if fmt.Sprint(room.attempts) != "[0 1]" || len(room.saved) != 0 {
+		t.Fatalf("attempts = %v, saved = %v", room.attempts, room.saved)
+	}
+	if want := "Couldn't save port " + instance.port + " in plugin.webui.json: The configuration changed. The next start picks a free port again."; !strings.Contains(log.String(), want) {
+		t.Fatalf("diagnostic = %q", log.String())
+	}
+}
+
+func TestBackgroundAccessLinesUseTheRoomSettingsFromStartup(t *testing.T) {
+	room := &listenRoom{settings: map[string]any{"port": 0}}
+	bootstrap := newListenRoom(t, room)
+	instance, done := startConfiguredForTest(t, bootstrap, Options{Background: true})
+	// The address in the edited file is identical to the direct listener.
+	// The room has not reloaded the edit.
+	folder := filepath.Join(bootstrap.ProjectRoot, ".teamup", "config")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "plugin.webui.json"), []byte(fmt.Sprintf(`{"public_url":%q}`, instance.publicAddress)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	status := webserver.Document{Listen: instance.listen, Address: instance.publicAddress, PID: os.Getpid(), StartedAt: instance.startedAt}
+	lines := webserver.StartupAccessLines(bootstrap.DataPath, status)
+	if len(lines) != 1 || !strings.Contains(lines[0], "forward port") {
+		t.Fatalf("access notices = %v", lines)
+	}
+	status.PID++
+	if lines := webserver.StartupAccessLines(bootstrap.DataPath, status); len(lines) != 0 {
+		t.Fatalf("another launcher received %v", lines)
+	}
+	status.PID--
+	if err := instance.shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if lines := webserver.StartupAccessLines(bootstrap.DataPath, status); len(lines) != 0 {
+		t.Fatalf("the stopped launcher left its access notices: %v", lines)
+	}
+	room.mu.Lock()
+	room.settings["public_url"] = instance.publicAddress
+	room.mu.Unlock()
+	proxied, _ := startConfiguredForTest(t, bootstrap, Options{Background: true})
+	status = webserver.Document{Listen: proxied.listen, Address: proxied.publicAddress, PID: os.Getpid(), StartedAt: proxied.startedAt}
+	lines = webserver.StartupAccessLines(bootstrap.DataPath, status)
+	if proxied.publicAddress != instance.publicAddress || len(lines) != 1 || !strings.Contains(lines[0], "the public address uses plain HTTP") {
+		t.Fatalf("public address = %s, notices = %v", proxied.publicAddress, lines)
 	}
 }

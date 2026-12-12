@@ -58,8 +58,9 @@ type Options struct {
 	// Output receives the address, pairing code and notices; nil discards
 	// them. Terminal says Output is a terminal: one status line is updated in
 	// place rather than printing a line per change.
-	Output   io.Writer
-	Terminal bool
+	Output     io.Writer
+	Terminal   bool
+	Background bool // publish startup access notices for the calling command
 	// Listen overrides the address and port for this run. A wildcard host
 	// accepts any host name on that port.
 	Listen string
@@ -295,11 +296,20 @@ func (launcher *launcher) start(bind func() (net.Listener, error)) (<-chan error
 	launcher.authMu.Lock()
 	launcher.startedAt = launcher.options.Now().UTC()
 	launcher.startPairingLocked(launcher.startedAt)
+	if launcher.options.Background {
+		generation := webserver.Generation{PID: os.Getpid(), StartedAt: launcher.startedAt}
+		explicit, scheme := launcher.accessOptions()
+		if err := webserver.WriteStartupAccess(launcher.bootstrap.DataPath, generation, explicit, scheme); err != nil {
+			launcher.authMu.Unlock()
+			_ = listener.Close()
+			return nil, fmt.Errorf("write Web UI access options: %w", err)
+		}
+	}
 	err = launcher.publishServerStatusLocked()
 	launcher.authMu.Unlock()
 	if err != nil {
 		_ = listener.Close()
-		return nil, err
+		return nil, errors.Join(err, launcher.removeServerStatus())
 	}
 	launcher.server = &http.Server{
 		Handler:           launcher,
@@ -342,7 +352,7 @@ func (launcher *launcher) bind() (net.Listener, error) {
 		if strings.Contains(host, ":") {
 			network = "tcp6"
 		}
-		address = net.JoinHostPort(host, strconv.Itoa(launcher.settings.Port))
+		address = net.JoinHostPort(host, strconv.Itoa(int(launcher.settings.Port)))
 	} else if _, _, err := net.SplitHostPort(address); err != nil {
 		return nil, fmt.Errorf("--listen %q must be HOST:PORT: %w", address, err)
 	}

@@ -78,15 +78,20 @@ func writeStartup(instance *launcher) {
 		instance.notice("Teamup Web UI is listening on %s.", instance.listen)
 	}
 	instance.notice("A new browser pairs with the current code shown below; paired browsers return without one.")
-	var publicScheme string
-	if instance.public != nil {
-		publicScheme = instance.public.scheme
-	}
-	for _, line := range webserver.AccessLines(instance.listen, instance.options.Listen != "" || !instance.listener.Addr().(*net.TCPAddr).IP.IsLoopback(), publicScheme) {
+	explicit, scheme := instance.accessOptions()
+	for _, line := range webserver.AccessLines(instance.listen, explicit, scheme) {
 		instance.notice("%s", line)
 	}
 	instance.notice("Press Ctrl-C to stop.")
 	instance.printPairingStatus(true)
+}
+
+func (launcher *launcher) accessOptions() (explicit bool, publicScheme string) {
+	if launcher.public != nil {
+		publicScheme = launcher.public.scheme
+	}
+	explicit = launcher.options.Listen != "" || !launcher.listener.Addr().(*net.TCPAddr).IP.IsLoopback()
+	return explicit, publicScheme
 }
 
 // ProjectServerWaker starts the project's on-demand server through the

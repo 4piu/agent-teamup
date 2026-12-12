@@ -135,7 +135,7 @@ func configShow(ctx context.Context, jsonOutput bool, stdout, stderr io.Writer) 
 	if err != nil {
 		return commandError(stderr, "read plugin settings", err)
 	}
-	plugins, err := pluginSettingsDisplay(paths.ProjectRoot, document.Plugins)
+	plugins, err := pluginSettingsDisplay(paths.ProjectRoot, document.Plugins, jsonOutput)
 	if err != nil {
 		return commandError(stderr, "read plugin settings", err)
 	}
@@ -195,7 +195,7 @@ type pluginSettings struct {
 	Entries []configprovider.PluginSetting `json:"entries"`
 }
 
-func pluginSettingsDisplay(root string, values map[string]json.RawMessage) (map[string]pluginSettings, error) {
+func pluginSettingsDisplay(root string, values map[string]json.RawMessage, includeUndeclared bool) (map[string]pluginSettings, error) {
 	schemas, err := plugininstall.DeclaredConfigSchemas(root)
 	if err != nil {
 		return nil, err
@@ -210,6 +210,27 @@ func pluginSettingsDisplay(root string, values map[string]json.RawMessage) (map[
 			return nil, fmt.Errorf("%s: %w", schema.File, err)
 		}
 		display[schema.BundleID] = pluginSettings{Short: configprovider.PluginShortName(schema.BundleID), File: schema.File, Entries: entries}
+	}
+	if includeUndeclared {
+		for id, data := range values {
+			if _, declared := display[id]; declared {
+				continue
+			}
+			var saved map[string]json.RawMessage
+			if err := json.Unmarshal(data, &saved); err != nil {
+				return nil, fmt.Errorf("%s: %w", configprovider.PluginFile(id), err)
+			}
+			keys := make([]string, 0, len(saved))
+			for key := range saved {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			entries := make([]configprovider.PluginSetting, 0, len(keys))
+			for _, key := range keys {
+				entries = append(entries, configprovider.PluginSetting{Key: key, Value: saved[key]})
+			}
+			display[id] = pluginSettings{Short: configprovider.PluginShortName(id), File: configprovider.PluginFile(id), Entries: entries}
+		}
 	}
 	return display, nil
 }
@@ -421,6 +442,9 @@ func writeReloadResult(stdout io.Writer, result httpapi.ConfigReloadResult) int 
 		writeApplied(stdout, "Applied configuration", result.Revision, result.Lines)
 	case "unchanged":
 		_, _ = fmt.Fprintf(stdout, "No changes. Configuration %s.\n", result.Revision)
+		for _, line := range result.Lines {
+			_, _ = fmt.Fprintln(stdout, line)
+		}
 	default:
 		_, _ = fmt.Fprintln(stdout, "Nothing applied.")
 		for _, problem := range result.Problems {

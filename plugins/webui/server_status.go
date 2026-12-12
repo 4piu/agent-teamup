@@ -16,7 +16,10 @@ func (launcher *launcher) serverStatusPath() string {
 
 func (launcher *launcher) removeServerStatus() error {
 	err := os.Remove(launcher.serverStatusPath())
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	if err := errors.Join(err, webserver.RemoveStartupAccess(launcher.bootstrap.DataPath)); err != nil {
 		return fmt.Errorf("remove Web UI server status: %w", err)
 	}
 	return nil

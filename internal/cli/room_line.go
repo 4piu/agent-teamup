@@ -7,7 +7,7 @@ import (
 	"strconv"
 
 	"github.com/4piu/agent-teamup/internal/configprovider"
-
+	"github.com/4piu/agent-teamup/internal/plugins/webserver"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
@@ -18,9 +18,9 @@ func SavedRoomAddress(root string) string {
 		return ""
 	}
 	listen := struct {
-		Host      string `json:"listen_host"`
-		Port      int    `json:"port"`
-		PublicURL string `json:"public_url"`
+		Host      string         `json:"listen_host"`
+		Port      webserver.Port `json:"port"`
+		PublicURL string         `json:"public_url"`
 	}{Host: "127.0.0.1"}
 	if json.Unmarshal(data, &listen) != nil {
 		return ""
@@ -34,7 +34,7 @@ func SavedRoomAddress(root string) string {
 	if listen.Host == "0.0.0.0" || listen.Host == "::" {
 		listen.Host = "127.0.0.1"
 	}
-	return "http://" + net.JoinHostPort(listen.Host, strconv.Itoa(listen.Port)) + "/"
+	return "http://" + net.JoinHostPort(listen.Host, strconv.Itoa(int(listen.Port))) + "/"
 }
 
 // RoomJobNotice describes the lifetime of a room that remains in a Windows job.
