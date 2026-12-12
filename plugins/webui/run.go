@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,7 +24,7 @@ func Run(ctx context.Context, bootstrap ClientBootstrap, options Options) error 
 	if err != nil {
 		return err
 	}
-	serveErrors, err := instance.start()
+	serveErrors, err := instance.start(func() (net.Listener, error) { return instance.bindConfigured(ctx) })
 	if err != nil {
 		return err
 	}
@@ -81,7 +82,7 @@ func writeStartup(instance *launcher) {
 	if instance.public != nil {
 		publicScheme = instance.public.scheme
 	}
-	for _, line := range webserver.AccessLines(instance.listen, instance.options.Listen != "", publicScheme) {
+	for _, line := range webserver.AccessLines(instance.listen, instance.options.Listen != "" || !instance.listener.Addr().(*net.TCPAddr).IP.IsLoopback(), publicScheme) {
 		instance.notice("%s", line)
 	}
 	instance.notice("Press Ctrl-C to stop.")

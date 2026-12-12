@@ -103,19 +103,22 @@ func checkDeclaredSchemas(source string, manifest plugins.Manifest) (map[string]
 // the defaults file: the defaults pass the schema declared for the plugin's
 // own settings file.
 func checkDefaultsAgainstSchema(source string, manifest plugins.Manifest, schemas map[string][]byte) error {
-	schema, declared := schemas["plugins/"+manifest.PluginID+".json"]
+	schema, declared := schemas[configprovider.PluginFile(manifest.PluginID)]
 	if !declared {
 		return nil
 	}
 	defaults, err := readSourceMember(filepath.Join(source, defaultsDirectory, defaultsFile), configprovider.MaxJSONSectionBytes)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
+	haveDefaults := err == nil
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("%s/%s: %w", defaultsDirectory, defaultsFile, err)
 	}
-	if err := configprovider.CheckPluginFileAgainst(schema, defaults); err != nil {
-		return fmt.Errorf("%s/%s: %w", defaultsDirectory, defaultsFile, err)
+	if haveDefaults {
+		if err := configprovider.CheckPluginFileAgainst(schema, defaults); err != nil {
+			return fmt.Errorf("%s/%s: %w", defaultsDirectory, defaultsFile, err)
+		}
+	}
+	if err := configprovider.CheckPluginAnnotations(schema, defaults); err != nil {
+		return fmt.Errorf("config_schemas %s: %w", configprovider.PluginFile(manifest.PluginID), err)
 	}
 	return nil
 }

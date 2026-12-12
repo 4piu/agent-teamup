@@ -107,11 +107,12 @@ def plugin_entries(repo, scratch, plugin, version, executable):
     license_path = repo / "LICENSE"
     if license_path.is_file():
         entries.append((license_path, f"{bundle}/LICENSE", 0o644))
-    schemas = module / "schemas"
-    if schemas.is_dir():
-        for path in schemas.rglob("*"):
-            if path.is_file():
-                entries.append((path, f"{bundle}/schemas/{path.relative_to(schemas)}", 0o644))
+    for name in ("schemas", "config-defaults"):
+        directory = module / name
+        if directory.is_dir():
+            for path in directory.rglob("*"):
+                if path.is_file():
+                    entries.append((path, f"{bundle}/{name}/{path.relative_to(directory)}", 0o644))
     return entries
 
 

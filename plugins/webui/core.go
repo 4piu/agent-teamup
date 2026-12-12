@@ -284,9 +284,9 @@ func (client *coreClient) bootstrapConnection(ctx context.Context, intent string
 	data, _ := json.Marshal(struct {
 		AttachHuman bool   `json:"attach_human"`
 		Protocol    int    `json:"connector_protocol"`
-		Client      string `json:"client"`
-		Tab         string `json:"tab"`
-	}{true, connectorProtocol, identity.Client, identity.Key.Tab})
+		Client      string `json:"client,omitempty"`
+		Tab         string `json:"tab,omitempty"`
+	}{identity.Client != "", connectorProtocol, identity.Client, identity.Key.Tab})
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://teamup/v1/sessions/operator", bytes.NewReader(data))
 	if err != nil {
 		return "", err
@@ -325,7 +325,9 @@ func (client *coreClient) bootstrapConnection(ctx context.Context, intent string
 		_ = client.closeHandle(ctx, doc.Handle)
 		return "", refusal
 	}
-	_, _ = fmt.Fprintf(launcherLog, "teamup-webui: tab %s load %s: bootstrap opened %s\n", identity.Key.Tab, identity.Key.Load, doc.ConnectionID)
+	if identity.Client != "" {
+		_, _ = fmt.Fprintf(launcherLog, "teamup-webui: tab %s load %s: bootstrap opened %s\n", identity.Key.Tab, identity.Key.Load, doc.ConnectionID)
+	}
 	return doc.Handle, nil
 }
 func coreErrorCode(data []byte) string {
@@ -349,16 +351,9 @@ func (client *coreClient) authorizedRequest(ctx context.Context, method, path st
 	if err != nil {
 		return nil, &coreRequestError{cause: err}
 	}
-	request, err := http.NewRequestWithContext(ctx, method, "http://teamup"+path, body)
+	request, err := coreSessionRequest(ctx, handle, method, path, body, headers, intent)
 	if err != nil {
 		return nil, &coreRequestError{cause: err}
-	}
-	request.Header.Set("Authorization", teamupAuthorizationScheme+" "+string(handle))
-	request.Header.Set(intentHeader, intent)
-	for k, values := range headers {
-		for _, v := range values {
-			request.Header.Add(k, v)
-		}
 	}
 	response, err := client.httpClient.Do(request)
 	if err != nil {
@@ -395,6 +390,29 @@ func (client *coreClient) authorizedRequest(ctx context.Context, method, path st
 	}
 	return response, nil
 }
+func (client *coreClient) sessionRequest(ctx context.Context, handle roomHandle, method, path string, body io.Reader, headers http.Header, intent string) (*http.Response, error) {
+	request, err := coreSessionRequest(ctx, handle, method, path, body, headers, intent)
+	if err != nil {
+		return nil, err
+	}
+	return client.httpClient.Do(request)
+}
+
+func coreSessionRequest(ctx context.Context, handle roomHandle, method, path string, body io.Reader, headers http.Header, intent string) (*http.Request, error) {
+	request, err := http.NewRequestWithContext(ctx, method, "http://teamup"+path, body)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Authorization", teamupAuthorizationScheme+" "+string(handle))
+	request.Header.Set(intentHeader, intent)
+	for k, values := range headers {
+		for _, v := range values {
+			request.Header.Add(k, v)
+		}
+	}
+	return request, nil
+}
+
 func (client *coreClient) heartbeat(ctx context.Context) error {
 	response, err := client.authorizedRequest(ctx, http.MethodPost, "/v1/session:heartbeat", nil, nil, intentPassive)
 	if err != nil {

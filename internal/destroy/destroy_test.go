@@ -809,7 +809,7 @@ func TestDestroyPreviewsAndRemovesPrivatePluginConfigWithoutShowingContents(t *t
 	}
 	// The plugin's file in the configuration folder is previewed, and removed
 	// with the folder.
-	pluginFile := filepath.Join(root, ".teamup", "config", "plugins", "fixture.service.json")
+	pluginFile := filepath.Join(root, ".teamup", "config", "plugin.fixture.service.json")
 	previewed := false
 	for _, target := range plan.Targets {
 		previewed = previewed || target.Path == pluginFile

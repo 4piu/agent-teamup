@@ -481,7 +481,7 @@ func TestVersion1ConversionWriteFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := instance.start(); err == nil {
+	if _, err := instance.start(instance.bind); err == nil {
 		_ = instance.shutdown()
 		t.Fatal("started although the conversion could not be written")
 	}
@@ -550,7 +550,7 @@ func TestMalformedTrustStoreIsPreserved(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := instance.start(); err == nil {
+			if _, err := instance.start(instance.bind); err == nil {
 				_ = instance.shutdown()
 				t.Fatal("started with a malformed trust store")
 			}

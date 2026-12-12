@@ -55,9 +55,10 @@ type chatSession struct {
 }
 
 type cliAPIError struct {
-	Status  int
-	Code    string
-	Message string
+	Status   int
+	Code     string
+	Message  string
+	Problems []string
 }
 
 var errLocalAPITransport = errors.New("local API transport failed")

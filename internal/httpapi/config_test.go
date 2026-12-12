@@ -206,11 +206,11 @@ func TestSetreloadFilesEdited(t *testing.T) {
 	check(true)
 	reload("applied")
 	check(false)
-	write("plugins/example.json", `{}`)
+	write("instructions/room.md", `A room instruction`)
 	check(true)
 	reload("applied")
 	check(false)
-	if err := os.Remove(filepath.Join(root, "plugins/example.json")); err != nil {
+	if err := os.Remove(filepath.Join(root, "instructions/room.md")); err != nil {
 		t.Fatal(err)
 	}
 	check(true)

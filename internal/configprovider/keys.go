@@ -199,7 +199,7 @@ var RemovedKeys = map[string]string{
 	"operation_queue_capacity":    "was removed; nothing used this setting; delete the key",
 	"land_message_bytes":          "was removed; a landed message is always shown whole; delete the key",
 	"land_batch_bytes":            "was removed; a landing holds as many whole messages as the app accepts, up to land_message_count; delete the key",
-	"agents_after_server_restart": "retired; it is now restart_policy.default in plugins/teamup.session-manager.json",
+	"agents_after_server_restart": "retired; it is now restart_policy.default in plugin.session-manager.json",
 }
 
 func keyByName(name string) (Key, bool) {

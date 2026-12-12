@@ -1,0 +1,15 @@
+{
+  "worker_start_timeout_ms": 120000,
+  "candidate_refresh_ms": 600000,
+  "max_candidates": 200,
+  "recovery_warning_ms": 60000,
+  "codex_binary": "",
+  "claude_binary": "",
+  "copilot_binary": "",
+  "antigravity_binary": "",
+  "opencode_binary": "",
+  "teamup_binary": "",
+  "restart_policy": {
+    "default": "last_state"
+  }
+}

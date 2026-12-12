@@ -47,12 +47,12 @@ func TestCoreCommandHelpWidth(t *testing.T) {
 	}
 }
 
-func TestWebUIHelpDescribesSavedDefaultPort(t *testing.T) {
+func TestWebUIHelpDescribesSavedAddress(t *testing.T) {
 	page, ok := resolveHelp([]string{"open"})
 	if !ok {
 		t.Fatal("Web UI help is unavailable")
 	}
-	for _, want := range []string{"first default run chooses an available IPv4 loopback port and saves it", "subsequent default runs reuse it", "--listen overrides the address for this run only"} {
+	for _, want := range []string{".teamup/config/plugin.webui.json", "a port of 0 picks a free port and saves it there", "--listen and --public-url override them for this run only"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("Web UI help omits %q: %s", want, page)
 		}

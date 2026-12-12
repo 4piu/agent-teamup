@@ -295,7 +295,7 @@ func TestPluginPackageRemovePreservesSettings(t *testing.T) {
 			}
 			a.enabled = tc.on
 			a.stopFailure = tc.fail
-			path := filepath.Join(p.root, ".teamup", "config", "plugins", id+".json")
+			path := filepath.Join(p.root, ".teamup", "config", "plugin."+id+".json")
 			os.MkdirAll(filepath.Dir(path), 0700)
 			os.WriteFile(path, []byte("settings kept"), 0600)
 

@@ -187,7 +187,7 @@ effectful operations require confirmation unless --yes is supplied.
 	case "agent":
 		return resolveCommandGroupHelp("agent", "Managed agents use the room routes. Commands return at admission; history shows later outcomes.", workerHelp, args[1:])
 	case "open":
-		return simpleHelp(args, "teamup open [--listen HOST:PORT] [--public-url URL]", "Start the project's Teamup Web UI server in the foreground. The first default run chooses an available IPv4 loopback port and saves it; subsequent default runs reuse it. --listen overrides the address for this run only; --public-url names the HTTPS or HTTP address and path prefix a reverse proxy serves it at. A new browser pairs with the code the server prints; paired browsers return without one.")
+		return simpleHelp(args, "teamup open [--listen HOST:PORT] [--public-url URL]", "Start the project's Teamup Web UI server in the foreground. It listens on the address, port and public address in .teamup/config/plugin.webui.json; a port of 0 picks a free port and saves it there. --listen and --public-url override them for this run only. A new browser pairs with the code the server prints; paired browsers return without one.")
 	case "check":
 		if len(args) == 2 && args[1] == "profile" {
 			return simpleHelp(args[1:], profileUsage, "Save a runtime profile from the running local room server. Kinds: cpu, heap, allocs, goroutine, mutex, block.")

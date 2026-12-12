@@ -38,9 +38,10 @@ Explicit actions can wake the room again, while passive reading leaves it stoppe
 |---|---|
 | Pair or revoke a browser | Open **Settings → Access**. **Pair a browser** shows the code and lets you set expiry for new pairings. **Trusted browsers** lets you rename a browser, change its inactivity limit or revoke it. Trust has no expiry by default. |
 | Connect over SSH or VS Code Remote | Forward the printed port and open `127.0.0.1:<port>`. The default listener accepts that loopback address. |
-| Choose the saved port | Stop the Web UI. Edit `.teamup/plugin-config/teamup.webui/active/listen.json` using an integer such as `{"port":7326}` from 1 to 65535. By default Teamup picks a free port once and reuses it. An invalid file or occupied port fails visibly. |
-| Override the listening address for one run | Use `teamup open --listen HOST:PORT`. An explicit port `0` selects a free port. The override skips the saved port file. A specific address accepts that address and the name you gave. A wildcard accepts any requested name on its port. |
-| Serve through a reverse proxy | Use `--public-url https://example.com/prefix/` on the launch. The proxy must preserve the original Host header and full path. Teamup accepts only the public address and keeps its prefix. It ignores Forwarded headers. Each project keeps separate browser trust. |
+| Choose the saved port | Set `teamup config set webui.port 7326`, then restart the page server. Use 0 to pick a free port at the next start and save it in `.teamup/config/plugin.webui.json`. An occupied port fails at start. |
+| Set the listening address | Set `teamup config set webui.listen_host 0.0.0.0` to listen on every IPv4 interface, then restart the page server. The default is `127.0.0.1`. |
+| Override the listening address for one run | Use `teamup open --listen HOST:PORT`. An explicit port `0` selects a free port. The override applies only to this run and leaves the saved listener settings intact. A specific address accepts that address and the name you gave. A wildcard accepts any requested name on its port. |
+| Serve through a reverse proxy | Set `teamup config set webui.public_url https://example.com/prefix/`, then restart the page server. Use `--public-url` to override it for one run. The proxy must preserve the original Host header and full path. Teamup accepts only the public address and keeps its prefix. It ignores Forwarded headers. Each project keeps separate browser trust. |
 
 The pairing code changes after use and every ten minutes. Ten wrong guesses block pairing until the scheduled window changes. Pairing successfully does not reset the wrong-guess count.
 
@@ -159,7 +160,7 @@ If a worker is waiting for a known usage reset, use **Try now** to retry sooner.
 
 ## Change Agent manager settings
 
-1. Edit `.teamup/config/plugins/teamup.session-manager.json` for app paths and timing.
+1. Edit `.teamup/config/plugin.session-manager.json` for app paths and timing.
 2. Edit `.teamup/config/templates.json` when you want to add or change a worker template.
 3. Reload the configuration.
 
@@ -235,7 +236,7 @@ To enable a selected service, use `teamup plugin enable PLUGIN_ID`. It attempts 
 
 Disable and re-enable to apply settings that require restarting it. If startup fails, the service remains enabled and status shows the failure.
 
-A bundled `config-defaults/settings.json` can seed `.teamup/config/plugins/<plugin-id>.json`. Install and enable preserve an existing file. Use the publisher’s instructions for private formats. Enter secrets in setup, not as command-line values.
+Install seeds `.teamup/config/plugin.<short>.json` from the bundle’s `config-defaults/settings.json` when the file is absent. The short name removes a leading `teamup.` from the plugin ID. Use `teamup config show` to list the settings and `teamup config set <short>.<key> <value>` to change one. Use the publisher’s instructions for private formats. Enter secrets in setup, not as command-line values.
 
 A bundle’s declared schemas validate the applicable settings on reload even when the service is disabled. Without a bundle declaring templates, the templates stay on disk and are unused. A broken schema leaves that service unloaded.
 

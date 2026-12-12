@@ -99,9 +99,6 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 		}
 		defer lock.Release()
 	}
-	if err := localruntime.PreparePathsAfterLock(paths); err != nil {
-		return Result{}, err
-	}
 	var selection toolchain.Document
 	if deferred != nil {
 		selection = *deferred
@@ -124,6 +121,12 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	}
 	manifest, err := CheckBundle(ctx, source)
 	if err != nil {
+		return Result{}, err
+	}
+	if err := CheckSettingsFileNames(selection.Plugins, manifest.PluginID); err != nil {
+		return Result{}, err
+	}
+	if err := localruntime.PreparePathsAfterLock(paths); err != nil {
 		return Result{}, err
 	}
 	executableRel, _ := filepath.Rel(source, manifest.Entrypoint.Executable)
@@ -184,6 +187,9 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	result := Result{PluginID: manifest.PluginID, Version: manifest.PluginVersion, ManifestPath: filepath.Join(finalDir, "manifest.json"), Digest: digest}
 	apply := func(document *toolchain.Document) error {
 		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := CheckSettingsFileNames(document.Plugins, manifest.PluginID); err != nil {
 			return err
 		}
 		ledger, _, err := readLedger(projectRoot)

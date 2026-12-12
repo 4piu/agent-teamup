@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/storage"
@@ -20,11 +21,16 @@ func TestRoomConfigHandsEachPluginItsOwnSections(t *testing.T) {
 	configDir := t.TempDir()
 	writeConfigFile(t, configDir, "settings.json", `{"format_version":2}`)
 	writeConfigFile(t, configDir, "templates.json", `{"fast":{"adapter":"codex-app-server","sandbox":"read-only"}}`)
-	writeConfigFile(t, configDir, "plugins/teamup.session-manager.json", `{"codex_binary":"/opt/codex"}`)
-	room, err := openRoomConfig(configFolder(configDir))
-	if err != nil {
-		t.Fatal(err)
+	writeConfigFile(t, configDir, "plugin.session-manager.json", `{"codex_binary":"/opt/codex"}`)
+	provider, problems := configprovider.Open(configFolder(configDir), configprovider.Options{
+		PluginSelections: func() (map[string]string, error) {
+			return map[string]string{plugins.SessionManagerPluginID: "fixture"}, nil
+		},
+	})
+	if provider == nil {
+		t.Fatal(problems)
 	}
+	room := &roomConfig{provider: provider}
 	manager := room.pluginConfig(plugins.SessionManagerPluginID)
 	if manager.Revision == "" || manager.Revision != room.provider.Current().Revision ||
 		string(manager.Sections["plugin"]) != `{"codex_binary":"/opt/codex"}` || len(manager.Sections["templates"]) != 0 {
@@ -33,7 +39,7 @@ func TestRoomConfigHandsEachPluginItsOwnSections(t *testing.T) {
 	if other := room.pluginConfig("teamup.webui"); other.Revision == "" || len(other.Sections) != 0 {
 		t.Fatalf("a plugin with no file was handed %+v", other)
 	}
-	writeConfigFile(t, configDir, "plugins/teamup.session-manager.json", `{"codex_binary":"/opt/codex2"}`)
+	writeConfigFile(t, configDir, "plugin.session-manager.json", `{"codex_binary":"/opt/codex2"}`)
 	if result := room.Reload(context.Background()); !result.Applied || len(result.Problems) != 0 {
 		t.Fatalf("reload = %+v", result)
 	}

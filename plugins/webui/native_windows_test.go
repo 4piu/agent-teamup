@@ -84,7 +84,7 @@ func TestWindowsLauncherRefusesStaleBinding(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			done, err := instance.start()
+			done, err := instance.start(instance.bind)
 			if done != nil {
 				_ = instance.shutdown()
 			}

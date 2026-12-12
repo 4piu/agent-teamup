@@ -2,26 +2,39 @@ package cli
 
 import (
 	"encoding/json"
-	"fmt"
-	"os"
+	"net"
 	"path/filepath"
+	"strconv"
+
+	"github.com/4piu/agent-teamup/internal/configprovider"
 
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
-// SavedRoomAddress reads the Web UI's persistent default listen port.
+// SavedRoomAddress reads the configured Web UI address.
 func SavedRoomAddress(root string) string {
-	data, err := os.ReadFile(filepath.Join(root, ".teamup", "data", "plugins", "teamup.webui", "listen.json"))
+	data, err := configprovider.ReadPluginSettings(filepath.Join(root, ".teamup", "config"), "teamup.webui")
 	if err != nil {
 		return ""
 	}
-	var listen struct {
-		Port int `json:"port"`
-	}
-	if json.Unmarshal(data, &listen) != nil || listen.Port < 1 || listen.Port > 65535 {
+	listen := struct {
+		Host      string `json:"listen_host"`
+		Port      int    `json:"port"`
+		PublicURL string `json:"public_url"`
+	}{Host: "127.0.0.1"}
+	if json.Unmarshal(data, &listen) != nil {
 		return ""
 	}
-	return fmt.Sprintf("http://127.0.0.1:%d/", listen.Port)
+	if listen.PublicURL != "" {
+		return listen.PublicURL
+	}
+	if listen.Port < 1 || listen.Port > 65535 {
+		return ""
+	}
+	if listen.Host == "0.0.0.0" || listen.Host == "::" {
+		listen.Host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(listen.Host, strconv.Itoa(listen.Port)) + "/"
 }
 
 // RoomJobNotice describes the lifetime of a room that remains in a Windows job.

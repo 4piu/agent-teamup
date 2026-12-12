@@ -48,6 +48,11 @@ func compileSchema(data []byte) (*jsonschema.Schema, error) {
 	}
 	c := jsonschema.NewCompiler()
 	c.DefaultDraft(jsonschema.Draft2020)
+	// The Web UI settings use the standard URI and IP formats as checks.
+	// Other schemas retain their declared dialect's format behavior.
+	if object, ok := doc.(map[string]any); ok && object["$id"] == "urn:teamup:webui-settings" {
+		c.AssertFormat()
+	}
 	c.UseLoader(localSchemaLoader{})
 	const id = "urn:teamup:host-config"
 	if err = c.AddResource(id, doc); err != nil {
@@ -140,17 +145,24 @@ func schemaValidators(opts Options) (map[string]Validator, []Problem, map[string
 			blocked[hs.Host] = line.String()
 			continue
 		}
-		validators[strings.TrimSuffix(file, ".json")] = schemaValidator(schema)
+		validators[schemaSection(file, hs.Host)] = schemaValidator(schema)
 	}
 	// One broken declaration isolates every file owned by that bundle, even
 	// when its other schemas compiled successfully. Other bundles still apply.
 	for file, host := range owners {
 		if _, bad := blocked[host]; bad {
 			skipped[file] = true
-			delete(validators, strings.TrimSuffix(file, ".json"))
+			delete(validators, schemaSection(file, host))
 		}
 	}
 	return validators, problems, blocked, skipped
+}
+
+func schemaSection(file, host string) string {
+	if file == templatesFile {
+		return "templates"
+	}
+	return "plugins/" + host
 }
 
 func (p *Provider) HostSchemaProblem(host string) (string, bool) {

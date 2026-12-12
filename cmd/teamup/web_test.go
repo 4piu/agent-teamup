@@ -50,6 +50,25 @@ func TestWebCommandUsage(t *testing.T) {
 	}
 }
 
+func TestWebAccessOptionsUseTheEffectivePublicAddress(t *testing.T) {
+	root := webTestProject(t).Root
+	config := filepath.Join(root, ".teamup", "config")
+	if err := os.MkdirAll(config, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	status := &webserver.Document{Listen: "127.0.0.1:8080", Address: "http://127.0.0.1:8080/"}
+	if err := os.WriteFile(filepath.Join(config, "plugin.webui.json"), []byte(`{"public_url":"HTTP://127.0.0.1:8080/"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if explicit, scheme := webAccessOptions(nil, root, status); explicit || scheme != "http" {
+		t.Fatalf("configured public address: explicit listen = %v, scheme = %q", explicit, scheme)
+	}
+	status.Address = "https://example.com/room/"
+	if explicit, scheme := webAccessOptions([]string{"--listen", status.Listen, "--public-url", status.Address}, root, status); !explicit || scheme != "https" {
+		t.Fatalf("overridden public address: explicit listen = %v, scheme = %q", explicit, scheme)
+	}
+}
+
 func TestWebStatusAndLifecycleCommands(t *testing.T) {
 	selected := webTestProject(t)
 	directory := webserver.DataDirectory(selected.Root)

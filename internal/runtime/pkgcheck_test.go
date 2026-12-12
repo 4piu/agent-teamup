@@ -173,7 +173,7 @@ func pkgcheckRuntimeBundle(t *testing.T, version, defaults, schema, capture stri
 	bundle := t.TempDir()
 	manifest := map[string]any{"manifest_version": 2, "plugin_id": "fixture.pkgcheck", "component_kind": "service", "display_name": "Fixture", "plugin_version": version, "protocol": map[string]int{"min": plugins.PluginProtocolVersion, "max": plugins.PluginProtocolVersion}, "entrypoint": map[string]any{"executable": "fixture", "arguments": []string{capture}}, "operations": []any{}}
 	if schema != "" {
-		manifest["config_schemas"] = map[string]string{"plugins/fixture.pkgcheck.json": "schema.json"}
+		manifest["config_schemas"] = map[string]string{"plugin.fixture.pkgcheck.json": "schema.json"}
 	}
 	encoded, err := json.Marshal(manifest)
 	if err != nil {
@@ -331,13 +331,13 @@ func TestPKGCHECKRepairedBundleClearsProblemsAndStarts(t *testing.T) {
 	for _, defect := range []string{"own file", "host schema"} {
 		t.Run(defect, func(t *testing.T) {
 			capture := filepath.Join(t.TempDir(), "config.json")
-			schema := `{"type":"object","required":["state_dir"],"properties":{"state_dir":{"type":"string"}}}`
+			schema := `{"type":"object","required":["state_dir"],"properties":{"state_dir":{"type":"string","title":"State directory","description":"Directory for worker state. Applies at the next start.","default":"default"}}}`
 			// A package can't carry either defect, so v1 installs valid and the
 			// defect is written by hand before the room starts.
-			first := pkgcheckRuntimeBundle(t, "1.0.0", `{"state_dir":"repaired"}`, schema, capture)
+			first := pkgcheckRuntimeBundle(t, "1.0.0", `{"state_dir":"repaired"}`, strings.Replace(schema, `"default":"default"`, `"default":"repaired"`, 1), capture)
 			server, actor := pkgcheckRunningRoom(t, first, func(root string) {
 				if defect == "own file" {
-					if err := os.WriteFile(filepath.Join(root, ".teamup", "config", "plugins", "fixture.pkgcheck.json"), []byte(`{"state_dir":42}`), 0600); err != nil {
+					if err := os.WriteFile(filepath.Join(root, ".teamup", "config", "plugin.fixture.pkgcheck.json"), []byte(`{"state_dir":42}`), 0600); err != nil {
 						t.Fatal(err)
 					}
 					return
@@ -356,7 +356,7 @@ func TestPKGCHECKRepairedBundleClearsProblemsAndStarts(t *testing.T) {
 			}
 			// Fix the owner's file as well as selecting a repaired bundle. Installation
 			// must preserve that file and the room must discard v1's failure state.
-			own := filepath.Join(server.projectRoot, ".teamup", "config", "plugins", "fixture.pkgcheck.json")
+			own := filepath.Join(server.projectRoot, ".teamup", "config", "plugin.fixture.pkgcheck.json")
 			if err := os.WriteFile(own, []byte(`{"state_dir":"repaired"}`), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -398,12 +398,12 @@ func TestPKGCHECKInstalledProblemLoggedOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bundle := pkgcheckRuntimeBundle(t, "1.0.0", `{"state_dir":"default"}`, `{"type":"object","properties":{"state_dir":{"type":"string"}}}`, filepath.Join(t.TempDir(), "config.json"))
+	bundle := pkgcheckRuntimeBundle(t, "1.0.0", `{"state_dir":"default"}`, `{"type":"object","properties":{"state_dir":{"type":"string","title":"State directory","description":"Directory for worker state. Applies at the next start.","default":"default"}}}`, filepath.Join(t.TempDir(), "config.json"))
 	if _, err := plugininstall.InstallLocal(context.Background(), root, bundle); err != nil {
 		t.Fatal(err)
 	}
 	// A package can't ship defaults its own schema refuses: write the bad file by hand.
-	if err := os.WriteFile(filepath.Join(root, ".teamup", "config", "plugins", "fixture.pkgcheck.json"), []byte(`{"state_dir":42}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ".teamup", "config", "plugin.fixture.pkgcheck.json"), []byte(`{"state_dir":42}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer

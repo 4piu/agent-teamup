@@ -7,9 +7,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 
 	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/project"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
 // defaultsDirectory and defaultsFile name a bundle's non-secret default
@@ -21,9 +23,9 @@ const (
 )
 
 // pluginConfigPath is the plugin's settings file in the room's configuration
-// folder, `.teamup/config/plugins/<plugin-id>.json`.
+// folder, `.teamup/config/plugin.<short>.json`.
 func pluginConfigPath(projectRoot, pluginID string) string {
-	return filepath.Join(projectRoot, ".teamup", "config", "plugins", pluginID+".json")
+	return filepath.Join(projectRoot, ".teamup", "config", configprovider.PluginFile(pluginID))
 }
 
 // validateConfigDefaults checks a bundle's default settings without creating
@@ -130,4 +132,23 @@ func installConfigDefaults(ctx context.Context, projectRoot, bundle string, rece
 		return err
 	}
 	return syncDirectory(directory)
+}
+
+// CheckSettingsFileNames refuses selections that would share one settings file.
+func CheckSettingsFileNames(selected map[string]toolchain.Plugin, incoming ...string) error {
+	ids := make([]string, 0, len(selected)+len(incoming))
+	for id := range selected {
+		ids = append(ids, id)
+	}
+	ids = append(ids, incoming...)
+	sort.Strings(ids)
+	owners := make(map[string]string, len(ids))
+	for _, id := range ids {
+		file := configprovider.PluginFile(id)
+		if owner := owners[file]; owner != "" && owner != id {
+			return fmt.Errorf("install: %s and %s would share the settings file %s.", owner, id, file)
+		}
+		owners[file] = id
+	}
+	return nil
 }

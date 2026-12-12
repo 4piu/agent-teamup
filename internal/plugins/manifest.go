@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/4piu/agent-teamup/internal/configprovider"
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -222,9 +223,10 @@ func invalidWindowsSchemaPath(schema string) bool {
 }
 
 func validateManifest(manifest *Manifest) error {
+	ownFile := configprovider.PluginFile(manifest.PluginID)
 	for file, schema := range manifest.ConfigSchemas {
-		if file != "templates.json" && !(strings.HasPrefix(file, "plugins/") && strings.HasSuffix(file, ".json") && filepath.Base(file) == strings.TrimPrefix(file, "plugins/")) {
-			return fmt.Errorf("config_schemas: invalid config file %q", file)
+		if file != "templates.json" && file != ownFile {
+			return fmt.Errorf("config_schemas key %s must be %s", file, ownFile)
 		}
 		if schema == "" || filepath.IsAbs(schema) || slashpath.Clean(schema) != schema || invalidWindowsSchemaPath(schema) || schema == ".." || strings.HasPrefix(schema, "../") {
 			return fmt.Errorf("config_schemas %s: schema must be a bundle-relative path", file)

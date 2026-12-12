@@ -30,8 +30,8 @@ func (p *Provider) LoadPlugin(id string, force bool) Result {
 		p.mu.Unlock()
 		return Result{Revision: revision}
 	}
-	name := "plugins/" + id + ".json"
-	loaded, digests, problems := loadFiles([]string{name}, func(file string) ([]byte, bool, error) { return readChecked(p.root, file) }, p.opts)
+	name := PluginFile(id)
+	loaded, digests, problems := loadSelectedFiles([]string{name}, func(file string) ([]byte, bool, error) { return readChecked(p.root, file) }, p.opts, selections)
 	next := p.state
 	next.files = maps.Clone(p.state.files)
 	next.Plugins = maps.Clone(p.state.Plugins)

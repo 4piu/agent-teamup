@@ -14,7 +14,9 @@ import (
 	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/plugininstall"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
 // ConfigMenuRevision carries the revision displayed by the terminal menu
@@ -129,8 +131,20 @@ func configShow(ctx context.Context, jsonOutput bool, stdout, stderr io.Writer) 
 			document.Problems = append(document.Problems, p.String())
 		}
 	}
+	paths, err := runtimecore.ProjectPaths(ctx, "")
+	if err != nil {
+		return commandError(stderr, "read plugin settings", err)
+	}
+	plugins, err := pluginSettingsDisplay(paths.ProjectRoot, document.Plugins)
+	if err != nil {
+		return commandError(stderr, "read plugin settings", err)
+	}
 	if jsonOutput {
-		_ = json.NewEncoder(stdout).Encode(map[string]any{"running": running, "configuration": document})
+		configuration := struct {
+			httpapi.ConfigDocument
+			Plugins map[string]pluginSettings `json:"plugins"`
+		}{document, plugins}
+		_ = json.NewEncoder(stdout).Encode(map[string]any{"running": running, "configuration": configuration})
 		return ExitOK
 	}
 	if !running {
@@ -143,16 +157,19 @@ func configShow(ctx context.Context, jsonOutput bool, stdout, stderr io.Writer) 
 	for _, entry := range document.Entries {
 		_, _ = fmt.Fprintln(stdout, formatConfigEntry(entry, running))
 	}
+	pluginIDs := make([]string, 0, len(plugins))
+	for id := range plugins {
+		pluginIDs = append(pluginIDs, id)
+	}
+	sort.Slice(pluginIDs, func(i, j int) bool { return plugins[pluginIDs[i]].Short < plugins[pluginIDs[j]].Short })
+	for _, id := range pluginIDs {
+		plugin := plugins[id]
+		for _, entry := range plugin.Entries {
+			fmt.Fprintf(stdout, "%s.%s: %s. Default %s. %s\n", plugin.Short, entry.Key, compactConfigJSON(entry.Value), compactConfigJSON(entry.Default), entry.Description)
+		}
+	}
 	if len(document.Templates) > 0 {
 		_, _ = fmt.Fprintf(stdout, "templates.json: %d bytes\n", len(document.Templates))
-	}
-	ids := make([]string, 0, len(document.Plugins))
-	for id := range document.Plugins {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		_, _ = fmt.Fprintf(stdout, "plugins/%s.json: %d bytes\n", id, len(document.Plugins[id]))
 	}
 	memberIDs := make([]string, 0, len(document.Members))
 	for id := range document.Members {
@@ -170,6 +187,39 @@ func configShow(ctx context.Context, jsonOutput bool, stdout, stderr io.Writer) 
 		}
 	}
 	return ExitOK
+}
+
+type pluginSettings struct {
+	Short   string                         `json:"short"`
+	File    string                         `json:"file"`
+	Entries []configprovider.PluginSetting `json:"entries"`
+}
+
+func pluginSettingsDisplay(root string, values map[string]json.RawMessage) (map[string]pluginSettings, error) {
+	schemas, err := plugininstall.DeclaredConfigSchemas(root)
+	if err != nil {
+		return nil, err
+	}
+	display := make(map[string]pluginSettings)
+	for _, schema := range schemas {
+		if schema.Problem != "" || schema.File != configprovider.PluginFile(schema.BundleID) {
+			continue
+		}
+		entries, err := configprovider.PluginSettings(schema.Schema, values[schema.BundleID])
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", schema.File, err)
+		}
+		display[schema.BundleID] = pluginSettings{Short: configprovider.PluginShortName(schema.BundleID), File: schema.File, Entries: entries}
+	}
+	return display, nil
+}
+
+func compactConfigJSON(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return "null"
+	}
+	data, _ := json.Marshal(raw)
+	return string(data)
 }
 
 func formatConfigEntry(entry httpapi.ConfigEntry, running bool) string {
@@ -210,16 +260,25 @@ func configSet(ctx context.Context, key, text string, stdout, stderr io.Writer) 
 		_, _ = fmt.Fprintln(stderr, configprovider.ErrStale)
 		return ExitFailure
 	}
-	values := map[string]json.RawMessage{key: parseConfigValue(text)}
+	value := parseConfigValue(text)
 	client, handle, err := runningClient(ctx)
 	if err != nil {
 		return commandError(stderr, "set configuration", err)
 	}
 	if client == nil {
-		return configSetStopped(ctx, revision, values, stdout, stderr)
+		return configSetStopped(ctx, revision, key, value, stdout, stderr)
 	}
+	return configSetRunning(ctx, client, handle, revision, key, value, stdout, stderr)
+}
+
+func configSetRunning(ctx context.Context, client *chatAPIClient, handle, revision, key string, value json.RawMessage, stdout, stderr io.Writer) int {
 	defer client.close()
-	if !fromMenu {
+	section, name, err := configTarget(ctx, "", key)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return ExitFailure
+	}
+	if revision == "" {
 		data, _, err := client.request(ctx, http.MethodGet, "/v1/config", nil, handle, nil)
 		if err != nil {
 			return commandError(stderr, "set configuration", err)
@@ -230,10 +289,18 @@ func configSet(ctx context.Context, key, text string, stdout, stderr io.Writer) 
 		}
 		revision = document.Revision
 	}
+	values := map[string]json.RawMessage{name: value}
 	body, _ := json.Marshal(map[string]any{"expected_revision": revision, "values": values})
-	data, _, err := client.request(ctx, http.MethodPut, "/v1/config/settings", body, handle, nil)
+	data, _, err := client.request(ctx, http.MethodPut, "/v1/config/"+section, body, handle, nil)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err.Error())
+		var apiErr *cliAPIError
+		if errors.As(err, &apiErr) && len(apiErr.Problems) > 0 {
+			for _, problem := range apiErr.Problems {
+				fmt.Fprintln(stderr, problem)
+			}
+		} else {
+			fmt.Fprintln(stderr, err)
+		}
 		return ExitFailure
 	}
 	var result httpapi.ConfigWriteResult
@@ -244,13 +311,56 @@ func configSet(ctx context.Context, key, text string, stdout, stderr io.Writer) 
 	return ExitOK
 }
 
-func configSetStopped(ctx context.Context, revision string, values map[string]json.RawMessage, stdout, stderr io.Writer) int {
+func configTarget(ctx context.Context, root, key string) (section, name string, err error) {
+	if !strings.Contains(key, ".") {
+		return "settings", key, nil
+	}
+	if root == "" {
+		paths, err := runtimecore.ProjectPaths(ctx, "")
+		if err != nil {
+			return "", "", err
+		}
+		root = paths.ProjectRoot
+	}
+	doc, err := toolchain.Read(root)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", "", err
+	}
+	var selected, prefix string
+	for id := range doc.Plugins {
+		candidate := configprovider.PluginShortName(id) + "."
+		if len(candidate) > len(prefix) && strings.HasPrefix(key, candidate) {
+			selected, prefix = id, candidate
+		}
+	}
+	if selected == "" {
+		return "", "", fmt.Errorf("teamup: config set: no setting named %s.", key)
+	}
+	return "plugins/" + selected, strings.TrimPrefix(key, prefix), nil
+}
+
+func configSetStopped(ctx context.Context, revision, key string, value json.RawMessage, stdout, stderr io.Writer) int {
 	paths, lock, err := stoppedConfigLock(ctx)
 	if err != nil {
 		return commandError(stderr, "set configuration", err)
 	}
+	// A room can start between the first inspection and taking the lock.
+	client, handle, err := runningClient(ctx)
+	if err != nil {
+		lock.Release()
+		return commandError(stderr, "set configuration", err)
+	}
+	if client != nil {
+		lock.Release()
+		return configSetRunning(ctx, client, handle, revision, key, value, stdout, stderr)
+	}
 	defer lock.Release()
-	change, err := runtimecore.WriteStoppedConfig(paths.ConfigDir, "settings", revision, values)
+	section, name, err := configTarget(ctx, paths.ProjectRoot, key)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return ExitFailure
+	}
+	change, err := runtimecore.WriteStoppedConfig(paths.ConfigDir, section, revision, map[string]json.RawMessage{name: value})
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err.Error())
 		return ExitFailure

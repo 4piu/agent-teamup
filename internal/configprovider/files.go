@@ -10,7 +10,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -98,15 +97,19 @@ func readChecked(root, name string) ([]byte, bool, error) {
 
 // listFiles returns the relative names of every file the folder may hold,
 // in name order. Unknown files are ignored; only known locations are read.
-func listFiles(root string) ([]string, error) {
+func listFiles(root string, selections map[string]string) ([]string, error) {
 	names := []string{}
 	add := func(name string) { names = append(names, name) }
-	for _, fixed := range []string{settingsFile, templatesFile, roomInstrFile} {
+	fixedFiles := []string{settingsFile, templatesFile, roomInstrFile}
+	for id := range selections {
+		fixedFiles = append(fixedFiles, PluginFile(id))
+	}
+	for _, fixed := range fixedFiles {
 		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(fixed))); err == nil {
 			add(fixed)
 		}
 	}
-	for _, group := range []struct{ dir, suffix string }{{"plugins", ".json"}, {"members", ".json"}, {"instructions/channels", ".md"}} {
+	for _, group := range []struct{ dir, suffix string }{{"members", ".json"}, {"instructions/channels", ".md"}} {
 		entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(group.dir)))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -208,18 +211,68 @@ func checkInstruction(data []byte) string {
 	return ""
 }
 
-// SectionOf names the section a file belongs to.
-func SectionOf(name string) string {
+func sectionOf(name string, pluginFiles map[string]string) string {
 	switch {
 	case name == settingsFile:
 		return "settings"
 	case name == templatesFile:
 		return "templates"
-	case strings.HasPrefix(name, "plugins/"):
-		return "plugins/" + strings.TrimSuffix(path.Base(name), ".json")
+	case pluginFiles[name] != "":
+		return "plugins/" + pluginFiles[name]
 	case strings.HasPrefix(name, "members/"):
 		return "members"
 	default:
 		return "instructions"
 	}
+}
+
+// PluginShortName is the plugin's name in the settings filename and CLI.
+func PluginShortName(id string) string {
+	return strings.TrimPrefix(id, "teamup.")
+}
+
+// PluginFile names a plugin's settings file relative to the config folder.
+func PluginFile(id string) string {
+	return "plugin." + PluginShortName(id) + ".json"
+}
+
+const oldPluginFolder = "config/plugins/"
+
+func oldPluginFolderProblem(root string) []Problem {
+	dir := filepath.Join(root, "plugins")
+	info, err := os.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return []Problem{{File: oldPluginFolder, Reason: "no longer read; " + err.Error()}}
+	}
+	if !info.IsDir() {
+		return []Problem{{File: oldPluginFolder, Reason: "no longer read"}}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return []Problem{{File: oldPluginFolder, Reason: "no longer read; " + err.Error()}}
+	}
+	var moves []string
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") {
+			id := strings.TrimSuffix(entry.Name(), ".json")
+			moves = append(moves, "move "+entry.Name()+" to "+PluginFile(id))
+		}
+	}
+	reason := "no longer read"
+	if len(moves) > 0 {
+		reason += "; " + strings.Join(moves, "; ")
+	}
+	return []Problem{{File: oldPluginFolder, Reason: reason}}
+}
+
+// ReadPluginSettings reads a named plugin's saved settings file.
+func ReadPluginSettings(folder, id string) ([]byte, error) {
+	if !validID(id) {
+		return nil, fmt.Errorf("invalid plugin ID %q", id)
+	}
+	data, _, err := readChecked(folder, PluginFile(id))
+	return data, err
 }

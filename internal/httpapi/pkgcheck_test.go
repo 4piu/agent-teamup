@@ -231,13 +231,20 @@ func pkgcheckServiceArchive(t *testing.T, version, defaults string) []byte {
 	var out bytes.Buffer
 	gz := gzip.NewWriter(&out)
 	tw := tar.NewWriter(gz)
-	manifest := fmt.Sprintf(`{"manifest_version":2,"plugin_id":"fixture.pkgcheck","component_kind":"service","display_name":"Fixture","plugin_version":%q,"protocol":{"min":%d,"max":%d},"entrypoint":{"executable":"fixture","arguments":[]},"operations":[],"config_schemas":{"plugins/fixture.pkgcheck.json":"schema.json"}}`, version, plugins.PluginProtocolVersion, plugins.PluginProtocolVersion)
+	var values map[string]json.RawMessage
+	_ = json.Unmarshal([]byte(defaults), &values)
+	defaultValue := json.RawMessage(`"default"`)
+	if value := values["state_dir"]; value != nil {
+		defaultValue = value
+	}
+	schema := fmt.Sprintf(`{"type":"object","required":["state_dir"],"properties":{"state_dir":{"type":"string","title":"State directory","description":"Directory for worker state. Applies at the next start.","default":%s}}}`, defaultValue)
+	manifest := fmt.Sprintf(`{"manifest_version":2,"plugin_id":"fixture.pkgcheck","component_kind":"service","display_name":"Fixture","plugin_version":%q,"protocol":{"min":%d,"max":%d},"entrypoint":{"executable":"fixture","arguments":[]},"operations":[],"config_schemas":{"plugin.fixture.pkgcheck.json":"schema.json"}}`, version, plugins.PluginProtocolVersion, plugins.PluginProtocolVersion)
 	for _, f := range []struct {
 		name, text string
 		mode       int64
 	}{
 		{"manifest.json", manifest, 0600}, {"fixture", "#!/bin/sh\nexit 0\n", 0700}, {"THIRD_PARTY_NOTICES.txt", "fixture", 0600},
-		{"schema.json", `{"type":"object","required":["state_dir"],"properties":{"state_dir":{"type":"string"}}}`, 0600},
+		{"schema.json", schema, 0600},
 		{"config-defaults/", "", 0700}, {"config-defaults/settings.json", defaults, 0600},
 	} {
 		h := &tar.Header{Name: "bundle/" + f.name, Mode: f.mode, Size: int64(len(f.text))}
@@ -301,7 +308,7 @@ func TestPKGCHECKInstallLoadsOnlyOwnSettings(t *testing.T) {
 	if provider.FilesEdited() || changes != 1 || fmt.Sprint(provider.Current().Problems) != original {
 		t.Fatalf("after install: changes=%d edited=%v problems=%v", changes, provider.FilesEdited(), provider.Current().Problems)
 	}
-	own := filepath.Join(folder, "plugins", "fixture.pkgcheck.json")
+	own := filepath.Join(folder, "plugin.fixture.pkgcheck.json")
 	if err := os.WriteFile(own, []byte(`{"state_dir":"hand edited"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +398,7 @@ func TestSCHEMACHECKStagingRefusals(t *testing.T) {
 				t.Fatal(f)
 			}
 			writeSourceError(httptest.NewRecorder(), *f)
-			want := "config_schemas plugins/fixture.pkgcheck.json: schema.json"
+			want := "config_schemas plugin.fixture.pkgcheck.json: schema.json"
 			if name != "missing schema" {
 				want = "config-defaults/settings.json"
 			}

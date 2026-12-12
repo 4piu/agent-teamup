@@ -44,8 +44,8 @@ func writeBundleFile(t *testing.T, bundle, rel, contents string) {
 	}
 }
 
-const ownKey = "plugins/fixture.service.json"
-const strictSchema = `{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"]}`
+const ownKey = "plugin.fixture.service.json"
+const strictSchema = `{"type":"object","properties":{"n":{"type":"integer","title":"Count","description":"How many items to use. Applies at the next start.","default":3}},"required":["n"]}`
 
 // These cases validate schemas and defaults in real bundle folders.
 func TestSCHEMACHECKContentCheck(t *testing.T) {
@@ -90,6 +90,7 @@ func TestSCHEMACHECKContentCheck(t *testing.T) {
 		{"two valid", func(t *testing.T, b string) {
 			declareSchemas(t, b, map[string]string{ownKey: "own.json", "templates.json": "t.json"})
 			writeBundleFile(t, b, "own.json", strictSchema)
+			writeDefaultsFile(t, b, `{"n":3}`)
 			writeBundleFile(t, b, "t.json", `{"type":"object"}`)
 		}, ""},
 		{"defaults fail own schema", func(t *testing.T, b string) {
@@ -102,6 +103,32 @@ func TestSCHEMACHECKContentCheck(t *testing.T) {
 			writeBundleFile(t, b, "own.json", strictSchema)
 			writeDefaultsFile(t, b, `{"n":3}`)
 		}, ""},
+		{"defaults differ from schema annotation", func(t *testing.T, b string) {
+			declareSchemas(t, b, map[string]string{ownKey: "own.json"})
+			writeBundleFile(t, b, "own.json", strictSchema)
+			writeDefaultsFile(t, b, `{"n":4}`)
+		}, "n: default differs"},
+		{"schema omits a title", func(t *testing.T, b string) {
+			declareSchemas(t, b, map[string]string{ownKey: "own.json"})
+			writeBundleFile(t, b, "own.json", strings.Replace(strictSchema, `"title":"Count",`, "", 1))
+			writeDefaultsFile(t, b, `{"n":3}`)
+		}, "n: title"},
+		{"schema omits a description", func(t *testing.T, b string) {
+			declareSchemas(t, b, map[string]string{ownKey: "own.json"})
+			writeBundleFile(t, b, "own.json", strings.Replace(strictSchema, `"description":"How many items to use. Applies at the next start.",`, "", 1))
+			writeDefaultsFile(t, b, `{"n":3}`)
+		}, "n: description is required"},
+		{"schema omits a default", func(t *testing.T, b string) {
+			declareSchemas(t, b, map[string]string{ownKey: "own.json"})
+			writeBundleFile(t, b, "own.json", strings.Replace(strictSchema, `,"default":3`, "", 1))
+			writeDefaultsFile(t, b, `{"n":3}`)
+		}, "n: default is required"},
+		{"old settings filename", func(t *testing.T, b string) {
+			declareSchemas(t, b, map[string]string{"plugins/fixture.service.json": "own.json"})
+		}, "config_schemas key plugins/fixture.service.json must be " + ownKey},
+		{"another plugin's settings filename", func(t *testing.T, b string) {
+			declareSchemas(t, b, map[string]string{"plugin.other.json": "own.json"})
+		}, "config_schemas key plugin.other.json must be " + ownKey},
 		{"defaults without a declared schema for the file", func(t *testing.T, b string) {
 			declareSchemas(t, b, map[string]string{"templates.json": "t.json"})
 			writeBundleFile(t, b, "t.json", strictSchema)
@@ -153,5 +180,40 @@ func TestSCHEMACHECKInstallRefusesMissingSchema(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("published artifacts: %v", entries)
+	}
+}
+
+func TestInstallRefusesSelectionsThatShareASettingsFile(t *testing.T) {
+	ctx := context.Background()
+	root := testProject(t)
+	first := testBundle(t, "1.0.0")
+	writeDefaultsFile(t, first, `{"n":3}`)
+	if _, err := InstallLocal(ctx, root, first); err != nil {
+		t.Fatal(err)
+	}
+	second := testBundle(t, "2.0.0")
+	path := filepath.Join(second, "manifest.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = []byte(strings.Replace(string(data), `"fixture.service"`, `"teamup.fixture.service"`, 1))
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeDefaultsFile(t, second, `{"n":4}`)
+	const refusal = "install: fixture.service and teamup.fixture.service would share the settings file plugin.fixture.service.json."
+	if _, err := InstallLocal(ctx, root, second); err == nil || err.Error() != refusal {
+		t.Fatalf("install returned %v", err)
+	}
+	doc, err := toolchain.Read(root)
+	if err != nil || len(doc.Plugins) != 1 || doc.Plugins["fixture.service"].Version != "1.0.0" {
+		t.Fatalf("selection changed: %+v, %v", doc.Plugins, err)
+	}
+	if data, err := os.ReadFile(pluginConfigPath(root, "fixture.service")); err != nil || string(data) != `{"n":3}` {
+		t.Fatalf("settings changed: %s, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".teamup", "programs", "plugins", "teamup.fixture.service")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("colliding install touched the bundle store: %v", err)
 	}
 }

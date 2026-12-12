@@ -119,37 +119,49 @@ func Open(root string, opts Options) (*Provider, []Problem) {
 	if err := ensureRoot(root); err != nil {
 		return nil, []Problem{{File: ".", Reason: err.Error()}}
 	}
-	state, digests, problems := load(root, opts)
+	selections, err := selectedPlugins(opts)
+	if err != nil {
+		return nil, []Problem{{File: "toolchain.json", Reason: err.Error()}}
+	}
+	state, digests, problems := load(root, opts, selections)
 	if fatal := Refusals(problems); len(fatal) > 0 {
 		return nil, fatal
 	}
 	state.Problems = append(state.Problems, problems...)
-	selections := map[string]string{}
-	if opts.PluginSelections != nil {
-		var err error
-		selections, err = opts.PluginSelections()
-		if err != nil {
-			return nil, []Problem{{File: "toolchain.json", Reason: err.Error()}}
-		}
-	}
 	return &Provider{root: root, opts: opts, state: state, running: state, digests: digests, pluginSelections: selections}, nil
 }
 
 // Check loads the folder without creating anything, for a stopped room.
 func Check(root string, validators map[string]Validator) (State, []Problem) {
-	state, _, problems := load(root, Options{Validators: validators})
+	state, _, problems := load(root, Options{Validators: validators}, nil)
 	return state, problems
 }
 
-func load(root string, opts Options) (State, map[string]string, []Problem) {
-	names, err := listFiles(root)
+func selectedPlugins(opts Options) (map[string]string, error) {
+	if opts.PluginSelections != nil {
+		return opts.PluginSelections()
+	}
+	return nil, nil
+}
+
+func pluginFilesFor(selections map[string]string) map[string]string {
+	files := make(map[string]string, len(selections))
+	for id := range selections {
+		files[PluginFile(id)] = id
+	}
+	return files
+}
+
+func load(root string, opts Options, selections map[string]string) (State, map[string]string, []Problem) {
+	names, err := listFiles(root, selections)
 	if err != nil {
 		return State{Room: DefaultRoom()}, nil, []Problem{{File: ".", Reason: err.Error()}}
 	}
-	return loadFiles(names, func(name string) ([]byte, bool, error) { return readChecked(root, name) }, opts)
+	state, digests, problems := loadSelectedFiles(names, func(name string) ([]byte, bool, error) { return readChecked(root, name) }, opts, selections)
+	return state, digests, append(problems, oldPluginFolderProblem(root)...)
 }
 
-func loadFiles(names []string, read func(string) ([]byte, bool, error), opts Options) (State, map[string]string, []Problem) {
+func loadSelectedFiles(names []string, read func(string) ([]byte, bool, error), opts Options, selections map[string]string) (State, map[string]string, []Problem) {
 	// Cross-field member bounds depend on the resolved room, even when the
 	// caller enumerated members before settings.json. Each file is read once.
 	names = append([]string(nil), names...)
@@ -158,6 +170,7 @@ func loadFiles(names []string, read func(string) ([]byte, bool, error), opts Opt
 	var problems []Problem
 	state := State{Room: DefaultRoom(), Saved: map[string]bool{}, Plugins: map[string][]byte{}, Instructions: map[string]string{}, Members: map[string]map[string]int64{}, files: map[string][]byte{}, HostProblems: hostProblems, Problems: bundleProblems, unloadedFiles: skipped}
 	digests := map[string]string{}
+	pluginFiles := pluginFilesFor(selections)
 	for _, name := range names {
 		data, present, err := read(name)
 		if err != nil {
@@ -191,8 +204,8 @@ func loadFiles(names []string, read func(string) ([]byte, bool, error), opts Opt
 			if len(ps) > 0 {
 				state.Templates = nil
 			}
-		case strings.HasPrefix(name, "plugins/"):
-			id := strings.TrimSuffix(path.Base(name), ".json")
+		case pluginFiles[name] != "":
+			id := pluginFiles[name]
 			state.Plugins[id] = data
 			ps := checkJSONSection(name, data, validators["plugins/"+id])
 			problems = append(problems, ps...)
@@ -333,9 +346,15 @@ func (p *Provider) Reload() Result {
 	p.nmu.Lock()
 	defer p.nmu.Unlock()
 	p.mu.Lock()
-	next, digests, problems := load(p.root, p.opts)
+	selections, err := selectedPlugins(p.opts)
+	if err != nil {
+		revision := p.state.Revision
+		p.mu.Unlock()
+		return Result{Revision: revision, Problems: []Problem{{File: "toolchain.json", Reason: err.Error()}}}
+	}
+	next, digests, problems := load(p.root, p.opts, selections)
 	var repaired []string
-	next, digests, problems, repaired = p.repairMembersLocked(next, digests, problems)
+	next, digests, problems, repaired = p.repairMembersLocked(next, digests, problems, selections)
 	if len(problems) > 0 {
 		revision := p.state.Revision
 		p.mu.Unlock()
@@ -346,7 +365,7 @@ func (p *Provider) Reload() Result {
 		p.mu.Unlock()
 		return Result{Revision: revision}
 	}
-	change := p.diffLocked(p.state, next)
+	change := p.diffLocked(p.state, next, selections)
 	if next.Revision == p.state.Revision {
 		change = Change{Revision: next.Revision}
 	}
@@ -358,11 +377,7 @@ func (p *Provider) Reload() Result {
 		change.Sections = append(change.Sections, "members")
 	}
 	p.state, p.digests = next, digests
-	if p.opts.PluginSelections != nil {
-		if selections, err := p.opts.PluginSelections(); err == nil {
-			p.pluginSelections = selections
-		}
-	}
+	p.pluginSelections = selections
 	saved, running := p.state, p.runningLocked(p.state)
 	p.mu.Unlock()
 	p.notify(change, saved, running)
@@ -375,7 +390,7 @@ func (p *Provider) notify(change Change, saved, running State) {
 	}
 }
 
-func (p *Provider) diffLocked(old, next State) Change {
+func (p *Provider) diffLocked(old, next State, selections map[string]string) Change {
 	change := Change{Revision: next.Revision}
 	sections := map[string]bool{}
 	startOnly := map[string]bool{}
@@ -405,6 +420,10 @@ func (p *Provider) diffLocked(old, next State) Change {
 		}
 	}
 	sort.Strings(sorted)
+	pluginFiles := pluginFilesFor(p.pluginSelections)
+	for file, id := range pluginFilesFor(selections) {
+		pluginFiles[file] = id
+	}
 	for _, name := range sorted {
 		_, had := old.files[name]
 		_, has := next.files[name]
@@ -422,7 +441,7 @@ func (p *Provider) diffLocked(old, next State) Change {
 			verb = "not applied; the host is not loaded."
 		}
 		change.Lines = append(change.Lines, fmt.Sprintf("%s: %s", name, verb))
-		sections[SectionOf(name)] = true
+		sections[sectionOf(name, pluginFiles)] = true
 	}
 	// A settings.json edit that moved no resolved value (for example an
 	// explicit default) still changed the file, so the revision moves.
@@ -449,7 +468,7 @@ func (p *Provider) WriteSection(section, expectedRevision string, values map[str
 	p.nmu.Lock()
 	defer p.nmu.Unlock()
 	p.mu.Lock()
-	name, err := sectionFile(section)
+	name, err := sectionFile(section, p.pluginSelections)
 	if err != nil {
 		p.mu.Unlock()
 		return Change{}, nil, err
@@ -505,14 +524,17 @@ func (p *Provider) DeleteFile(name string) error {
 	return err
 }
 
-func sectionFile(section string) (string, error) {
+func sectionFile(section string, selections map[string]string) (string, error) {
 	switch {
 	case section == "settings":
 		return settingsFile, nil
 	case section == "templates":
 		return templatesFile, nil
-	case strings.HasPrefix(section, "plugins/") && validID(strings.TrimPrefix(section, "plugins/")):
-		return section + ".json", nil
+	case strings.HasPrefix(section, "plugins/"):
+		id := strings.TrimPrefix(section, "plugins/")
+		if _, exists := selections[id]; exists {
+			return PluginFile(id), nil
+		}
 	}
 	return "", fmt.Errorf("unknown section %q", section)
 }
@@ -561,7 +583,11 @@ func (p *Provider) FilesEdited() bool {
 // checkDigestsLocked compares the files on disk with the last load, so a
 // created, deleted or edited file counts as a change.
 func (p *Provider) checkDigestsLocked() error {
-	names, err := listFiles(p.root)
+	selections, err := selectedPlugins(p.opts)
+	if err != nil {
+		return err
+	}
+	names, err := listFiles(p.root, selections)
 	if err != nil {
 		return err
 	}
@@ -597,10 +623,10 @@ func (p *Provider) commitLocked(name string, data []byte) (Change, []Problem, er
 	} else {
 		candidate[name] = data
 	}
-	next, problems := stateFromFiles(candidate, p.opts)
+	next, problems := stateFromFiles(candidate, p.opts, p.pluginSelections)
 	// Only a problem the write adds refuses it; those already in the folder
 	// stay listed and logged.
-	_, present := stateFromFiles(p.state.files, p.opts)
+	_, present := stateFromFiles(p.state.files, p.opts, p.pluginSelections)
 	known := map[Problem]bool{}
 	for _, pr := range present {
 		known[pr] = true
@@ -619,10 +645,15 @@ func (p *Provider) commitLocked(name string, data []byte) (Change, []Problem, er
 		return Change{}, added, errors.New("Nothing written: " + strings.Join(lines, "; "))
 	}
 	next.Problems = append(next.Problems, problems...)
+	for _, problem := range p.state.Problems {
+		if problem.File == oldPluginFolder {
+			next.Problems = append(next.Problems, problem)
+		}
+	}
 	if err := p.writeFileLocked(name, data); err != nil {
 		return Change{}, nil, err
 	}
-	change := p.diffLocked(p.state, next)
+	change := p.diffLocked(p.state, next, p.pluginSelections)
 	p.digests = map[string]string{}
 	for n, d := range candidate {
 		p.digests[n] = digest(d)
@@ -631,13 +662,13 @@ func (p *Provider) commitLocked(name string, data []byte) (Change, []Problem, er
 	return change, nil, nil
 }
 
-func stateFromFiles(files map[string][]byte, opts Options) (State, []Problem) {
+func stateFromFiles(files map[string][]byte, opts Options, selections map[string]string) (State, []Problem) {
 	names := make([]string, 0, len(files))
 	for name := range files {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	state, _, problems := loadFiles(names, func(name string) ([]byte, bool, error) { return files[name], true, nil }, opts)
+	state, _, problems := loadSelectedFiles(names, func(name string) ([]byte, bool, error) { return files[name], true, nil }, opts, selections)
 	return state, problems
 }
 
@@ -738,7 +769,11 @@ func entries(saved, running Room) []Entry {
 }
 
 func CheckWithOptions(root string, opts Options) (State, []Problem) {
-	state, _, problems := load(root, opts)
+	selections, err := selectedPlugins(opts)
+	if err != nil {
+		return State{Room: DefaultRoom()}, []Problem{{File: "toolchain.json", Reason: err.Error()}}
+	}
+	state, _, problems := load(root, opts, selections)
 	state.Problems = append(state.Problems, problems...)
 	return state, problems
 }

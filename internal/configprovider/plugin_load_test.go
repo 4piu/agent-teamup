@@ -24,13 +24,13 @@ func TestPKGCHECKLoadSerializedWithReloadAndWrite(t *testing.T) {
 	if p == nil || len(problems) > 0 {
 		t.Fatal(problems)
 	}
-	put(t, root, "plugins/fixture.service.json", `{"state_dir":"new"}`)
+	put(t, root, "plugin.fixture.service.json", `{"state_dir":"new"}`)
 	selection.Store("fixture.service", "new")
 	if result := p.LoadPlugin("fixture.service", false); !result.Applied || p.FilesEdited() {
 		t.Fatalf("initial new selection was not loaded: %+v", result)
 	}
 	notifications = nil
-	put(t, root, "plugins/fixture.service.json", `{"state_dir":"newer"}`)
+	put(t, root, "plugin.fixture.service.json", `{"state_dir":"newer"}`)
 	selection.Store("fixture.service", "newer")
 	oldRevision := p.Current().Revision
 	start := make(chan struct{})
@@ -73,7 +73,7 @@ func TestPKGCHECKUnchangedLoadDoesNotNotify(t *testing.T) {
 		t.Run(fmt.Sprint("own file=", own), func(t *testing.T) {
 			root := newRoot(t)
 			if own {
-				put(t, root, "plugins/fixture.service.json", `{"state_dir":"same"}`)
+				put(t, root, "plugin.fixture.service.json", `{"state_dir":"same"}`)
 			}
 			selected := "v1"
 			notifications := 0
@@ -96,7 +96,7 @@ func TestPKGCHECKUnchangedLoadDoesNotNotify(t *testing.T) {
 				t.Fatal("unchanged load left edited files")
 			}
 			if own {
-				put(t, root, "plugins/fixture.service.json", `{"state_dir":"edited"}`)
+				put(t, root, "plugin.fixture.service.json", `{"state_dir":"edited"}`)
 				if result := p.LoadPlugin("fixture.service", true); !result.Applied || notifications != 1 {
 					t.Fatalf("hand edit wasn't applied: %+v", result)
 				}

@@ -81,14 +81,14 @@ func TestLoaderRefusesEveryDefectAndReportsAllOfThem(t *testing.T) {
 		{"display control", settingsFile, "{\"format_version\":2,\"display_name\":\"a\\u0007\"}", "display_name: must be 1 to 128"},
 		{"whitespace instruction", roomInstrFile, "  \n", "instructions/room.md: has only whitespace"},
 		{"templates not object", templatesFile, `[1]`, "templates.json: must be a JSON object"},
-		{"plugin empty", "plugins/x.json", ``, "plugins/x.json: is not valid JSON"},
+		{"plugin empty", "plugin.x.json", ``, "plugin.x.json: is not valid JSON"},
 		{"trailing", settingsFile, `{"format_version":2} {}`, "has data after the closing brace"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := newRoot(t)
 			put(t, root, tc.file, tc.text)
-			_, problems := Check(root, nil)
+			_, problems := CheckWithOptions(root, Options{PluginSelections: testPluginSelections})
 			if len(problems) == 0 {
 				t.Fatal("bad file accepted")
 			}
@@ -266,7 +266,7 @@ func TestWriteRefusesEveryKindOfUnreloadedEdit(t *testing.T) {
 		"other key": func(t *testing.T, root string) {
 			put(t, root, settingsFile, `{"format_version":2,"normal_delay_ms":777}`)
 		},
-		"new file":  func(t *testing.T, root string) { put(t, root, "plugins/p.json", `{}`) },
+		"new file":  func(t *testing.T, root string) { put(t, root, "plugin.p.json", `{}`) },
 		"new instr": func(t *testing.T, root string) { put(t, root, roomInstrFile, `hi`) },
 		"deleted":   func(t *testing.T, root string) { os.Remove(filepath.Join(root, settingsFile)) },
 	}
@@ -275,7 +275,10 @@ func TestWriteRefusesEveryKindOfUnreloadedEdit(t *testing.T) {
 			root := newRoot(t)
 			put(t, root, settingsFile, minimal)
 			put(t, root, templatesFile, `{}`)
-			p := open(t, root)
+			p, problems := Open(root, Options{PluginSelections: testPluginSelections})
+			if p == nil {
+				t.Fatal(problems)
+			}
 			rev := p.Current().Revision
 			edit(t, root)
 			handEdited := snapshotDir(t, root)
@@ -517,4 +520,8 @@ func TestFilesEditedReadFailureAndWrite(t *testing.T) {
 	if !p.FilesEdited() {
 		t.Fatal("unreadable file must count as edited")
 	}
+}
+
+func testPluginSelections() (map[string]string, error) {
+	return map[string]string{"x": "", "p": ""}, nil
 }

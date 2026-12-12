@@ -95,7 +95,7 @@ func ProjectPaths(ctx context.Context, start string) (localruntime.Paths, error)
 // stopped, through the provider's writer. The caller holds the lifecycle lock.
 func WriteStoppedConfig(configDir, section, expectedRevision string, values map[string]json.RawMessage) (configprovider.Change, error) {
 	provider, problems := configprovider.Open(configFolder(configDir), hostSchemaOptions(configFolder(configDir)))
-	if len(problems) > 0 {
+	if provider == nil {
 		return configprovider.Change{}, ConfigProblems(problems)
 	}
 	if expectedRevision == "" {

@@ -20,7 +20,7 @@ func TestSecondServerRefusesAndForeignPortIsBindError(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := second.start(); !errors.Is(err, errServerRunning) {
+		if _, err := second.start(second.bind); !errors.Is(err, errServerRunning) {
 			t.Fatalf("second server at %q = %v", listen, err)
 		}
 		if second.listener != nil {
@@ -38,7 +38,7 @@ func TestSecondServerRefusesAndForeignPortIsBindError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := blocked.start(); err == nil || errors.Is(err, errServerRunning) || !strings.Contains(err.Error(), "listen on") {
+	if _, err := blocked.start(blocked.bind); err == nil || errors.Is(err, errServerRunning) || !strings.Contains(err.Error(), "listen on") {
 		t.Fatalf("foreign port = %v", err)
 	}
 	release, err := acquireServerLock(*other.ConfigPath, other.ProjectID)

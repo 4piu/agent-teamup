@@ -11,11 +11,13 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"syscall"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/cli"
+	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/plugins/webserver"
@@ -252,7 +254,7 @@ func startWebServer(ctx context.Context, output io.Writer, selected project.Proj
 			if client.JobBound() {
 				fmt.Fprintln(output, "It stops when the program that started this command ends, because Windows keeps them together here.")
 			}
-			explicitListen, publicScheme := webListenOptions(args)
+			explicitListen, publicScheme := webAccessOptions(args, selected.Root, status)
 			for _, line := range webserver.AccessLines(status.Listen, explicitListen, publicScheme) {
 				fmt.Fprintln(output, line)
 			}
@@ -310,7 +312,7 @@ func webStartupFailure(log webserver.LogObservation, fallback error) error {
 	return fmt.Errorf("The web page server didn't start: %w", fallback)
 }
 
-func webListenOptions(args []string) (explicitListen bool, publicScheme string) {
+func webAccessOptions(args []string, root string, status *webserver.Document) (explicitListen bool, publicScheme string) {
 	for index := 0; index < len(args); index += 2 {
 		switch args[index] {
 		case "--listen":
@@ -320,7 +322,27 @@ func webListenOptions(args []string) (explicitListen bool, publicScheme string) 
 			publicScheme = address.Scheme
 		}
 	}
-	return
+	if publicScheme != "" {
+		return explicitListen, publicScheme
+	}
+	if status.Address != "http://"+webserver.DirectHost(status.Listen, explicitListen)+"/" {
+		address, _ := url.Parse(status.Address)
+		return explicitListen, address.Scheme
+	}
+	// An HTTP proxy address can be identical to the listener's direct URL.
+	data, err := configprovider.ReadPluginSettings(filepath.Join(root, ".teamup", "config"), "teamup.webui")
+	if err == nil {
+		var settings struct {
+			PublicURL string `json:"public_url"`
+		}
+		if json.Unmarshal(data, &settings) == nil {
+			saved, err := url.Parse(settings.PublicURL)
+			if err == nil && saved.String() == status.Address {
+				return explicitListen, saved.Scheme
+			}
+		}
+	}
+	return explicitListen, ""
 }
 
 func openRunningWebUI(ctx context.Context, output io.Writer, selected project.Project, options bool, opener func(context.Context, string) error) (bool, error) {

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
+
+	"github.com/4piu/agent-teamup/internal/configprovider"
 )
 
 // the host declares the one implemented adapter.
@@ -48,7 +50,24 @@ func TestManifestDeclaresOnlyClaudeHost(t *testing.T) {
 		t.Fatalf("legacy disclosures remain: %s", document.Disclosures)
 	}
 	// Configuration delivery is still part of the host bundle.
-	if document.ConfigSchemas["plugins/teamup.session-manager.json"] != "schemas/plugin.schema.json" || document.ConfigSchemas["templates.json"] != "schemas/templates.schema.json" {
+	if len(document.ConfigSchemas) != 2 || document.ConfigSchemas["plugin.session-manager.json"] != "schemas/plugin.schema.json" || document.ConfigSchemas["templates.json"] != "schemas/templates.schema.json" {
 		t.Fatalf("host section schemas: %+v", document.ConfigSchemas)
+	}
+}
+
+func TestPackagedSettingsMatchTheSessionManagerSchema(t *testing.T) {
+	schema, err := os.ReadFile("schemas/plugin.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaults, err := os.ReadFile("config-defaults/settings.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := configprovider.CheckPluginFileAgainst(schema, defaults); err != nil {
+		t.Fatal(err)
+	}
+	if err := configprovider.CheckPluginAnnotations(schema, defaults); err != nil {
+		t.Fatal(err)
 	}
 }

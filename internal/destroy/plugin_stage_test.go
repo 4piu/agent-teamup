@@ -28,7 +28,7 @@ func TestDestroyRemovesAnInterruptedPluginFileWrite(t *testing.T) {
 	if _, err := plugininstall.InstallLocal(context.Background(), root, bundle); err != nil {
 		t.Fatal(err)
 	}
-	temporary := filepath.Join(root, ".teamup", "config", "plugins", ".fixture.service.json.installing")
+	temporary := filepath.Join(root, ".teamup", "config", ".plugin.fixture.service.json.installing")
 	writeTestFile(t, temporary, `{"greeting":"half`)
 	plan, err := Preview(context.Background(), root)
 	if err != nil {

@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:teamup:webui-settings",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "listen_host": {
+      "type": "string",
+      "anyOf": [
+        {
+          "const": "localhost"
+        },
+        {
+          "format": "ipv4"
+        },
+        {
+          "format": "ipv6"
+        }
+      ],
+      "title": "Page address",
+      "description": "The address the web page listens on. 127.0.0.1 is this computer only; 0.0.0.0 is every network, over plain HTTP. Applies at the next start of the web page.",
+      "default": "127.0.0.1"
+    },
+    "port": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65535,
+      "x-teamup-unit": "port",
+      "title": "Page port",
+      "description": "The port the web page listens on. 0 picks a free port at the next start and saves it here. Applies at the next start of the web page.",
+      "default": 0
+    },
+    "public_url": {
+      "type": "string",
+      "maxLength": 2048,
+      "anyOf": [
+        {
+          "const": ""
+        },
+        {
+          "format": "uri",
+          "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://(?:[^:/?#%\\\\@\\[\\]]+|\\[[^/?#%\\\\@\\[\\]]+\\])(?::[0-9]+)?/(?:(?:[.]?[A-Za-z0-9_~$&+,;=:@-][.A-Za-z0-9_~$&+,;=:@-]*|[.]{2}[.A-Za-z0-9_~$&+,;=:@-]+)/)*$"
+        }
+      ],
+      "title": "Public address",
+      "description": "The address a reverse proxy serves the page at, with any path. Empty when there is none. Applies at the next start of the web page.",
+      "default": ""
+    }
+  }
+}

@@ -7,55 +7,85 @@
       "type": "integer",
       "minimum": 10000,
       "maximum": 900000,
-      "default": 120000
+      "default": 120000,
+      "title": "Agent start timeout",
+      "description": "How long to wait for an agent to join, in milliseconds. Applies to the next agent start.",
+      "x-teamup-unit": "duration_ms"
     },
     "candidate_refresh_ms": {
       "type": "integer",
       "minimum": 60000,
       "maximum": 86400000,
-      "default": 600000
+      "default": 600000,
+      "title": "Session list refresh",
+      "description": "How long to wait between background reads of an app’s session list, in milliseconds. Applies when the session manager next checks whether a list is due.",
+      "x-teamup-unit": "duration_ms"
     },
     "max_candidates": {
       "type": "integer",
       "minimum": 1,
       "maximum": 200,
-      "default": 200
+      "default": 200,
+      "title": "Sessions listed",
+      "description": "The maximum number of sessions listed per app. Applies the next time the session manager reads the app’s sessions.",
+      "x-teamup-unit": "count"
     },
     "recovery_warning_ms": {
       "type": "integer",
       "minimum": 5000,
       "maximum": 3600000,
-      "default": 60000
+      "default": 60000,
+      "title": "Recovery warning after",
+      "description": "How long to wait before warning that agent recovery is still in progress, in milliseconds. Applies at the next recovery warning check.",
+      "x-teamup-unit": "duration_ms"
     },
     "codex_binary": {
       "type": "string",
       "maxLength": 1024,
-      "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$"
+      "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$",
+      "title": "Codex program",
+      "description": "The command or path to the Codex program. Leave it empty to use the default command when the next agent starts.",
+      "default": ""
     },
     "claude_binary": {
       "type": "string",
       "maxLength": 1024,
-      "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$"
+      "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$",
+      "title": "Claude program",
+      "description": "The command or path to the Claude program. Leave it empty to use the default command when the next agent starts.",
+      "default": ""
     },
     "copilot_binary": {
       "type": "string",
       "maxLength": 1024,
-      "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$"
+      "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$",
+      "title": "Copilot program",
+      "description": "The command or path to the Copilot program. Leave it empty to use the default command when the next agent starts.",
+      "default": ""
     },
     "antigravity_binary": {
       "type": "string",
       "maxLength": 1024,
-      "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$"
+      "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$",
+      "title": "Antigravity program",
+      "description": "The command or path to the Antigravity program. Leave it empty to use the default command when the next agent starts.",
+      "default": ""
     },
     "opencode_binary": {
       "type": "string",
       "maxLength": 1024,
-      "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$"
+      "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$",
+      "title": "OpenCode program",
+      "description": "The command or path to the OpenCode program. Leave it empty to use the default command when the next agent starts.",
+      "default": ""
     },
     "teamup_binary": {
       "type": "string",
       "maxLength": 1024,
-      "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$"
+      "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$",
+      "title": "Teamup program",
+      "description": "The command or path saved for the Teamup program. Workers currently start with the project’s installed core.",
+      "default": ""
     },
     "restart_policy": {
       "type": "object",
@@ -71,7 +101,12 @@
       },
       "required": [
         "default"
-      ]
+      ],
+      "title": "After the room restarts",
+      "description": "Controls which agents to start when the room restarts: none, those previously running, or all. Applies at the next room restart.",
+      "default": {
+        "default": "last_state"
+      }
     }
   }
 }

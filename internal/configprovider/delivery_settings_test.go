@@ -56,7 +56,7 @@ func TestMemberDeliveryBoundsUseResolvedRoomAndWholeOverride(t *testing.T) {
 		{`{"format_version":2,"land_message_bytes":9000}`, false},
 	} {
 		files := map[string][]byte{settingsFile: []byte(`{"format_version":2,"max_message_bytes":8192}`), name: []byte(tc.body)}
-		state, _, problems := loadFiles([]string{name, settingsFile}, func(n string) ([]byte, bool, error) { b, ok := files[n]; return b, ok, nil }, Options{})
+		state, _, problems := loadSelectedFiles([]string{name, settingsFile}, func(n string) ([]byte, bool, error) { b, ok := files[n]; return b, ok, nil }, Options{}, nil)
 		_, present := state.Members[member]
 		if present != tc.valid || (len(problems) == 0) != tc.valid {
 			t.Fatalf("valid=%v got member=%v problems=%v", tc.valid, present, problems)

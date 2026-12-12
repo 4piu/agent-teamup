@@ -181,7 +181,7 @@ func (p *Provider) ApplyMemberState() []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	ids := []string{}
-	names, listErr := listFiles(p.root)
+	names, listErr := listFiles(p.root, p.pluginSelections)
 	if listErr != nil {
 		return []string{listErr.Error()}
 	}
@@ -252,7 +252,7 @@ func (p *Provider) DeleteMemberOverrides(id string) error {
 // repairMembersLocked settles override files against the room's members before
 // a reload is judged. An unknown ID refuses the whole reload; a dismissed
 // member's file is deleted and the folder is read again.
-func (p *Provider) repairMembersLocked(next State, digests map[string]string, problems []Problem) (State, map[string]string, []Problem, []string) {
+func (p *Provider) repairMembersLocked(next State, digests map[string]string, problems []Problem, selections map[string]string) (State, map[string]string, []Problem, []string) {
 	if p.memberState == nil {
 		return next, digests, problems, nil
 	}
@@ -308,6 +308,6 @@ func (p *Provider) repairMembersLocked(next State, digests map[string]string, pr
 			repaired = append(repaired, removedLine(id))
 		}
 	}
-	next, digests, problems = load(p.root, p.opts)
+	next, digests, problems = load(p.root, p.opts, selections)
 	return next, digests, problems, repaired
 }

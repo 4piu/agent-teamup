@@ -102,15 +102,26 @@ func (fixture *coreFixture) handle(writer http.ResponseWriter, request *http.Req
 			Client   string `json:"client"`
 			Tab      string `json:"tab"`
 		}
-		if json.Unmarshal(data, &body) != nil || !body.Attach || body.Protocol != 1 || body.Client == "" || !browserTabPattern.MatchString(body.Tab) || request.Header.Get("Authorization") != "" {
+		if json.Unmarshal(data, &body) != nil || body.Protocol != 1 ||
+			body.Attach && (body.Client == "" || !browserTabPattern.MatchString(body.Tab)) ||
+			!body.Attach && (body.Client != "" || body.Tab != "") || request.Header.Get("Authorization") != "" {
 			http.Error(writer, "bad bootstrap", http.StatusBadRequest)
 			return
 		}
-		fixture.bootstraps.Add(1)
+		if body.Attach {
+			fixture.bootstraps.Add(1)
+		}
 		writer.Header().Set("Content-Type", "application/json")
 		writer.WriteHeader(http.StatusCreated)
 		protocol, _ := fixture.roomProtocol.Load().(string)
 		_, _ = fmt.Fprintf(writer, `{"session_handle":%q,%s"session":{"expires_at":"2030-01-01T00:00:00Z"}}`, testCoreHandle, protocol)
+	case request.URL.Path == "/v1/config" && request.Method == http.MethodGet,
+		request.URL.Path == webUIConfigRoute && request.Method == http.MethodPut:
+		if !fixture.authorized(request) {
+			http.Error(writer, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		_, _ = io.WriteString(writer, `{"revision":"fixture"}`)
 	case request.Method == http.MethodPost && request.URL.Path == "/v1/session:heartbeat":
 		if !fixture.authorized(request) {
 			http.Error(writer, "unauthorized", http.StatusUnauthorized)
@@ -297,7 +308,7 @@ func startTestLauncherFor(t *testing.T, bootstrap ClientBootstrap, options Optio
 	if err != nil {
 		t.Fatal(err)
 	}
-	done, err := instance.start()
+	done, err := instance.start(instance.bind)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1400,7 +1411,7 @@ func TestRunPrintsStartupAndSurvivesBrowserOpenFailure(t *testing.T) {
 	link := regexp.MustCompile(`Teamup Web UI: (http://127\.0\.0\.1:(\d+)/) · pairing code [0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4} \(until \d\d:\d\d:\d\d\)\n`).FindStringSubmatch(text)
 	if !strings.Contains(text, "Teamup Web UI is listening on 127.0.0.1:") || link == nil || strings.Contains(text, "\x1b") ||
 		!strings.Contains(text, "forward port "+link[2]) || !strings.Contains(text, "Ctrl-C") ||
-		!strings.Contains(text, "default port is saved and reused") || strings.Contains(text, "port changes each start") {
+		!strings.Contains(text, "teamup config set webui.listen_host 0.0.0.0") || strings.Contains(text, "port changes each start") {
 		t.Fatalf("startup output = %q", text)
 	}
 	cancel()
@@ -1601,7 +1612,7 @@ func TestListenRejectsMalformedAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := instance.start(); err == nil || !strings.Contains(err.Error(), "HOST:PORT") {
+	if _, err := instance.start(instance.bind); err == nil || !strings.Contains(err.Error(), "HOST:PORT") {
 		t.Fatalf("malformed listen error = %v", err)
 	}
 }

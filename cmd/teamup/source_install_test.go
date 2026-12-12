@@ -267,9 +267,9 @@ func TestTransactionBackupRestoresRecordSelectionsAndPublishedBundles(t *testing
 		t.Fatal(err)
 	}
 	originals := map[string]string{
-		"toolchain.json":               "old-record",
-		"plugin-bundles.json":          "old-ledger",
-		"config/plugins/selected.json": "old-config",
+		"toolchain.json":              "old-record",
+		"plugin-bundles.json":         "old-ledger",
+		"config/plugin.selected.json": "old-config",
 	}
 	for rel, value := range originals {
 		path := filepath.Join(state, filepath.FromSlash(rel))
@@ -290,7 +290,7 @@ func TestTransactionBackupRestoresRecordSelectionsAndPublishedBundles(t *testing
 		}
 	}
 	for _, id := range []string{"new", "unselected"} {
-		if err := os.WriteFile(filepath.Join(state, "config", "plugins", id+".json"), []byte("new-config"), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(state, "config", "plugin."+id+".json"), []byte("new-config"), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -307,10 +307,10 @@ func TestTransactionBackupRestoresRecordSelectionsAndPublishedBundles(t *testing
 			t.Errorf("%s=%q err=%v", rel, data, err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(state, "config", "plugins", "new.json")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(state, "config", "plugin.new.json")); !os.IsNotExist(err) {
 		t.Errorf("new selected config remains: %v", err)
 	}
-	if data, err := os.ReadFile(filepath.Join(state, "config", "plugins", "unselected.json")); err != nil || string(data) != "new-config" {
+	if data, err := os.ReadFile(filepath.Join(state, "config", "plugin.unselected.json")); err != nil || string(data) != "new-config" {
 		t.Errorf("unselected config changed: %q %v", data, err)
 	}
 	if _, err := os.Stat(newBundle); !os.IsNotExist(err) {
@@ -359,13 +359,6 @@ func TestLRInstallRollbackRestoresPluginConfig(t *testing.T) {
 	if out, err := exec.Command("git", "clone", "--quiet", "--no-hardlinks", repository, source).CombinedOutput(); err != nil {
 		t.Fatalf("clone: %v\n%s", err, out)
 	}
-	defaults := filepath.Join(source, "plugins", "session-manager", "config-defaults", "settings.json")
-	if err := os.MkdirAll(filepath.Dir(defaults), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(defaults, []byte(`{"claude_binary":"default-claude"}`), 0600); err != nil {
-		t.Fatal(err)
-	}
 	for _, key := range []string{"GOMODCACHE", "GOCACHE"} {
 		out, err := exec.Command("go", "env", key).Output()
 		if err != nil {
@@ -387,7 +380,7 @@ func TestLRInstallRollbackRestoresPluginConfig(t *testing.T) {
 				t.Fatal(err)
 			}
 			state := filepath.Join(root, ".teamup")
-			cfg := filepath.Join(state, "config", "plugins", "teamup.session-manager.json")
+			cfg := filepath.Join(state, "config", "plugin.session-manager.json")
 			if existing {
 				if err := os.WriteFile(cfg, []byte(`{
   "claude_binary": "user-claude"

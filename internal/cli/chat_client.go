@@ -128,13 +128,14 @@ func (client *chatAPIClient) openRequest(ctx context.Context, method, path strin
 
 func decodeCLIAPIError(status int, data []byte) error {
 	value := struct {
-		Error struct {
+		Problems []string `json:"problems"`
+		Error    struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
 		} `json:"error"`
 	}{}
 	if json.Unmarshal(data, &value) == nil && value.Error.Code != "" {
-		return &cliAPIError{Status: status, Code: value.Error.Code, Message: value.Error.Message}
+		return &cliAPIError{Status: status, Code: value.Error.Code, Message: value.Error.Message, Problems: value.Problems}
 	}
 	return &cliAPIError{Status: status, Code: "api_error", Message: fmt.Sprintf("local API returned HTTP %d", status)}
 }

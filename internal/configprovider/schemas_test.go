@@ -60,15 +60,15 @@ func TestBrokenBundleDoesNotBlockOtherReloadsAndClearsAfterRepair(t *testing.T) 
 	root := newRoot(t)
 	put(t, root, settingsFile, `{"format_version":2,"excerpt_bytes":300}`)
 	put(t, root, templatesFile, `{"value":"before"}`)
-	put(t, root, "plugins/broken.host.json", `{"other":"before"}`)
-	put(t, root, "plugins/healthy.host.json", `{"value":"before"}`)
+	put(t, root, "plugin.broken.host.json", `{"other":"before"}`)
+	put(t, root, "plugin.healthy.host.json", `{"value":"before"}`)
 	valid := []byte(`{"type":"object","additionalProperties":{"type":"string"}}`)
 	broken := false
-	opts := Options{HostSchemaFiles: func() []string {
-		return []string{templatesFile, "plugins/broken.host.json", "plugins/healthy.host.json"}
+	opts := Options{PluginSelections: schemaTestPlugins, HostSchemaFiles: func() []string {
+		return []string{templatesFile, "plugin.broken.host.json", "plugin.healthy.host.json"}
 	}, HostSchemas: func(file string) (HostSchema, bool) {
 		host := "broken.host"
-		if file == "plugins/healthy.host.json" {
+		if file == "plugin.healthy.host.json" {
 			host = "healthy.host"
 		}
 		schema := valid
@@ -85,8 +85,8 @@ func TestBrokenBundleDoesNotBlockOtherReloadsAndClearsAfterRepair(t *testing.T) 
 	put(t, root, settingsFile, `{"format_version":2,"excerpt_bytes":400}`)
 	// Even the broken bundle's other, valid schema must not validate/apply its file.
 	put(t, root, templatesFile, `{`)
-	put(t, root, "plugins/broken.host.json", `{"other":7}`)
-	put(t, root, "plugins/healthy.host.json", `{"value":"after"}`)
+	put(t, root, "plugin.broken.host.json", `{"other":7}`)
+	put(t, root, "plugin.healthy.host.json", `{"value":"after"}`)
 	result := p.Reload()
 	if !result.Applied || len(result.Problems) != 0 || p.Running().Room.ExcerptBytes != 400 || !strings.Contains(string(p.Current().Plugins["healthy.host"]), "after") {
 		t.Fatalf("broken bundle blocked unrelated reload: %+v", result)
@@ -99,14 +99,14 @@ func TestBrokenBundleDoesNotBlockOtherReloadsAndClearsAfterRepair(t *testing.T) 
 	}
 	// Config-file defects in a healthy bundle still refuse everything atomically.
 	put(t, root, settingsFile, `{"format_version":2,"excerpt_bytes":500}`)
-	put(t, root, "plugins/healthy.host.json", `{"value":7}`)
+	put(t, root, "plugin.healthy.host.json", `{"value":7}`)
 	if result := p.Reload(); result.Applied || len(result.Problems) == 0 || p.Running().Room.ExcerptBytes != 400 {
 		t.Fatalf("healthy config defect partially applied: %+v", result)
 	}
 	broken = false
 	put(t, root, templatesFile, `{"value":"repaired"}`)
-	put(t, root, "plugins/broken.host.json", `{"other":"repaired"}`)
-	put(t, root, "plugins/healthy.host.json", `{"value":"after"}`)
+	put(t, root, "plugin.broken.host.json", `{"other":"repaired"}`)
+	put(t, root, "plugin.healthy.host.json", `{"value":"after"}`)
 	if result := p.Reload(); !result.Applied || len(p.Current().Problems) != 0 || p.Running().Room.ExcerptBytes != 500 || !strings.Contains(string(p.Current().Templates), "repaired") {
 		t.Fatalf("repair did not clear/reapply on first reload: %+v", result)
 	}
@@ -117,14 +117,14 @@ func TestBrokenBundleDoesNotBlockOtherReloadsAndClearsAfterRepair(t *testing.T) 
 
 func TestReloadUnloadedBundleFilesAreReportedNotApplied(t *testing.T) {
 	root := newRoot(t)
-	files := []string{templatesFile, "plugins/broken.host.json", "plugins/healthy.host.json"}
+	files := []string{templatesFile, "plugin.broken.host.json", "plugin.healthy.host.json"}
 	for _, file := range files {
 		put(t, root, file, `{"value":"before"}`)
 	}
-	opts := Options{HostSchemaFiles: func() []string { return files }, HostSchemas: func(file string) (HostSchema, bool) {
+	opts := Options{PluginSelections: schemaTestPlugins, HostSchemaFiles: func() []string { return files }, HostSchemas: func(file string) (HostSchema, bool) {
 		host := "broken.host"
 		schema := []byte(`{"type":"object"}`)
-		if file == "plugins/healthy.host.json" {
+		if file == "plugin.healthy.host.json" {
 			host = "healthy.host"
 		}
 		if file == templatesFile {
@@ -147,16 +147,20 @@ func TestReloadUnloadedBundleFilesAreReportedNotApplied(t *testing.T) {
 	for _, line := range result.Change.Lines {
 		lines[line] = true
 	}
-	for _, file := range []string{templatesFile, "plugins/broken.host.json"} {
+	for _, file := range []string{templatesFile, "plugin.broken.host.json"} {
 		if !lines[file+": not applied; the host is not loaded."] || lines[file+": changed"] {
 			t.Errorf("unloaded file %s: %v", file, result.Change.Lines)
 		}
 	}
-	if !lines["plugins/healthy.host.json: changed"] {
+	if !lines["plugin.healthy.host.json: changed"] {
 		t.Errorf("healthy change not reported: %v", result.Change.Lines)
 	}
 	problem, blocked := p.HostSchemaProblem("broken.host")
 	if !blocked || !lines[problem] {
 		t.Errorf("bundle problem missing from output: %v", result.Change.Lines)
 	}
+}
+
+func schemaTestPlugins() (map[string]string, error) {
+	return map[string]string{"broken.host": "", "healthy.host": ""}, nil
 }

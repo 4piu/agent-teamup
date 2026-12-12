@@ -60,10 +60,8 @@ type Options struct {
 	// place rather than printing a line per change.
 	Output   io.Writer
 	Terminal bool
-	// Listen is the HOST:PORT to bind for this run, without reading or changing
-	// the saved default. Empty reuses the saved IPv4 loopback port, choosing
-	// and saving an available port on first start. A wildcard host accepts any
-	// host name on that port; any other address accepts only itself as the Host.
+	// Listen overrides the address and port for this run. A wildcard host
+	// accepts any host name on that port.
 	Listen string
 	// PublicURL is the address a path-based reverse proxy serves this Web UI
 	// at. When set, its origin is the only accepted Host and Origin, and its
@@ -138,6 +136,7 @@ type launcher struct {
 	bootstrap ClientBootstrap
 	options   Options
 	core      *coreClient
+	settings  listenSettings
 
 	server   *http.Server
 	listener net.Listener
@@ -214,7 +213,7 @@ func newLauncher(bootstrap ClientBootstrap, options Options) (*launcher, error) 
 	}
 	stopped, stopCancel := context.WithCancel(context.Background())
 	l := &launcher{
-		bootstrap: bootstrap, options: options, core: newCoreClient(bootstrap.SocketPath, options.Wake, options.HeartbeatInterval), public: public,
+		bootstrap: bootstrap, options: options, settings: listenSettings{Host: "127.0.0.1"}, core: newCoreClient(bootstrap.SocketPath, options.Wake, options.HeartbeatInterval), public: public,
 		cookieName: browserCookieNamePrefix + bootstrap.ProjectID, secureCookie: public != nil && public.scheme == "https",
 		stop: make(chan struct{}), tabConnected: make(chan struct{}, 1), stopped: stopped, stopCancel: stopCancel,
 		tabLeases: map[string]*tabLease{},
@@ -236,7 +235,7 @@ func randomToken(entropy io.Reader) (string, error) {
 // start takes the project's server lock before publishing an address or
 // generating pairing state, then reads trust, binds and serves. A failure
 // releases what it took.
-func (launcher *launcher) start() (<-chan error, error) {
+func (launcher *launcher) start(bind func() (net.Listener, error)) (<-chan error, error) {
 	release, err := acquireServerLock(*launcher.bootstrap.ConfigPath, launcher.bootstrap.ProjectID)
 	if err != nil {
 		return nil, err
@@ -256,7 +255,7 @@ func (launcher *launcher) start() (<-chan error, error) {
 	if err := launcher.loadTrust(); err != nil {
 		return nil, err
 	}
-	listener, err := launcher.bind()
+	listener, err := bind()
 	if err != nil {
 		return nil, err
 	}
@@ -268,10 +267,15 @@ func (launcher *launcher) start() (<-chan error, error) {
 	launcher.host = launcher.listen
 	if tcpAddress.IP.IsUnspecified() {
 		launcher.anyHost = true
-		launcher.host = net.JoinHostPort("127.0.0.1", launcher.port)
-	} else if requested, _, splitErr := net.SplitHostPort(launcher.options.Listen); splitErr == nil && requested != "" {
-		// The name the user asked for (for example localhost) is also its host.
-		launcher.aliases[normalAuthority(net.JoinHostPort(requested, launcher.port))] = true
+		launcher.host = webserver.DirectHost(launcher.listen, launcher.options.Listen != "")
+	} else {
+		requested := launcher.settings.Host
+		if launcher.options.Listen != "" {
+			requested, _, _ = net.SplitHostPort(launcher.options.Listen)
+		}
+		if requested != "" {
+			launcher.aliases[normalAuthority(net.JoinHostPort(requested, launcher.port))] = true
+		}
 	}
 	launcher.entryPath, launcher.publicAddress = "/", "http://"+launcher.host+"/"
 	if launcher.public != nil {
@@ -326,19 +330,25 @@ func (launcher *launcher) start() (<-chan error, error) {
 	return serveErrors, nil
 }
 
-// bind opens the listener: by default the saved port on exact IPv4
-// loopback, otherwise exactly the address the user asked for. A port in use
-// by anything else stays a bind error; no other address is chosen.
+// bind opens the requested listener. An occupied port stays a bind error.
 func (launcher *launcher) bind() (net.Listener, error) {
-	if launcher.options.Listen == "" {
-		return launcher.bindDefault()
+	network, address := "tcp", launcher.options.Listen
+	if address == "" {
+		host := launcher.settings.Host
+		if host == "localhost" {
+			host = "127.0.0.1"
+		}
+		network = "tcp4"
+		if strings.Contains(host, ":") {
+			network = "tcp6"
+		}
+		address = net.JoinHostPort(host, strconv.Itoa(launcher.settings.Port))
+	} else if _, _, err := net.SplitHostPort(address); err != nil {
+		return nil, fmt.Errorf("--listen %q must be HOST:PORT: %w", address, err)
 	}
-	if _, _, err := net.SplitHostPort(launcher.options.Listen); err != nil {
-		return nil, fmt.Errorf("--listen %q must be HOST:PORT: %w", launcher.options.Listen, err)
-	}
-	listener, err := net.Listen("tcp", launcher.options.Listen)
+	listener, err := net.Listen(network, address)
 	if err != nil {
-		return nil, fmt.Errorf("listen on %s: %w", launcher.options.Listen, err)
+		return nil, fmt.Errorf("listen on %s: %w", address, err)
 	}
 	return listener, nil
 }

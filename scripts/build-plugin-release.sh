@@ -201,9 +201,11 @@ if [[ $include_license == 1 ]]; then
   install -m 0644 -- "$license_source" "$stage_dir/LICENSE"
 fi
 install -m 0644 -- "$notice_source" "$stage_dir/THIRD_PARTY_NOTICES.txt"
-if [[ -d $module_dir/schemas ]]; then
-  cp -R -- "$module_dir/schemas" "$stage_dir/schemas"
-fi
+for bundle_dir in schemas config-defaults; do
+  if [[ -d $module_dir/$bundle_dir ]]; then
+    cp -R -- "$module_dir/$bundle_dir" "$stage_dir/$bundle_dir"
+  fi
+done
 chmod 0644 -- "$manifest"
 
 if [[ $platform == "$host_platform" ]]; then

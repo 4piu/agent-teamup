@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/coreinstall"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/plugininstall"
@@ -257,13 +258,16 @@ func installFrom(selected project.Project, o fromOptions) error {
 		return err
 	}
 	defer lifecycle.Release()
-	if err := localruntime.PreparePathsAfterLock(paths); err != nil {
-		return err
-	}
 	pending, err := toolchain.Read(selected.Root)
 	if errors.Is(err, os.ErrNotExist) {
 		pending = toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform, Channel: o.initialChannel, Plugins: map[string]toolchain.Plugin{}, PluginRevisions: map[string]int64{}}
 	} else if err != nil {
+		return err
+	}
+	if err := plugininstall.CheckSettingsFileNames(pending.Plugins, pluginIDs...); err != nil {
+		return err
+	}
+	if err := localruntime.PreparePathsAfterLock(paths); err != nil {
 		return err
 	}
 	backup, err := makeTransactionBackup(selected.Root, filepath.Join(buildRoot, "rollback"), pluginIDs)
@@ -424,7 +428,7 @@ func makeTransactionBackup(projectRoot, backupRoot string, pluginIDs []string) (
 			continue
 		}
 		seen[id] = true
-		b.paths = append(b.paths, filepath.Join("config", "plugins", id+".json"))
+		b.paths = append(b.paths, filepath.Join("config", configprovider.PluginFile(id)))
 	}
 	if err := os.MkdirAll(backupRoot, 0o700); err != nil {
 		return b, err
