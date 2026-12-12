@@ -93,6 +93,8 @@ func run(args []string) error {
 		return runInit(args[1:])
 	case "install":
 		return runInstall(args[1:])
+	case "channel":
+		return runChannel(args[1:], os.Stdout)
 	case "setup":
 		return runSetup(args[1:])
 	case "update":

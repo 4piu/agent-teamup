@@ -54,7 +54,8 @@ var groups = []struct {
 		{"channels", "List the channels", false},
 	}},
 	{"Maintenance", []entry{
-		{"update", "Update Teamup in this project", false},
+		{"channel", "Show or set this computer’s release channel", false},
+		{"update", "Update Teamup on this computer", false},
 		{"plugin", "Enable or disable plugins, and change their settings", false},
 		{"plugin list", "Show installed plugins", true},
 		{"plugin enable", "Enable a plugin", true},
