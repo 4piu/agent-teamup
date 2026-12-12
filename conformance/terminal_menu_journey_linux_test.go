@@ -174,6 +174,10 @@ func buildTerminalMenuBundle(t *testing.T, root, name string, schemas []string) 
 		t.Fatal(err)
 	}
 	installRootlessArtifact(t, filepath.Join(source, "config-defaults", "settings.json"), filepath.Join(target, "config-defaults", "settings.json"), 0o600)
+	// A bundle may also ship built-in templates beside its default settings.
+	if _, err := os.Stat(filepath.Join(source, "config-defaults", "templates.json")); err == nil {
+		installRootlessArtifact(t, filepath.Join(source, "config-defaults", "templates.json"), filepath.Join(target, "config-defaults", "templates.json"), 0o600)
+	}
 	if len(schemas) > 0 {
 		if err := os.Mkdir(filepath.Join(target, "schemas"), 0o700); err != nil {
 			t.Fatal(err)
