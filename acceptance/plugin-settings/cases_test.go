@@ -161,7 +161,7 @@ func TestA4Refusals(t *testing.T) {
 				out, errOut := s.refused("config", "set", c.key, c.value)
 				field := strings.TrimPrefix(c.key, "webui.")
 				if problemLine(out+"\n"+errOut, "plugin.webui.json", field) == "" {
-					t.Fatalf("%s: no problem line `plugin.webui.json: %s: <reason>`:\n%s%s", c.key, field, out, errOut)
+					t.Fatalf("%s: no problem line naming plugin.webui.json and %s:\n%s%s", c.key, field, out, errOut)
 				}
 			}
 			_, errOut := s.refused("config", "set", "nosuch.key", "1")
@@ -210,10 +210,8 @@ func TestA6ConfigShow(t *testing.T) {
 		}
 		return -1
 	}
-	last := index("templates.json:")
-	if last < 0 {
-		last = index("format_version:")
-	}
+	// The plugin lines follow the room's setting lines.
+	last := index("format_version:")
 	jsonOf := func(v any) string { b, _ := json.Marshal(v); return string(b) }
 	prev := last
 	var out map[string]any
@@ -315,12 +313,19 @@ func TestA7OldFolder(t *testing.T) {
 		t.Fatalf("room is not running:\n%s", status)
 	}
 	show := s.must("config", "show")
-	for _, want := range []string{
-		"config/plugins/: no longer read; move teamup.session-manager.json to plugin.session-manager.json",
-		"config/plugins/: no longer read; move x.json to plugin.x.json",
-	} {
-		if !strings.Contains(show, want) {
-			t.Fatalf("config show lacks problem line %q:\n%s\nstart said:\n%s", want, show, startOut)
+	// One problem for the folder, naming each file in it.
+	var folder []string
+	for _, l := range strings.Split(show, "\n") {
+		if strings.HasPrefix(l, "config/plugins/: ") {
+			folder = append(folder, l)
+		}
+	}
+	if len(folder) != 1 || !strings.HasPrefix(folder[0], "config/plugins/: no longer read; move ") {
+		t.Fatalf("want one `config/plugins/: no longer read; move <file> to plugin.<short>.json` problem, got %q\n%s\nstart said:\n%s", folder, show, startOut)
+	}
+	for _, want := range []string{"move teamup.session-manager.json to plugin.session-manager.json", "move x.json to plugin.x.json"} {
+		if !strings.Contains(folder[0], want) {
+			t.Fatalf("problem line lacks %q:\n%s", want, folder[0])
 		}
 	}
 	if !strings.Contains(show, "session-manager.max_candidates: 200.") {

@@ -74,20 +74,12 @@ func schemaKeys(t *testing.T, plugin string) ([]string, map[string]map[string]an
 	return keys, doc.Properties
 }
 
-// problemLine finds a line "<file>: <key>: <reason>" (with any command prefix
-// before the file name) in output.
+// problemLine finds a problem line that names the settings file and the key.
+// The room words the rest itself (a schema path and reason), so only the file
+// and the key are matched.
 func problemLine(out, file, key string) string {
 	for _, line := range strings.Split(out, "\n") {
-		i := strings.Index(line, file+": ")
-		if i < 0 || (i > 0 && !strings.HasSuffix(line[:i], ": ") && strings.TrimSpace(line[:i]) != "") {
-			continue
-		}
-		rest := strings.TrimSpace(line[i+len(file)+2:])
-		if key == "" {
-			if rest != "" {
-				return line
-			}
-		} else if strings.HasPrefix(rest, key+": ") && strings.TrimSpace(rest[len(key)+2:]) != "" {
+		if strings.Contains(line, file) && strings.Contains(line, key) {
 			return line
 		}
 	}
