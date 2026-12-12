@@ -151,7 +151,7 @@ func TestSettingsRefusalsOnSaveAndReload(t *testing.T) {
 					line = p
 				}
 			}
-			if outcome != "refused" || !strings.Contains(line, sessionManagerID+".json: /codex_binary: ") {
+			if outcome != "refused" || !strings.Contains(line, sessionManagerSettings+": /codex_binary: ") {
 				t.Errorf("codex_binary (%d chars): want a refused reload with a /codex_binary line, got %s %v", len(value), outcome, problems)
 			}
 			if wantReason != "" && !strings.Contains(line, wantReason) {
@@ -162,7 +162,7 @@ func TestSettingsRefusalsOnSaveAndReload(t *testing.T) {
 			}
 		}
 		refuse("codex --x\n", "")
-		refuse(strings.Repeat("a", 1025), sessionManagerID+".json: /codex_binary: maxLength: got 1,025, want 1,024")
+		refuse(strings.Repeat("a", 1025), sessionManagerSettings+": /codex_binary: maxLength: got 1,025, want 1,024")
 		doc, _ := json.Marshal(map[string]any{"claude_binary": "claude", "codex_binary": strings.Repeat("a", 1024)})
 		r.f.writeCfg(pluginFile, string(doc))
 		if outcome, problems := r.reload(t); outcome != "applied" {
