@@ -15,6 +15,9 @@ import (
 
 const sessionManagerID = "teamup.session-manager"
 
+// sessionManagerSettings is the session manager's settings file under config/.
+const sessionManagerSettings = "plugin.session-manager.json"
+
 // installSessionManager installs and enables the real session-manager plugin
 // with no worker profiles or native application.
 // smSourceRepo, when set, is the checkout the session manager bundle is built from
@@ -94,28 +97,18 @@ func (f *fixture) sessionManagerBundle() (bundle, entry string) {
 }
 
 // The session manager's records live under data/host/, and nothing
-// But <id>.json sits under config/plugins/.
+// But its settings file is config/plugin.session-manager.json, and there is no config/plugins/ folder.
 func TestHostRecordsLiveInData(t *testing.T) {
 	f := newFixture(t)
 	dir := f.installSessionManager()
 	f.up()
 	f.must("plugin", "enable", sessionManagerID, "--json")
 	f.waitFor(actionTimeout, func() bool { return len(sqliteFiles(dir)) > 0 }, "the session-manager store under "+dir)
-	var stray []string
-	_ = filepath.WalkDir(filepath.Join(f.teamup(), "config", "plugins"), func(path string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && !strings.HasSuffix(d.Name(), ".json") {
-			stray = append(stray, path)
-		}
-		return nil
-	})
-	entries, _ := os.ReadDir(filepath.Join(f.teamup(), "config", "plugins"))
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-			stray = append(stray, e.Name())
-		}
+	if _, err := os.Lstat(filepath.Join(f.teamup(), "config", sessionManagerSettings)); err != nil {
+		t.Fatalf("the session manager's settings file is missing: %v", err)
 	}
-	if len(stray) > 0 {
-		t.Fatalf("config/plugins holds more than <id>.json: %v", stray)
+	if _, err := os.Lstat(filepath.Join(f.teamup(), "config", "plugins")); !os.IsNotExist(err) {
+		t.Fatalf("config/plugins exists: %v", err)
 	}
 	if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o700 {
 		t.Fatalf("plugin data folder %s mode: %v %v, want 0700", dir, info, err)

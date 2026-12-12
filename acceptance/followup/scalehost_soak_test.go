@@ -56,7 +56,7 @@ func scaleHostWithListCount(t *testing.T, history bool, failingCodex bool, listC
 		codex = "fail-codex"
 	}
 	doc, _ := json.Marshal(map[string]any{"claude_binary": filepath.Join(dir, "claude"), "codex_binary": filepath.Join(native, codex), "copilot_binary": filepath.Join(native, "copilot"), "opencode_binary": filepath.Join(native, "opencode"), "candidate_refresh_ms": 60000})
-	f.writeCfg("plugins/"+sessionManagerID+".json", string(doc))
+	f.writeCfg(sessionManagerSettings, string(doc))
 	f.writeCfg("templates.json", `{"claude-worker":{"adapter":"claude-stream-json","model":"sonnet","reasoning_effort":"medium"}}`)
 	f.up()
 	f.must("plugin", "enable", sessionManagerID, "--json")

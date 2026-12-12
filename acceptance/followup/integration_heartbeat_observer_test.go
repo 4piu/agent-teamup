@@ -69,7 +69,7 @@ func TestIntegrationHeartbeatObserverDryRun(t *testing.T) {
 	}
 	f := newFixture(t)
 	f.installSessionManager()
-	f.writeCfg("plugins/"+sessionManagerID+".json", `{"claude_binary":"/nonexistent/integration-claude","codex_binary":"/nonexistent/integration-codex","copilot_binary":"/nonexistent/integration-copilot","opencode_binary":"/nonexistent/integration-opencode"}`)
+	f.writeCfg(sessionManagerSettings, `{"claude_binary":"/nonexistent/integration-claude","codex_binary":"/nonexistent/integration-codex","copilot_binary":"/nonexistent/integration-copilot","opencode_binary":"/nonexistent/integration-opencode"}`)
 	f.up()
 	f.must("plugin", "enable", sessionManagerID, "--json")
 	var first int64
@@ -94,7 +94,7 @@ func TestIntegrationHeartbeatSlowCapabilityDiagnostic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.writeCfg("plugins/"+sessionManagerID+".json", string(config))
+	f.writeCfg(sessionManagerSettings, string(config))
 	f.up()
 	f.must("plugin", "enable", sessionManagerID, "--json")
 	var first, last int64

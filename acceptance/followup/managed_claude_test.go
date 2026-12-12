@@ -46,7 +46,7 @@ func newConfiguredManagedRealHostMode(t *testing.T, sectionValues map[string]any
 		values[key] = value
 	}
 	section, _ := json.Marshal(values)
-	f.writeCfg("plugins/"+sessionManagerID+".json", string(section))
+	f.writeCfg(sessionManagerSettings, string(section))
 	tpl, _ := json.Marshal(map[string]any{"claude-worker": map[string]any{"adapter": "claude-stream-json", "model": "sonnet", "reasoning_effort": "medium"}})
 	f.writeCfg("templates.json", string(tpl))
 	f.up()

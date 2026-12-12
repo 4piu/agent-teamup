@@ -25,7 +25,7 @@ func TestTerminalMenuJourney(t *testing.T) {
 	}
 	h := newConformanceHarness(t)
 	h.env = replaceEnvironment(h.env, "TERM=xterm-256color", "TEAMUP_TEST_IDLE_TIMEOUT=5m", "DISPLAY=", "WAYLAND_DISPLAY=", "SSH_CONNECTION=", "NO_COLOR=")
-	web := buildTerminalMenuBundle(t, h.root, "webui", nil)
+	web := buildTerminalMenuBundle(t, h.root, "webui", []string{"plugin.schema.json"})
 	t.Run("local terminal", func(t *testing.T) {
 		manager := buildTerminalMenuBundle(t, h.root, "session-manager", []string{"plugin.schema.json", "templates.schema.json"})
 		bin := filepath.Join(h.root, "apps")
@@ -169,6 +169,11 @@ func buildTerminalMenuBundle(t *testing.T, root, name string, schemas []string) 
 	for _, name := range []string{"manifest.json", "THIRD_PARTY_NOTICES.txt"} {
 		installRootlessArtifact(t, filepath.Join(source, name), filepath.Join(target, name), 0o600)
 	}
+	// Every plugin ships its packaged defaults beside its schemas.
+	if err := os.Mkdir(filepath.Join(target, "config-defaults"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	installRootlessArtifact(t, filepath.Join(source, "config-defaults", "settings.json"), filepath.Join(target, "config-defaults", "settings.json"), 0o600)
 	if len(schemas) > 0 {
 		if err := os.Mkdir(filepath.Join(target, "schemas"), 0o700); err != nil {
 			t.Fatal(err)

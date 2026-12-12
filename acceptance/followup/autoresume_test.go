@@ -180,12 +180,12 @@ func (r *csRoom) arStartRoom(t *testing.T, retryMs int) *csRoom {
 	room := newCsRoom(t)
 	if retryMs > 0 {
 		// the setting is written to the host's section and applied by a reload
-		raw := room.f.readCfg("plugins/" + sessionManagerID + ".json")
+		raw := room.f.readCfg(sessionManagerSettings)
 		var section map[string]any
 		_ = json.Unmarshal([]byte(raw), &section)
 		section["limit_retry_interval_ms"] = retryMs
 		out, _ := json.Marshal(section)
-		room.f.writeCfg("plugins/"+sessionManagerID+".json", string(out))
+		room.f.writeCfg(sessionManagerSettings, string(out))
 		if text, code := room.f.reload(); code != 0 {
 			t.Fatalf("AUTORESUME_PRODUCT_FAILURE: the setting limit_retry_interval_ms is not accepted by the host's configuration: %d\n%s", code, text)
 		}

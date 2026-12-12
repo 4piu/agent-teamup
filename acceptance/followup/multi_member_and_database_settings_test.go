@@ -63,7 +63,7 @@ func TestStatePathKeyIsRefused(t *testing.T) {
 	f.installSessionManager()
 	f.up()
 	f.must("plugin", "enable", sessionManagerID, "--json")
-	path := filepath.Join(f.teamup(), "config", "plugins", sessionManagerID+".json")
+	path := filepath.Join(f.teamup(), "config", sessionManagerSettings)
 	// The section file exists only when the bundle ships defaults; the real
 	// session manager does not, so the operator creates it (docs/plugins.md).
 	original, err := os.ReadFile(path)

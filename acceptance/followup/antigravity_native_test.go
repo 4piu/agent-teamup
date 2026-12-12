@@ -89,7 +89,7 @@ func runAntigravityNativeLifecycle(t *testing.T, onlyStop bool) {
 	})
 	f.installSessionManager()
 	section, _ := json.Marshal(map[string]any{"antigravity_binary": wrapper, "claude_binary": "/bin/false", "codex_binary": "/bin/false", "copilot_binary": "/bin/false", "opencode_binary": "/bin/false"})
-	f.writeCfg("plugins/"+sessionManagerID+".json", string(section))
+	f.writeCfg(sessionManagerSettings, string(section))
 	tpl, _ := json.Marshal(map[string]any{"antigravity": map[string]any{"adapter": "antigravity-acp", "sandbox": "danger-full-access", "model": "gemini-3.8-flash-low"}})
 	f.writeCfg("templates.json", string(tpl))
 	f.up()
@@ -554,7 +554,7 @@ func runAntigravityAddExisting(t *testing.T, modelFree bool) {
 	p.Process = nil
 	f.installSessionManager()
 	section, _ := json.Marshal(map[string]any{"antigravity_binary": binary, "claude_binary": "/bin/false", "codex_binary": "/bin/false", "copilot_binary": "/bin/false", "opencode_binary": "/bin/false"})
-	f.writeCfg("plugins/"+sessionManagerID+".json", string(section))
+	f.writeCfg(sessionManagerSettings, string(section))
 	f.writeCfg("templates.json", `{"antigravity":{"adapter":"antigravity-acp","sandbox":"danger-full-access"}}`)
 	f.up()
 	f.must("plugin", "enable", sessionManagerID, "--json")

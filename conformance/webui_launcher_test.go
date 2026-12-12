@@ -58,6 +58,7 @@ func TestWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 
 	manifestPath := filepath.Join(pluginDirectory, "manifest.json")
 	installRootlessArtifact(t, filepath.Join("..", "plugins", "webui", "manifest.json"), manifestPath, 0o600)
+	installWebUISettingsFiles(t, pluginDirectory)
 	project := harness.project(t, "webui-project")
 	harness.installBundle(t, project, manifestPath)
 	command := exec.Command(harness.executableFor(project), "open")
@@ -672,4 +673,18 @@ func environmentValue(environment []string, name string) string {
 		}
 	}
 	return ""
+}
+
+// installWebUISettingsFiles puts the Web UI's declared settings schema and its
+// packaged defaults beside a hand-built bundle's manifest, as the release does.
+func installWebUISettingsFiles(t *testing.T, bundle string) {
+	t.Helper()
+	for _, dir := range []string{"schemas", "config-defaults"} {
+		if err := os.MkdirAll(filepath.Join(bundle, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"schemas/plugin.schema.json", "config-defaults/settings.json"} {
+		installRootlessArtifact(t, filepath.Join("..", "plugins", "webui", name), filepath.Join(bundle, name), 0o600)
+	}
 }

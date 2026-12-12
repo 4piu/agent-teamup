@@ -61,6 +61,7 @@ func TestWebServerTerminalLifecycle(t *testing.T) {
 	buildBinary(t, "../plugins/webui", filepath.Join(bundle, "teamup-webui"), "./cmd/teamup-webui")
 	manifest := filepath.Join(bundle, "manifest.json")
 	installRootlessArtifact(t, "../plugins/webui/manifest.json", manifest, 0o600)
+	installWebUISettingsFiles(t, bundle)
 	openerLog := filepath.Join(environmentValue(harness.env, "XDG_RUNTIME_DIR"), "browser-opened")
 	opener := "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$XDG_RUNTIME_DIR/browser-opened\"\n"
 	if err := os.WriteFile(filepath.Join(bin, "xdg-open"), []byte(opener), 0o700); err != nil {
@@ -147,7 +148,7 @@ func TestWebServerTerminalLifecycle(t *testing.T) {
 		wantLines := []string{
 			"Teamup Web UI is listening on " + parsed.Host + ".",
 			"A new browser pairs with the current code shown below; paired browsers return without one.",
-			"On a remote machine (SSH, VS Code Remote), forward port " + parsed.Port() + " and open " + parsed.Host + "; other host names are refused. This project's default port is saved and reused after a restart.",
+			"On a remote machine (SSH, VS Code Remote), forward port " + parsed.Port() + " and open " + parsed.Host + "; other host names are refused. To reach it directly, set webui.listen_host (teamup config set webui.listen_host 0.0.0.0).",
 			"Press Ctrl-C to stop.",
 			line[0],
 		}

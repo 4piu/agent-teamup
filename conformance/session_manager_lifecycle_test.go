@@ -42,6 +42,16 @@ func TestSessionManagerEnableWithoutPrewrittenConfig(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.Mkdir(filepath.Join(bundle, "config-defaults"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	defaults, err := os.ReadFile(filepath.Join("..", "plugins", "session-manager", "config-defaults", "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundle, "config-defaults", "settings.json"), defaults, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	project := harness.project(t, "config-free-session-manager")
 	t.Cleanup(func() {
 		if t.Failed() {
@@ -53,12 +63,16 @@ func TestSessionManagerEnableWithoutPrewrittenConfig(t *testing.T) {
 		}
 	})
 	active := filepath.Join(project, ".teamup", "data", "plugins", "teamup.session-manager")
-	configPath := filepath.Join(project, ".teamup", "config", "plugins", "teamup.session-manager.json")
+	configPath := filepath.Join(project, ".teamup", "config", "plugin.session-manager.json")
 	if _, err := os.Lstat(configPath); !os.IsNotExist(err) {
 		t.Fatalf("plugin config was prewritten: %v", err)
 	}
 	harness.run(t, project, "start")
 	harness.installBundle(t, project, manifestPath)
+	// The install wrote the defaults file; this case enables without one.
+	if err := os.Remove(configPath); err != nil {
+		t.Fatalf("install did not write the settings file: %v", err)
+	}
 	enabled := harness.run(t, project, "plugin", "enable", "teamup.session-manager", "--json")
 	serviceID := serviceIDFromEnablement(t, enabled)
 	api := harness.api(t, project)

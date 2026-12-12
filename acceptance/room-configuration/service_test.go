@@ -52,7 +52,7 @@ func (f *fixture) goBuild(output, target string, tags ...string) {
 
 // installService builds the fixture bundle for pluginID, installs it through
 // the entry's public install, and enables it. Call after resetConfig and
-// before up: the bundle's config-defaults become config/plugins/<id>.json.
+// before up: the bundle's config-defaults become config/plugin.<short>.json.
 func (f *fixture) installService(pluginID string) *serviceFixture {
 	f.t.Helper()
 	sf := &serviceFixture{f: f, pluginID: pluginID, dir: filepath.Join(f.root, "service-"+pluginID)}
@@ -110,8 +110,8 @@ func (f *fixture) installService(pluginID string) *serviceFixture {
 	if out, err := install.CombinedOutput(); err != nil {
 		f.t.Fatalf("fixture precondition: install service bundle: %v\n%s", err, out)
 	}
-	if !f.configExists("plugins/" + pluginID + ".json") {
-		f.t.Fatalf("fixture precondition: install did not write config/plugins/%s.json", pluginID)
+	if !f.configExists("plugin." + strings.TrimPrefix(pluginID, "teamup.") + ".json") {
+		f.t.Fatalf("fixture precondition: install did not write config/plugin.%s.json", strings.TrimPrefix(pluginID, "teamup."))
 	}
 	return sf
 }

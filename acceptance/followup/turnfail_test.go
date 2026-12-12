@@ -63,7 +63,7 @@ func newTFRoom(t *testing.T, turns []string, usage401 bool) *codexRoom {
 			"base_instructions": "You are a Teamup test worker."},
 	}
 	section, _ := json.Marshal(sectionDoc)
-	f.writeCfg("plugins/"+sessionManagerID+".json", string(section))
+	f.writeCfg(sessionManagerSettings, string(section))
 	tpl, _ := json.Marshal(templateDoc)
 	f.writeCfg("templates.json", string(tpl))
 	f.up()

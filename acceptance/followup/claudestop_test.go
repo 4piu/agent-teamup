@@ -505,7 +505,7 @@ func TestClaudestopRealClaude(t *testing.T) {
 	f.env = env
 	f.installSessionManager()
 	section, _ := json.Marshal(map[string]any{"claude_binary": claude})
-	f.writeCfg("plugins/"+sessionManagerID+".json", string(section))
+	f.writeCfg(sessionManagerSettings, string(section))
 	tpl, _ := json.Marshal(map[string]any{"claude-worker": map[string]any{"adapter": "claude-stream-json", "model": "haiku"}})
 	f.writeCfg("templates.json", string(tpl))
 	f.up()

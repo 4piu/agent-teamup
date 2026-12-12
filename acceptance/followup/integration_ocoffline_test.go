@@ -56,7 +56,7 @@ d=sqlite3.connect(p/'opencode.db');s.backup(d);d.close();s.close()`, r.nativeHom
 	}
 	f.installSessionManager()
 	section, _ := json.Marshal(map[string]any{"opencode_binary": wrapper, "claude_binary": "/bin/false", "codex_binary": "/bin/false", "copilot_binary": "/bin/false", "recovery_warning_ms": 5000, "restart_policy": map[string]string{"default": "off"}})
-	f.writeCfg("plugins/"+sessionManagerID+".json", string(section))
+	f.writeCfg(sessionManagerSettings, string(section))
 	f.writeCfg("templates.json", `{"offline-worker":{"adapter":"opencode-service","model":"opencode-go/glm-5.3","reasoning_effort":"high","approval_policy":"never","sandbox":"danger-full-access"}}`)
 	f.writeCfg("settings.json", settingsJSON("normal_delay_ms", "0"))
 	f.up()

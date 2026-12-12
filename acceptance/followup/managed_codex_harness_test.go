@@ -105,7 +105,7 @@ func newManagedCodexRoom(t *testing.T) *codexRoom {
 		codexRoomHook(f, r, sectionDoc, templateDoc)
 	}
 	section, _ := json.Marshal(sectionDoc)
-	f.writeCfg("plugins/"+sessionManagerID+".json", string(section))
+	f.writeCfg(sessionManagerSettings, string(section))
 	tpl, _ := json.Marshal(templateDoc)
 	f.writeCfg("templates.json", string(tpl))
 	f.up()

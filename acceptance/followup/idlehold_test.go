@@ -44,7 +44,7 @@ func newIhRoom(t *testing.T) *ihRoom {
 	dir := filepath.Join(f.root, "fakeclaude")
 	f.goBuildTagged(".", filepath.Join(dir, "claude"), "./acceptance/followup/fake-claude", "acceptance")
 	section, _ := json.Marshal(map[string]any{"claude_binary": filepath.Join(dir, "claude")})
-	f.writeCfg("plugins/"+sessionManagerID+".json", string(section))
+	f.writeCfg(sessionManagerSettings, string(section))
 	tpl, _ := json.Marshal(map[string]any{"claude-worker": map[string]any{"adapter": "claude-stream-json", "model": "sonnet", "reasoning_effort": "medium"}})
 	f.writeCfg("templates.json", string(tpl))
 	f.writeCfg("settings.json", settingsJSON("normal_delay_ms", "5000", "fetch_interval_ms", "2000"))

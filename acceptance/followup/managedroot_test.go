@@ -294,7 +294,7 @@ func testMANAGEDROOTA4HostLaunchCarriesProject(t *testing.T) {
 	claude := filepath.Join(f.root, "fakeclaude", "claude")
 	f.goBuildTagged(".", claude, "./acceptance/followup/fake-claude", "acceptance")
 	cfg, _ := json.Marshal(map[string]any{"claude_binary": claude, "codex_binary": filepath.Join(native, "codex"), "opencode_binary": filepath.Join(native, "opencode"), "copilot_binary": filepath.Join(native, "copilot")})
-	f.writeCfg("plugins/"+sessionManagerID+".json", string(cfg))
+	f.writeCfg(sessionManagerSettings, string(cfg))
 	templates := map[string]any{}
 	for _, app := range managedrootApps {
 		templates[app.app] = map[string]any{"adapter": app.adapter}

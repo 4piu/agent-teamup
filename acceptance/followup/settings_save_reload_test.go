@@ -49,7 +49,7 @@ func newSettingsRefusalsRoom(t *testing.T, preTemplates string, wantHost bool) *
 	f.installSessionManager()
 	f.goBuildTagged(".", filepath.Join(claudeDir, "claude"), "./acceptance/followup/fake-claude", "acceptance")
 	section, _ := json.Marshal(map[string]any{"claude_binary": filepath.Join(claudeDir, "claude")})
-	f.writeCfg("plugins/"+sessionManagerID+".json", string(section))
+	f.writeCfg(sessionManagerSettings, string(section))
 	templates := preTemplates
 	if templates == "" {
 		doc, _ := json.Marshal(map[string]any{"claude-worker": map[string]any{"adapter": "claude-stream-json", "model": "sonnet", "reasoning_effort": "medium"}})
@@ -124,7 +124,7 @@ func (r *settingsRefusalsRoom) reload(t *testing.T) (outcome string, problems []
 
 func TestSettingsRefusalsOnSaveAndReload(t *testing.T) {
 	r := newSettingsRefusalsRoom(t, "", true)
-	pluginFile := "plugins/" + sessionManagerID + ".json"
+	pluginFile := sessionManagerSettings
 	goodPlugin := r.f.readCfg(pluginFile)
 
 	t.Run("settings-refusals-1 OpenCode template rules", func(t *testing.T) {

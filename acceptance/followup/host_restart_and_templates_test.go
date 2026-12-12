@@ -15,9 +15,9 @@ import (
 // Room files, CLI, the config route and plugin manifests are exercised with
 // the real session manager and a tester-owned fixture bundle.
 
-const retiredRestartLine = "settings.json: agents_after_server_restart: retired; it is now restart_policy.default in plugins/teamup.session-manager.json"
+const retiredRestartLine = "settings.json: agents_after_server_restart: retired; it is now restart_policy.default in plugin.session-manager.json"
 
-const hostSection = "plugins/" + sessionManagerID + ".json"
+const hostSection = sessionManagerSettings
 
 // installHost installs and enables the real session manager with no profiles.
 func (f *fixture) installHost() {
@@ -320,12 +320,12 @@ func TestBrokenBundleAtReloadIsIsolated(t *testing.T) {
 	f.writeCfg("settings.json", settingsJSON("normal_delay_ms", "1500"))
 	f.writeCfg(hostSection, `{"restart_policy": {"default": "off"}}`+"\n")
 	var own map[string]any
-	if err := json.Unmarshal([]byte(f.readCfg("plugins/fu.changes.json")), &own); err != nil {
+	if err := json.Unmarshal([]byte(f.readCfg("plugin.fu.changes.json")), &own); err != nil {
 		t.Fatalf("fixture precondition: the fixture bundle's section file: %v", err)
 	}
 	own["k"] = 1
 	ownBytes, _ := json.Marshal(own)
-	f.writeCfg("plugins/fu.changes.json", string(ownBytes)+"\n")
+	f.writeCfg("plugin.fu.changes.json", string(ownBytes)+"\n")
 	out, code := f.reload()
 	problem := regexp.MustCompile(`fu\.changes: config_schemas \S+: .+; the host is not loaded\.`)
 	if code != 0 {
@@ -345,11 +345,11 @@ func TestBrokenBundleAtReloadIsIsolated(t *testing.T) {
 	if f.servedPluginKey("fu.changes", "k") {
 		t.Errorf("state: the broken bundle's changed key k is already served while its host is unloaded")
 	}
-	const notApplied = "plugins/fu.changes.json: not applied; the host is not loaded."
+	const notApplied = "plugin.fu.changes.json: not applied; the host is not loaded."
 	if !strings.Contains(out, notApplied) {
 		t.Errorf("the reload output lacks %q:\n%s", notApplied, out)
 	}
-	if strings.Contains(out, "plugins/fu.changes.json: changed") {
+	if strings.Contains(out, "plugin.fu.changes.json: changed") {
 		t.Errorf("the unloaded bundle's file is reported as changed:\n%s", out)
 	}
 	// Repair: the first reload after it clears the problem and the host loads.

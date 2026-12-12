@@ -48,7 +48,7 @@ func TestManagedAntigravityToolReply(t *testing.T) {
 	})
 	f.installSessionManager()
 	section, _ := json.Marshal(map[string]any{"antigravity_binary": fake, "claude_binary": "/bin/false", "codex_binary": "/bin/false", "copilot_binary": "/bin/false", "opencode_binary": "/bin/false"})
-	f.writeCfg("plugins/"+sessionManagerID+".json", string(section))
+	f.writeCfg(sessionManagerSettings, string(section))
 	templates, _ := json.Marshal(map[string]any{"antigravity": map[string]any{"adapter": "antigravity-acp", "sandbox": "danger-full-access", "model": "gemini-3.8-flash-low"}})
 	f.writeCfg("templates.json", string(templates))
 	f.up()

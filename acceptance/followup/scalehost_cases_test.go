@@ -94,7 +94,7 @@ func TestLiveLimitAndInvalidConfiguration(t *testing.T) {
 		}
 	}
 	config := map[string]any{"claude_binary": filepath.Join(h.f.root, "fakeclaude", "claude"), "codex_binary": "/nonexistent/scale-codex", "copilot_binary": "/nonexistent/scale-copilot", "opencode_binary": "/nonexistent/scale-opencode", "max_candidates": 50}
-	write := func() { raw, _ := json.Marshal(config); h.f.writeCfg("plugins/"+sessionManagerID+".json", string(raw)) }
+	write := func() { raw, _ := json.Marshal(config); h.f.writeCfg(sessionManagerSettings, string(raw)) }
 	write()
 	out, code := h.f.reload()
 	if code != 0 {
@@ -174,7 +174,7 @@ func TestNativeAppLimits(t *testing.T) {
 	}
 	waitCounts(200)
 	t.Logf("before live setting, nonempty native lists: %v", counts())
-	path := h.f.cfgPath("plugins/" + sessionManagerID + ".json")
+	path := h.f.cfgPath(sessionManagerSettings)
 	raw, e := os.ReadFile(path)
 	if e != nil {
 		t.Fatal(e)
@@ -188,7 +188,7 @@ func TestNativeAppLimits(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	h.f.writeCfg("plugins/"+sessionManagerID+".json", string(raw))
+	h.f.writeCfg(sessionManagerSettings, string(raw))
 	out, code := h.f.reload()
 	if code != 0 {
 		t.Fatalf("max_candidates=50 must be accepted for native apps: %d %s", code, out)
@@ -200,7 +200,7 @@ func TestNativeAppLimits(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	h.f.writeCfg("plugins/"+sessionManagerID+".json", string(raw))
+	h.f.writeCfg(sessionManagerSettings, string(raw))
 	out, code = h.f.reload()
 	t.Logf("invalid native limit reload exit=%d output=%s", code, out)
 	if code != 1 || !strings.Contains(out, "Nothing applied.") || !strings.Contains(out, "/max_candidates:") {

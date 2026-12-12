@@ -42,12 +42,12 @@ type pluginReleaseEntry struct {
 
 type pluginReleaseSpec struct {
 	name, binary, pluginID, kind string
-	schemas                      bool
+	schemas                      []string // files under schemas/
 }
 
 var releasePluginSpecs = []pluginReleaseSpec{
-	{name: "webui", binary: "teamup-webui", pluginID: "teamup.webui", kind: "client"},
-	{name: "session-manager", binary: "teamup-session-manager", pluginID: "teamup.session-manager", kind: "service", schemas: true},
+	{name: "webui", binary: "teamup-webui", pluginID: "teamup.webui", kind: "client", schemas: []string{"plugin.schema.json"}},
+	{name: "session-manager", binary: "teamup-session-manager", pluginID: "teamup.session-manager", kind: "service", schemas: []string{"plugin.schema.json", "templates.schema.json"}},
 }
 
 func TestPluginReleaseBuilderRejectsNonFileLicense(t *testing.T) {
@@ -149,11 +149,14 @@ func assertPluginReleaseArchive(t *testing.T, release builtPluginRelease, spec p
 	wantNames := []string{
 		bundle + "/",
 		bundle + "/THIRD_PARTY_NOTICES.txt",
+		// Every plugin ships its defaults file and its settings schema.
+		bundle + "/config-defaults/",
+		bundle + "/config-defaults/settings.json",
 		bundle + "/manifest.json",
+		bundle + "/schemas/",
 	}
-	if spec.schemas {
-		// The builder ships the plugin's schemas folder when it has one.
-		wantNames = append(wantNames, bundle+"/schemas/", bundle+"/schemas/plugin.schema.json", bundle+"/schemas/templates.schema.json")
+	for _, name := range spec.schemas {
+		wantNames = append(wantNames, bundle+"/schemas/"+name)
 	}
 	wantNames = append(wantNames, bundle+"/"+executable)
 	gotNames := make([]string, 0, len(release.entries))
@@ -198,19 +201,21 @@ func assertPluginReleaseArchive(t *testing.T, release builtPluginRelease, spec p
 	return bundle, entries
 }
 
-func installReleasedPlugin(t *testing.T, managerBinary, baseBinary, bundle, binary, version string, schemas bool, entries map[string]pluginReleaseEntry) {
+func installReleasedPlugin(t *testing.T, managerBinary, baseBinary, bundle, binary, version string, schemas []string, entries map[string]pluginReleaseEntry) {
 	t.Helper()
 	extractRoot := t.TempDir()
 	bundleRoot := filepath.Join(extractRoot, bundle)
 	if err := os.Mkdir(bundleRoot, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	files := []string{"THIRD_PARTY_NOTICES.txt", "manifest.json", binary}
-	if schemas {
-		if err := os.Mkdir(filepath.Join(bundleRoot, "schemas"), 0o755); err != nil {
+	files := []string{"THIRD_PARTY_NOTICES.txt", "manifest.json", binary, "config-defaults/settings.json"}
+	for _, dir := range []string{"schemas", "config-defaults"} {
+		if err := os.Mkdir(filepath.Join(bundleRoot, dir), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		files = append(files, "schemas/plugin.schema.json", "schemas/templates.schema.json")
+	}
+	for _, name := range schemas {
+		files = append(files, "schemas/"+name)
 	}
 	for _, name := range files {
 		entry := entries[bundle+"/"+name]
