@@ -15,7 +15,7 @@ import {attachmentBytes} from "./bytes";
 import {Presence} from "./presence";
 import {PluginSettingsForm} from "./plugin-settings";
 import type {ConfigDocument} from "./config-settings";
-import {i18n, t, useT} from "./i18n";
+import {hasKey, i18n, t, useT} from "./i18n";
 import {say, valueText, type Text} from "./words";
 
 /** Settings retains plugin administration and diagnostics; worker commands belong to the member controls. */
@@ -317,6 +317,11 @@ function ManagerUpdateImpact({controller,membersAvailable}:{controller:RoomContr
   return <ManagerImpactText impact={impact}/>;
 }
 
+function pluginAvailabilityText(availability: string): string {
+  const key = `runtime.availability.${availability}`;
+  return t(hasKey(key) ? key : "runtime.availability.unknown");
+}
+
 export function pluginStateText(plugin: PluginStatus): string {
   if (plugin.runtime_reason === "stop_unconfirmed") return t("runtime.state.stopUnconfirmed");
   if (plugin.component_kind === "client") {
@@ -326,7 +331,7 @@ export function pluginStateText(plugin: PluginStatus): string {
   if (plugin.runtime_state === "running") {
     const availability = plugin.service_availability;
     return availability && availability !== "ready"
-      ? t("runtime.state.onAvail", {availability: valueText("runtime.availability", availability)})
+      ? t("runtime.state.onAvail", {availability: pluginAvailabilityText(availability)})
       : t("runtime.state.on");
   }
   const {last_failure: failure, runtime_reason: reason} = plugin;
@@ -376,7 +381,7 @@ export function PluginCard({plugin, runtime, controller,membersAvailable}: {plug
   const warning = detailWarning(plugin);
   // The ⚠ is a button, so it can't sit inside the summary (axe nested-interactive); it is placed right after the name instead. It comes first in the DOM, so in the tab order it sits next to the summary.
   return <div className={warning ? "runtime-card runtime-card-warned" : "runtime-card"} ref={card}>{warning && <span className="runtime-card-tip" style={tipAt ? {insetInlineStart: tipAt.start, insetBlockStart: tipAt.top} : undefined}><InfoTip kind="warning" label={pluginName(plugin)}>{warning}</InfoTip></span>}<details><summary className="ui-details-summary"><Icon name="caret-down" /><strong><span ref={name} dir={pluginDisplayName(plugin) ? "auto" : "ltr"}>{pluginName(plugin)}</span></strong><Badge>{plugin.enabled ? t("runtime.stateEnabled", {state: valueText("runtime.pluginState", plugin.state)}) : valueText("runtime.pluginState", plugin.state)}</Badge></summary>
-    <dl className="detail-grid"><dt>{t("runtime.kind")}</dt><dd>{plugin.component_kind ? valueText("runtime.kind", plugin.component_kind) : t("runtime.unknown")}</dd><dt>{t("runtime.selectedVersion")}</dt><dd>{plugin.observed_version ?? t("runtime.none")}</dd><dt>{t("runtime.selectedManifest")}</dt><dd>{plugin.manifest_path ? <bdi dir="ltr">{plugin.manifest_path}</bdi> : t("runtime.none")}</dd><dt>{t("runtime.runningVersion")}</dt><dd>{runningVersionText(plugin)}</dd><dt>{t("runtime.pinnedManifest")}</dt><dd>{plugin.pinned_manifest_path ? <bdi dir="ltr">{plugin.pinned_manifest_path}</bdi> : t("runtime.none")}</dd><dt>{t("runtime.enabledRow")}</dt><dd>{plugin.enabled ? t("runtime.yes") : t("runtime.no")}</dd><dt>{t("runtime.runtime")}</dt><dd>{runtimeRowText(plugin)}</dd><dt>{t("runtime.serviceAvailability")}</dt><dd>{plugin.enabled && plugin.component_kind === "service" ? plugin.service_availability ? valueText("runtime.availability", plugin.service_availability) : t("runtime.unknown") : t("runtime.notApplicable")}</dd></dl>
+    <dl className="detail-grid"><dt>{t("runtime.kind")}</dt><dd>{plugin.component_kind ? valueText("runtime.kind", plugin.component_kind) : t("runtime.unknown")}</dd><dt>{t("runtime.selectedVersion")}</dt><dd>{plugin.observed_version ?? t("runtime.none")}</dd><dt>{t("runtime.selectedManifest")}</dt><dd>{plugin.manifest_path ? <bdi dir="ltr">{plugin.manifest_path}</bdi> : t("runtime.none")}</dd><dt>{t("runtime.runningVersion")}</dt><dd>{runningVersionText(plugin)}</dd><dt>{t("runtime.pinnedManifest")}</dt><dd>{plugin.pinned_manifest_path ? <bdi dir="ltr">{plugin.pinned_manifest_path}</bdi> : t("runtime.none")}</dd><dt>{t("runtime.enabledRow")}</dt><dd>{plugin.enabled ? t("runtime.yes") : t("runtime.no")}</dd><dt>{t("runtime.runtime")}</dt><dd>{runtimeRowText(plugin)}</dd><dt>{t("runtime.serviceAvailability")}</dt><dd>{plugin.enabled && plugin.component_kind === "service" ? plugin.service_availability ? pluginAvailabilityText(plugin.service_availability) : t("runtime.unknown") : t("runtime.notApplicable")}</dd></dl>
     {plugin.last_failure && <p className="validation-error">{t("runtime.lastFailure", {failure: plugin.last_failure})}</p>}
     <p>{t("runtime.managedAdapters", {adapters: plugin.managed_adapters.map(adapterLabel).join(", ") || t("runtime.none")})}</p>
     {plugin.resource_disclosures && <details><summary className="ui-details-summary"><Icon name="caret-down" />{t("runtime.resourceDisclosure")}</summary><pre dir="ltr">{JSON.stringify(plugin.resource_disclosures, null, 2)}</pre></details>}

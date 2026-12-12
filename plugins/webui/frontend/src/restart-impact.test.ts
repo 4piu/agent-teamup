@@ -12,4 +12,15 @@ describe("session manager restart impact",()=>{
 });
 describe("plugin runtime reason copy",()=>{const plugin={plugin_id:"x",enabled:true,restart_needed:false,managed_adapters:[],state:"active",component_kind:"service",runtime_state:"exited"} as PluginStatus;
  it("explains stop_unconfirmed and preserves an unknown reason",()=>{expect(pluginStateText({...plugin,runtime_reason:"stop_unconfirmed"})).toContain("old process isn't confirmed gone");expect(pluginStateText({...plugin,runtime_reason:"future_reason"})).toBe("Enabled · Stopped — future_reason");});
+ it.each([
+  ["awaiting_health", "Enabled · Running, starting"],
+  ["not_ready", "Enabled · Running, not ready"],
+  ["offline", "Enabled · Running, offline"],
+  ["stale", "Enabled · Running, not answering"],
+  ["future_state", "Enabled · Running, status unknown"],
+  ["ready", "Enabled · Running"],
+  [undefined, "Enabled · Running"],
+ ])("describes service availability %s in plain words", (availability, expected) => {
+  expect(pluginStateText({...plugin, runtime_state: "running", service_availability: availability})).toBe(expected);
+ });
 });
