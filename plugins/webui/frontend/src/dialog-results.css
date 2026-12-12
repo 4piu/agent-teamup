@@ -18,6 +18,7 @@ div.dialog-result > p { flex: 1 1 12rem; min-width: 0; margin: 0; }
 .add-agent-input > .agent-choice-status { position: absolute; inset-block-start: 0; inset-inline-end: 0; max-width: 65%; font-size: var(--text-sm); color: var(--destructive); }
 .agent-app { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .agent-choice-status { margin: 0; line-height: var(--leading-base); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agent-choice-status[data-wrap] { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
 
 /* A frozen entry looks frozen: a tinted, dashed field and a
    not-allowed cursor, while its values keep the normal ink, so they stay

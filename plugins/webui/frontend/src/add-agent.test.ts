@@ -42,6 +42,21 @@ async function mount(hosts = [host], pending: {hostResult?: Promise<unknown>; co
 const label = (element: HTMLElement, text: string) => Array.from(element.querySelectorAll("label")).find(item => item.firstChild?.textContent === text)!;
 async function input(element: HTMLElement, text: string, value: string) { const node = label(element, text).querySelector("input")!; await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(node, value); node.dispatchEvent(new Event("input", { bubbles: true })); }); }
 for (const mode of ["create", "add_existing"] as const) {
+    it.each([
+        {description: "an empty applied set", applied: {}},
+        {description: "no applied set", applied: null},
+    ])(`${mode} explains why the choices are unavailable with $description`, async ({applied}) => {
+        const configResult = Promise.resolve({revision: "r1", entries: [], templates: applied, plugins: {}, problems: []});
+        const {element} = await mount([host], {configResult}, mode);
+        const picker = label(element, "Template").querySelector("select")!;
+        expect(picker.disabled).toBe(true);
+        expect(picker.selectedOptions[0].text).toBe("Unavailable");
+        expect(element.querySelector('[role="status"]')?.textContent).toBe(
+            "No app for agents is installed here. Install Codex, Claude Code, OpenCode, Copilot or Antigravity, then try again.",
+        );
+        expect(element.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+    });
+
     async function readyForm() {
         const result = await mount([host], {}, mode);
         if (mode === "add_existing") {

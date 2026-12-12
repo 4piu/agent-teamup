@@ -28,6 +28,7 @@
   "addAgent.retrySame": "Retry the same change",
   "addAgent.statusFailed": "Couldn't load the agent choices. Trying again…",
   "addAgent.statusManyHosts": "More than one agent manager found. Can't choose yet.",
+  "addAgent.statusNoApp": "No app for agents is installed here. Install Codex, Claude Code, OpenCode, Copilot or Antigravity, then try again.",
   "addAgent.statusNoHost": "Managed agents are starting or not running. Check them in Settings.",
   "addAgent.statusNoTemplate": "No template uses an app on this machine.",
   "addAgent.template": "Template",

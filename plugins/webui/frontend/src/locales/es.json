@@ -28,6 +28,7 @@
   "addAgent.retrySame": "Reintentar el mismo cambio",
   "addAgent.statusFailed": "No se pudieron cargar las opciones de agente. Reintentando…",
   "addAgent.statusManyHosts": "Se encontró más de un gestor de agentes. Aún no se puede elegir.",
+  "addAgent.statusNoApp": "No hay ninguna aplicación para agentes instalada aquí. Instala Codex, Claude Code, OpenCode, Copilot o Antigravity y vuelve a intentarlo.",
   "addAgent.statusNoHost": "Los agentes gestionados están iniciándose o no están en ejecución. Compruébalos en Ajustes.",
   "addAgent.statusNoTemplate": "Ninguna plantilla usa una aplicación en este equipo.",
   "addAgent.template": "Plantilla",

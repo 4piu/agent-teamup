@@ -28,6 +28,7 @@
   "addAgent.retrySame": "Повторить это изменение",
   "addAgent.statusFailed": "Не удалось загрузить параметры агента. Повторная попытка…",
   "addAgent.statusManyHosts": "Найдено несколько менеджеров агентов. Выбор пока невозможен.",
+  "addAgent.statusNoApp": "Здесь не установлено ни одного приложения для агентов. Установите Codex, Claude Code, OpenCode, Copilot или Antigravity и попробуйте снова.",
   "addAgent.statusNoHost": "Управляемые агенты запускаются или не запущены. Проверьте их в Настройках.",
   "addAgent.statusNoTemplate": "Ни один шаблон не использует приложение на этом компьютере.",
   "addAgent.template": "Шаблон",

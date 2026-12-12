@@ -28,6 +28,7 @@
   "addAgent.retrySame": "重试相同更改",
   "addAgent.statusFailed": "无法加载智能体选项。正在重试…",
   "addAgent.statusManyHosts": "发现多个智能体管理器，暂时无法选择。",
+  "addAgent.statusNoApp": "此处未安装任何可供智能体使用的应用。请安装 Codex、Claude Code、OpenCode、Copilot 或 Antigravity，然后重试。",
   "addAgent.statusNoHost": "托管智能体正在启动或未运行。在设置中检查。",
   "addAgent.statusNoTemplate": "没有模板使用此机器上的应用。",
   "addAgent.template": "模板",

@@ -15,12 +15,15 @@ export interface WorkerTemplate {
     model?: string;
     reasoning_effort?: string;
 }
+function isTemplateMap(templates: unknown): templates is Record<string, unknown> {
+    return templates !== null && typeof templates === "object" && !Array.isArray(templates);
+}
 /** Config key order is the template order; availability is the selected host's report. */
 export function availableTemplates(templates: unknown, host: WorkerHost): Array<{
     key: string;
     value: WorkerTemplate;
 }> {
-    if (!templates || typeof templates !== "object" || Array.isArray(templates))
+    if (!isTemplateMap(templates))
         return [];
     return Object.entries(templates).filter((entry): entry is [
         string,
@@ -29,7 +32,7 @@ export function availableTemplates(templates: unknown, host: WorkerHost): Array<
 }
 export function initialModel(template: WorkerTemplate, adapter: HostAdapter) { const model = adapter.models.find(item => item.model === template.model); return { model: model?.model ?? "", effort: model?.efforts.includes(template.reasoning_effort ?? "") ? template.reasoning_effort! : "" }; }
 export function unavailableApps(templates: unknown, host: WorkerHost): string {
-    if (!templates || typeof templates !== "object" || Array.isArray(templates)) return "";
+    if (!isTemplateMap(templates)) return "";
     const seen = new Set<string>(), messages: string[] = [];
     for (const template of Object.values(templates)) {
         if (!template || typeof template !== "object" || !("adapter" in template) || typeof template.adapter !== "string" || seen.has(template.adapter)) continue;
@@ -64,9 +67,12 @@ export function AddAgentForm({ controller, onClose, mode }: {
     // Once submitted, host hints cannot replace the operation's report or its entry.
     const currentHost = workers.hosts.length === 1 ? workers.hosts[0] : undefined;
     const host = admitted?.host ?? currentHost;
-    const templates = admitted?.templates ?? (host ? availableTemplates(config.document?.templates, host) : []);
+    const appliedTemplates = config.document?.templates;
+    const templates = admitted?.templates ?? (host ? availableTemplates(appliedTemplates, host) : []);
+    const noAppliedTemplates = !isTemplateMap(appliedTemplates) || Object.keys(appliedTemplates).length === 0;
     const state = admitted ? "ready" : !answered ? "loading" : workers.hostsError || config.error ? "failed"
-        : workers.hosts.length === 0 ? "no_host" : workers.hosts.length > 1 ? "many_hosts" : templates.length === 0 ? "no_template" : "ready";
+        : workers.hosts.length === 0 ? "no_host" : workers.hosts.length > 1 ? "many_hosts"
+        : noAppliedTemplates ? "no_app" : templates.length === 0 ? "no_template" : "ready";
     const ready = state === "ready";
     // Add existing asks the host for a fresh conversation list once per opening.
     const [listStale, setListStale] = useState(false), asked = useRef(false);
@@ -114,8 +120,14 @@ export function AddAgentForm({ controller, onClose, mode }: {
     const chosen = adapter?.models.find(item => item.model === model), efforts = chosen?.efforts ?? [], nameProblem = memberNameProblem(name), descriptionProblem = memberDescriptionProblem(description), problem = nameProblem || descriptionProblem;
     const valid = Boolean(ready && name.trim() && !problem && "value" in compactChoice && (mode === "create" ? folder.trim() && chosen && (!efforts.length || efforts.includes(effort)) : adapter?.candidates.some(item => item.conversation === conversation)));
     const placeholder = state === "loading" ? t("addAgent.loading") : t("addAgent.unavailable");
-    const unavailable = host ? unavailableApps(config.document?.templates, host) : "";
-    const status = state === "failed" ? t("addAgent.statusFailed") : state === "no_host" ? t("addAgent.statusNoHost") : state === "many_hosts" ? t("addAgent.statusManyHosts") : state === "no_template" ? unavailable || t("addAgent.statusNoTemplate") : ready ? [unavailable, mode === "add_existing" && listStale ? t("addAgent.listStale") : ""].filter(Boolean).join(" ") : "";
+    const unavailable = host ? unavailableApps(appliedTemplates, host) : "";
+    const wrapStatus = state === "no_app" || (state === "no_template" && Boolean(unavailable));
+    const status = state === "failed" ? t("addAgent.statusFailed")
+        : state === "no_host" ? t("addAgent.statusNoHost")
+        : state === "many_hosts" ? t("addAgent.statusManyHosts")
+        : state === "no_app" ? t("addAgent.statusNoApp")
+        : state === "no_template" ? unavailable || t("addAgent.statusNoTemplate")
+        : ready ? [unavailable, mode === "add_existing" && listStale ? t("addAgent.listStale") : ""].filter(Boolean).join(" ") : "";
     async function submit() {
         if (busy || command && !terminal)
             return;
@@ -159,7 +171,7 @@ export function AddAgentForm({ controller, onClose, mode }: {
   {mode === "add_existing" && <AutocompactFields app={adapter ? adapterName(adapter.adapter) : t("addAgent.thisApp")} range={adapter?.autocompact} placeholder={!ready ? placeholder : undefined} value={autocompact} onChange={setAutocompact}/>}
   <div className="add-agent-input"><label>{t("addAgent.name")}<Input className="ui-input" required value={name} aria-invalid={nameProblem ? true : undefined} title={nameProblem || undefined} onChange={event => setName(event.target.value)}/></label><p className="agent-choice-status" role="alert" title={nameProblem || undefined}>{nameProblem}</p></div>
   <div className="add-agent-input"><label>{t("addAgent.description")}<Input className="ui-input" value={description} aria-invalid={descriptionProblem ? true : undefined} title={descriptionProblem || undefined} onChange={event => setDescription(event.target.value)}/></label><p className="agent-choice-status" role="alert" title={descriptionProblem || undefined}>{descriptionProblem}</p></div>
- </fieldset><p className="agent-choice-status" role="status" title={status}>{status}</p></div>
+ </fieldset><p className="agent-choice-status" role="status" data-wrap={wrapStatus || undefined} title={status}>{status}</p></div>
  {(error || command) && <div className="add-agent-result">{error && <Alert tone="error" title={say(error)}/>}{command && <WorkerCommandStatus command={command} creating={name.trim()}/>}</div>}
  <div className="dialog-actions"><Button type="button" variant="outline" onClick={onClose}>{t("addAgent.cancel")}</Button><span className="disabled-reason" title={problem || undefined}><Button type="submit" disabled={busy || !uncertain && (!valid || Boolean(command && !terminal))}>{uncertain ? t("addAgent.retrySame") : mode === "create" ? t("addAgent.create") : t("addAgent.add")}</Button></span></div></form>;
 }

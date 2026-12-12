@@ -28,6 +28,7 @@
   "addAgent.retrySame": "إعادة محاولة التغيير نفسه",
   "addAgent.statusFailed": "تعذر تحميل خيارات الوكيل. جار إعادة المحاولة…",
   "addAgent.statusManyHosts": "تم العثور على أكثر من مدير وكلاء. تعذر الاختيار بعد.",
+  "addAgent.statusNoApp": "لا يوجد تطبيق للوكلاء مثبّت هنا. ثبّت Codex أو Claude Code أو OpenCode أو Copilot أو Antigravity، ثم حاول مرة أخرى.",
   "addAgent.statusNoHost": "الوكلاء المدارون قيد البدء أو متوقفون. تحقق منهم في الإعدادات.",
   "addAgent.statusNoTemplate": "لا يوجد قالب يستخدم تطبيقا على هذا الجهاز.",
   "addAgent.template": "القالب",
