@@ -29,26 +29,30 @@ import (
 const testTabID = "0123456789abcdef0123456789abcdef"
 const testLoadID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
-func TestExpandedIPv6WildcardOverrideOnlyBindsIPv6(t *testing.T) {
-	probe, err := net.Listen("tcp6", "[::]:0")
-	if err != nil {
-		t.Skipf("IPv6 listening unavailable: %v", err)
-	}
-	_ = probe.Close()
+func TestIPv6WildcardOverrideOnlyBindsIPv6(t *testing.T) {
+	for _, address := range []string{"[0:0:0:0:0:0:0:0]:0", "[::%lo]:0"} {
+		t.Run(address, func(t *testing.T) {
+			probe, err := net.Listen("tcp6", address)
+			if err != nil {
+				t.Skipf("IPv6 listening on %s unavailable: %v", address, err)
+			}
+			_ = probe.Close()
 
-	instance := launcher{options: Options{Listen: "[0:0:0:0:0:0:0:0]:0"}}
-	listener, err := instance.bind()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
+			instance := launcher{options: Options{Listen: address}}
+			listener, err := instance.bind()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
 
-	port := listener.Addr().(*net.TCPAddr).Port
-	ipv4, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
-	if err != nil {
-		t.Fatalf("IPv6 wildcard claimed the IPv4 port: %v", err)
+			port := listener.Addr().(*net.TCPAddr).Port
+			ipv4, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+			if err != nil {
+				t.Fatalf("IPv6 wildcard claimed the IPv4 port: %v", err)
+			}
+			_ = ipv4.Close()
+		})
 	}
-	_ = ipv4.Close()
 }
 
 func testBrowserContext() context.Context {

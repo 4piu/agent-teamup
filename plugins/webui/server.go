@@ -13,6 +13,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
@@ -355,9 +356,11 @@ func (launcher *launcher) bind() (net.Listener, error) {
 		if err != nil {
 			return nil, fmt.Errorf("--listen %q must be HOST:PORT: %w", address, err)
 		}
-		if ip := net.ParseIP(host); ip.IsUnspecified() {
+		ip, _ := netip.ParseAddr(host)
+		ip = ip.WithZone("").Unmap()
+		if ip.IsUnspecified() {
 			network = "tcp6"
-			if ip.To4() != nil {
+			if ip.Is4() {
 				network = "tcp4"
 			}
 		}
