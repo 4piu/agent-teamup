@@ -61,6 +61,7 @@ function PluginSettingField({entry, revision, pluginID, store, view}: {
   const [saved, setSaved] = useState(false);
   const [failure, setFailure] = useState<ReturnType<typeof configSaveFailure>>();
   const lastEdit = useRef<ConfigEdit>(undefined);
+  const lastReload = useRef(view.reloadedPlugins);
   const busy = Boolean(view.saving || view.reloading);
   const saving = view.savingPlugin === pluginID && view.saving === entry.key;
   const dirty = draft !== undefined && wireValue(entry, draft.input) !== draft.saved;
@@ -73,6 +74,18 @@ function PluginSettingField({entry, revision, pluginID, store, view}: {
   useEffect(() => {
     if (ownWrite) setDraft(current => current && {...current, revision});
   }, [ownWrite, revision]);
+  useEffect(() => {
+    const reload = view.reloadedPlugins;
+    if (!reload || lastReload.current === reload) return;
+    lastReload.current = reload;
+    const confirmed = reload.plugin_settings?.[pluginID]?.entries.find(setting => setting.key === entry.key);
+    if (!confirmed) return;
+    setDraft(current => current && wireValue(confirmed, current.input) !== current.saved
+      ? {...current, revision: reload.revision, saved: confirmed.value}
+      : undefined);
+    setFailure(undefined);
+  }, [view.reloadedPlugins, pluginID, entry.key]);
+
   const publicHost = pluginID === webPlugin && entry.key === "listen_host" && !localHosts.includes(input.number);
   const unit = displayUnit(entry);
   const choices = unitChoices(unit);
@@ -118,18 +131,9 @@ function PluginSettingField({entry, revision, pluginID, store, view}: {
     setSaved(false);
   };
 
-  const reloadFiles = async () => {
-    if (!await store.reload()) return;
-    const document = store.current().document;
-    const confirmed = document?.plugin_settings?.[pluginID]?.entries.find(setting => setting.key === entry.key);
-    if (document && confirmed) {
-      setDraft(current => current && {...current, revision: document.revision, saved: confirmed.value});
-      setFailure(undefined);
-    }
-  };
-
-  const fallback = entry.default === "" ? t("pluginSettings.empty") :
-    entry.kind === "other" && entry.default != null ? JSON.stringify(entry.default) : formatSettingValue(entry.default, unit);
+  const defaultText = entry.kind === "other" ? undefined
+    : entry.kind === "boolean" ? t(entry.default === true ? "pluginSettings.on" : "pluginSettings.off")
+    : entry.default === "" ? t("pluginSettings.empty") : formatSettingValue(entry.default, unit);
   return <div className="plugin-field">
     {entry.kind === "other" ? <p className="plugin-field-label" dir="auto">{entry.title}</p> :
       <label className="plugin-field-label" htmlFor={id} dir="auto">{entry.title}</label>}
@@ -149,15 +153,17 @@ function PluginSettingField({entry, revision, pluginID, store, view}: {
       </form>}
     {publicHost && <p id={warning} className="plugin-field-warning"><span aria-hidden="true">⚠ </span>{t("pluginSettings.publicHost")}</p>}
     <p className="plugin-field-saved" role="status">{saved && t("pluginSettings.saved")}</p>
-    {changed && !saving && <Alert tone="warning" title={changedElsewhereText()}
+    {changed && !saving && !view.reloading && <Alert tone="warning" title={changedElsewhereText()}
       detail={<Button variant="outline" disabled={busy} onClick={() => void reloadField()}>{t("config.reload")}</Button>} />}
     {failure && <div id={status} role="alert" className="validation-error">
       {failure.messages.map((line, index) => <p key={index}>{say(line)}</p>)}
       {failure.action && <Button variant="outline" disabled={busy}
-        onClick={() => failure.action === "reload" ? void reloadFiles() : void submit(true)}>
+        onClick={() => failure.action === "reload" ? void store.reload() : void submit(true)}>
         {t(failure.action === "reload" ? "config.reload" : "config.retry")}
       </Button>}
     </div>}
-    <p id={hint} className="hint"><bdi>{entry.description}</bdi>{" "}{t("pluginSettings.default", {value: fallback})}</p>
+    <p id={hint} className="hint"><bdi>{entry.description}</bdi>
+      {defaultText !== undefined && <>{" "}{t("pluginSettings.default", {value: defaultText})}</>}
+    </p>
   </div>;
 }

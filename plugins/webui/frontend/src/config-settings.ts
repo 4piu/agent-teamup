@@ -69,6 +69,7 @@ interface View {
   reloadText?: Text;
   reloadProblems?: string[];
   reloadVersion: number;
+  reloadedPlugins?: Pick<ConfigDocument, "revision" | "plugin_settings">;
   problems: string[];
 }
 /** One configuration owner. Revisions are opaque; request order, never revision sorting,
@@ -147,17 +148,20 @@ export class ConfigSettingsStore {
       this.publish({saving:undefined,savingPlugin:undefined});this.pump();
     }
   }
-  async reload(): Promise<boolean> {
-    if (this.view.saving || this.view.reloading) return false;
+  async reload(): Promise<void> {
+    if (this.view.saving || this.view.reloading) return;
     clearTimeout(this.reloadTimer);this.reloadTimer = undefined;
     this.read++;this.publish({reloading:true,reloadText:undefined,reloadProblems:[],problems:[]});
     try {
       const result = await this.transport.fetchJSON<{outcome:"applied"|"unchanged"|"refused";problems:string[]}>("/api/v1/config:reload",{method:"POST"});
       this.showReloadResult(words(result.outcome === "applied" ? "configSettings.reloaded" : result.outcome === "unchanged" ? "configSettings.unchanged" : "configSettings.reloadRefused"),result.problems);
       const confirmed = await this.readBack();
-      if (confirmed) this.publish({reloadVersion:this.view.reloadVersion+1});
-      return Boolean(confirmed) && result.outcome !== "refused";
-    } catch (error) {this.showReloadResult(failureShown(error));return false;}
+      if (confirmed) {
+        const reloadedPlugins = result.outcome === "refused" ? this.view.reloadedPlugins
+          : {revision: confirmed.revision, plugin_settings: confirmed.plugin_settings};
+        this.publish({reloadVersion: this.view.reloadVersion + 1, reloadedPlugins});
+      }
+    } catch (error) {this.showReloadResult(failureShown(error));}
     finally {this.publish({reloading:false});this.pump();}
   }
 }
