@@ -100,9 +100,10 @@ func TestConfigurationSchemaParity(t *testing.T) {
 	}
 	add("restart-required", "plugin", map[string]any{"restart_policy": map[string]any{}}, false)
 	add("plugin-defaults", "plugin", map[string]any{}, true)
+	add("unknown-teamup-command", "plugin", map[string]any{"teamup_binary": ""}, false)
 	// Commands: optional text length, trimming, NUL, and the separate CR/LF
 	// refusal. Unicode spaces match strings.TrimSpace, not just ASCII whitespace.
-	for _, key := range []string{"codex_binary", "claude_binary", "copilot_binary", "antigravity_binary", "opencode_binary", "teamup_binary"} {
+	for _, key := range []string{"codex_binary", "claude_binary", "copilot_binary", "antigravity_binary", "opencode_binary"} {
 		for _, tc := range []struct {
 			name, value string
 			accept      bool
@@ -122,7 +123,7 @@ func TestConfigurationSchemaParity(t *testing.T) {
 	}
 	// The room applies its own 1024-character limit. Keep this
 	// visible boundary separate from the host's 4096-byte refusal above.
-	for _, key := range []string{"codex_binary", "claude_binary", "copilot_binary", "antigravity_binary", "opencode_binary", "teamup_binary"} {
+	for _, key := range []string{"codex_binary", "claude_binary", "copilot_binary", "antigravity_binary", "opencode_binary"} {
 		t.Run(key+"/schema-character-bound", func(t *testing.T) {
 			value := map[string]any{key: strings.Repeat("a", 1025)}
 			data, err := json.Marshal(value)

@@ -44,10 +44,10 @@ type Document struct {
 	RestartPolicy        *RestartPolicy
 }
 type Profile struct {
-	Adapter, SupportedVersion, AuthenticationMethod, Workspace                                string
-	CodexBinary, ClaudeBinary, CopilotBinary, OpenCodeBinary, AntigravityBinary, TeamupBinary string
-	Model, ReasoningEffort, Sandbox, ApprovalPolicy, BaseInstructions                         string
-	AllowExternalClients                                                                      bool
+	Adapter, SupportedVersion, AuthenticationMethod, Workspace                  string
+	CodexBinary, ClaudeBinary, CopilotBinary, OpenCodeBinary, AntigravityBinary string
+	Model, ReasoningEffort, Sandbox, ApprovalPolicy, BaseInstructions           string
+	AllowExternalClients                                                        bool
 }
 
 func (d Document) Validate() error {

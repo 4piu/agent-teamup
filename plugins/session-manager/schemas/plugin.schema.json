@@ -79,14 +79,6 @@
       "description": "The OpenCode program to run, as a command name or a full path. Leave it empty to run the app's usual command. Applies when the next agent starts.",
       "default": ""
     },
-    "teamup_binary": {
-      "type": "string",
-      "maxLength": 1024,
-      "pattern": "^(?:[^\\s\\x0B\\x85\\p{Z}\\x00](?:[^\\r\\n\\x00]*[^\\s\\x0B\\x85\\p{Z}\\x00])?)?$",
-      "title": "Teamup program",
-      "description": "Not used: agents always start with this project's own Teamup program.",
-      "default": ""
-    },
     "restart_policy": {
       "type": "object",
       "additionalProperties": false,

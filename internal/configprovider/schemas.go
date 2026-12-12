@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/santhosh-tekuri/jsonschema/v6/kind"
 	"golang.org/x/text/language"
 	"golang.org/x/text/message"
 )
@@ -86,7 +87,15 @@ func schemaValidator(schema *jsonschema.Schema) Validator {
 			}
 			pointer := ""
 			for _, p := range e.InstanceLocation {
-				pointer += "/" + strings.ReplaceAll(strings.ReplaceAll(p, "~", "~0"), "/", "~1")
+				pointer += schemaPointerSegment(p)
+			}
+			if extra, ok := e.ErrorKind.(*kind.AdditionalProperties); ok {
+				properties := append([]string(nil), extra.Properties...)
+				sort.Strings(properties)
+				for _, property := range properties {
+					out = append(out, Problem{Key: pointer + schemaPointerSegment(property), Reason: "additional property not allowed"})
+				}
+				return
 			}
 			reason := e.ErrorKind.LocalizedString(message.NewPrinter(language.English))
 			if pointer == "" {
@@ -97,6 +106,10 @@ func schemaValidator(schema *jsonschema.Schema) Validator {
 		leaves(ve)
 		return out
 	}
+}
+
+func schemaPointerSegment(key string) string {
+	return "/" + strings.ReplaceAll(strings.ReplaceAll(key, "~", "~0"), "/", "~1")
 }
 
 // schemaValidators compiles every selected declaration, including ones whose

@@ -180,7 +180,7 @@ The plugin’s `restart_policy.default` defaults to `last_state`, which preserve
 
 Set `managed_claude_launch_gap_ms` to control spacing between Claude starts. It defaults to 3000 ms and accepts 0–60000, with 0 disabling the gap. It applies to manual and automatic starts after the service reads the change.
 
-Without `teamup_binary`, workers use this project’s installed core. It is not selected from PATH. If an OpenCode conversation cannot be moved to the current project after relocation, Teamup leaves the worker unavailable for inspection.
+Agents start with this project’s own Teamup program. If an OpenCode conversation cannot be moved to the current project after relocation, Teamup leaves the worker unavailable for inspection.
 
 ## Install a plugin package from an address
 

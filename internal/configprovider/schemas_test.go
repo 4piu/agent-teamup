@@ -5,6 +5,42 @@ import (
 	"testing"
 )
 
+func TestUnknownPluginSettingProblemsNameTheKeys(t *testing.T) {
+	const file = "plugin.notes.json"
+	const id = "teamup.notes"
+	root := newRoot(t)
+	put(t, root, file, `{"extra":true,"options":{"a/b~c":0,"other":1}}`)
+	schema := []byte(`{"type":"object","additionalProperties":false,
+		"properties":{"options":{"type":"object","additionalProperties":false}}}`)
+	opts := Options{
+		PluginSelections: func() (map[string]string, error) {
+			return map[string]string{id: "selected"}, nil
+		},
+		HostSchemaFiles: func() []string { return []string{file} },
+		HostSchemas: func(string) (HostSchema, bool) {
+			return HostSchema{Host: id, Path: "schemas/notes.json", Schema: schema}, true
+		},
+	}
+	provider, fatal := Open(root, opts)
+	if provider == nil || len(fatal) > 0 {
+		t.Fatalf("startup refused: %v", fatal)
+	}
+	state := provider.Current()
+	if _, ok := state.Plugins[id]; ok {
+		t.Fatal("invalid plugin settings were applied")
+	}
+	want := map[string]bool{"/extra": true, "/options/a~1b~0c": true, "/options/other": true}
+	for _, problem := range state.Problems {
+		if problem.File != file || !want[problem.Key] {
+			t.Errorf("unexpected problem: %s", problem)
+		}
+		delete(want, problem.Key)
+	}
+	if len(want) > 0 {
+		t.Errorf("missing problems for %v", want)
+	}
+}
+
 func TestDeclaredSchemaStartupIsolationAndAtomicReload(t *testing.T) {
 	root := newRoot(t)
 	put(t, root, "settings.json", `{"format_version":2,"excerpt_bytes":300}`)

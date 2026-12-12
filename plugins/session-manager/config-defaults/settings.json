@@ -8,7 +8,6 @@
   "copilot_binary": "",
   "antigravity_binary": "",
   "opencode_binary": "",
-  "teamup_binary": "",
   "restart_policy": {
     "default": "last_state"
   }
