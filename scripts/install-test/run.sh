@@ -572,16 +572,37 @@ installed_pinned_line() { printf 'Teamup %s is installed. %s moves to it when it
 room_field() { # KEY : a field of the running room's status
   teamup status --json | python3 -I -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"
 }
-folder_files() { (cd "$proj" && find .teamup -type f -not -path '.teamup/data/*' -not -path '.teamup/run/*' -not -path '.teamup/logs/*' | LC_ALL=C sort | xargs sha256sum); }
+room_state() { # "running <pid> <version>" from a successful status, or nothing
+  teamup status --json | python3 -I -c '
+import json, sys
+d = json.load(sys.stdin)
+pid = d.get("pid")
+if d.get("state") != "running" or not isinstance(pid, int) or pid <= 0 or not d.get("running_version"):
+    sys.exit(1)
+print(d["state"], pid, d["running_version"])'
+}
+# Every file of the project that holds the person's or the project's own content:
+# live databases, runtime sockets and logs change while a room runs and are left out.
+folder_files() {
+  (cd "$proj" && find . -type f -not -path './.teamup/data/*' -not -path './.teamup/run/*' -not -path './.teamup/logs/*' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
+}
+snapshot() { # FILE : the project's files and digests, failing when nothing could be read
+  folder_files >"$1" && [[ -s $1 ]]
+}
+not_in_output() { bash -c '! grep -qF -- "$2" "$1"' _ "$out" "$1"; }
 
 new_case a4-existing-project
 run_install sh --yes --plugins webui --dir "$proj"
 expect_rc 0
 expect "agent manager absent at first" test "$(toolchain '"teamup.session-manager" in d["plugins"]')" = False
-expect "the room runs" test "$(room_field state)" = running
-room_before=$(room_field pid)
-version_before=$(room_field running_version)
-folder_files >"$work/case-$case_name/folder-before"
+mkdir -p "$proj/src"
+printf 'my notes\n' >"$proj/notes.txt"
+printf 'package main\n' >"$proj/src/main.go"
+state_before=$(room_state)
+expect "the room runs with a pid and a version" test -n "$state_before"
+expect "files snapshot taken before" snapshot "$work/case-$case_name/folder-before"
+expect "the snapshot lists the person's own files" grep -q "notes.txt" "$work/case-$case_name/folder-before"
+expect "the snapshot lists the project record" grep -q "project.json" "$work/case-$case_name/folder-before"
 with_newer
 run_install sh --yes --plugins webui,agents --dir "$proj"
 expect_rc 0
@@ -593,19 +614,23 @@ expect "launcher updated" test "$(launcher_version)" = "$stable2"
 expect "core stays pinned" test "$(toolchain 'd["core"]["version"]')" = "$stable1"
 expect "Web UI stays pinned" test "$(toolchain 'd["plugins"]["teamup.webui"]["version"]')" = "$stable1"
 expect "Agent manager not added" test "$(toolchain '"teamup.session-manager" in d["plugins"]')" = False
-expect "the room keeps its process" test "$(room_field pid)" = "$room_before"
-expect "the room keeps its version" test "$(room_field running_version)" = "$version_before"
-expect "the folder's files are unchanged" cmp "$work/case-$case_name/folder-before" <(folder_files)
+expect "the same room runs after the flagged run" test "$(room_state)" = "$state_before"
+expect "files snapshot taken after the flagged run" snapshot "$work/case-$case_name/folder-after-1"
+expect "the project's files are unchanged after the flagged run" cmp "$work/case-$case_name/folder-before" "$work/case-$case_name/folder-after-1"
+
+# Neither a flag nor a saved channel: the installer asks nothing about the folder or the channel.
+rm -f "$config/teamup/settings.json"
 mode=tty
 dialogue=()
-run_install sh --channel stable
+run_install sh
 expect_rc 0
 expect_line "$(installed_pinned_line "$stable2")"
-expect_no_line "Update Teamup in $proj and restart it? [y/N]"
-expect_no_line "$(setup_question)"
-expect_no_line "$channel_question"
-expect "the room still keeps its process" test "$(room_field pid)" = "$room_before"
-expect "the folder's files are still unchanged" cmp "$work/case-$case_name/folder-before" <(folder_files)
+expect "the update question was not asked" not_in_output "Update Teamup in $proj"
+expect "the setup question was not asked" not_in_output "Set up Teamup in"
+expect "the channel question was not asked" not_in_output "Channel: stable or dev?"
+expect "the same room runs after the terminal run" test "$(room_state)" = "$state_before"
+expect "files snapshot taken after the terminal run" snapshot "$work/case-$case_name/folder-after-2"
+expect "the project's files are unchanged after the terminal run" cmp "$work/case-$case_name/folder-before" "$work/case-$case_name/folder-after-2"
 mode=plain
 stop_rooms
 only_stable
