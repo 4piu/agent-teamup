@@ -8,12 +8,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -45,7 +47,7 @@ func TestUpdateRejectsRetiredChannel(t *testing.T) {
 }
 
 // buildVersioned builds the teamup command or the core stamped with version.
-func buildVersioned(t *testing.T, pkg, out, version string) {
+func buildVersioned(t *testing.T, pkg, out, version string, buildFlags ...string) {
 	t.Helper()
 	repo, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -53,7 +55,8 @@ func buildVersioned(t *testing.T, pkg, out, version string) {
 	}
 	module := "github.com/4piu/agent-teamup/internal/buildinfo"
 	ldflags := fmt.Sprintf("-X %[1]s.Version=%[2]s -X %[1]s.Commit=%[3]s -X %[1]s.BuildTime=2026-12-04T00:00:00Z", module, version, strings.Repeat("a", 40))
-	command := exec.Command("go", "build", "-ldflags", ldflags, "-o", out, pkg)
+	args := append([]string{"build", "-ldflags", ldflags, "-o", out}, buildFlags...)
+	command := exec.Command("go", append(args, pkg)...)
 	command.Dir = repo
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("build %s: %v\n%s", pkg, err, output)
@@ -62,18 +65,26 @@ func buildVersioned(t *testing.T, pkg, out, version string) {
 
 func tarGz(t *testing.T, path, name string) []byte {
 	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	return tarGzEntries(t, map[string]string{name: path})
+}
+
+// tarGzEntries maps archive names to their local fixture files.
+func tarGzEntries(t *testing.T, entries map[string]string) []byte {
+	t.Helper()
 	var out bytes.Buffer
 	gz := gzip.NewWriter(&out)
 	tw := tar.NewWriter(gz)
-	if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(data)), Typeflag: tar.TypeReg}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tw.Write(data); err != nil {
-		t.Fatal(err)
+	for name, file := range entries {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(data)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(data); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)
@@ -95,16 +106,25 @@ func TestUpdateBothChannels(t *testing.T) {
 	const stable, devVersion = "0.1.0", "0.1.1-dev.202612060600"
 	files := map[string][]byte{}
 	sums := map[string]string{}
+	overlay := updateReleaseTLSOverlay(t)
 	for _, version := range []string{stable, devVersion} {
 		for _, part := range []struct{ pkg, binary, archive string }{{"./cmd/teamup", "teamup", "teamup"}, {"./cmd/teamup-core", "teamup-core", "teamup-core"}} {
 			built := filepath.Join(work, toolchain.ProgramName(part.binary+"-"+version))
-			buildVersioned(t, part.pkg, built, version)
+			if part.archive == "teamup" {
+				buildVersioned(t, part.pkg, built, version, "-overlay", overlay)
+			} else {
+				buildVersioned(t, part.pkg, built, version)
+			}
 			name := part.archive + "_" + version + "_" + platform + ".tar.gz"
 			files[name] = tarGz(t, built, toolchain.ProgramName(part.binary))
 			digest := sha256.Sum256(files[name])
 			sums[version] += hex.EncodeToString(digest[:]) + "  " + name + "\n"
 		}
 	}
+	legacyLauncher := buildUpdateStub(t, stable)
+	webName := "teamup-webui_" + stable + "_" + platform + ".tar.gz"
+	files[webName] = updateWebUIArchive(t, stable)
+	files[webName+".sha256"] = fmt.Appendf(nil, "%x  %s\n", sha256.Sum256(files[webName]), webName)
 	var server *httptest.Server
 	// A newer stable release whose command asset is really the old build
 	// (so it reports another version) and whose core is sound.
@@ -124,6 +144,11 @@ func TestUpdateBothChannels(t *testing.T) {
 		assets := []map[string]string{}
 		for _, name := range []string{"teamup_" + version + "_" + platform + ".tar.gz", "teamup-core_" + version + "_" + platform + ".tar.gz"} {
 			assets = append(assets, map[string]string{"name": name, "browser_download_url": server.URL + "/assets/" + name})
+		}
+		if version == stable {
+			for _, name := range []string{webName, webName + ".sha256"} {
+				assets = append(assets, map[string]string{"name": name, "browser_download_url": server.URL + "/assets/" + name})
+			}
 		}
 		assets = append(assets, map[string]string{"name": "SHA256SUMS", "browser_download_url": server.URL + "/sums/" + version})
 		return map[string]any{"tag_name": tag, "prerelease": prerelease, "assets": assets}
@@ -145,9 +170,8 @@ func TestUpdateBothChannels(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	old := http.DefaultTransport
-	http.DefaultTransport = server.Client().Transport
-	t.Cleanup(func() { http.DefaultTransport = old })
+	trustServer(t, server)
+	t.Setenv("TEAMUP_TEST_UPDATE_CA", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})))
 	t.Setenv("TEAMUP_RELEASE_API_BASE", server.URL+"/releases")
 	home := t.TempDir()
 	localAppData := setInstallFixtureHome(t, home)
@@ -161,7 +185,7 @@ func TestUpdateBothChannels(t *testing.T) {
 	step := func(channel, wantChannel string, want ...string) {
 		t.Helper()
 		var stdout, stderr bytes.Buffer
-		if err := updateProject(selected, channel, &stdout, &stderr); err != nil {
+		if err := updateProject(selected, channel, &stdout, &stderr, false); err != nil {
 			t.Fatalf("update %q: %v\n%s%s", channel, err, stdout.String(), stderr.String())
 		}
 		if got := strings.Split(strings.TrimSpace(stdout.String()), "\n"); strings.Join(got, "|") != strings.Join(want, "|") {
@@ -200,6 +224,40 @@ func TestUpdateBothChannels(t *testing.T) {
 	step("stable", "stable", "teamup: "+devVersion+" → "+stable, "core: "+devVersion+" → "+stable)
 	step("stable", "stable", "teamup: up to date ("+stable+")", "core: up to date ("+stable+")")
 
+	checkRemainingParts := func(t *testing.T, launcherLine string) {
+		t.Helper()
+		selected, err := project.Init(t.Context(), t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir(selected.Root)
+		oldCore := filepath.Join(work, toolchain.ProgramName("teamup-core-"+devVersion))
+		oldPlugin := filepath.Join(t.TempDir(), "webui.tar.gz")
+		if err := os.WriteFile(oldPlugin, updateWebUIArchive(t, devVersion), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, pkg := range []string{oldCore, oldPlugin} {
+			if err := runInstall([]string{pkg}); err != nil {
+				t.Fatalf("install older fixture: %v", err)
+			}
+		}
+		stdout, stderr := captureUpdateOutput(t)
+		if code := runCommand([]string{"update"}); code != 0 {
+			t.Fatalf("update exit = %d\n%s", code, readUpdateOutput(t, stderr))
+		}
+		want := launcherLine + fmt.Sprintf("\ncore: %[2]s → %[1]s\nteamup.webui: %[2]s → %[1]s\n", stable, devVersion)
+		if got := readUpdateOutput(t, stdout); got != want {
+			t.Fatalf("stdout = %q, want %q", got, want)
+		}
+		doc, err := toolchain.Read(selected.Root)
+		if err != nil || doc.Core.Version != stable || doc.Plugins["teamup.webui"].Version != stable {
+			t.Fatalf("remaining parts were not updated: %+v, %v", doc, err)
+		}
+	}
+	t.Run("current launcher updates core and plugins itself", func(t *testing.T) {
+		checkRemainingParts(t, "teamup: up to date ("+stable+")")
+	})
+
 	// A part that fails is reported, leaves its file untouched and fails the
 	// command, while the other parts still update.
 	target, err := launcherPath()
@@ -212,7 +270,7 @@ func TestUpdateBothChannels(t *testing.T) {
 	}
 	failing = true
 	var stdout, stderr bytes.Buffer
-	if err := updateProject(selected, "", &stdout, &stderr); err == nil {
+	if err := updateProject(selected, "", &stdout, &stderr, false); err == nil {
 		t.Fatalf("a failed part must fail the update:\n%s%s", stdout.String(), stderr.String())
 	}
 	if !strings.HasPrefix(stderr.String(), "teamup: ") {
@@ -277,4 +335,75 @@ func TestUpdateBothChannels(t *testing.T) {
 			t.Fatalf("launcher version = %q, want %q", got, devVersion)
 		}
 	})
+
+	t.Run("replacing the launcher with an older release keeps the remaining update in this process", func(t *testing.T) {
+		t.Setenv("TEAMUP_TEST_UPDATE_LEGACY", "1")
+		stableManager := "teamup_" + stable + "_" + platform + ".tar.gz"
+		stableCore := "teamup-core_" + stable + "_" + platform + ".tar.gz"
+		files[stableManager] = tarGz(t, legacyLauncher, toolchain.ProgramName("teamup"))
+		sums[stable] = fmt.Sprintf("%x  %s\n%x  %s\n", sha256.Sum256(files[stableManager]), stableManager, sha256.Sum256(files[stableCore]), stableCore)
+
+		checkRemainingParts(t, "teamup: "+devVersion+" → "+stable)
+		requirePublishedUpdateStub(t, target, legacyLauncher)
+	})
+}
+
+// updateReleaseTLSOverlay equips the versioned test launchers with the fake
+// release server's certificate. Trust in the parent's transport is local to
+// its process, and Windows does not use SSL_CERT_FILE for system roots.
+func updateReleaseTLSOverlay(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	source, overlay := filepath.Join(dir, "trust.go"), filepath.Join(dir, "overlay.json")
+	const trust = `package main
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"net/http"
+	"os"
+)
+func init() {
+	if certificate := os.Getenv("TEAMUP_TEST_UPDATE_CA"); certificate != "" {
+		roots := x509.NewCertPool()
+		if !roots.AppendCertsFromPEM([]byte(certificate)) {
+			panic("invalid test release certificate")
+		}
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.TLSClientConfig = &tls.Config{RootCAs: roots}
+		http.DefaultTransport = transport
+	}
+}
+`
+	if err := os.WriteFile(source, []byte(trust), 0600); err != nil {
+		t.Fatal(err)
+	}
+	virtual, err := filepath.Abs("update_release_fixture.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(map[string]map[string]string{"Replace": {virtual: source}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(overlay, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return overlay
+}
+
+func updateWebUIArchive(t *testing.T, version string) []byte {
+	t.Helper()
+	program := toolchain.ProgramName("teamup-webui")
+	_, manifest := sourceBundleFixture(t, fmt.Sprintf(`"executable": %q`, program))
+	manifest = strings.NewReplacer("teamup.fixture", "teamup.webui", "teamup-fixture", program, "0.1.0-dev", version).Replace(manifest)
+	dir := t.TempDir()
+	entries := map[string]string{}
+	for name, body := range map[string]string{"manifest.json": manifest, program: "test binary", "THIRD_PARTY_NOTICES.txt": "notices\n"} {
+		file := filepath.Join(dir, name)
+		if err := os.WriteFile(file, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		entries[path.Join("teamup-webui_"+version, name)] = file
+	}
+	return tarGzEntries(t, entries)
 }

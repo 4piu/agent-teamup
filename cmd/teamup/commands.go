@@ -110,7 +110,8 @@ func runVersion(args []string) error {
 	}
 	type versionInfo struct {
 		buildinfo.Info
-		Dirty *bool `json:"dirty,omitempty"`
+		Dirty          *bool `json:"dirty,omitempty"`
+		UpdateHandover bool  `json:"update_handover"`
 	}
 	manager := buildinfo.Current()
 	identity := buildinfo.CurrentIdentity()
@@ -121,7 +122,7 @@ func runVersion(args []string) error {
 		Manager       versionInfo     `json:"manager"`
 		Core          *buildinfo.Info `json:"core,omitempty"`
 		Status        string          `json:"core_status"`
-	}{SchemaVersion: 1, Manager: versionInfo{Info: manager, Dirty: &dirty}, Status: "no_project"}
+	}{SchemaVersion: 1, Manager: versionInfo{Info: manager, Dirty: &dirty, UpdateHandover: true}, Status: "no_project"}
 	if selected, err := currentProject(); err == nil {
 		path := corePath(selected.Root)
 		if _, err := os.Lstat(toolchain.Path(selected.Root)); errors.Is(err, os.ErrNotExist) {

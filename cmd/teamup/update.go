@@ -19,11 +19,18 @@ import (
 )
 
 const updateUsage = "usage: teamup update [--channel stable|dev]"
+const continueUpdateArg = "--continue-update"
+
+var errUpdateAlreadyReported = errors.New("the updated teamup command reported an update failure")
 
 // runUpdate brings the teamup command, the core and every installed
 // first-party plugin up to the newest release in the project's channel.
 // It reports one line per part.
 func runUpdate(args []string) error {
+	remainingOnly := len(args) > 0 && args[0] == continueUpdateArg
+	if remainingOnly {
+		args = args[1:]
+	}
 	channel := ""
 	for i := 0; i < len(args); i++ {
 		if args[i] != "--channel" || channel != "" {
@@ -38,10 +45,17 @@ func runUpdate(args []string) error {
 		}
 		channel = args[i]
 	}
-	removeOldLauncher()
+	if !remainingOnly {
+		removeOldLauncher()
+	}
 	selected, err := currentProject()
 	if err != nil {
 		return fmt.Errorf("update requires an initialized project: %w", err)
+	}
+	// The parent keeps the acquisition lock until the continuation exits.
+	// It also clears the cache after the continuation has finished.
+	if remainingOnly {
+		return updateProject(selected, channel, os.Stdout, os.Stderr, true)
 	}
 	release, err := acquireProject(selected)
 	if err != nil {
@@ -49,7 +63,7 @@ func runUpdate(args []string) error {
 	}
 	defer release()
 	defer clearUpdateCheck(selected.Root)
-	return updateProject(selected, channel, os.Stdout, os.Stderr)
+	return updateProject(selected, channel, os.Stdout, os.Stderr, false)
 }
 
 // installedManagerVersion is the version of the teamup command that
@@ -89,9 +103,17 @@ type updatePart struct {
 // order: the teamup command, the core, then installed first-party plugins by
 // ID.
 func updateParts(ctx context.Context, doc toolchain.Document, pinned bool) []updatePart {
-	parts := []updatePart{{"teamup", "teamup", installedManagerVersionCtx(ctx)}, {"core", "core", ""}}
+	return append([]updatePart{launcherUpdatePart(ctx)}, remainingUpdateParts(doc, pinned)...)
+}
+
+func launcherUpdatePart(ctx context.Context) updatePart {
+	return updatePart{"teamup", "teamup", installedManagerVersionCtx(ctx)}
+}
+
+func remainingUpdateParts(doc toolchain.Document, pinned bool) []updatePart {
+	parts := []updatePart{{"core", "core", ""}}
 	if pinned {
-		parts[1].installed = doc.Core.Version
+		parts[0].installed = doc.Core.Version
 		ids := make([]string, 0, len(doc.Plugins))
 		for id := range doc.Plugins {
 			if name := strings.TrimPrefix(id, "teamup."); name != id && (name == "webui" || name == "session-manager") {
@@ -106,7 +128,7 @@ func updateParts(ctx context.Context, doc toolchain.Document, pinned bool) []upd
 	return parts
 }
 
-func updateProject(selected project.Project, channel string, stdout, stderr io.Writer) error {
+func updateProject(selected project.Project, channel string, stdout, stderr io.Writer, remainingOnly bool) error {
 	apiBase := os.Getenv("TEAMUP_RELEASE_API_BASE")
 	doc, readErr := toolchain.Read(selected.Root)
 	pinned := readErr == nil
@@ -122,23 +144,36 @@ func updateProject(selected project.Project, channel string, stdout, stderr io.W
 	if effective == "" {
 		effective = doc.ReleaseChannel()
 	}
-	tenSeconds, cancelParts := context.WithTimeout(context.Background(), 10*time.Second)
-	parts := updateParts(tenSeconds, doc, pinned)
-	cancelParts()
+	parts := remainingUpdateParts(doc, pinned)
 	savedInstallOut, savedReport := installOut, installReport
 	installOut, installReport = io.Discard, stderr
 	defer func() { installOut, installReport = savedInstallOut, savedReport }()
 	failed := false
-	for _, part := range parts {
-		line, err := updateOne(selected, apiBase, effective, part)
+	if !remainingOnly {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		launcher := launcherUpdatePart(ctx)
+		cancel()
+		line, canHandOver, err := updateOne(selected, apiBase, effective, launcher)
 		if err != nil {
 			failed = true
 			var older *olderLauncherRunning
 			if errors.As(err, &older) {
 				_, _ = fmt.Fprintln(stderr, older)
 			} else {
-				_, _ = fmt.Fprintf(stderr, "%s: %v\n", part.label, err)
+				_, _ = fmt.Fprintf(stderr, "%s: %v\n", launcher.label, err)
 			}
+		} else {
+			_, _ = fmt.Fprintln(stdout, line)
+			if canHandOver {
+				return continueInUpdatedLauncher(selected.Root, channel, parts, stdout, stderr)
+			}
+		}
+	}
+	for _, part := range parts {
+		line, _, err := updateOne(selected, apiBase, effective, part)
+		if err != nil {
+			failed = true
+			_, _ = fmt.Fprintf(stderr, "%s: %v\n", part.label, err)
 			continue
 		}
 		_, _ = fmt.Fprintln(stdout, line)
@@ -157,73 +192,99 @@ func updateProject(selected project.Project, channel string, stdout, stderr io.W
 	return nil
 }
 
-func updateOne(selected project.Project, apiBase, channel string, part updatePart) (string, error) {
+func continueInUpdatedLauncher(root, channel string, parts []updatePart, stdout, stderr io.Writer) error {
+	target, err := launcherPath()
+	if err == nil {
+		args := []string{"update", continueUpdateArg}
+		if channel != "" {
+			args = append(args, "--channel", channel)
+		}
+		command := exec.Command(target, args...)
+		command.Dir = root
+		command.Stdin, command.Stdout, command.Stderr = os.Stdin, stdout, stderr
+		err = command.Start()
+		if err == nil {
+			if err := command.Wait(); err != nil {
+				return errUpdateAlreadyReported
+			}
+			return nil
+		}
+	}
+	for _, part := range parts {
+		_, _ = fmt.Fprintf(stderr, "%s: the updated teamup command couldn't be started: %v\n", part.label, err)
+	}
+	return errors.New("update did not finish")
+}
+
+func updateOne(selected project.Project, apiBase, channel string, part updatePart) (string, bool, error) {
 	release, err := packageacquire.ResolveRelease(context.Background(), nil, apiBase, channel, part.pkg, "latest")
 	if errors.Is(err, packageacquire.ErrReleaseNotFound) {
-		return fmt.Sprintf("%s: no %s release for this computer", part.label, channel), nil
+		return fmt.Sprintf("%s: no %s release for this computer", part.label, channel), false, nil
 	}
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if release.Version == part.installed {
-		return fmt.Sprintf("%s: up to date (%s)", part.label, part.installed), nil
+		return fmt.Sprintf("%s: up to date (%s)", part.label, part.installed), false, nil
 	}
+	canHandOver := false
 	if part.pkg == "teamup" {
-		err = installManager(selected, release)
+		canHandOver, err = installManager(selected, release)
 	} else {
 		err = installResolved(selected, part.pkg, release, part.pkg+"@"+release.Version, "")
 	}
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	old := part.installed
 	if old == "" {
 		old = "none"
 	}
-	return fmt.Sprintf("%s: %s → %s", part.label, old, release.Version), nil
+	return fmt.Sprintf("%s: %s → %s", part.label, old, release.Version), canHandOver, nil
 }
 
 // installManager replaces ~/.local/bin/teamup atomically with a release's
 // command, after its checksum and its own version report check out.
-func installManager(selected project.Project, release packageacquire.Release) error {
+func installManager(selected project.Project, release packageacquire.Release) (bool, error) {
 	expected, err := packageacquire.ReleaseChecksum(context.Background(), nil, release.ChecksumURL, release.ArchiveName)
 	if err != nil {
-		return err
+		return false, err
 	}
 	stateDir := filepath.Join(selected.Root, ".teamup")
 	path, _, cleanup, err := packageacquire.Download(context.Background(), nil, release.ArchiveURL, stateDir, expected)
 	defer cleanup()
 	if err != nil {
-		return err
+		return false, err
 	}
 	kind, artifact, _, cleanupUnpack, err := packageacquire.Unpack(path, stateDir)
 	defer cleanupUnpack()
 	if err != nil {
-		return err
+		return false, err
 	}
 	if kind != "manager" {
-		return errors.New("the release asset is not a teamup command")
+		return false, errors.New("the release asset is not a teamup command")
 	}
-	if err := checkReleasedManager(artifact, release.Version); err != nil {
-		return err
+	canHandOver, err := checkReleasedManager(artifact, release.Version)
+	if err != nil {
+		return false, err
 	}
 	target, err := launcherPath()
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		return err
+		return false, err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(target), launcherTempPattern())
 	if err != nil {
-		return err
+		return false, err
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
 	source, err := os.Open(artifact)
 	if err != nil {
 		_ = tmp.Close()
-		return err
+		return false, err
 	}
 	_, copyErr := io.Copy(tmp, source)
 	_ = source.Close()
@@ -231,41 +292,43 @@ func installManager(selected project.Project, release packageacquire.Release) er
 		copyErr = closeErr
 	}
 	if copyErr != nil {
-		return copyErr
+		return false, copyErr
 	}
 	if err := os.Chmod(tmpName, 0o755); err != nil {
-		return err
+		return false, err
 	}
 	if err := publishLauncher(tmpName, target); err != nil {
-		return err
+		return false, err
 	}
 	if !pathContains(filepath.Dir(target)) {
 		_, _ = fmt.Fprintln(os.Stderr, launcherPathHint(target))
 	}
-	return nil
+	return canHandOver, nil
 }
 
 // checkReleasedManager refuses a download that doesn't run as the teamup
-// command of the release's version, so it never replaces the working one.
-func checkReleasedManager(path, version string) error {
+// command of the release's version. It also reads the capability needed to
+// continue the update in that command.
+func checkReleasedManager(path, version string) (bool, error) {
 	broken := errors.New("the downloaded teamup command doesn't run")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, path, "version", "--json").Output()
 	if err != nil {
-		return broken
+		return false, broken
 	}
 	var info struct {
 		Manager struct {
-			Name    string `json:"name"`
-			Version string `json:"version"`
+			Name           string `json:"name"`
+			Version        string `json:"version"`
+			UpdateHandover bool   `json:"update_handover"`
 		} `json:"manager"`
 	}
 	if json.Unmarshal(out, &info) != nil || info.Manager.Name != "teamup" {
-		return broken
+		return false, broken
 	}
 	if info.Manager.Version != version {
-		return errors.New("the downloaded teamup command doesn't match the selected release")
+		return false, errors.New("the downloaded teamup command doesn't match the selected release")
 	}
-	return nil
+	return info.Manager.UpdateHandover, nil
 }

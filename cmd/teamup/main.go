@@ -28,7 +28,9 @@ func runCommand(args []string) int {
 			return 1
 		}
 		if len(args) > 0 && args[0] == "update" {
-			_, _ = fmt.Fprintf(os.Stderr, "teamup: %v\n", err)
+			if !errors.Is(err, errUpdateAlreadyReported) {
+				_, _ = fmt.Fprintf(os.Stderr, "teamup: %v\n", err)
+			}
 			return 1
 		}
 		if errors.Is(err, destroy.ErrStateInUse) {

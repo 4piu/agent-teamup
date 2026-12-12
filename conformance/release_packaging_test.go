@@ -145,11 +145,14 @@ func TestBaseReleaseIsReproducible(t *testing.T) {
 		t.Fatalf("manager version dispatch: %v", err)
 	}
 	var managerInfo struct {
-		Manager    releaseVersion `json:"manager"`
-		CoreStatus string         `json:"core_status"`
+		Manager struct {
+			releaseVersion
+			UpdateHandover bool `json:"update_handover"`
+		} `json:"manager"`
+		CoreStatus string `json:"core_status"`
 	}
-	if err := json.Unmarshal(managerOutput, &managerInfo); err != nil || managerInfo.Manager != want || managerInfo.CoreStatus != "no_project" {
-		t.Fatalf("manager version = %#v, %v; want manager %#v without a project", managerInfo, err, want)
+	if err := json.Unmarshal(managerOutput, &managerInfo); err != nil || managerInfo.Manager.releaseVersion != want || !managerInfo.Manager.UpdateHandover || managerInfo.CoreStatus != "no_project" {
+		t.Fatalf("manager version = %#v, %v; want manager %#v with update handover and without a project", managerInfo, err, want)
 	}
 	noticeCommand := exec.Command(binaryPath, "licenses")
 	noticeOutput, err := noticeCommand.Output()

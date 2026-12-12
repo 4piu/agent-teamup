@@ -125,7 +125,7 @@ if [[ $platform == "$host_platform" ]]; then
   # The standalone manager also states whether its build can be trusted to name one
   # exact tree (internal/buildinfo.CurrentIdentity); a release stamped with its full
   # commit and built with -buildvcs=false is clean.
-  expected_manager_object="${expected_json%\}},\"dirty\":false}"
+  expected_manager_object="${expected_json%\}},\"dirty\":false,\"update_handover\":true}"
   expected_manager_json="{\"schema_version\":1,\"manager\":$expected_manager_object,\"core_status\":\"no_project\"}"
   [[ $manager_json == "$expected_manager_json" ]] || fail "built standalone manager reports unexpected version metadata"
   $binary licenses >"$work_dir/embedded-notices"
