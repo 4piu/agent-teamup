@@ -31,6 +31,7 @@ func PluginStateWords(status PluginStatus, webAddress string) string {
 func PluginStoppedAfterProblem(status PluginStatus) bool {
 	return status.ComponentKind != ComponentClient &&
 		status.Enabled && status.RuntimeState != RuntimeRunning &&
+		status.RuntimeReason != "stop_unconfirmed" &&
 		(status.LastFailure != "" || status.RuntimeReason != "")
 }
 

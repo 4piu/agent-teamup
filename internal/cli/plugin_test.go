@@ -120,7 +120,8 @@ func TestProjectPluginHumanOutputDistinguishesBundleStates(t *testing.T) {
 	}
 	stdout.Reset()
 	if code := writeProjectPluginHuman(&stdout, &stderr, "status", map[string]any{"plugins": []any{plugin}}); code != ExitOK ||
-		!strings.Contains(stdout.String(), "Stopping — the old process isn't confirmed gone, so nothing was started") {
+		!strings.Contains(stdout.String(), "Stopping — the old process isn't confirmed gone, so nothing was started") ||
+		strings.Contains(stdout.String(), "stopped after a problem") {
 		t.Fatalf("unconfirmed stop list output=%q", stdout.String())
 	}
 }
