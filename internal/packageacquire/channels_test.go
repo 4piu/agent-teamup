@@ -138,3 +138,30 @@ func TestResolveUsesThisComputersAsset(t *testing.T) {
 		t.Fatalf("catalog %+v", catalog)
 	}
 }
+
+func TestResolveExactStableAndRollingDevVersions(t *testing.T) {
+	const stable = "0.2.3"
+	const dev = "0.2.4-dev.202612120600"
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/tags/v" + stable:
+			fmt.Fprint(w, fakeRelease("v"+stable, false, false, stable, Platform()))
+		case "/tags/dev":
+			fmt.Fprint(w, fakeRelease("dev", true, false, dev, Platform()))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	for _, version := range []string{stable, dev} {
+		asset, err := ResolveRelease(context.Background(), server.Client(), server.URL, ChannelStable, "core", version)
+		if err != nil || asset.Version != version {
+			t.Errorf("resolve %s: %+v, %v", version, asset, err)
+		}
+	}
+	const old = "0.2.4-dev.202612110600"
+	_, err := ResolveRelease(context.Background(), server.Client(), server.URL, ChannelDev, "core", old)
+	if err == nil || err.Error() != "no release "+old+" for this computer" {
+		t.Errorf("resolve superseded version: %v", err)
+	}
+}

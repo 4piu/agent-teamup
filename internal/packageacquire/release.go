@@ -93,22 +93,49 @@ func resolveRelease(ctx context.Context, client *http.Client, apiBase, channel, 
 		}
 		return best, nil
 	}
-	if !versionPattern.MatchString(requested) {
-		return Release{}, fmt.Errorf("%w: release version must be an exact semantic version or latest", ErrReleaseNotFound)
-	}
-	var selected releaseDocument
-	endpoint := apiBase + "/tags/" + url.PathEscape("v"+requested)
-	if err := fetchJSON(ctx, client, endpoint, &selected); err != nil {
+	document, err := readExactRelease(ctx, client, apiBase, requested)
+	if err != nil {
 		return Release{}, err
 	}
-	if selected.Draft || selected.TagName != "v"+requested {
-		return Release{}, fmt.Errorf("%w: requested release tag is unavailable or draft", ErrReleaseNotFound)
-	}
-	result, ok := releaseAssets(selected, packageName, requested, platform)
+	result, ok := releaseAssets(document, packageName, requested, platform)
 	if !ok {
-		return Release{}, fmt.Errorf("%w: release lacks matching archive and checksum asset", ErrReleaseNotFound)
+		return Release{}, unavailableVersion(requested)
 	}
 	return result, nil
+}
+
+func unavailableVersion(version string) error {
+	return &unavailableRelease{version: version}
+}
+
+type unavailableRelease struct{ version string }
+
+func (e *unavailableRelease) Error() string {
+	return fmt.Sprintf("no release %s for this computer", e.version)
+}
+
+func (*unavailableRelease) Unwrap() error { return ErrReleaseNotFound }
+
+func readExactRelease(ctx context.Context, client *http.Client, apiBase, version string) (releaseDocument, error) {
+	if !versionPattern.MatchString(version) {
+		return releaseDocument{}, fmt.Errorf("%w: release version must be an exact semantic version or latest", ErrReleaseNotFound)
+	}
+	tag := "v" + version
+	if _, suffix, ok := strings.Cut(version, "-"); ok && strings.HasPrefix(suffix, "dev.") {
+		tag = devTag
+	}
+	var document releaseDocument
+	if err := fetchJSON(ctx, client, apiBase+"/tags/"+url.PathEscape(tag), &document); err != nil {
+		var status *ReleaseHTTPError
+		if errors.As(err, &status) && status.Status == http.StatusNotFound {
+			return releaseDocument{}, unavailableVersion(version)
+		}
+		return releaseDocument{}, err
+	}
+	if document.Draft || document.TagName != tag || (stableTagPattern.MatchString(tag) && document.Prerelease) {
+		return releaseDocument{}, unavailableVersion(version)
+	}
+	return document, nil
 }
 
 // readReleases reads the project's release list, the bounded pages it
