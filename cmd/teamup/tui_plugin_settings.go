@@ -26,7 +26,13 @@ func (m *tuiModel) pluginSettingRows(id string) []tuiRow {
 		}
 		row := tuiRow{
 			id: "setting:" + setting.Key, name: setting.Title, meaning: setting.Description,
-			value: tuiPluginValue(setting.Value, setting.Unit), defaultValue: tuiPluginValue(setting.Default, setting.Unit),
+			value: tuiPluginValue(setting.Value, setting.Unit),
+		}
+		if setting.Kind != "other" {
+			row.defaultValue = tuiPluginValue(setting.Default, setting.Unit)
+			if setting.Kind == "string" && string(setting.Default) == `""` {
+				row.defaultValue = "empty"
+			}
 		}
 		if setting.Minimum != nil && setting.Maximum != nil {
 			row.allowed = tuiPluginValue(setting.Minimum, setting.Unit) + " to " + tuiPluginValue(setting.Maximum, setting.Unit)

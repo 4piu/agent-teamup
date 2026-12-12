@@ -309,12 +309,17 @@ func (m *tuiModel) rowHelp(row tuiRow) []string {
 		return []string{name, "Enter opens or folds this group."}
 	}
 	help := []string{tuiSingleLine(row.name)}
-	extra := []string{row.meaning, row.allowed}
-	if row.defaultValue != "" {
-		extra = append(extra, "Default: "+row.defaultValue)
-	}
+	extra := []string{row.meaning}
 	if m.tab == pluginsTab && strings.HasPrefix(row.id, "setting:") {
-		extra = []string{row.meaning, "Default " + row.defaultValue, row.allowed}
+		if row.defaultValue != "" {
+			extra = append(extra, "Default: "+row.defaultValue+".")
+		}
+		extra = append(extra, row.allowed)
+	} else {
+		extra = append(extra, row.allowed)
+		if row.defaultValue != "" {
+			extra = append(extra, "Default: "+row.defaultValue)
+		}
 	}
 	if row.nextStart {
 		extra = append(extra, "Applies at next start")

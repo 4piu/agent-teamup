@@ -9,7 +9,7 @@
       "maximum": 900000,
       "default": 120000,
       "title": "Agent start timeout",
-      "description": "How long an agent may take to join the room when it starts, in milliseconds, before the start is reported as failed. Applies to the next agent start.",
+      "description": "How long an agent may take to join the room when it starts, before the start is reported as failed. Applies to the next agent start.",
       "x-teamup-unit": "duration_ms"
     },
     "candidate_refresh_ms": {
@@ -18,7 +18,7 @@
       "maximum": 86400000,
       "default": 600000,
       "title": "Session list refresh",
-      "description": "How often the list of an app's existing sessions is read again in the background, in milliseconds. Applies from the next read.",
+      "description": "How often the list of an app's existing sessions is read again in the background. Applies from the next read.",
       "x-teamup-unit": "duration_ms"
     },
     "max_candidates": {
@@ -36,7 +36,7 @@
       "maximum": 3600000,
       "default": 60000,
       "title": "Recovery warning after",
-      "description": "How long bringing agents back may take before a warning says it is still in progress, in milliseconds. Applies to the next recovery.",
+      "description": "How long bringing agents back may take before a warning says it is still in progress. Applies to the next recovery.",
       "x-teamup-unit": "duration_ms"
     },
     "codex_binary": {

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/configprovider"
@@ -24,8 +25,8 @@ func TestMenuPluginSettingsKeepsEmptyStringsAndReadOnlyHelp(t *testing.T) {
 			"example.client": {
 				Short: "example.client", File: "plugin.example.client.json",
 				Entries: []configprovider.PluginSetting{
-					{Key: "name", Title: "Name", Kind: "string", Value: json.RawMessage(`"Original"`)},
-					{Key: "mode", Title: "Mode", Kind: "other", Default: json.RawMessage(`"auto"`),
+					{Key: "name", Title: "Name", Kind: "string", Value: json.RawMessage(`"Original"`), Default: json.RawMessage(`""`)},
+					{Key: "mode", Title: "Mode", Kind: "other", Default: json.RawMessage(`{"kind":"auto"}`),
 						Description: "This setting selects the mode that the client will use after it is restarted."},
 				},
 			},
@@ -35,7 +36,12 @@ func TestMenuPluginSettingsKeepsEmptyStringsAndReadOnlyHelp(t *testing.T) {
 	if row := menuRow(t, m, "setting:mode"); row.enter != nil || row.value != "Set in plugin.example.client.json" {
 		t.Fatalf("read-only setting: %+v", row)
 	}
-	menuContains(t, m.View(), "Default auto", ".teamup/config/plugin.example.client.json", "config set.")
+	menuContains(t, m.View(), ".teamup/config/plugin.example.client.json", "config set.")
+	if view := m.View(); strings.Contains(view, "Default:") || strings.Contains(view, "auto") {
+		t.Fatalf("read-only setting shows a default: %s", view)
+	}
+	m.selectRow("setting:name")
+	menuContains(t, m.View(), "Default: empty.")
 	menuEnter(t, m, "setting:name")
 	m.input.SetValue("")
 	menuSpecial(m, tea.KeyEnter)
