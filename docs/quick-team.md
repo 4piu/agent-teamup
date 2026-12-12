@@ -43,7 +43,7 @@ Teamup asks whether to set up the folder and start the room. If you agree, setup
 | macOS and Linux | `~/.local/bin`. Follow the installer’s instructions if this folder is missing from PATH. |
 | Windows | `%LOCALAPPDATA%\Programs\Teamup\bin`. The installer updates your user PATH and the current PowerShell window. |
 
-Choose **stable** for numbered releases or **dev** to also get preview builds. The channel applies to all projects on this computer and defaults to stable. Rerunning the installer keeps your saved channel unless you select another.
+Choose **stable** for numbered releases or **dev** to also get preview builds. Teamup saves the channel for your OS account and uses it for every project you run on this computer. It defaults to stable. Rerunning the installer keeps your saved channel unless you select another.
 
 Use `--channel dev` on macOS or Linux and `-Channel dev` on Windows to choose dev:
 
@@ -149,13 +149,15 @@ Teamup uses one release per computer. To update from a project folder, run
 teamup update
 ```
 
-This updates the `teamup` command first, then brings this project's core and installed first-party plugins to the same release. Other projects move to that release when you next start their rooms with `teamup`. A running room keeps its version until it restarts. `teamup status` shows both versions when the room and the command differ. For chats that are already open, see [Reconnect after an upgrade](connect-apps.md#reconnect-after-an-upgrade).
+This updates the `teamup` command first, then brings this project's core and installed first-party plugins to the same release, including parts built from source.
+
+When you next start a stopped room in another project with `teamup`, the launcher tries to move its release-installed parts to the launcher's release. Source builds stay pinned during this automatic move. If the move fails, Teamup warns you and tries to start with the installed core. A running room keeps its version until it restarts. `teamup status` shows both versions when the room and the command differ. For chats that are already open, see [Reconnect after an upgrade](connect-apps.md#reconnect-after-an-upgrade).
 
 ### Details
 
-Run `teamup channel` in any folder to see this computer's channel. To switch, run `teamup channel dev` or `teamup channel stable`, then run `teamup update`. You can also switch and update in one step with `teamup update --channel dev` or `teamup update --channel stable`.
+Run `teamup channel` in any folder to see the channel for your OS account. To switch, run `teamup channel dev` or `teamup channel stable`, then run `teamup update`. You can also switch and update in one step with `teamup update --channel dev` or `teamup update --channel stable`.
 
-If the folder already has a Teamup core installed, the installer installs the `teamup` command and leaves the folder alone. This also applies to a folder you select with `--dir` or `-Dir`. The project moves to the new release when you next start its room with `teamup`.
+If the folder already has a Teamup core installed, the installer installs the `teamup` command and leaves the folder alone. This also applies to a folder you select with `--dir` or `-Dir`. When you next start that room with `teamup`, the launcher tries the automatic update described above.
 
 If you are upgrading from an older version and `teamup` reports that `.teamup/toolchain.json` still has a `"channel"` entry, remove that entry and rerun the command. If you previously used dev on this computer, also run `teamup channel dev`.
 

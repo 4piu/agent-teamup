@@ -220,7 +220,7 @@ teamup install 'https://example.com/my-plugin.zip'
 
    Status includes availability, resource access and whether a restart is needed.
 
-   The terminal menu's **Plugins** tab and the page's **Settings → Plugins** show the plugin state. A plugin that the room runs shows **Disabled**, **Enabled · Running** or **Enabled · Stopped**. The terminal menu shows **Running at <address>** or **Stopped** for the Web UI. The page shows **Running** for the Web UI that serves it. Other client plugins show **Started from the terminal**. If a running service is still starting or is offline, its state includes that detail.
+   The terminal menu's **Plugins** tab and the page's **Settings → Plugins** show the plugin state. While the room is running, its service plugins show **Disabled**, **Enabled · Running** or **Enabled · Stopped**. With the room stopped, the terminal menu shows `—` for those plugins. It shows **Running at** `<address>` or **Stopped** for the Web UI. The page shows **Running** for the Web UI that serves it. Other client plugins show **Started from the terminal**. If a running service is still starting or is offline, its state includes that detail.
 
 3. Open the plugin's settings. In the terminal menu (`teamup`), go to **Plugins**, select the plugin and press Enter to see its settings. On the web page, go to **Settings → Plugins** and choose **Settings** on the plugin's row when offered.
 
