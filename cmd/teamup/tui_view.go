@@ -184,9 +184,13 @@ func (m *tuiModel) body() []string {
 		inline = m.inlineDialog(width, height)
 	} else if side == 0 && len(help) != 0 {
 		bottom = tuiWrap(strings.Join(help, " · "), width)
-		if len(bottom) > 2 {
-			bottom = bottom[:2]
-			bottom[1] = ansi.Truncate(bottom[1]+"…", width, "…")
+		limit := 2
+		if m.tab == pluginsTab && strings.HasPrefix(selected.id, "setting:") {
+			limit = max(limit, height-3)
+		}
+		if len(bottom) > limit {
+			bottom = bottom[:limit]
+			bottom[limit-1] = ansi.Truncate(bottom[limit-1]+"…", width, "…")
 		}
 		for i, line := range bottom {
 			title := strings.TrimPrefix(line, help[0])

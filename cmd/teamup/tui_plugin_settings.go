@@ -66,6 +66,9 @@ func tuiPluginValue(raw json.RawMessage, unit string) string {
 	if n, err := json.Number(raw).Int64(); err == nil {
 		return tuiFormatNumber(n, unit, nil)
 	}
+	if units := tuiUnits(unit); len(units) != 0 && strings.ContainsRune("-0123456789", rune(raw[0])) {
+		return string(raw) + " " + units[0].name + "s"
+	}
 	return string(raw)
 }
 
