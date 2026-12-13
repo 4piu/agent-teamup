@@ -26,12 +26,15 @@ const (
 
 // Result describes the exact project selection made by InstallLocal.
 type Result struct {
-	PluginID     string
-	Version      string
-	ManifestPath string
-	Digest       string
-	Revision     int64
-	Changed      bool
+	PluginID      string
+	Version       string
+	ManifestPath  string
+	Digest        string
+	Revision      int64
+	Changed       bool
+	FirstInstall  bool
+	DisplayName   string
+	ComponentKind plugins.ComponentKind
 }
 
 // Source identifies how an already validated bundle was acquired. Archive
@@ -57,25 +60,32 @@ func InstallLocal(ctx context.Context, projectRoot, bundlePath string) (Result, 
 
 // InstallBundle copies and selects a local or downloaded plugin bundle.
 func InstallBundle(ctx context.Context, projectRoot, bundlePath string, sourceInfo Source) (Result, error) {
-	return installBundle(ctx, projectRoot, bundlePath, sourceInfo, false, nil)
+	return installBundle(ctx, projectRoot, bundlePath, sourceInfo, false, false, nil)
 }
 
 // InstallBundleLocked publishes and selects a bundle while the caller owns
 // the project's lifecycle lock. Acquisition must precede that lock.
 func InstallBundleLocked(ctx context.Context, root, bundle string, source Source) (Result, error) {
-	return installBundle(ctx, root, bundle, source, true, nil)
+	return installBundle(ctx, root, bundle, source, true, false, nil)
+}
+
+// InstallBundleForStoppedRoomLocked selects the bundle and records a first
+// install's pending enablement in the same commit. The caller holds the
+// lifecycle lock and has confirmed that the room is stopped.
+func InstallBundleForStoppedRoomLocked(ctx context.Context, root, bundle string, source Source) (Result, error) {
+	return installBundle(ctx, root, bundle, source, true, true, nil)
 }
 
 // PublishBundleLocked publishes a bundle and updates only the caller's pending
 // document. The caller commits that complete document once after all parts.
-func PublishBundleLocked(ctx context.Context, projectRoot, bundlePath string, sourceInfo Source, document *toolchain.Document) (Result, error) {
+func PublishBundleLocked(ctx context.Context, projectRoot, bundlePath string, sourceInfo Source, pendingEnable bool, document *toolchain.Document) (Result, error) {
 	if document == nil {
 		return Result{}, errors.New("nil deferred toolchain document")
 	}
-	return installBundle(ctx, projectRoot, bundlePath, sourceInfo, true, document)
+	return installBundle(ctx, projectRoot, bundlePath, sourceInfo, true, pendingEnable, document)
 }
 
-func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceInfo Source, lifecycleLockHeld bool, deferred *toolchain.Document) (Result, error) {
+func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceInfo Source, lifecycleLockHeld, pendingEnable bool, deferred *toolchain.Document) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -184,7 +194,7 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	if err := selection.Validate(); err != nil {
 		return Result{}, fmt.Errorf("invalid plugin artifact source: %w", err)
 	}
-	result := Result{PluginID: manifest.PluginID, Version: manifest.PluginVersion, ManifestPath: filepath.Join(finalDir, "manifest.json"), Digest: digest}
+	result := Result{PluginID: manifest.PluginID, Version: manifest.PluginVersion, ManifestPath: filepath.Join(finalDir, "manifest.json"), Digest: digest, DisplayName: manifest.DisplayName, ComponentKind: manifest.ComponentKind}
 	apply := func(document *toolchain.Document) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -203,6 +213,7 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 			return errors.New("managed plugin bundle conflicts with ownership ledger")
 		}
 		current, selected := document.Plugins[manifest.PluginID]
+		result.FirstInstall = !selected
 		sameSelection := selected && sameArtifact(current, next)
 		if !sameSelection && len(document.PluginRevisions) >= plugins.MaxRegistrations && document.PluginRevisions[manifest.PluginID] == 0 {
 			return errors.New("project plugin revision history is full")
@@ -304,6 +315,8 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 			document.PluginRevisions = map[string]int64{}
 		}
 		next.Revision = previous + 1
+		next.PendingEnable = manifest.ComponentKind != plugins.ComponentClient &&
+			(current.PendingEnable || !selected && pendingEnable)
 		document.PluginRevisions[manifest.PluginID] = next.Revision
 		document.Plugins[manifest.PluginID] = next
 		result.Revision, result.Changed = next.Revision, true

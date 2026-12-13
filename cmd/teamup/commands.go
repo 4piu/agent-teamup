@@ -25,6 +25,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/plugininstall"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
+	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
@@ -55,8 +56,9 @@ Install and pin one artifact in an initialized project. Local paths may name
 a core executable, plugin bundle directory, or package archive. First-party
 release checksums are fetched automatically. --sha256 is optional for an
 explicit HTTPS URL; without it, the downloaded hash is pinned but the
-publisher is not independently verified. Installing a plugin changes its
-selection only; existing enablement and running services are unchanged.
+publisher is not independently verified. A newly installed service turns on
+now if the room is running, or at the next room start. Reinstalling keeps
+its current enablement. Client plugins are only selected.
 `
 	case "self-update":
 		page = "Usage: teamup self-update --from <checkout>\n\nBuild and atomically install " + launcherHelpPath() + ".\n"
@@ -281,7 +283,7 @@ func runInstall(args []string) (result error) {
 		if len(args) == 3 {
 			return usageError("--sha256 applies to archive/download bytes, not an unpacked plugin directory")
 		}
-		return installPlugin(selected, absolute, plugininstall.Source{Kind: "local", Reference: absolute}, "", "", nil)
+		return installPlugin(selected, absolute, plugininstall.Source{Kind: "local", Reference: absolute}, "", "", false, nil)
 	}
 	if strings.HasSuffix(source, ".tar.gz") || strings.HasSuffix(source, ".zip") {
 		return installArchive(selected, absolute, plugininstall.Source{Kind: "local", Reference: absolute}, optionalSHA(args), "", "", false, nil)
@@ -468,7 +470,7 @@ func installArchive(selected project.Project, archive string, source plugininsta
 		return err
 	}
 	if artifact.kind == "plugin" {
-		return installPlugin(selected, artifact.path, artifact.source, version, packageName, beforeCommit)
+		return installPlugin(selected, artifact.path, artifact.source, version, packageName, updateWhileRunning, beforeCommit)
 	}
 	if _, err := artifact.coreIdentity(); err != nil {
 		return err
@@ -495,7 +497,7 @@ func loadPluginSourceManifest(bundle string) (plugins.Manifest, error) {
 	return plugins.LoadBundleManifest(root)
 }
 
-func installPlugin(selected project.Project, bundle string, source plugininstall.Source, version, packageName string, beforeCommit func() error) error {
+func installPlugin(selected project.Project, bundle string, source plugininstall.Source, version, packageName string, update bool, beforeCommit func() error) error {
 	path, err := toolchain.CoreForLaunch(selected.Root, corePath(selected.Root))
 	if err != nil {
 		return fmt.Errorf("install a project core before a plugin: %w", err)
@@ -516,11 +518,17 @@ func installPlugin(selected project.Project, bundle string, source plugininstall
 			return err
 		}
 	}
-	result, err := plugininstall.InstallBundle(context.Background(), selected.Root, bundle, source)
+	ctx := context.Background()
+	result, startFailure, err := selectInstallPlugin(ctx, selected, bundle, source, manifest, update)
 	if err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(installOut, "Selected plugin %s %s (%s); enablement and running services are unchanged. Runtime state was not checked; run 'teamup plugin status %s' to inspect the current pin, process, and restart need.\n", result.PluginID, result.Version, result.Digest, result.PluginID)
+	if result.FirstInstall && !update && result.ComponentKind != plugins.ComponentClient {
+		_, _ = fmt.Fprintf(installOut, "Selected plugin %s %s (%s).\n", result.PluginID, result.Version, result.Digest)
+		reportInstallEnablement(installOut, result.DisplayName, startFailure)
+	} else {
+		_, _ = fmt.Fprintf(installOut, "Selected plugin %s %s (%s); enablement and running services are unchanged. Runtime state was not checked; run 'teamup plugin status %s' to inspect the current pin, process, and restart need.\n", result.PluginID, result.Version, result.Digest, result.PluginID)
+	}
 	cleanupContext, cancelCleanup := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancelCleanup()
 	cleanup, cleanupErr := plugininstall.CleanupSuperseded(cleanupContext, selected.Root)
@@ -533,6 +541,89 @@ func installPlugin(selected project.Project, bundle string, source plugininstall
 		_, _ = fmt.Fprintf(os.Stderr, "Plugin cleanup retained an artifact after successful selection: %s\n", problem)
 	}
 	return nil
+}
+
+// selectInstallPlugin keeps room startup and shutdown from crossing the
+// selection and first enablement. A stopped room receives an atomic pending
+// enablement with the selection.
+func selectInstallPlugin(ctx context.Context, selected project.Project, bundle string, source plugininstall.Source, manifest plugins.Manifest, update bool) (plugininstall.Result, installEnablement, error) {
+	if update || manifest.ComponentKind == plugins.ComponentClient {
+		result, err := plugininstall.InstallBundle(ctx, selected.Root, bundle, source)
+		return result, installEnablement{}, err
+	}
+	paths, err := localruntime.ResolvePathsForLock(selected.Root, selected.Binding.ProjectID)
+	if err != nil {
+		return plugininstall.Result{}, installEnablement{}, err
+	}
+	lockContext, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	lock, err := localruntime.AcquireLifecycleLock(lockContext, paths.LifecycleLock)
+	if err != nil {
+		return plugininstall.Result{}, installEnablement{}, err
+	}
+	defer lock.Release()
+
+	document, err := toolchain.Read(selected.Root)
+	if err != nil {
+		return plugininstall.Result{}, installEnablement{}, err
+	}
+	if _, installed := document.Plugins[manifest.PluginID]; installed {
+		result, err := plugininstall.InstallBundleLocked(ctx, selected.Root, bundle, source)
+		return result, installEnablement{}, err
+	}
+	socketPath, err := firstInstallSocket(ctx, selected.Root)
+	if err != nil {
+		return plugininstall.Result{}, installEnablement{}, err
+	}
+	if socketPath == "" {
+		result, err := plugininstall.InstallBundleForStoppedRoomLocked(ctx, selected.Root, bundle, source)
+		return result, installEnablement{pending: true}, err
+	}
+	result, err := plugininstall.InstallBundleLocked(ctx, selected.Root, bundle, source)
+	if err != nil {
+		return plugininstall.Result{}, installEnablement{}, err
+	}
+	return result, enableInstalledPlugin(ctx, result.PluginID, socketPath), nil
+}
+
+// firstInstallSocket is called with the lifecycle lock held. An empty path
+// means inspection confirmed that the room is stopped.
+func firstInstallSocket(ctx context.Context, root string) (string, error) {
+	status, _, err := runtimecore.InspectPassive(ctx, root)
+	if err != nil {
+		return "", fmt.Errorf("check room before turning on plugin: %w", err)
+	}
+	if status.State == "running" {
+		return status.SocketPath, nil
+	}
+	return "", nil
+}
+
+type installEnablement struct {
+	pending bool
+	failure string
+}
+
+func enableInstalledPlugin(ctx context.Context, pluginID, socketPath string) installEnablement {
+	if socketPath == "" {
+		return installEnablement{pending: true}
+	}
+	failure, err := cli.EnableInstalledPlugin(ctx, socketPath, pluginID)
+	if err != nil {
+		failure = err.Error()
+	}
+	return installEnablement{failure: failure}
+}
+
+func reportInstallEnablement(out io.Writer, name string, enabled installEnablement) {
+	switch {
+	case enabled.pending:
+		_, _ = fmt.Fprintf(out, "%s turns on when the room starts.\n", name)
+	case enabled.failure != "":
+		_, _ = fmt.Fprintf(out, "%s is installed but didn't start: %s\n", name, enabled.failure)
+	default:
+		_, _ = fmt.Fprintf(out, "%s is on.\n", name)
+	}
 }
 
 func checkPluginRelease(manifest plugins.Manifest, protocol int, version, packageName string) error {

@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -32,6 +34,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/storage"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
 var serverLogOutput io.Writer = os.Stderr
@@ -268,6 +271,9 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 		if parentContext.Err() != nil {
 			return
 		}
+		if server.pluginHost != nil {
+			server.applyPendingPluginEnables(parentContext)
+		}
 		server.setState("ready")
 		server.gate.SetReady()
 		if server.pluginHost != nil {
@@ -450,6 +456,59 @@ func (server *childServer) shutdownHTTP(httpServer *http.Server) error {
 	ctx, cancel := context.WithDeadline(context.Background(), server.shutdownDeadline())
 	defer cancel()
 	return httpServer.Shutdown(ctx)
+}
+
+// applyPendingPluginEnables runs before the room accepts operator actions and
+// before the automatic service scan. The launcher still holds the lifecycle
+// lock, so the selected bundle cannot change during this handoff.
+func (server *childServer) applyPendingPluginEnables(ctx context.Context) {
+	document, err := toolchain.Read(server.projectRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		_, _ = fmt.Fprintf(serverLogOutput, "teamup: read pending plugin enables: %v\n", err)
+		return
+	}
+	var pending []string
+	for _, id := range slices.Sorted(maps.Keys(document.Plugins)) {
+		if document.Plugins[id].PendingEnable {
+			pending = append(pending, id)
+		}
+	}
+	if len(pending) == 0 {
+		return
+	}
+
+	operator, err := server.repository.IssueOperatorSession(ctx, false)
+	if err != nil {
+		_, _ = fmt.Fprintf(serverLogOutput, "teamup: open session for pending plugin enables: %v\n", err)
+		return
+	}
+	defer func() { _, _ = server.repository.CloseSession(context.Background(), operator.Handle) }()
+	for _, id := range pending {
+		if err := server.applyPendingPluginEnable(ctx, operator.Session, id, document.Plugins[id].Revision); err != nil {
+			_, _ = fmt.Fprintf(serverLogOutput, "teamup: apply pending enable for %s: %v\n", id, err)
+		}
+	}
+}
+
+func (server *childServer) applyPendingPluginEnable(ctx context.Context, operator session.Session, id string, revision int64) error {
+	status, err := server.plugins.Status(ctx, id)
+	if err != nil {
+		return err
+	}
+	if _, err := server.plugins.Enable(ctx, operator, id, plugins.EnableRequest{ExpectedRevision: status.EnablementRevision}); err != nil {
+		return err
+	}
+	return toolchain.Update(server.projectRoot, func(document *toolchain.Document) error {
+		plugin, exists := document.Plugins[id]
+		if exists && plugin.Revision == revision && plugin.PendingEnable {
+			plugin.PendingEnable = false
+			document.Plugins[id] = plugin
+		}
+		return nil
+	})
 }
 
 func (server *childServer) initializeDomain() error {

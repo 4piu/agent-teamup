@@ -232,6 +232,7 @@ func installFrom(selected project.Project, o fromOptions) error {
 		}
 	}
 	bundles := map[string]string{}
+	manifests := map[string]pluginmanifest.Manifest{}
 	var pluginIDs []string
 	for _, p := range plugins {
 		b, err := buildPlugin(ctx, stage, buildRoot, p)
@@ -244,6 +245,7 @@ func installFrom(selected project.Project, o fromOptions) error {
 		}
 		pluginIDs = append(pluginIDs, manifest.PluginID)
 		bundles[p] = b
+		manifests[p] = manifest
 	}
 	dirty := source.dirty
 	paths, err := localruntime.ResolvePathsForLock(selected.Root, selected.Binding.ProjectID)
@@ -262,6 +264,17 @@ func installFrom(selected project.Project, o fromOptions) error {
 		pending = toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform, Plugins: map[string]toolchain.Plugin{}, PluginRevisions: map[string]int64{}}
 	} else if err != nil {
 		return err
+	}
+	var socketPath string
+	for _, manifest := range manifests {
+		if _, installed := pending.Plugins[manifest.PluginID]; installed || manifest.ComponentKind == pluginmanifest.ComponentClient {
+			continue
+		}
+		socketPath, err = firstInstallSocket(ctx, selected.Root)
+		if err != nil {
+			return err
+		}
+		break
 	}
 	if err := plugininstall.CheckSettingsFileNames(pending.Plugins, pluginIDs...); err != nil {
 		return err
@@ -292,11 +305,13 @@ func installFrom(selected project.Project, o fromOptions) error {
 		}
 		pending.Core = toolchain.Core{Source: "dir", SourceRef: source.path, Origin: toolchain.Origin{Kind: "dir", Path: source.path, Commit: &source.commit, Dirty: &dirty}, Version: identity.Version, Commit: identity.Commit, BuildTime: identity.BuildTime, ExecutableSHA256: digest}
 	}
+	pluginResults := make(map[string]plugininstall.Result, len(plugins))
 	for _, p := range plugins {
-		_, err := plugininstall.PublishBundleLocked(ctx, selected.Root, bundles[p], plugininstall.Source{Kind: "dir", Reference: source.path, Commit: source.commit, Dirty: &dirty}, &pending)
+		result, err := plugininstall.PublishBundleLocked(ctx, selected.Root, bundles[p], plugininstall.Source{Kind: "dir", Reference: source.path, Commit: source.commit, Dirty: &dirty}, socketPath == "", &pending)
 		if err != nil {
 			return rollback(err)
 		}
+		pluginResults[p] = result
 	}
 	if testFailure("after_plugins_published") {
 		return rollback(errors.New("injected install failure at after_plugins_published"))
@@ -329,6 +344,10 @@ func installFrom(selected project.Project, o fromOptions) error {
 	}
 	for _, p := range plugins {
 		fmt.Fprintf(out, "Installed %s from %s at %.12s%s.\n", p, source.path, source.commit, dirtySuffix(source.dirty))
+		result := pluginResults[p]
+		if result.FirstInstall && result.ComponentKind != pluginmanifest.ComponentClient {
+			reportInstallEnablement(out, result.DisplayName, enableInstalledPlugin(ctx, result.PluginID, socketPath))
+		}
 	}
 	return nil
 }

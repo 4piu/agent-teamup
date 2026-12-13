@@ -61,6 +61,40 @@ func TestInstallLocalExactSelectionAndRevision(t *testing.T) {
 	}
 }
 
+func TestStoppedRoomInstallRecordsOnlyNewSelectionForEnablement(t *testing.T) {
+	root := testProject(t)
+	first := testBundle(t, "1.0.0")
+	second := testBundle(t, "2.0.0")
+
+	install := func(bundle string, wantNew, wantPending bool) {
+		t.Helper()
+		result, err := InstallBundleForStoppedRoomLocked(t.Context(), root, bundle, Source{Kind: "local", Reference: bundle})
+		if err != nil {
+			t.Fatal(err)
+		}
+		document, err := toolchain.Read(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		selection := document.Plugins[result.PluginID]
+		if result.FirstInstall != wantNew || selection.PendingEnable != wantPending {
+			t.Fatalf("first install = %t, pending enable = %t; want %t, %t", result.FirstInstall, selection.PendingEnable, wantNew, wantPending)
+		}
+	}
+
+	install(first, true, true)
+	install(second, false, true)
+	if err := toolchain.Update(root, func(document *toolchain.Document) error {
+		selection := document.Plugins["fixture.service"]
+		selection.PendingEnable = false
+		document.Plugins["fixture.service"] = selection
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	install(first, false, false)
+}
+
 func TestInstallLocalWithSharedPluginFiles(t *testing.T) {
 	root := testProject(t)
 	state := filepath.Join(root, ".teamup")

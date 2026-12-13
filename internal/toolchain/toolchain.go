@@ -60,6 +60,7 @@ type Core struct {
 }
 
 type Plugin struct {
+	PendingEnable    bool   `json:"pending_enable,omitempty"`
 	Source           string `json:"-"`
 	Origin           Origin `json:"source"`
 	SourceRef        string `json:"source_ref,omitempty"`

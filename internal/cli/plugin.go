@@ -202,27 +202,7 @@ func runProjectPluginCommand(ctx context.Context, operation, pluginID string, js
 	case "status":
 		output, err = client.getObject(ctx, pluginPath, operator.Handle)
 	case "enable":
-		current, getErr := client.getObject(ctx, pluginPath, operator.Handle)
-		if getErr != nil {
-			err = getErr
-			break
-		}
-		expected := int64(0)
-		if document, ok := current["plugin"].(map[string]any); ok {
-			if value, valid := numberInt64(document["enablement_revision"]); valid {
-				expected = value
-			}
-		} else {
-			err = errors.New("local API returned invalid plugin status")
-			break
-		}
-		body, _ := json.Marshal(map[string]any{"expected_revision": expected})
-		data, _, requestErr := client.request(ctx, http.MethodPut, pluginPath+"/enablement", body, operator.Handle, nil)
-		if requestErr != nil {
-			err = requestErr
-			break
-		}
-		err = decodeJSONObject(data, &output)
+		output, err = client.enablePlugin(ctx, operator, pluginPath)
 	case "disable":
 		data, _, requestErr := client.request(ctx, http.MethodPost, pluginPath+":disable", nil, operator.Handle, nil)
 		if requestErr != nil {
@@ -250,6 +230,44 @@ func runProjectPluginCommand(ctx context.Context, operation, pluginID string, js
 		return writePluginJSON(stdout, stderr, "plugin."+operation, output)
 	}
 	return writeProjectPluginHuman(stdout, stderr, operation, output)
+}
+
+// EnableInstalledPlugin uses the same room operation as plugin enable against
+// a verified, already-running room. It never starts a room.
+func EnableInstalledPlugin(ctx context.Context, socketPath, pluginID string) (string, error) {
+	client := newChatAPIClient(socketPath, chatIntentUse)
+	defer client.close()
+	operator, err := client.bootstrap(ctx, false)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = client.closeSession(context.Background(), operator) }()
+	output, err := client.enablePlugin(ctx, operator, "/v1/plugins/"+url.PathEscape(pluginID))
+	if err != nil {
+		return "", err
+	}
+	failure, _ := output["start_failure"].(string)
+	return failure, nil
+}
+
+func (client *chatAPIClient) enablePlugin(ctx context.Context, operator chatSession, pluginPath string) (map[string]any, error) {
+	current, err := client.getObject(ctx, pluginPath, operator.Handle)
+	if err != nil {
+		return nil, err
+	}
+	document, ok := current["plugin"].(map[string]any)
+	if !ok {
+		return nil, errors.New("local API returned invalid plugin status")
+	}
+	expected, _ := numberInt64(document["enablement_revision"])
+	body, _ := json.Marshal(map[string]any{"expected_revision": expected})
+	data, _, err := client.request(ctx, http.MethodPut, pluginPath+"/enablement", body, operator.Handle, nil)
+	if err != nil {
+		return nil, err
+	}
+	var output map[string]any
+	err = decodeJSONObject(data, &output)
+	return output, err
 }
 
 func localPluginWebAddress() string {
