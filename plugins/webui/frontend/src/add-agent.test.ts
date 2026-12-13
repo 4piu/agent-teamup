@@ -73,7 +73,7 @@ for (const mode of ["create", "add_existing"] as const) {
             [`third · ${noModels}`, true], [`fourth · ${signedOut}`, true],
         ]);
         expect(picker.value).toBe(available ? "second" : "");
-        expect(element.querySelector('[role="status"]')!.textContent).toBe(available ? "" : "No template uses an app on this machine.");
+        expect(element.querySelector('[role="status"]')!.textContent).toBe("");
         expect(element.querySelector(".agent-app")!.textContent).toBe(available ? "App: Claude Code" : "App: Unavailable");
     });
 

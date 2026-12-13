@@ -134,7 +134,7 @@ export function AddAgentForm({ controller, onClose, mode }: {
         : state === "no_host" ? t("addAgent.statusNoHost")
         : state === "many_hosts" ? t("addAgent.statusManyHosts")
         : state === "no_app" ? t("addAgent.statusNoApp")
-        : state === "no_template" ? t("addAgent.statusNoTemplate")
+        : state === "no_template" && !canInspect ? t("addAgent.statusNoTemplate")
         : state === "ready" && mode === "add_existing" && listStale ? t("addAgent.listStale") : "";
     const statusLine = <p key="status" className="agent-choice-status" role="status" data-wrap={blockingStatus || undefined} title={status}>{status}</p>;
     async function submit() {
