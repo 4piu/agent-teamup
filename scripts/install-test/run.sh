@@ -544,7 +544,7 @@ done
 new_case installer-start-declined
 mkdir -p "$proj"
 mode=tty
-dialogue=("$checklist_help" $'key:\r' "$start_question" n)
+dialogue=("$channel_question" stable "$checklist_help" $'key:\r' "$start_question" n)
 run_install sh --dir "$proj"
 expect_rc 0
 expect_order "$checklist_title" "$start_question" "– Start the room (not chosen)" "Teamup is set up. Start the room with: teamup start" \
@@ -570,7 +570,7 @@ tar -xzf "$work/r-$stable2/teamup_${stable2}_${platform}.tar.gz" -C "$home/.loca
 : >"$state.requests"
 mode=tty
 dialogue=("$start_question" n)
-run_child "$home/.local/bin/teamup" setup
+run_child "$home/.local/bin/teamup" setup --plugins none
 expect_rc 0
 expect_order "$start_question" "– Start the room (not chosen)" "Teamup is set up. Start the room with: teamup start"
 expect "no request reached the release source" test ! -s "$state.requests"
