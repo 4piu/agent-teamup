@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/4piu/agent-teamup/internal/cli"
 	"github.com/4piu/agent-teamup/internal/project"
@@ -233,9 +234,13 @@ func runSetupWithInput(args []string, input *bufio.Reader, interactive bool) (bo
 		}
 	}
 
-	// The connector and start steps share one attempt to move the project.
-	if err := moveBeforeCore("start"); err != nil {
-		return false, err
+	// The first connector install or accepted start attempts the release move.
+	moveForSetup := sync.OnceValue(func() error { return moveBeforeCore("start") })
+	runCore := func(args ...string) (string, error) {
+		if err := moveForSetup(); err != nil {
+			return "", err
+		}
+		return setupCoreChildOutput(args...)
 	}
 
 	if len(options.connectors) == 0 {
@@ -250,7 +255,7 @@ func runSetupWithInput(args []string, input *bufio.Reader, interactive bool) (bo
 				continue
 			}
 			connected = false
-			if _, err = setupCoreChildOutput("connector", connector, "install"); err != nil {
+			if _, err = runCore("connector", connector, "install"); err != nil {
 				err = fmt.Errorf("%s: %w", connector, err)
 				break
 			}
@@ -268,7 +273,7 @@ func runSetupWithInput(args []string, input *bufio.Reader, interactive bool) (bo
 			fmt.Fprintln(out, "Teamup is set up. Start the room with: teamup start")
 			return false, nil
 		}
-		startOutput, err = setupCoreChildOutput("start")
+		startOutput, err = runCore("start")
 	} else {
 		err = cli.ApplyPendingTurnOns(ctx, selected.Root, roomStatus.SocketPath, nil)
 	}

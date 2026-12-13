@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -10,8 +11,10 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
@@ -216,6 +219,66 @@ func TestSetupQuestionDefaultAndAnswers(t *testing.T) {
 		if got != tc.want || out.String() != strings.Repeat("Question?\n", tc.count) {
 			t.Errorf("%q default %t gave %t and %q", tc.input, tc.defaultYes, got, out.String())
 		}
+	}
+}
+
+func TestSetupDeclineLeavesThePinnedReleaseAlone(t *testing.T) {
+	useTestConfig(t)
+	selected := webTestProject(t)
+	originalVersion := buildinfo.Version
+	buildinfo.Version = "0.3.1"
+	t.Cleanup(func() { buildinfo.Version = originalVersion })
+
+	identity := buildinfo.Current()
+	identity.Version = "0.3.0"
+	version, err := json.Marshal(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := corePath(selected.Root)
+	copyTestCommand(t, core, commandFixture{Default: string(version)})
+	digest, err := toolchain.SHA256File(core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := toolchain.Create(selected.Root, toolchain.Document{
+		FormatVersion: toolchain.FormatVersion,
+		Platform:      toolchain.Platform,
+		Core: toolchain.Core{
+			Source: "local", SourceRef: core, Version: identity.Version,
+			Commit: identity.Commit, BuildTime: identity.BuildTime, ExecutableSHA256: digest,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pin := toolchain.Path(selected.Root)
+	before, err := os.ReadFile(pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var requests atomic.Int32
+	var unavailable atomic.Bool
+	unavailable.Store(true)
+	t.Setenv("TEAMUP_RELEASE_API_BASE", releaseSource(t, &requests, &unavailable, buildinfo.Version))
+
+	for _, answer := range []struct{ name, input string }{
+		{"no", "n\n"},
+		{"end of input", ""},
+	} {
+		t.Run(answer.name, func(t *testing.T) {
+			requests.Store(0)
+			input := bufio.NewReader(strings.NewReader(answer.input))
+			if ready, err := runSetupWithInput([]string{"--plugins", "none", "--connect", "none"}, input, true); err != nil || ready {
+				t.Fatalf("setup returned room ready = %t, error = %v", ready, err)
+			}
+			if got := requests.Load(); got != 0 {
+				t.Errorf("declining to start made %d release requests", got)
+			}
+			if after, err := os.ReadFile(pin); err != nil || !bytes.Equal(before, after) {
+				t.Errorf("declining to start changed the pinned release: %v", err)
+			}
+		})
 	}
 }
 
