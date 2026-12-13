@@ -11,12 +11,13 @@ import (
 )
 
 // captureLog collects what the room writes to its log while fn runs.
-func captureLog(t *testing.T, fn func()) []string {
+func captureLog(t *testing.T, room *roomFixture, fn func()) []string {
 	t.Helper()
 	var buffer bytes.Buffer
 	log.SetOutput(&buffer)
 	defer log.SetOutput(os.Stderr)
 	fn()
+	room.repo.agentSessions.flush()
 	var found []string
 	for _, line := range strings.Split(buffer.String(), "\n") {
 		if strings.Contains(line, "Agent session for") {
@@ -32,7 +33,7 @@ func TestAgentSessionEndsAreLogged(t *testing.T) {
 	t.Run("its connector closed it", func(t *testing.T) {
 		room := newRoomFixture(t)
 		agent := mustAttachAgent(t, room, "ended-by-connector")
-		got := captureLog(t, func() {
+		got := captureLog(t, room, func() {
 			if _, err := room.repo.CloseSession(room.ctx, agent.Issued.Handle); err != nil {
 				t.Fatal(err)
 			}
@@ -45,7 +46,7 @@ func TestAgentSessionEndsAreLogged(t *testing.T) {
 	t.Run("its lease expired", func(t *testing.T) {
 		room := newRoomFixture(t)
 		agent := mustAttachAgent(t, room, "ended-by-lease")
-		got := captureLog(t, func() {
+		got := captureLog(t, room, func() {
 			room.clock.Advance(90 * time.Second)
 			if _, err := room.repo.ReapExpiredSessions(room.ctx); err != nil {
 				t.Fatal(err)
@@ -64,7 +65,7 @@ func TestAgentSessionEndsAreLogged(t *testing.T) {
 		room := newRoomFixture(t)
 		request := testAgentRequest("ended-by-replacement")
 		first := mustAttachAgent(t, room, "ended-by-replacement")
-		got := captureLog(t, func() {
+		got := captureLog(t, room, func() {
 			if _, err := room.attachAgent(request); err != nil {
 				t.Fatal(err)
 			}
@@ -74,7 +75,7 @@ func TestAgentSessionEndsAreLogged(t *testing.T) {
 			t.Fatalf("log = %q, want %q", got, want)
 		}
 		// The next end is the second session's.
-		got = captureLog(t, func() {
+		got = captureLog(t, room, func() {
 			room.clock.Advance(90 * time.Second)
 			if _, err := room.repo.ReapExpiredSessions(room.ctx); err != nil {
 				t.Fatal(err)
@@ -88,7 +89,7 @@ func TestAgentSessionEndsAreLogged(t *testing.T) {
 	t.Run("the member was dismissed", func(t *testing.T) {
 		room := newRoomFixture(t)
 		agent := mustAttachAgent(t, room, "ended-by-dismissal")
-		got := captureLog(t, func() {
+		got := captureLog(t, room, func() {
 			if _, err := dismissMember(room, room.actor, agent.Member.ID); err != nil {
 				t.Fatal(err)
 			}
@@ -101,7 +102,7 @@ func TestAgentSessionEndsAreLogged(t *testing.T) {
 	t.Run("the member left", func(t *testing.T) {
 		room := newRoomFixture(t)
 		agent := mustAttachAgent(t, room, "ended-by-detach")
-		got := captureLog(t, func() {
+		got := captureLog(t, room, func() {
 			if _, err := room.repo.DetachCurrentSession(room.ctx, room.actor, agent.Member.ID, agent.Member.Revision); err != nil {
 				t.Fatal(err)
 			}
@@ -115,7 +116,7 @@ func TestAgentSessionEndsAreLogged(t *testing.T) {
 		room := newRoomFixture(t)
 		first := mustAttachAgent(t, room, "ended-by-shutdown-1")
 		second := mustAttachAgent(t, room, "ended-by-shutdown-2")
-		got := captureLog(t, func() {
+		got := captureLog(t, room, func() {
 			if err := room.repo.ShutdownSessions(room.ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -136,7 +137,7 @@ func TestAgentSessionEndsAreLogged(t *testing.T) {
 	t.Run("its access was revoked", func(t *testing.T) {
 		room := newRoomFixture(t)
 		fenced := mustAttachAgent(t, room, "ended-by-fence")
-		got := captureLog(t, func() {
+		got := captureLog(t, room, func() {
 			if !room.sessions.ClaimAgent(fenced.Member.ID, "ses_00000000000000000000000000", fenced.Issued.Session.ID) {
 				t.Fatal("change current fence")
 			}
@@ -151,9 +152,23 @@ func TestAgentSessionEndsAreLogged(t *testing.T) {
 			t.Fatalf("log = %q, want %q", got, want)
 		}
 	})
+	t.Run("the state that won names the end", func(t *testing.T) {
+		// A connector's delete that arrives after the lease deadline finds the
+		// session already expired: the line says so, not that the connector closed it.
+		room := newRoomFixture(t)
+		agent := mustAttachAgent(t, room, "late-delete")
+		got := captureLog(t, room, func() {
+			room.clock.Advance(90 * time.Second)
+			_, _ = room.repo.CloseSession(room.ctx, agent.Issued.Handle)
+		})
+		want := "Agent session for " + agent.Member.ID + " ended: its lease expired."
+		if len(got) != 1 || got[0] != want {
+			t.Fatalf("log = %q, want %q", got, want)
+		}
+	})
 	t.Run("an operator session writes no agent line", func(t *testing.T) {
 		room := newRoomFixture(t)
-		got := captureLog(t, func() {
+		got := captureLog(t, room, func() {
 			if _, err := room.repo.CloseSession(room.ctx, room.operator.Handle); err != nil {
 				t.Fatal(err)
 			}

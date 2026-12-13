@@ -21,6 +21,7 @@ import (
 	teamupantigravity "github.com/4piu/agent-teamup/internal/connectors/antigravity"
 	"github.com/4piu/agent-teamup/internal/connectors/claude"
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/managedlink"
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
 	teamupopencode "github.com/4piu/agent-teamup/internal/connectors/opencode"
@@ -209,7 +210,7 @@ func runClaudeConnector(args []string, projectRoot string, stdin io.Reader, stdo
 		return ExitOK
 	}
 	if len(args) == 1 && args[0] == "mcp" {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		ctx, stop := connectorchat.StopContext(context.Background())
 		defer stop()
 		if err := claude.RunBYOCMCP(ctx, stdin, stdout); err != nil && !errors.Is(err, context.Canceled) {
 			return commandError(stderr, "run Claude BYOC connector", err)
@@ -227,7 +228,7 @@ func runClaudeConnector(args []string, projectRoot string, stdin io.Reader, stdo
 		fmt.Fprintln(stderr, err)
 		return ExitUsage
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := connectorchat.StopContext(context.Background())
 	defer stop()
 	if err := claude.RunManagedMCP(ctx, stdin, stdout, *launch, projectRoot); err != nil && !errors.Is(err, context.Canceled) {
 		return commandError(stderr, "run managed Claude connector", err)
@@ -269,7 +270,7 @@ func runCodexConnector(args []string, projectRoot string, stdin io.Reader, stdou
 		} else {
 			return usageError(stderr, "usage: teamup connector codex mcp --codex-bin PATH --expected-room-id ID")
 		}
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		ctx, stop := connectorchat.StopContext(context.Background())
 		defer stop()
 		var err error
 		if managed {
@@ -307,7 +308,7 @@ func runCopilotConnector(args []string, projectRoot string, stdin io.Reader, std
 		if len(args) != 1 {
 			return usageError(stderr, "usage: teamup connector copilot bridge")
 		}
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		ctx, stop := connectorchat.StopContext(context.Background())
 		defer stop()
 		if err := copilot.RunBridge(ctx, stdin, stdout); err != nil && !errors.Is(err, context.Canceled) {
 			return commandError(stderr, "run Copilot connector", err)
@@ -322,7 +323,7 @@ func runCopilotConnector(args []string, projectRoot string, stdin io.Reader, std
 		if err != nil || launch == nil || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(token) {
 			return usageError(stderr, "Managed Copilot needs the agent manager's launch environment.")
 		}
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		ctx, stop := connectorchat.StopContext(context.Background())
 		defer stop()
 		if err := copilot.RunManagedMCP(ctx, stdout, *launch, token, projectRoot); err != nil && !errors.Is(err, context.Canceled) {
 			return commandError(stderr, "run Copilot connector", err)
@@ -344,7 +345,7 @@ func runAntigravityConnector(args []string, projectRoot string, stdin io.Reader,
 		return runAntigravitySetup(args[0] == "install", dryRun, stdout, stderr)
 	}
 	if len(args) == 1 && args[0] == "mcp" {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		ctx, stop := connectorchat.StopContext(context.Background())
 		defer stop()
 		if err := teamupantigravity.RunBYOCMCP(ctx, stdin, stdout); err != nil && !errors.Is(err, context.Canceled) {
 			return commandError(stderr, "run Antigravity connector", err)
@@ -369,7 +370,7 @@ func runAntigravityConnector(args []string, projectRoot string, stdin io.Reader,
 	if err != nil || launch == nil {
 		return usageError(stderr, teamupantigravity.EnvironmentText)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := connectorchat.StopContext(context.Background())
 	defer stop()
 	if err := teamupantigravity.RunManagedMCP(ctx, stdin, stdout, *launch, projectRoot); err != nil && !errors.Is(err, context.Canceled) {
 		return commandError(stderr, "run managed Antigravity connector", err)

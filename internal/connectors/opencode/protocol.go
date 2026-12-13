@@ -289,6 +289,7 @@ var bridgeShutdownTimeout = bridgeRequestTimeout
 // Teamup room session. Project and native identity are supplied by the trusted
 // plugin hello, never by a model-facing tool argument.
 func RunBridge(ctx context.Context, input io.Reader, output io.Writer) error {
+	input = connectorchat.WatchInput(input)
 	return runBYOCBridge(ctx, input, output, true, func(parent context.Context, hello bridgeHello) *byocOwner {
 		return newBYOCOwner(parent, hello.SessionID, func(setup, lifetime context.Context) (ownedRoom, error) {
 			return newBYOCRoom(setup, lifetime, hello.SessionID, hello.ExpectedRoomID)

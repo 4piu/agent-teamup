@@ -179,7 +179,7 @@ func (r *Repository) lookupSessionLocked(ctx context.Context, credential session
 	snapshot, authErr := r.sessions.Lookup(credential)
 	if authErr != nil {
 		if snapshot.ID != "" && snapshot.Status != session.StatusActive {
-			r.agentSessions.endedByStatus(snapshot)
+			r.agentSessions.ended(snapshot, "")
 			r.pendingTerminals[snapshot.ID] = snapshot
 			if err := r.flushPendingTerminals(ctx); err != nil {
 				r.live.cancelSession(snapshot.ID)

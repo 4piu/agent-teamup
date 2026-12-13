@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"sync"
 	"sync/atomic"
 	"syscall"
 )
@@ -15,11 +14,9 @@ import (
 // the room session closes. The MCP loop records the reason here; the room
 // reads it when it closes the session.
 var (
-	exitReason   atomic.Pointer[string]
-	inputEnded   atomic.Bool
-	signalName   atomic.Pointer[string]
-	signalWatch  sync.Once
-	signalNotify = func(c chan<- os.Signal, sig ...os.Signal) { signal.Notify(c, sig...) }
+	exitReason atomic.Pointer[string]
+	inputEnded atomic.Bool
+	signalName atomic.Pointer[string]
 )
 
 const (
@@ -27,19 +24,39 @@ const (
 	reasonConnectionEnded = "the app ended the MCP connection"
 )
 
-// WatchInput wraps the MCP input so the end of standard input is noticed. It
-// also starts watching for the stop signals the connector's own handler takes.
+// WatchInput wraps the MCP input so the end of standard input is noticed.
+// A reader that can be closed stays closable, so callers that close their
+// input to stop a blocked read keep working.
 func WatchInput(input io.Reader) io.Reader {
-	signalWatch.Do(func() {
-		signals := make(chan os.Signal, 4)
-		signalNotify(signals, os.Interrupt, syscall.SIGTERM)
-		go func() {
-			for sig := range signals {
-				recordSignal(sig)
-			}
-		}()
-	})
+	if closer, ok := input.(io.Closer); ok {
+		return &watchedCloser{watchedInput: watchedInput{input: input}, closer: closer}
+	}
 	return &watchedInput{input: input}
+}
+
+type watchedCloser struct {
+	watchedInput
+	closer io.Closer
+}
+
+func (w *watchedCloser) Close() error { return w.closer.Close() }
+
+// StopContext is signal.NotifyContext for a connector process: the stop
+// signal that cancels the context is the one recorded as the reason, so the
+// two can never disagree.
+func StopContext(parent context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		select {
+		case sig := <-signals:
+			recordSignal(sig)
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, func() { signal.Stop(signals); cancel() }
 }
 
 type watchedInput struct{ input io.Reader }
@@ -71,10 +88,17 @@ func NoteMCPEnd(ctx context.Context, _ error) {
 	exitReason.CompareAndSwap(nil, &reason)
 }
 
-// ExitReason is why this process's MCP connection ended, or "" while it runs.
+// ExitReason is why this process is ending, or "" while it runs. A noted MCP
+// end wins; otherwise a stop signal or the end of the watched input says it.
 func ExitReason() string {
 	if reason := exitReason.Load(); reason != nil {
 		return *reason
+	}
+	if name := signalName.Load(); name != nil {
+		return "asked to stop (" + *name + ")"
+	}
+	if inputEnded.Load() {
+		return reasonInputEnded
 	}
 	return ""
 }

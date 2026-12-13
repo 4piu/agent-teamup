@@ -60,6 +60,7 @@ func RunPinnedHoldSubject(ctx context.Context, input io.Reader, output io.Writer
 // byocPush enables native wake-ups for a user-started (BYOC) conversation;
 // it is false for a pull-only plugin with no native wake route.
 func runManagedHoldSubject(ctx context.Context, input io.Reader, output io.Writer, subject string, profile connectorchat.Profile, methods []ManagedMethod, validSubject func(string) bool, expectedRoomID string, byocPush bool) error {
+	input = connectorchat.WatchInput(input)
 	if validSubject == nil || !validSubject(subject) {
 		return errors.New("managed native subject or session ID is invalid")
 	}

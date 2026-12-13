@@ -142,7 +142,7 @@ func (r *Repository) Heartbeat(ctx context.Context, credential session.Credentia
 	snapshot, err := r.sessions.Heartbeat(credential)
 	if err != nil {
 		if snapshot.ID != "" && snapshot.Status != session.StatusActive {
-			r.agentSessions.endedByStatus(snapshot)
+			r.agentSessions.ended(snapshot, "")
 			r.pendingTerminals[snapshot.ID] = snapshot
 			if persistErr := r.flushPendingTerminals(ctx); persistErr != nil {
 				r.live.cancelSession(snapshot.ID)
@@ -253,6 +253,7 @@ func (r *Repository) ReapExpiredSessions(ctx context.Context) ([]session.Session
 
 // ShutdownSessions ends the process-local sessions and records last-seen.
 func (r *Repository) ShutdownSessions(ctx context.Context) error {
+	defer r.agentSessions.flush() // after the lock is released, before the process can exit
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, snapshot := range r.sessions.Snapshots() {

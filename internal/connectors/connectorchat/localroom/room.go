@@ -913,7 +913,7 @@ func (room *Room) markFenced(cause error) {
 		if errors.Is(cause, ErrReplaced) {
 			text = "another connection for this member replaced this one"
 		}
-		room.LogDiagnostic(fmt.Sprintf("Stopped serving the room after session %d: %s.", generation, text))
+		room.LogDiagnostic(fmt.Sprintf("Stopped serving the room after session %d: %s", generation, oneSentenceLine(text)))
 	}
 }
 
@@ -983,4 +983,15 @@ func (room *Room) TerminalCause() error {
 	room.mu.RLock()
 	defer room.mu.RUnlock()
 	return room.terminal
+}
+
+// oneSentenceLine keeps a refusal's own wording on one line with one closing
+// stop: a name in it (a moved folder) may hold line breaks, and some refusals
+// already end their sentence.
+func oneSentenceLine(text string) string {
+	text = strings.NewReplacer("\r", `\r`, "\n", `\n`).Replace(strings.TrimSpace(text))
+	if text == "" || strings.HasSuffix(text, ".") || strings.HasSuffix(text, "!") || strings.HasSuffix(text, "?") {
+		return text
+	}
+	return text + "."
 }

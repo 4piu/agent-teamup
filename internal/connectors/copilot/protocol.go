@@ -362,6 +362,7 @@ func modelAttachment(value attachment) publicAttachment {
 // private bridge never accepts project or subject identity from a model-facing
 // tool request.
 func RunBridge(ctx context.Context, input io.Reader, output io.Writer) (resultErr error) {
+	input = connectorchat.WatchInput(input)
 	if err := ctx.Err(); err != nil {
 		return err
 	}

@@ -2,6 +2,7 @@ package localroom
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"strings"
@@ -95,7 +96,7 @@ func TestConnectorSaysWhyItIsClosingTheSession(t *testing.T) {
 				t.Fatalf("the line was not written before the session delete: %q", atDelete())
 			}
 			if len(lines(room, "Stopped serving")) != 0 {
-				t.Fatal("a K-2 line for a closing connector")
+				t.Fatal("a line saying the connector stopped serving, for a connector that was closing")
 			}
 		})
 	}
@@ -149,4 +150,20 @@ func TestConnectorSaysWhyItStoppedServing(t *testing.T) {
 			t.Fatal("a connector that had already stopped wrote a closing line too")
 		}
 	})
+}
+
+// A refusal's own wording is kept on one line with one closing stop.
+func TestStoppedServingLineKeepsTheRefusalWordingOnOneLine(t *testing.T) {
+	for _, tc := range []struct{ cause, want string }{
+		{"Teamup was updated. Restart this app to reconnect.", "Teamup was updated. Restart this app to reconnect."},
+		{"this conversation moved to /work/a\nb\rc", `this conversation moved to /work/a\nb\rc.`},
+	} {
+		room := testRoom(&http.Client{})
+		room.markFenced(errors.New(tc.cause))
+		got := lines(room, "Stopped serving the room")
+		want := "Stopped serving the room after session 1: " + tc.want
+		if len(got) != 1 || !strings.HasSuffix(got[0], want) || strings.Count(got[0], "\n") != 0 {
+			t.Fatalf("lines = %q, want one ending %q", got, want)
+		}
+	}
 }
