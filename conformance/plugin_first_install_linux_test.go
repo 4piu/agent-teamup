@@ -325,3 +325,36 @@ func buildPreviousReleaseCore(t *testing.T, h *conformanceHarness) string {
 	}
 	return output
 }
+
+// Declining the Agent manager's Disable confirmation changes nothing: the
+// stopped room stays stopped and the pending turn-on is still waiting.
+func TestDecliningDisableLeavesStoppedRoomAndPendingTurnOn(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Fatalf("this case needs tmux: %v", err)
+	}
+	h := newConformanceHarness(t)
+	h.env = replaceEnvironment(h.env, "TERM=xterm-256color", "DISPLAY=", "WAYLAND_DISPLAY=", "SSH_CONNECTION=", "NO_COLOR=")
+	manager := buildTerminalMenuBundle(t, h.root, "session-manager", []string{"plugin.schema.json", "templates.schema.json"})
+	project := h.project(t, "declined-disable")
+	command := exec.Command(h.manager, "stop")
+	command.Dir, command.Env = project, h.env
+	_ = command.Run()
+	h.installBundle(t, project, manager)
+	pending := filepath.Join(project, ".teamup", "run", "pending-turn-on.json")
+	before, err := os.ReadFile(pending)
+	if err != nil || !strings.Contains(string(before), "teamup.session-manager") {
+		t.Fatalf("a stopped-room install left no pending turn-on for the Agent manager: %q %v", before, err)
+	}
+	menu := newMenuTerminal(t, h.root, 100, 30)
+	menu.open(project, h.env, h.manager, "plugin", "disable", "teamup.session-manager")
+	menu.wait("Disabling the agent manager stops its managed agents.", "[y/N]")
+	menu.keys("n", "Enter")
+	time.Sleep(3 * time.Second)
+	if after, err := os.ReadFile(pending); err != nil || string(after) != string(before) {
+		t.Fatalf("declining Disable changed the pending turn-on: before=%q after=%q err=%v", before, after, err)
+	}
+	status, _ := h.runResult(project, "status")
+	if strings.Contains(string(status), "State: running") {
+		t.Fatalf("declining Disable started the room:\n%s", status)
+	}
+}
