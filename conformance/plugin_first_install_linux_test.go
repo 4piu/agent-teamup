@@ -18,6 +18,9 @@ type firstInstallRoom struct {
 	h        *conformanceHarness
 	project  string
 	manifest string
+	// startedFile, when set, is the file the fixture service writes when it
+	// starts, so a test can see a start whatever core reports it.
+	startedFile string
 }
 
 func newFirstInstallRoom(t *testing.T) *firstInstallRoom {
@@ -57,7 +60,11 @@ func (r *firstInstallRoom) prepare(t *testing.T) {
 	if err := os.MkdirAll(active, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(file, []byte("{}\n"), 0o600); err != nil {
+	config := []byte("{}\n")
+	if r.startedFile != "" {
+		config, _ = json.Marshal(map[string]any{"started_file": r.startedFile})
+	}
+	if err := os.WriteFile(file, config, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -128,8 +135,15 @@ func TestFirstInstallInStoppedRoomTurnsOnAtNextStart(t *testing.T) {
 	if after := snapshotFiles(t, filepath.Join(r.project, ".teamup", "data")); after != before {
 		t.Fatalf("a stopped-room install changed the room's data:\nbefore=%s\nafter=%s", before, after)
 	}
+	pending := filepath.Join(r.project, ".teamup", "run", "pending-turn-on.json")
+	if _, err := os.Stat(pending); err != nil {
+		t.Fatalf("a stopped-room install left no pending turn-on record: %v", err)
+	}
 	r.h.run(t, r.project, "start")
 	r.waitStatus(t, fixtureServiceID, "Enabled · Running")
+	if _, err := os.Stat(pending); !os.IsNotExist(err) {
+		t.Fatalf("the pending turn-on record outlived the start that applied it: %v", err)
+	}
 	// The turn-on is spent: turn it off, restart the room, it stays off.
 	r.h.run(t, r.project, "plugin", "disable", fixtureServiceID)
 	r.stopRoom(t)
@@ -223,4 +237,77 @@ func snapshotFiles(t *testing.T, dir string) string {
 func jsonNumber(n int64) string {
 	data, _ := json.Marshal(n)
 	return string(data)
+}
+
+// A folder pinned to the previous release's core needs nothing from the core:
+// the launcher turns the plugin on at the start.
+func TestFirstInstallTurnsOnForPreviousReleaseCore(t *testing.T) {
+	r := newFirstInstallRoom(t)
+	r.startedFile = filepath.Join(r.h.root, "service-started")
+	previous := buildPreviousReleaseCore(t, r.h)
+	command := exec.Command(r.h.manager, "install", previous)
+	command.Dir, command.Env = r.project, r.h.env
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("pin the previous release's core: %v\n%s", err, output)
+	}
+	r.stopRoom(t)
+	r.install(t, filepath.Dir(r.manifest))
+	r.h.run(t, r.project, "start")
+	waitFile(t, r.startedFile, "started\n")
+	r.h.run(t, r.project, "plugin", "disable", fixtureServiceID)
+	if err := os.Remove(r.startedFile); err != nil {
+		t.Fatal(err)
+	}
+	r.stopRoom(t)
+	r.h.run(t, r.project, "start")
+	time.Sleep(3 * time.Second)
+	if _, err := os.Stat(r.startedFile); !os.IsNotExist(err) {
+		t.Fatalf("a restart turned the plugin on again: %v", err)
+	}
+}
+
+// waitFile waits for a file to hold the wanted text.
+func waitFile(t *testing.T, path, want string) {
+	t.Helper()
+	var got []byte
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		if got, _ = os.ReadFile(path); string(got) == want {
+			return
+		}
+	}
+	t.Fatalf("%s never held %q; last %q", path, want, got)
+}
+
+// buildPreviousReleaseCore builds the core of the last published release from
+// its tag in this repository.
+func buildPreviousReleaseCore(t *testing.T, h *conformanceHarness) string {
+	t.Helper()
+	source := filepath.Join(h.root, "previous-release-source")
+	if err := os.Mkdir(source, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	archive := exec.Command("git", "archive", "--format=tar", "v0.2.2")
+	archive.Dir = ".."
+	extract := exec.Command("tar", "-x", "-C", source)
+	pipe, err := archive.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	extract.Stdin = pipe
+	if err := extract.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Run(); err != nil {
+		t.Fatalf("git archive v0.2.2: %v", err)
+	}
+	if err := extract.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(h.root, "previous-release-core")
+	build := exec.Command("go", "build", "-o", output, "./cmd/teamup-core")
+	build.Dir = source
+	if data, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build the previous release's core: %v\n%s", err, data)
+	}
+	return output
 }
