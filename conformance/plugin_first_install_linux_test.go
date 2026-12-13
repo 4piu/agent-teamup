@@ -69,6 +69,19 @@ func (r *firstInstallRoom) prepare(t *testing.T) {
 	}
 }
 
+// launch runs a command through the launcher, the `teamup` people type, which
+// applies a pending turn-on before it hands the command to the project's core.
+func (r *firstInstallRoom) launch(t *testing.T, arguments ...string) []byte {
+	t.Helper()
+	command := exec.Command(r.h.manager, arguments...)
+	command.Dir, command.Env = r.project, r.h.env
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("teamup %v: %v\n%s", arguments, err, output)
+	}
+	return output
+}
+
 // install runs `teamup install` on the bundle and returns what it printed.
 func (r *firstInstallRoom) install(t *testing.T, bundle string) string {
 	t.Helper()
@@ -84,7 +97,7 @@ func (r *firstInstallRoom) install(t *testing.T, bundle string) string {
 
 func (r *firstInstallRoom) status(t *testing.T, id string) string {
 	t.Helper()
-	for _, line := range strings.Split(string(r.h.run(t, r.project, "plugin", "status")), "\n") {
+	for _, line := range strings.Split(string(r.launch(t, "plugin", "status")), "\n") {
 		if fields := strings.Split(line, "\t"); len(fields) >= 2 && fields[0] == id {
 			return fields[1]
 		}
@@ -106,14 +119,14 @@ func (r *firstInstallRoom) waitStatus(t *testing.T, id, want string) {
 
 func (r *firstInstallRoom) stopRoom(t *testing.T) {
 	t.Helper()
-	r.h.run(t, r.project, "stop")
+	r.launch(t, "stop")
 }
 
 // A plugin installed for the first time into a running room is turned on and
 // starts.
 func TestFirstInstallTurnsPluginOnInRunningRoom(t *testing.T) {
 	r := newFirstInstallRoom(t)
-	r.h.run(t, r.project, "start")
+	r.launch(t, "start")
 	output := r.install(t, filepath.Dir(r.manifest))
 	if !strings.Contains(output, fixtureServiceID+" is on.") {
 		t.Fatalf("install did not say the plugin is on:\n%s", output)
@@ -139,15 +152,16 @@ func TestFirstInstallInStoppedRoomTurnsOnAtNextStart(t *testing.T) {
 	if _, err := os.Stat(pending); err != nil {
 		t.Fatalf("a stopped-room install left no pending turn-on record: %v", err)
 	}
-	r.h.run(t, r.project, "start")
+	r.launch(t, "start")
 	r.waitStatus(t, fixtureServiceID, "Enabled · Running")
-	if _, err := os.Stat(pending); !os.IsNotExist(err) {
-		t.Fatalf("the pending turn-on record outlived the start that applied it: %v", err)
+	// The entry is removed from the file; the file may stay, with no entry.
+	if data, err := os.ReadFile(pending); err == nil && strings.Contains(string(data), fixtureServiceID) {
+		t.Fatalf("the pending turn-on record outlived the start that applied it: %s", data)
 	}
 	// The turn-on is spent: turn it off, restart the room, it stays off.
-	r.h.run(t, r.project, "plugin", "disable", fixtureServiceID)
+	r.launch(t, "plugin", "disable", fixtureServiceID)
 	r.stopRoom(t)
-	r.h.run(t, r.project, "start")
+	r.launch(t, "start")
 	if got := r.status(t, fixtureServiceID); got != "Disabled" {
 		t.Fatalf("a spent turn-on came back at the next start: %q", got)
 	}
@@ -156,10 +170,10 @@ func TestFirstInstallInStoppedRoomTurnsOnAtNextStart(t *testing.T) {
 // Installing again what is already installed leaves its enablement alone.
 func TestReinstallKeepsPluginOff(t *testing.T) {
 	r := newFirstInstallRoom(t)
-	r.h.run(t, r.project, "start")
+	r.launch(t, "start")
 	r.install(t, filepath.Dir(r.manifest))
 	r.waitStatus(t, fixtureServiceID, "Enabled · Running")
-	r.h.run(t, r.project, "plugin", "disable", fixtureServiceID)
+	r.launch(t, "plugin", "disable", fixtureServiceID)
 	output := r.install(t, filepath.Dir(r.manifest))
 	if strings.Contains(output, " is on.") || strings.Contains(output, "turns on when") {
 		t.Fatalf("a second install turned the plugin on:\n%s", output)
@@ -170,7 +184,7 @@ func TestReinstallKeepsPluginOff(t *testing.T) {
 	// The same with the room stopped: still off after the next start.
 	r.stopRoom(t)
 	r.install(t, filepath.Dir(r.manifest))
-	r.h.run(t, r.project, "start")
+	r.launch(t, "start")
 	if got := r.status(t, fixtureServiceID); got != "Disabled" {
 		t.Fatalf("a second install in a stopped room turned the plugin on at start: %q", got)
 	}
@@ -180,11 +194,11 @@ func TestReinstallKeepsPluginOff(t *testing.T) {
 // again turns it on.
 func TestInstallAfterRemoveTurnsPluginOn(t *testing.T) {
 	r := newFirstInstallRoom(t)
-	r.h.run(t, r.project, "start")
+	r.launch(t, "start")
 	r.install(t, filepath.Dir(r.manifest))
 	r.waitStatus(t, fixtureServiceID, "Enabled · Running")
-	r.h.run(t, r.project, "plugin", "disable", fixtureServiceID)
-	r.h.run(t, r.project, "plugin", "remove", fixtureServiceID)
+	r.launch(t, "plugin", "disable", fixtureServiceID)
+	r.launch(t, "plugin", "remove", fixtureServiceID)
 	r.install(t, filepath.Dir(r.manifest))
 	r.waitStatus(t, fixtureServiceID, "Enabled · Running")
 }
@@ -252,14 +266,14 @@ func TestFirstInstallTurnsOnForPreviousReleaseCore(t *testing.T) {
 	}
 	r.stopRoom(t)
 	r.install(t, filepath.Dir(r.manifest))
-	r.h.run(t, r.project, "start")
+	r.launch(t, "start")
 	waitFile(t, r.startedFile, "started\n")
-	r.h.run(t, r.project, "plugin", "disable", fixtureServiceID)
+	r.launch(t, "plugin", "disable", fixtureServiceID)
 	if err := os.Remove(r.startedFile); err != nil {
 		t.Fatal(err)
 	}
 	r.stopRoom(t)
-	r.h.run(t, r.project, "start")
+	r.launch(t, "start")
 	time.Sleep(3 * time.Second)
 	if _, err := os.Stat(r.startedFile); !os.IsNotExist(err) {
 		t.Fatalf("a restart turned the plugin on again: %v", err)
