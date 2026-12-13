@@ -61,7 +61,8 @@ WHERE member_id = ? AND revision = ?`, now, now, memberID, expectedRevision); er
 		return Member{}, err
 	}
 	if detachedSessionID != "" {
-		_, _ = r.sessions.RevokeID(detachedSessionID)
+		detached, _ := r.sessions.RevokeID(detachedSessionID)
+		r.agentSessions.ended(detached, endedByLeaving)
 		r.live.cancelSession(detachedSessionID)
 	}
 	r.applyOnlineAfterCommitLocked(ctx, &result)

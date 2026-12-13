@@ -155,7 +155,7 @@ func (r *Repository) DismissMember(ctx context.Context, actor Actor, request Dis
 	if err != nil {
 		return DismissalOutcome{}, err
 	}
-	r.afterCutoffLocked(ctx, outcome, revoked)
+	r.afterCutoffLocked(ctx, outcome, revoked, endedByDismissal)
 	dismissed = outcome.Member.ID
 	return outcome, nil
 }
@@ -206,7 +206,7 @@ func (r *Repository) LeaveRoom(ctx context.Context, actor Actor, idempotencyKey 
 	if err != nil {
 		return DismissalOutcome{}, err
 	}
-	r.afterCutoffLocked(ctx, outcome, revoked)
+	r.afterCutoffLocked(ctx, outcome, revoked, endedByLeaving)
 	dismissed = outcome.Member.ID
 	return outcome, nil
 }
@@ -421,9 +421,10 @@ func (r *Repository) faultAfterCutoffStep(step string) error {
 	return r.cutoffFault(step)
 }
 
-func (r *Repository) afterCutoffLocked(ctx context.Context, outcome DismissalOutcome, revoked []string) {
+func (r *Repository) afterCutoffLocked(ctx context.Context, outcome DismissalOutcome, revoked []string, how string) {
 	for _, sessionID := range revoked {
-		_, _ = r.sessions.RevokeID(sessionID)
+		ended, _ := r.sessions.RevokeID(sessionID)
+		r.agentSessions.ended(ended, how)
 		r.live.cancelSession(sessionID)
 	}
 	if outcome.Member.ID != "" {

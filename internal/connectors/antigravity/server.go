@@ -94,8 +94,10 @@ func (r *router) Run(ctx context.Context, input io.Reader, output io.Writer) err
 		defer cancel()
 		_ = r.Close(closeCtx)
 	}()
-	transport := &mcp.IOTransport{Reader: io.NopCloser(input), Writer: nopWriteCloser{output}, MaxLineLength: -1}
-	return r.NewServer().Run(ctx, transport)
+	transport := &mcp.IOTransport{Reader: io.NopCloser(connectorchat.WatchInput(input)), Writer: nopWriteCloser{output}, MaxLineLength: -1}
+	err := r.NewServer().Run(ctx, transport)
+	connectorchat.NoteMCPEnd(ctx, err)
+	return err
 }
 
 // RunBYOCMCP is `teamup connector antigravity mcp`.

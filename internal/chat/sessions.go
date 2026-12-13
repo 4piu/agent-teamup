@@ -111,8 +111,10 @@ func (r *Repository) issueAgentSession(ctx context.Context, request AgentSession
 		_, _ = r.sessions.Revoke(issued.Handle)
 		return AgentAttachment{}, ErrMemberAlreadyOnline
 	}
+	r.agentSessions.issue(issued.Session.ID)
 	if replacedSessionID != "" {
-		_, _ = r.sessions.ReplaceID(replacedSessionID)
+		replaced, _ := r.sessions.ReplaceID(replacedSessionID)
+		r.agentSessions.ended(replaced, endedByNewer)
 		r.live.replaceSession(replacedSessionID)
 	}
 	r.live.setConnectorBuild(attachment.Member.ID, issued.Session.ID, request.ConnectorBuild)
@@ -140,6 +142,7 @@ func (r *Repository) Heartbeat(ctx context.Context, credential session.Credentia
 	snapshot, err := r.sessions.Heartbeat(credential)
 	if err != nil {
 		if snapshot.ID != "" && snapshot.Status != session.StatusActive {
+			r.agentSessions.endedByStatus(snapshot)
 			r.pendingTerminals[snapshot.ID] = snapshot
 			if persistErr := r.flushPendingTerminals(ctx); persistErr != nil {
 				r.live.cancelSession(snapshot.ID)
@@ -169,6 +172,7 @@ func (r *Repository) Heartbeat(ctx context.Context, credential session.Credentia
 		var revoked session.Session
 		var revokeErr error
 		if revoked, revokeErr = r.sessions.Revoke(credential); revokeErr == nil {
+			r.agentSessions.ended(revoked, endedByFence)
 			r.pendingTerminals[revoked.ID] = revoked
 			_ = r.flushPendingTerminals(ctx)
 		}
@@ -202,6 +206,7 @@ func (r *Repository) CloseSession(ctx context.Context, credential session.Creden
 	if err != nil {
 		return session.Session{}, err
 	}
+	r.agentSessions.ended(snapshot, endedByConnector)
 	if err := r.persistTerminalSession(ctx, snapshot); err != nil {
 		r.live.cancelSession(snapshot.ID)
 		if snapshot.ActingMemberID != "" {
@@ -223,6 +228,7 @@ func (r *Repository) ReapExpiredSessions(ctx context.Context) ([]session.Session
 	defer r.sessions.PurgeEnded()
 	for _, snapshot := range expired {
 		r.pendingTerminals[snapshot.ID] = snapshot
+		r.agentSessions.ended(snapshot, endedByLease)
 	}
 	persistErr := r.flushPendingTerminals(ctx)
 	seenMembers := make(map[string]struct{})
@@ -255,6 +261,7 @@ func (r *Repository) ShutdownSessions(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
+			r.agentSessions.ended(ended, endedByShutdown)
 			r.pendingTerminals[ended.ID] = ended
 		}
 	}

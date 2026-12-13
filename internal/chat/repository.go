@@ -42,6 +42,7 @@ type Repository struct {
 	inWrite                    bool
 	wroteEvent                 bool
 	pendingTerminals           map[string]session.Session
+	agentSessions              agentSessionLog
 	deliveryListAfterWatermark func()
 	drainRequested             atomic.Bool
 	onMemberDismissed          func(memberID string)

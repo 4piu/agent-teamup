@@ -850,9 +850,13 @@ func (room *Room) attemptOnSession(ctx context.Context, method, path string, att
 // its own two-second budget, then the caller-bounded worker drain.
 func (room *Room) Close(ctx context.Context) error {
 	defer room.closeDiagnosticLog()
+	alreadyEnded := room.isClosed()
 	room.markFenced(nil)
 	room.exitOnce.Do(func() {
 		current := room.currentSession()
+		if reason := connectorchat.ExitReason(); reason != "" && !alreadyEnded {
+			room.LogDiagnostic(fmt.Sprintf("Closing room session %d: %s.", current.generation, reason))
+		}
 		room.exitDone = make(chan struct{})
 		go func() {
 			defer close(room.exitDone)
@@ -901,7 +905,19 @@ func (room *Room) isClosed() bool {
 // the connection actor may decide a terminal outcome without I/O.
 func (room *Room) markFenced(cause error) {
 	room.mu.Lock()
-	defer room.mu.Unlock()
+	generation, first := room.session.generation, !room.closed
+	room.markFencedLocked(cause)
+	room.mu.Unlock()
+	if first && cause != nil {
+		text := cause.Error()
+		if errors.Is(cause, ErrReplaced) {
+			text = "another connection for this member replaced this one"
+		}
+		room.LogDiagnostic(fmt.Sprintf("Stopped serving the room after session %d: %s.", generation, text))
+	}
+}
+
+func (room *Room) markFencedLocked(cause error) {
 	if room.closed {
 		return
 	}

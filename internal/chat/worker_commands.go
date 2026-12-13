@@ -395,7 +395,7 @@ type workerCutoff struct {
 
 func (r *Repository) publishWorkerCutoffsLocked(ctx context.Context, cutoffs []workerCutoff) {
 	for _, cutoff := range cutoffs {
-		r.afterCutoffLocked(ctx, cutoff.outcome, cutoff.revoked)
+		r.afterCutoffLocked(ctx, cutoff.outcome, cutoff.revoked, endedByDismissal)
 	}
 }
 

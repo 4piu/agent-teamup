@@ -856,10 +856,12 @@ func (router *Router) Run(ctx context.Context, input io.Reader, output io.Writer
 		defer cancel()
 		_ = router.Close(closeCtx)
 	}()
-	transport := &mcp.IOTransport{Reader: io.NopCloser(input), Writer: nopWriteCloser{output}, MaxLineLength: -1}
+	transport := &mcp.IOTransport{Reader: io.NopCloser(connectorchat.WatchInput(input)), Writer: nopWriteCloser{output}, MaxLineLength: -1}
 	// The startup conversation is known from Claude's environment, so its
 	// joined member comes back when this process starts. Not on MCP
 	// initialization: the modern protocol has no initialized notification.
 	router.reattach(router.currentSubject())
-	return router.NewServer().Run(ctx, transport)
+	err := router.NewServer().Run(ctx, transport)
+	connectorchat.NoteMCPEnd(ctx, err)
+	return err
 }

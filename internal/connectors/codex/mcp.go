@@ -479,9 +479,11 @@ func RunMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, codexBinary,
 		_ = router.Close(closeCtx)
 	}()
 	transport := &mcp.IOTransport{
-		Reader: io.NopCloser(stdin), Writer: nopWriteCloser{stdout}, MaxLineLength: 1 << 20,
+		Reader: io.NopCloser(connectorchat.WatchInput(stdin)), Writer: nopWriteCloser{stdout}, MaxLineLength: 1 << 20,
 	}
-	return router.NewServer().Run(ctx, transport)
+	err := router.NewServer().Run(ctx, transport)
+	connectorchat.NoteMCPEnd(ctx, err)
+	return err
 }
 
 // RunManagedMCP joins at process start using only the host's launch identity.
@@ -513,8 +515,9 @@ func RunManagedMCP(parent context.Context, stdin io.Reader, stdout io.Writer, la
 		defer stop()
 		_ = connector.Close(closeCtx)
 	}()
-	transport := &mcp.IOTransport{Reader: io.NopCloser(stdin), Writer: nopWriteCloser{stdout}, MaxLineLength: 1 << 20}
+	transport := &mcp.IOTransport{Reader: io.NopCloser(connectorchat.WatchInput(stdin)), Writer: nopWriteCloser{stdout}, MaxLineLength: 1 << 20}
 	err = connector.NewServer().Run(ctx, transport)
+	connectorchat.NoteMCPEnd(ctx, err)
 	cancel()
 	if startErr := <-ready; startErr != nil && !errors.Is(startErr, context.Canceled) {
 		return startErr

@@ -1304,8 +1304,10 @@ func (connector *Connector) Run(ctx context.Context, input io.Reader, output io.
 	}()
 	// Hook receipts can contain the complete grouped prompt. The SDK explicitly
 	// supports an uncapped line; ordinary message validation remains in core.
-	transport := &mcp.IOTransport{Reader: io.NopCloser(input), Writer: nopWriteCloser{output}, MaxLineLength: -1}
-	return connector.NewServer().Run(ctx, transport)
+	transport := &mcp.IOTransport{Reader: io.NopCloser(connectorchat.WatchInput(input)), Writer: nopWriteCloser{output}, MaxLineLength: -1}
+	err := connector.NewServer().Run(ctx, transport)
+	connectorchat.NoteMCPEnd(ctx, err)
+	return err
 }
 
 // RunManagedMCP attaches at process start, independently of model tool calls.

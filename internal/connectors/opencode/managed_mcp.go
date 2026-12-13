@@ -210,7 +210,8 @@ func RunManagedMCPFor(parent context.Context, stdin io.Reader, stdout io.Writer,
 			cancel()
 		}
 	}()
-	err = server.Run(ctx, &mcp.IOTransport{Reader: io.NopCloser(stdin), Writer: managedWriter{stdout}, MaxLineLength: 1 << 20})
+	err = server.Run(ctx, &mcp.IOTransport{Reader: io.NopCloser(connectorchat.WatchInput(stdin)), Writer: managedWriter{stdout}, MaxLineLength: 1 << 20})
+	connectorchat.NoteMCPEnd(ctx, err)
 	cancel()
 	if startErr := <-ready; startErr != nil && !errors.Is(startErr, context.Canceled) {
 		return startErr
@@ -320,7 +321,8 @@ func runManagedMCPServeFirst(parent context.Context, stdin io.Reader, stdout io.
 			cancel()
 		}
 	}()
-	err := server.Run(ctx, &mcp.IOTransport{Reader: io.NopCloser(stdin), Writer: managedWriter{stdout}, MaxLineLength: 1 << 20})
+	err := server.Run(ctx, &mcp.IOTransport{Reader: io.NopCloser(connectorchat.WatchInput(stdin)), Writer: managedWriter{stdout}, MaxLineLength: 1 << 20})
+	connectorchat.NoteMCPEnd(ctx, err)
 	cancel()
 	if startErr := <-started; startErr != nil && !errors.Is(startErr, context.Canceled) {
 		return startErr

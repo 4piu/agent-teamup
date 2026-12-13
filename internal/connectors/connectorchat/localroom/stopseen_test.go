@@ -162,6 +162,10 @@ func TestStopSeenConnectedTriggerTable(t *testing.T) {
 			lines := room.RecentProblems()
 			count := 0
 			for _, line := range lines {
+				// A reconnect is one process continuing: it adds no session-end line.
+				if strings.Contains(line, "Closing room session") || strings.Contains(line, "Stopped serving the room") {
+					t.Fatal(line)
+				}
 				if strings.Contains(line, "Reconnecting") {
 					count++
 					if !strings.HasSuffix(line, "Reconnecting from session 1: "+tc.trigger+".") {
