@@ -115,7 +115,7 @@ func TestFirstInstallTurnsPluginOnInRunningRoom(t *testing.T) {
 	r := newFirstInstallRoom(t)
 	r.h.run(t, r.project, "start")
 	output := r.install(t, filepath.Dir(r.manifest))
-	if !strings.Contains(output, fixtureServiceID+" is on.") && !strings.Contains(output, "Teamup Lifecycle Fixture Service is on.") {
+	if !strings.Contains(output, fixtureServiceID+" is on.") {
 		t.Fatalf("install did not say the plugin is on:\n%s", output)
 	}
 	r.waitStatus(t, fixtureServiceID, "Enabled · Running")
