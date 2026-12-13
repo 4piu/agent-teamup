@@ -257,7 +257,7 @@ func TestConfigurationDocumentCarriesPluginSettings(t *testing.T) {
 
 // ---- state words on the command line --------------------------------------------
 
-var runningAt = regexp.MustCompile(`^Running at http://127\.0\.0\.1:[0-9]+/?$`)
+var runningOnLoopback = regexp.MustCompile(`^Running on 127\.0\.0\.1:[0-9]+$`)
 
 func TestPluginStatusUsesStateWords(t *testing.T) {
 	r := newFormsRoom(t, "forms-words")
@@ -266,18 +266,37 @@ func TestPluginStatusUsesStateWords(t *testing.T) {
 	if got := r.words(t, web); got != "Stopped" {
 		t.Errorf("web page plugin with its server stopped reads %q, want Stopped", got)
 	}
-	menuCommand(t, r.run, "web", "start")
-	if got := r.words(t, web); !runningAt.MatchString(got) {
-		t.Errorf("web page plugin with its server running reads %q, want Running at <address>", got)
+	// The state names the listener, the same host:port `web status` prints on
+	// its Listening on line.
+	listener := func() string {
+		var status struct {
+			Listen string `json:"listen"`
+		}
+		raw := menuCommand(t, r.run, "web", "status", "--json")
+		if err := json.Unmarshal(raw, &status); err != nil || status.Listen == "" {
+			t.Fatalf("web status has no listener: %s (%v)", raw, err)
+		}
+		return status.Listen
 	}
-	address, _ := currentMenuWebServer(t, r.run)
-	if got := r.words(t, web); !strings.Contains(got, strings.TrimSuffix(strings.TrimPrefix(address, "http://"), "/")) {
-		t.Errorf("web page words %q do not carry the server address %q", got, address)
+	menuCommand(t, r.run, "web", "start")
+	if got := r.words(t, web); !runningOnLoopback.MatchString(got) {
+		t.Errorf("web page plugin with its server running reads %q, want Running on 127.0.0.1:<port>", got)
+	}
+	if got, want := r.words(t, web), "Running on "+listener(); got != want {
+		t.Errorf("web page words %q do not carry the listener, want %q", got, want)
 	}
 	menuCommand(t, r.run, "web", "stop")
 	if got := r.words(t, web); got != "Stopped" {
 		t.Errorf("web page plugin after stop reads %q, want Stopped", got)
 	}
+	// A page that listens on every network reads that listener, not one address.
+	menuCommand(t, r.run, "config", "set", "webui.listen_host", "0.0.0.0")
+	menuCommand(t, r.run, "web", "start")
+	if got, want := r.words(t, web), "Running on "+listener(); got != want || !strings.HasPrefix(got, "Running on 0.0.0.0:") {
+		t.Errorf("web page listening on every network reads %q, want %q starting Running on 0.0.0.0:", got, want)
+	}
+	menuCommand(t, r.run, "web", "stop")
+	menuCommand(t, r.run, "config", "set", "webui.listen_host", "127.0.0.1")
 
 	detail := func() string { return string(menuCommand(t, r.run, "plugin", "status", manager)) }
 	if d := detail(); !regexp.MustCompile(`(?m)^State: Enabled · Running$`).MatchString(d) || regexp.MustCompile(`(?m)^Enabled:`).MatchString(d) {
@@ -451,7 +470,7 @@ func TestMenuPluginPages(t *testing.T) {
 			menu.waitHelp("The web page runs while this computer's server runs. Settings changes apply at its next start.")
 			menu.keys("Enter")
 			menu.wait("Web page server started.")
-			menu.waitState(30*time.Second, "Running at http://127.0.0.1:")
+			menu.waitState(30*time.Second, "Running on 127.0.0.1:")
 			menu.wait("[Stop]")
 			menu.assertAbsent("[Enable]", "[Disable]", "Restart ▸")
 			menu.selectRow("Web page server", "[Stop]")
