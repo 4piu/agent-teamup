@@ -192,11 +192,11 @@ test(`${mode} unavailable Codex, mixed=${mixed}, live recovery`,async({page})=>{
  await expect(status).toBeEmpty();
  await expect(picker).toBeEnabled();
  await expect(picker.locator("option")).toHaveText([mixed?"w3":"Choose a template",`w3codex · ${reason}`]);
- await expect(codexChoice).toBeDisabled();
+ await expect(codexChoice).toHaveJSProperty("disabled",true);
  await expect(picker).toHaveValue(mixed?"w3":"");
- if(mixed)await expect(picker.locator("option:checked")).toBeEnabled();
+ if(mixed)await expect(picker.locator("option:checked")).toHaveJSProperty("disabled",false);
  else {
-  await expect(picker.locator("option:checked")).toBeDisabled();
+  await expect(picker.locator("option:checked")).toHaveJSProperty("disabled",true);
   await expect(dialog.getByRole("button",{name:mode==="create"?"Create":"Add",exact:true})).toBeDisabled();
  }
  await field(dialog,"Name").fill("Retained while recovering");
@@ -204,7 +204,7 @@ test(`${mode} unavailable Codex, mixed=${mixed}, live recovery`,async({page})=>{
  await room.setOffers(available);await refresh;
  await expect(dialog).toBeVisible();
  await expect(codexChoice).toHaveText("w3codex");
- await expect(codexChoice).toBeEnabled();
+ await expect(codexChoice).toHaveJSProperty("disabled",false);
  await expect(status).toBeEmpty();
  await expect(field(dialog,"Name")).toHaveValue("Retained while recovering");
 });

@@ -87,15 +87,15 @@ test.describe("First-run app choices", () => {
                         await expect(statusLine).toBeEmpty();
                         await expect(template).toBeEnabled();
                         const options = template.locator("option");
-                        await expect(options).toHaveText([
-                            ...(hasAvailableApp ? ["claude"] : ["Choose a template", `claude · ${claudeReason}`]),
-                            `codex · ${codexReason}`
-                        ]);
-                        await expect(template.locator('option[value="codex"]')).toBeDisabled();
+                        const codexLabel = `codex · ${codexReason}`;
+                        await expect(options).toHaveText(hasAvailableApp
+                            ? ["claude", codexLabel]
+                            : ["Choose a template", codexLabel, `claude · ${claudeReason}`]);
+                        await expect(template.locator('option[value="codex"]')).toHaveJSProperty("disabled", true);
                         await expect(template.locator('option[value="claude"]')).toHaveJSProperty("disabled", !hasAvailableApp);
                         await expect(template).toHaveValue(hasAvailableApp ? "claude" : "");
                         if (!hasAvailableApp) {
-                            await expect(template.locator("option:checked")).toBeDisabled();
+                            await expect(template.locator("option:checked")).toHaveJSProperty("disabled", true);
                             await expect(dialog.getByText("App: Unavailable", { exact: true })).toBeVisible();
                             await placeholder(dialog, mode === "create" ? ["Model", "Effort", "Auto-compact"] : ["Conversation", "Auto-compact"], "Unavailable");
                             await expect(submit).toBeDisabled();
