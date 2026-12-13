@@ -131,3 +131,22 @@ func TestCapabilityReportExplainsUnavailableApps(t *testing.T) {
 		}
 	})
 }
+
+type lateSignedOutApp struct{ availabilityApp }
+
+func (*lateSignedOutApp) Capabilities(ctx context.Context) (adapter.Capabilities, error) {
+	<-ctx.Done()
+	return adapter.Capabilities{}, adapter.ErrSignedOut
+}
+
+func TestCapabilityReportUsesDeadlineOverLateSignedOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		app := &lateSignedOutApp{availabilityApp{id: config.CodexAdapterID}}
+		factories := map[string]Factory{app.id: func() adapter.Adapter { return app }}
+		report, pending := readAdapterCapabilities(context.Background(), "/project", factories, nil)
+		item := report.Adapters[0]
+		if !pending || item.Available || item.UnavailableReason != "Couldn't read Codex's models. Try again in a moment." {
+			t.Fatalf("unexpected report for expired read: %+v", item)
+		}
+	})
+}

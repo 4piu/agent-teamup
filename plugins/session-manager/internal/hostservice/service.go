@@ -484,6 +484,18 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		if refreshing || readingCapabilities {
 			return
 		}
+		// Read completion and a wake may both be ready. Fold buffered wakes into
+		// this round before starting it so they cannot queue another round.
+		select {
+		case <-candidatesWake:
+			requested, retryUnavailable = true, true
+		default:
+		}
+		select {
+		case <-streamCandidatesWake:
+			requested = true
+		default:
+		}
 		if requested {
 			var retryIDs []string
 			if retryUnavailable {
@@ -797,8 +809,8 @@ func readAdapterCapabilities(ctx context.Context, folder string, factories map[s
 		app := factories[id]()
 		probe, cancel := context.WithTimeout(ctx, 15*time.Second)
 		caps, err := app.Capabilities(probe)
-		if err == nil {
-			err = probe.Err()
+		if probeErr := probe.Err(); probeErr != nil {
+			err = probeErr
 		}
 		cancel()
 		if err != nil {

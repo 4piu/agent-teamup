@@ -51,12 +51,20 @@ func (a *recoveringRefreshApp) waitRead(ctx context.Context, kind string) error 
 
 type unavailableRefreshRoom struct {
 	*serviceRoom
-	caps   chan teamup.HostCapabilityReport
-	pulses chan struct{}
+	caps          chan teamup.HostCapabilityReport
+	pulses        chan struct{}
+	releaseReport <-chan struct{}
 }
 
-func (r *unavailableRefreshRoom) PutHostReport(_ context.Context, report teamup.HostCapabilityReport) error {
+func (r *unavailableRefreshRoom) PutHostReport(ctx context.Context, report teamup.HostCapabilityReport) error {
 	r.caps <- report
+	if r.releaseReport != nil && report.Adapters[0].Available {
+		select {
+		case <-r.releaseReport:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	return nil
 }
 
@@ -142,5 +150,65 @@ func TestRequestedCandidateRefreshRetriesUnavailableApps(t *testing.T) {
 			case <-time.After(150 * time.Millisecond):
 			}
 		})
+	}
+}
+
+func TestRefreshWakeQueuedAtReadCompletionJoinsPendingRound(t *testing.T) {
+	frozenClock(t)
+	b, base, _ := serviceFixture(t)
+	app := &recoveringRefreshApp{recoverOn: 2, entered: make(chan string, 8), resume: make(chan struct{}, 8)}
+	releaseReport := make(chan struct{})
+	room := &unavailableRefreshRoom{
+		serviceRoom: base, caps: make(chan teamup.HostCapabilityReport, 8),
+		pulses: make(chan struct{}, 8), releaseReport: releaseReport,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, b, room, func() adapter.Adapter { return app }) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := receive(t, done); err != nil {
+			t.Error(err)
+		}
+	})
+	watch := receive(t, room.watch)
+	_ = receive(t, room.caps)
+	request := func(sequence int64) {
+		watch(teamup.Event{EventType: "host.candidates_requested", Sequence: sequence})
+	}
+	expectRead := func(want string) {
+		t.Helper()
+		if got := receive(t, app.entered); got != want {
+			t.Fatalf("read %q, want %q", got, want)
+		}
+	}
+
+	request(1)
+	expectRead("capabilities")
+	app.resume <- struct{}{}
+	expectRead("candidates")
+	request(2)
+	// Let the service loop record the request while the first read is blocked.
+	for range 3 {
+		receive(t, room.pulses)
+	}
+	app.resume <- struct{}{}
+	if report := receive(t, room.caps); !report.Adapters[0].Available {
+		t.Fatalf("expected the completed read's recovered app: %+v", report)
+	}
+
+	// The completion handler is still sending the first report. This wake joins
+	// the already pending request before the handler starts the follow-up read.
+	request(3)
+	close(releaseReport)
+	expectRead("candidates")
+	for range 2 {
+		receive(t, room.pulses)
+	}
+	app.resume <- struct{}{}
+	select {
+	case got := <-app.entered:
+		t.Fatalf("third refresh started an unexpected %s read", got)
+	case <-time.After(150 * time.Millisecond):
 	}
 }
