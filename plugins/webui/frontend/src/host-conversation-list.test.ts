@@ -12,7 +12,7 @@ const hostWith = (...candidates: string[]): WorkerHost => ({ host_id: "svc_h", d
 const templates = { codex: { adapter: "codex-app-server", model: "listed" } };
 let cleanup = () => { };
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
-async function mount(refresh: () => unknown) {
+async function mount(refresh: () => unknown, mode: "create" | "add_existing" = "add_existing") {
     let hosts = [hostWith("c1", "c2")];
     const fetchJSON = vi.fn(async (path: string): Promise<unknown> => {
         if (path === "/api/v1/hosts") return { hosts };
@@ -24,16 +24,29 @@ async function mount(refresh: () => unknown) {
     document.body.append(element);
     const root = createRoot(element);
     cleanup = () => { act(() => root.unmount()); controller.stop(); element.remove(); };
-    await act(async () => root.render(createElement(AddAgentForm, { controller, onClose: () => { }, mode: "add_existing" })));
+    await act(async () => root.render(createElement(AddAgentForm, { controller, onClose: () => { }, mode })));
     return { fetchJSON, controller, element, setHosts: (next: WorkerHost[]) => { hosts = next; } };
 }
 const select = (element: HTMLElement) => Array.from(element.querySelectorAll("label")).find(item => item.firstChild?.textContent === "Conversation")!.querySelector("select")!;
 const refreshCalls = (fetchJSON: ReturnType<typeof vi.fn>) => fetchJSON.mock.calls.filter(call => call[0] === "/api/v1/hosts/svc_h/candidates:refresh");
-it("asks for a fresh list once per opening, as a POST", async () => {
-    const { fetchJSON, controller } = await mount(() => undefined);
+it.each(["create", "add_existing"] as const)("%s asks for a fresh list once per opening, as a POST", async mode => {
+    const { fetchJSON, controller } = await mount(() => undefined, mode);
     await act(async () => { await controller.workers.refreshHosts(); });
     expect(refreshCalls(fetchJSON)).toHaveLength(1);
     expect(refreshCalls(fetchJSON)[0][1]).toMatchObject({ method: "POST" });
+    cleanup();
+    const reopened = await mount(() => undefined, mode);
+    expect(refreshCalls(reopened.fetchJSON)).toHaveLength(1);
+});
+it("a pending or failed refresh adds no status in Create", async () => {
+    let reject!: (error: Error) => void;
+    const pending = new Promise<void>((_, refuse) => { reject = refuse; });
+    const {element, fetchJSON} = await mount(() => pending, "create");
+    const status = element.querySelector(".agent-choice-status[role=status]")!;
+    expect(status.textContent).toBe("");
+    expect(refreshCalls(fetchJSON)).toHaveLength(1);
+    await act(async () => reject(new Error("409")));
+    expect(status.textContent).toBe("");
 });
 it("replaces the choices on a host hint, keeps a still-listed choice and unchooses a removed one", async () => {
     const { controller, element, setHosts } = await mount(() => undefined);

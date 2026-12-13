@@ -3,7 +3,7 @@ import { createElement, act } from "react";
 import {readFileSync} from "node:fs";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { AddAgentForm, availableTemplates, unavailableApps, initialModel, memberDetailsProblem } from "./add-agent";
+import { AddAgentForm, initialModel, memberDetailsProblem } from "./add-agent";
 import { RoomController } from "./state";
 import type { RoomTransport } from "./transport";
 import { TransportResponseLostError } from "./transport";
@@ -11,19 +11,17 @@ import type { HostAdapter, WorkerCommand, WorkerHost } from "./types";
 const adapter: HostAdapter = { adapter: "claude-stream-json", available: true, capabilities: {compact: false, stop_task: false, change_model: true}, models: [{ model: "listed", efforts: ["high", "low"] }], default_model: "listed", default_effort: "high", remove_options: ["keep"], candidates: [{ conversation: "native_1", title: "Existing work", folder: "/native" }] };
 const host: WorkerHost = { host_id: "svc_h", display_name: "Local", report: { default_folder: "/project", adapters: [adapter] }, reported_at: "2026-10-29T14:00:00Z" };
 const templates = { second: { adapter: "claude-stream-json", model: "listed", reasoning_effort: "high" }, first: { adapter: "codex-app-server", model: "other" } };
-it("unavailable app messages follow first template order without duplicates", () => {
- const claude = {...adapter, available: false, unavailable_reason: "Claude unavailable."};
- const codex = {...adapter, adapter: "codex-app-server" as const, available: false, unavailable_reason: "Codex unavailable."};
- const current = {...host, report: {...host.report!, adapters: [codex, claude]}};
- expect(unavailableApps(templates, host)).toBe("");
- expect(unavailableApps(templates, {...current, report: {...current.report, adapters: [claude]}})).toBe("Claude unavailable. Trying again…");
- expect(unavailableApps(templates, current)).toBe("Claude unavailable. Trying again… Codex unavailable. Trying again…");
- expect(unavailableApps({...templates, third: templates.second}, current)).toBe("Claude unavailable. Trying again… Codex unavailable. Trying again…");
+const signedOut = "Codex isn't signed in. Sign in to Codex, then try again.";
+const noModels = "Couldn't read Claude Code's models. Try again in a moment.";
+const codex: HostAdapter = {...adapter, adapter: "codex-app-server", models: [{model: "other", efforts: []}]};
+const unavailable = (app: HostAdapter, reason: string): HostAdapter => ({
+    ...app, available: false, unavailable_reason: reason, models: [], candidates: [],
 });
+const hostWith = (...adapters: HostAdapter[]): WorkerHost => ({...host, report: {...host.report!, adapters}});
 const command: WorkerCommand = { command_id: "wcmd_a", member_id: "mem_a", kind: "create", args: {}, sender: { kind: "operator", member_id: null }, state: "pending", result_text: null, created_at: "2026-10-29T14:00:00Z", finished_at: null };
 let cleanup = () => { };
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
-it("uses template key order and only listed model/effort defaults", () => { expect(availableTemplates(templates, host).map(item => item.key)).toEqual(["second"]); expect(initialModel(templates.second as never, adapter)).toEqual({ model: "listed", effort: "high" }); expect(initialModel({ adapter: adapter.adapter, model: "missing", reasoning_effort: "high" }, adapter)).toEqual({ model: "", effort: "" }); });
+it("uses only listed model/effort defaults", () => { expect(initialModel(templates.second as never, adapter)).toEqual({ model: "listed", effort: "high" }); expect(initialModel({ adapter: adapter.adapter, model: "missing", reasoning_effort: "high" }, adapter)).toEqual({ model: "", effort: "" }); });
 it.each(["界".repeat(50), "界".repeat(64), "😀".repeat(64)])("accepts valid Unicode worker names: %s", name => {
     expect(memberDetailsProblem(name, "")).toBeUndefined();
 });
@@ -31,7 +29,7 @@ it.each(["a".repeat(65), "a\u0000b", "a\u0085b"])("refuses invalid worker names 
     expect(memberDetailsProblem(name, "")).toBe("Names must be 1–64 characters with no control characters.");
 });
 async function mount(hosts = [host], pending: {hostResult?: Promise<unknown>; configResult?: Promise<unknown>} = {}, mode: "create" | "add_existing" = "create") {
-    const fetchJSON = vi.fn(async (path: string, init?: RequestInit): Promise<unknown> => path === "/api/v1/hosts" ? pending.hostResult ?? { hosts } : path === "/api/v1/config" ? pending.configResult ?? { revision: "r1", entries: [], templates, plugins: {}, problems: [] } : path === "/api/v1/workers" ? { member_id: "mem_a", command } : command);
+    const fetchJSON = vi.fn(async (path: string, init?: RequestInit): Promise<unknown> => path === "/api/v1/hosts" ? pending.hostResult ?? { hosts } : path === "/api/v1/config" ? pending.configResult ?? { revision: "r1", entries: [], templates, plugins: {}, problems: [] } : path === "/api/v1/workers" ? { member_id: "mem_a", command } : path.endsWith("/candidates:refresh") ? undefined : command);
     const controller = new RoomController({ fetchJSON, later: () => 1, cancelLater: () => { } } as unknown as RoomTransport), element = document.createElement("div");
     document.body.append(element);
     const root = createRoot(element), done = vi.fn();
@@ -59,16 +57,58 @@ for (const mode of ["create", "add_existing"] as const) {
         expect(element.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
     });
 
-    it.each([true, false])(`${mode} places host reasons according to whether an app is available (%s)`, async available => {
-        const claude = available ? adapter : {...adapter, available: false, unavailable_reason: "Claude unavailable."};
-        const codex = {...adapter, adapter: "codex-app-server" as const, available: false, unavailable_reason: "Codex unavailable."};
-        const {element} = await mount([{...host, report: {...host.report!, adapters: [claude, codex]}}], {}, mode);
-        const status = element.querySelector('[role="status"]')!;
-        expect(status.textContent).toContain(available
-            ? "Codex unavailable. Trying again…"
-            : "Claude unavailable. Trying again… Codex unavailable. Trying again…");
-        const choices = status.parentElement!;
-        expect(available ? choices.lastElementChild : choices.firstElementChild).toBe(status);
+    it.each([true, false])(`${mode} lists unavailable templates with their reasons (%s available)`, async available => {
+        const claude = available ? adapter : unavailable(adapter, noModels);
+        const configResult = Promise.resolve({
+            revision: "r1", entries: [], plugins: {}, problems: [],
+            templates: {first: templates.first, second: templates.second, third: templates.second, fourth: templates.first, absent: {adapter: "opencode-service"}},
+        });
+        const {element} = await mount([hostWith(claude, unavailable(codex, signedOut))], {configResult}, mode);
+        const picker = label(element, "Template").querySelector("select")!;
+        expect(picker.disabled).toBe(false);
+        expect(Array.from(picker.options, option => [option.text, option.disabled])).toEqual(available ? [
+            ["second", false], ["third", false], [`first · ${signedOut}`, true], [`fourth · ${signedOut}`, true],
+        ] : [
+            ["Choose a template", true], [`first · ${signedOut}`, true], [`second · ${noModels}`, true],
+            [`third · ${noModels}`, true], [`fourth · ${signedOut}`, true],
+        ]);
+        expect(picker.value).toBe(available ? "second" : "");
+        expect(element.querySelector('[role="status"]')!.textContent).toBe(available ? "" : "No template uses an app on this machine.");
+        expect(element.querySelector(".agent-app")!.textContent).toBe(available ? "App: Claude Code" : "App: Unavailable");
+    });
+
+    it(`${mode} unchooses a lost app without replacing it with another available app`, async () => {
+        const pending = {hostResult: Promise.resolve({hosts: [hostWith(adapter, unavailable(codex, signedOut))]})};
+        const {element, controller} = await mount([], pending, mode);
+        const update = async (...adapters: HostAdapter[]) => {
+            pending.hostResult = Promise.resolve({hosts: [hostWith(...adapters)]});
+            await act(async () => controller.workers.refreshHosts());
+        };
+        const picker = label(element, "Template").querySelector("select")!;
+        const submit = element.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+        await input(element, "Name", "Ada");
+        const dependent = label(element, mode === "create" ? "Model" : "Conversation").querySelector("select")!;
+        if (mode === "add_existing") await act(async () => {
+            dependent.value = "native_1";
+            dependent.dispatchEvent(new Event("change", {bubbles: true}));
+        });
+        expect(submit.disabled).toBe(false);
+        await update(adapter, codex);
+        expect(picker.value).toBe("second");
+        await update(unavailable(adapter, noModels), codex);
+        expect(picker.value).toBe("");
+        expect(picker.selectedOptions[0].text).toBe("Choose a template");
+        expect(picker.disabled).toBe(false);
+        expect(dependent.disabled).toBe(true);
+        expect(dependent.value).toBe("");
+        expect(element.querySelector(".agent-app")!.textContent).toBe("App: Unavailable");
+        expect(submit.disabled).toBe(true);
+        await update(unavailable(adapter, noModels), codex);
+        expect(picker.value).toBe("");
+        await update(adapter, codex);
+        expect(picker.value).toBe("second");
+        expect(dependent.value).toBe(mode === "create" ? "listed" : "");
+        expect(submit.disabled).toBe(mode === "add_existing");
     });
 
     async function readyForm() {
@@ -170,7 +210,7 @@ it("retries both reads after failure at five seconds and cancels its timer on cl
     expect(warn.mock.calls.flat()).toContain(failure);
     await input(element,"Name","Preserved");
     pending.hostResult=Promise.resolve({hosts:[host]});
-    await act(async()=>vi.advanceTimersByTimeAsync(4999)); expect(fetchJSON).toHaveBeenCalledTimes(2);
+    await act(async()=>vi.advanceTimersByTimeAsync(4999)); expect(fetchJSON.mock.calls.filter(([path])=>!path.endsWith("/candidates:refresh"))).toHaveLength(2);
     await act(async()=>vi.advanceTimersByTimeAsync(1));
     expect(fetchJSON.mock.calls.filter(([path])=>path==="/api/v1/hosts")).toHaveLength(2);
     expect(fetchJSON.mock.calls.filter(([path])=>path==="/api/v1/config")).toHaveLength(2);
@@ -226,12 +266,15 @@ it("host loss after admission keeps the original pending command and frozen entr
 });
 
 it("capability replacement cannot unmount an admitted entry",async()=>{
- const {element,fetchJSON,controller}=await mount();await input(element,"Name","Ada");
+ const {element,fetchJSON,controller}=await mount([hostWith(adapter, unavailable(codex, signedOut))]);await input(element,"Name","Ada");
  await act(async()=>element.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
  const previous=fetchJSON.getMockImplementation()!;
  fetchJSON.mockImplementation((path,init)=>path==="/api/v1/hosts"?Promise.resolve({hosts:[{...host,report:{default_folder:"/new",adapters:[]}}]}):previous(path,init));
  await act(async()=>controller.workers.refreshHosts());
  expect(element.textContent).toContain("Creating Ada… Waiting for the agent manager");expect(label(element,"Folder").querySelector("input")!.value).toBe("/project");
+ const picker = label(element, "Template").querySelector("select")!;
+ expect(picker.value).toBe("second");
+ expect(Array.from(picker.options, option => [option.text, option.disabled])).toEqual([["second", false], [`first · ${signedOut}`, true]]);
 });
 
 it.each(["create","add_existing"] as const)("seam %s Description counts code points and disables with exact refusal",async mode=>{
@@ -298,15 +341,6 @@ it.each(["create", "add_existing"] as const)("%s reserves auto-compact and both 
     expect(Array.from(element.querySelectorAll('[role="alert"]'))).toEqual(lines);
     expect(lines.map(line => line.textContent)).toEqual(["", "", ""]);
 });
-
-it("lists templates only for adapters whose current report is available true", () => {
- const codex:HostAdapter={...adapter,adapter:"codex-app-server",available:false,unavailable_reason:"Couldn't read Codex's models."};
- const current={...host,report:{...host.report!,adapters:[adapter,codex]}};
- expect(availableTemplates(templates,current).map(t=>t.key)).toEqual(["second"]);
- current.report.adapters=[{...adapter,available:false},{...codex,available:true}];
- expect(availableTemplates(templates,current).map(t=>t.key)).toEqual(["first"]);
-});
-
 
 it("pins the failed-create result outside choices and before actions", async () => {
     const {element, fetchJSON} = await mount();
