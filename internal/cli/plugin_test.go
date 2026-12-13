@@ -6,9 +6,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/plugins/webserver"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
@@ -192,6 +196,58 @@ func assertPluginJSONError(t *testing.T, args []string, wantExit int, wantCode, 
 	}
 	if redacted != "" && strings.Contains(stderr.String(), redacted) {
 		t.Fatalf("diagnostic leaked %q: %s", redacted, stderr.String())
+	}
+}
+
+func TestPluginStatusShowsWebListener(t *testing.T) {
+	t.Chdir(t.TempDir())
+	selected, err := project.Init(t.Context(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory := webserver.DataDirectory(selected.Root)
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lockDirectory := directory
+	if runtime.GOOS == "windows" {
+		lockDirectory, err = localruntime.PrepareProjectLocks(selected.Root, selected.Binding.ProjectID)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	lock, err := localruntime.TryAcquireLifecycleLock(filepath.Join(lockDirectory, "webui-server.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	statusLock, err := webserver.AcquireStatusLock(t.Context(), directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer statusLock.Release()
+
+	now := time.Now()
+	const listen = "0.0.0.0:42353"
+	if err := webserver.WriteStatus(directory, webserver.Document{
+		FormatVersion: 1, PID: os.Getpid(), Listen: listen, Address: "http://127.0.0.1:42353/", StartedAt: now,
+		Pairing: webserver.Pairing{State: "locked", Until: now.Add(time.Minute)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	plugin := map[string]any{"plugin_id": "teamup.webui", "component_kind": "client"}
+	var stdout, stderr bytes.Buffer
+	list := map[string]any{"plugins": []any{plugin}}
+	if code := writeProjectPluginHuman(&stdout, &stderr, "status", list); code != ExitOK ||
+		stdout.String() != "teamup.webui\tRunning on "+listen+"\tnone\n" {
+		t.Errorf("list: exit %d, output %q, diagnostic %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	detail := map[string]any{"plugin": plugin}
+	if code := writeProjectPluginHuman(&stdout, &stderr, "status", detail); code != ExitOK ||
+		!strings.Contains(stdout.String(), "State: Running on "+listen+"\n") {
+		t.Errorf("detail: exit %d, output %q, diagnostic %q", code, stdout.String(), stderr.String())
 	}
 }
 

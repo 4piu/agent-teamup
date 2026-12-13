@@ -273,7 +273,7 @@ func (client *chatAPIClient) enablePluginAtRevision(ctx context.Context, operato
 	return output, err
 }
 
-func localPluginWebAddress() string {
+func localPluginWebListener() string {
 	paths, err := runtimecore.ProjectPaths(context.Background(), "")
 	if err != nil {
 		return ""
@@ -282,7 +282,7 @@ func localPluginWebAddress() string {
 	if err != nil || status == nil {
 		return ""
 	}
-	return status.Address
+	return status.Listen
 }
 
 func pluginStatusFromOutput(plugin map[string]any) plugins.PluginStatus {
@@ -300,11 +300,11 @@ func pluginStatusFromOutput(plugin map[string]any) plugins.PluginStatus {
 }
 
 func pluginStatusWords(status plugins.PluginStatus) string {
-	address := ""
+	listen := ""
 	if status.PluginID == "teamup.webui" && status.ComponentKind == plugins.ComponentClient {
-		address = localPluginWebAddress()
+		listen = localPluginWebListener()
 	}
-	return plugins.PluginStateWords(status, address)
+	return plugins.PluginStateWords(status, listen)
 }
 
 func writeProjectPluginHuman(stdout, stderr io.Writer, operation string, output map[string]any) int {

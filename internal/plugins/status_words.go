@@ -1,8 +1,8 @@
 package plugins
 
 // PluginStateWords describes the plugin's enablement and runtime state.
-// A non-empty webAddress means the local Web UI server is running.
-func PluginStateWords(status PluginStatus, webAddress string) string {
+// A non-empty webListen means the local Web UI server is running.
+func PluginStateWords(status PluginStatus, webListen string) string {
 	switch {
 	case status.RuntimeReason == "stop_unconfirmed":
 		return "Stopping — the old process isn't confirmed gone, so nothing was started"
@@ -10,8 +10,8 @@ func PluginStateWords(status PluginStatus, webAddress string) string {
 		if status.PluginID != "teamup.webui" {
 			return "Started from the terminal"
 		}
-		if webAddress != "" {
-			return "Running at " + webAddress
+		if webListen != "" {
+			return "Running on " + webListen
 		}
 		return "Stopped"
 	case !status.Enabled:

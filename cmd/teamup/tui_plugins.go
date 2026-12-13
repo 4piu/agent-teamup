@@ -85,7 +85,7 @@ func (m *tuiModel) currentPlugin() *plugins.PluginStatus {
 }
 
 func (m *tuiModel) pluginWords(plugin plugins.PluginStatus) string {
-	address := ""
+	listen := ""
 	if plugin.ComponentKind == plugins.ComponentClient {
 		if plugin.PluginID == "teamup.webui" {
 			if m.firstReads&tuiReadWeb != 0 {
@@ -95,7 +95,7 @@ func (m *tuiModel) pluginWords(plugin plugins.PluginStatus) string {
 				return "Couldn't read web page server status: " + tuiReason(m.data.webErr.Error(), m.data.webErr)
 			}
 			if m.data.web.State == "running" {
-				address = m.data.web.Address
+				listen = m.data.web.Listen
 			}
 		}
 	} else {
@@ -106,7 +106,7 @@ func (m *tuiModel) pluginWords(plugin plugins.PluginStatus) string {
 			return "—"
 		}
 	}
-	return plugins.PluginStateWords(plugin, address)
+	return plugins.PluginStateWords(plugin, listen)
 }
 
 func (m *tuiModel) pluginRows() []tuiRow {
