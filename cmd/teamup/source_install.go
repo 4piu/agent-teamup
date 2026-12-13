@@ -232,7 +232,6 @@ func installFrom(selected project.Project, o fromOptions) error {
 		}
 	}
 	bundles := map[string]string{}
-	manifests := map[string]pluginmanifest.Manifest{}
 	var pluginIDs []string
 	for _, p := range plugins {
 		b, err := buildPlugin(ctx, stage, buildRoot, p)
@@ -245,7 +244,6 @@ func installFrom(selected project.Project, o fromOptions) error {
 		}
 		pluginIDs = append(pluginIDs, manifest.PluginID)
 		bundles[p] = b
-		manifests[p] = manifest
 	}
 	dirty := source.dirty
 	paths, err := localruntime.ResolvePathsForLock(selected.Root, selected.Binding.ProjectID)
@@ -265,17 +263,6 @@ func installFrom(selected project.Project, o fromOptions) error {
 	} else if err != nil {
 		return err
 	}
-	var socketPath string
-	for _, manifest := range manifests {
-		if _, installed := pending.Plugins[manifest.PluginID]; installed || manifest.ComponentKind == pluginmanifest.ComponentClient {
-			continue
-		}
-		socketPath, err = firstInstallSocket(ctx, selected.Root)
-		if err != nil {
-			return err
-		}
-		break
-	}
 	if err := plugininstall.CheckSettingsFileNames(pending.Plugins, pluginIDs...); err != nil {
 		return err
 	}
@@ -290,7 +277,7 @@ func installFrom(selected project.Project, o fromOptions) error {
 		restoreErr := backup.restore(selected.Root)
 		coreErr := coreinstall.RollbackTransaction(selected.Root)
 		if restoreErr != nil || coreErr != nil {
-			return fmt.Errorf("%v (rollback: restore=%v core=%v)", cause, restoreErr, coreErr)
+			return fmt.Errorf("%w (rollback: restore=%v core=%v)", cause, restoreErr, coreErr)
 		}
 		return cause
 	}
@@ -305,13 +292,17 @@ func installFrom(selected project.Project, o fromOptions) error {
 		}
 		pending.Core = toolchain.Core{Source: "dir", SourceRef: source.path, Origin: toolchain.Origin{Kind: "dir", Path: source.path, Commit: &source.commit, Dirty: &dirty}, Version: identity.Version, Commit: identity.Commit, BuildTime: identity.BuildTime, ExecutableSHA256: digest}
 	}
-	pluginResults := make(map[string]plugininstall.Result, len(plugins))
+	var pluginResults []plugininstall.Result
+	var firstTurnOns []string
 	for _, p := range plugins {
-		result, err := plugininstall.PublishBundleLocked(ctx, selected.Root, bundles[p], plugininstall.Source{Kind: "dir", Reference: source.path, Commit: source.commit, Dirty: &dirty}, socketPath == "", &pending)
+		result, err := plugininstall.PublishBundleLocked(ctx, selected.Root, bundles[p], plugininstall.Source{Kind: "dir", Reference: source.path, Commit: source.commit, Dirty: &dirty}, &pending)
 		if err != nil {
 			return rollback(err)
 		}
-		pluginResults[p] = result
+		pluginResults = append(pluginResults, result)
+		if result.FirstInstall && result.ComponentKind != pluginmanifest.ComponentClient {
+			firstTurnOns = append(firstTurnOns, result.PluginID)
+		}
 	}
 	if testFailure("after_plugins_published") {
 		return rollback(errors.New("injected install failure at after_plugins_published"))
@@ -325,16 +316,16 @@ func installFrom(selected project.Project, o fromOptions) error {
 			return rollback(errors.New("injected install failure at core_activate"))
 		}
 	}
-	if err := toolchain.Commit(selected.Root, pending); err != nil {
-		return rollback(err)
-	}
-	if testFailure("record_write") {
-		return rollback(errors.New("injected install failure at record_write"))
-	}
-	if o.core {
-		if err := coreinstall.FinishTransaction(selected.Root); err != nil {
-			return rollback(err)
+	if err := toolchain.CommitPluginSelections(selected.Root, pending, firstTurnOns, func() error {
+		if testFailure("record_write") {
+			return errors.New("injected install failure at record_write")
 		}
+		if o.core {
+			return coreinstall.FinishTransaction(selected.Root)
+		}
+		return nil
+	}); err != nil {
+		return rollback(err)
 	}
 	plugininstall.MaintainLocked(ctx, selected.Root, os.Stderr)
 	out := os.Stdout
@@ -344,12 +335,8 @@ func installFrom(selected project.Project, o fromOptions) error {
 	}
 	for _, p := range plugins {
 		fmt.Fprintf(out, "Installed %s from %s at %.12s%s.\n", p, source.path, source.commit, dirtySuffix(source.dirty))
-		result := pluginResults[p]
-		if result.FirstInstall && result.ComponentKind != pluginmanifest.ComponentClient {
-			reportInstallEnablement(out, result.DisplayName, enableInstalledPlugin(ctx, result.PluginID, socketPath))
-		}
 	}
-	return nil
+	return applyInstallTurnOns(ctx, out, selected.Root, pluginResults)
 }
 
 func testFailure(point string) bool {

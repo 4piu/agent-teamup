@@ -38,6 +38,10 @@ func write(root string, doc Document, exclusive bool) error {
 	if len(encoded) > maxDocumentBytes {
 		return errors.New("toolchain exceeds size limit")
 	}
+	return writeAtomic(path, encoded, exclusive)
+}
+
+func writeAtomic(path string, encoded []byte, exclusive bool) error {
 	dir := filepath.Dir(path)
 	temp, err := project.CreatePrivateTemp(dir, ".toolchain.tmp-")
 	if err != nil {
@@ -81,4 +85,29 @@ func Commit(root string, doc Document) error {
 	defer unlock()
 	_, err = os.Lstat(Path(root))
 	return write(root, doc, errors.Is(err, os.ErrNotExist))
+}
+
+// CommitPluginSelections publishes the source install and its first turn-ons.
+func CommitPluginSelections(root string, doc Document, first []string, finalize func() error) error {
+	unlock, err := lock(root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	original, err := Read(root)
+	creating := errors.Is(err, os.ErrNotExist)
+	if err != nil && !creating {
+		return err
+	}
+	restore, err := prepareTurnOns(root, original, doc, first)
+	if err == nil {
+		err = write(root, doc, creating)
+	}
+	if err == nil {
+		err = finalize()
+	}
+	if err != nil && restore != nil {
+		return errors.Join(err, restore())
+	}
+	return err
 }

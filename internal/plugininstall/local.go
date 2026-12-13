@@ -69,20 +69,19 @@ func InstallBundleLocked(ctx context.Context, root, bundle string, source Source
 	return installBundle(ctx, root, bundle, source, true, false, nil)
 }
 
-// InstallBundleForStoppedRoomLocked selects the bundle and records a first
-// install's pending enablement in the same commit. The caller holds the
-// lifecycle lock and has confirmed that the room is stopped.
-func InstallBundleForStoppedRoomLocked(ctx context.Context, root, bundle string, source Source) (Result, error) {
+// InstallBundleWithTurnOnLocked records the first turn-on before selecting the
+// bundle. The caller holds the lifecycle lock.
+func InstallBundleWithTurnOnLocked(ctx context.Context, root, bundle string, source Source) (Result, error) {
 	return installBundle(ctx, root, bundle, source, true, true, nil)
 }
 
 // PublishBundleLocked publishes a bundle and updates only the caller's pending
 // document. The caller commits that complete document once after all parts.
-func PublishBundleLocked(ctx context.Context, projectRoot, bundlePath string, sourceInfo Source, pendingEnable bool, document *toolchain.Document) (Result, error) {
+func PublishBundleLocked(ctx context.Context, projectRoot, bundlePath string, sourceInfo Source, document *toolchain.Document) (Result, error) {
 	if document == nil {
 		return Result{}, errors.New("nil deferred toolchain document")
 	}
-	return installBundle(ctx, projectRoot, bundlePath, sourceInfo, true, pendingEnable, document)
+	return installBundle(ctx, projectRoot, bundlePath, sourceInfo, true, false, document)
 }
 
 func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceInfo Source, lifecycleLockHeld, pendingEnable bool, deferred *toolchain.Document) (Result, error) {
@@ -315,8 +314,6 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 			document.PluginRevisions = map[string]int64{}
 		}
 		next.Revision = previous + 1
-		next.PendingEnable = manifest.ComponentKind != plugins.ComponentClient &&
-			(current.PendingEnable || !selected && pendingEnable)
 		document.PluginRevisions[manifest.PluginID] = next.Revision
 		document.Plugins[manifest.PluginID] = next
 		result.Revision, result.Changed = next.Revision, true
@@ -325,7 +322,11 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	if deferred != nil {
 		err = apply(deferred)
 	} else {
-		err = toolchain.Update(projectRoot, apply)
+		var firstTurnOnID string
+		if pendingEnable && manifest.ComponentKind != plugins.ComponentClient {
+			firstTurnOnID = manifest.PluginID
+		}
+		err = toolchain.UpdatePluginSelection(projectRoot, firstTurnOnID, apply)
 	}
 	if err != nil {
 		return Result{}, err

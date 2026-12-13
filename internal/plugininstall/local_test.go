@@ -61,36 +61,38 @@ func TestInstallLocalExactSelectionAndRevision(t *testing.T) {
 	}
 }
 
-func TestStoppedRoomInstallRecordsOnlyNewSelectionForEnablement(t *testing.T) {
+func TestFirstInstallRecordsTurnOnUntilTheRoomConfirmsIt(t *testing.T) {
 	root := testProject(t)
 	first := testBundle(t, "1.0.0")
 	second := testBundle(t, "2.0.0")
 
 	install := func(bundle string, wantNew, wantPending bool) {
 		t.Helper()
-		result, err := InstallBundleForStoppedRoomLocked(t.Context(), root, bundle, Source{Kind: "local", Reference: bundle})
+		result, err := InstallBundleWithTurnOnLocked(t.Context(), root, bundle, Source{Kind: "local", Reference: bundle})
 		if err != nil {
 			t.Fatal(err)
 		}
-		document, err := toolchain.Read(root)
+		pending, err := toolchain.PendingTurnOns(root)
 		if err != nil {
 			t.Fatal(err)
 		}
-		selection := document.Plugins[result.PluginID]
-		if result.FirstInstall != wantNew || selection.PendingEnable != wantPending {
-			t.Fatalf("first install = %t, pending enable = %t; want %t, %t", result.FirstInstall, selection.PendingEnable, wantNew, wantPending)
+		_, waiting := pending[result.PluginID]
+		if result.FirstInstall != wantNew || waiting != wantPending {
+			t.Fatalf("first install = %t, pending turn-on = %t; want %t, %t", result.FirstInstall, waiting, wantNew, wantPending)
 		}
 	}
 
 	install(first, true, true)
+	install(first, false, true)
 	install(second, false, true)
-	if err := toolchain.Update(root, func(document *toolchain.Document) error {
-		selection := document.Plugins["fixture.service"]
-		selection.PendingEnable = false
-		document.Plugins["fixture.service"] = selection
-		return nil
-	}); err != nil {
+	pending, err := toolchain.PendingTurnOns(root)
+	if err != nil {
 		t.Fatal(err)
+	}
+	const id = "fixture.service"
+	completed, err := toolchain.ChangePendingTurnOn(root, id, pending[id], nil)
+	if err != nil || !completed {
+		t.Fatalf("clear recorded turn-on: %t, %v", completed, err)
 	}
 	install(first, false, false)
 }

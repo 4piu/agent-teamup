@@ -211,6 +211,17 @@ func Ensure(ctx context.Context, start string) (Status, error) {
 // with the project root and job membership when the server is ready.
 // In foreground mode, Up then waits for a child it started to exit.
 func Up(ctx context.Context, start string, foreground bool, onReady func(root string, jobBound bool)) (Status, error) {
+	return UpWithReady(ctx, start, foreground, func(root string, status Status) error {
+		if onReady != nil {
+			onReady(root, status.JobBound)
+		}
+		return nil
+	})
+}
+
+// UpWithReady permits the launcher to complete operator startup before
+// reporting readiness or waiting for a foreground child.
+func UpWithReady(ctx context.Context, start string, foreground bool, onReady func(string, Status) error) (Status, error) {
 	resolved, err := resolveLifecycle(ctx, start)
 	if err != nil {
 		return Status{}, err
@@ -219,13 +230,19 @@ func Up(ctx context.Context, start string, foreground bool, onReady func(root st
 	if err != nil {
 		return status, err
 	}
-	if onReady != nil {
-		onReady(resolved.project.Root, status.JobBound)
+	if child != nil {
+		defer child.parentPipe.Close()
+	}
+	if err := onReady(resolved.project.Root, status); err != nil {
+		if child != nil {
+			child.parentPipe.Close()
+			_ = parentexit.WaitOwned(child.Cmd)
+		}
+		return status, err
 	}
 	if child == nil || !foreground {
 		return status, nil
 	}
-	defer child.parentPipe.Close()
 	err = parentexit.WaitOwned(child.Cmd)
 	if err == nil {
 		status = statusUnlocked(resolved)
@@ -494,7 +511,8 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 		return Status{}, nil, err
 	}
 	plugininstall.MaintainLocked(ctx, resolved.project.Root, os.Stderr)
-	executable, err := selectedCoreExecutable(resolved.project.Root, resolved.project.Binding.ProjectID)
+	launcherCore, _ := ctx.Value(launcherCoreContext{}).(string)
+	executable, err := selectedCoreExecutable(resolved.project.Root, resolved.project.Binding.ProjectID, launcherCore)
 	if err != nil {
 		return Status{}, nil, err
 	}
@@ -1012,12 +1030,26 @@ func boolEnvironment(value bool) string {
 	return "0"
 }
 
-func selectedCoreExecutable(projectRoot, projectID string) (string, error) {
+type launcherCoreContext struct{}
+
+// WithLauncherCore lets a launcher start the same verified executable it
+// would otherwise dispatch to. Direct core calls still verify themselves.
+func WithLauncherCore(ctx context.Context, executable string) context.Context {
+	return context.WithValue(ctx, launcherCoreContext{}, executable)
+}
+
+func selectedCoreExecutable(projectRoot, projectID, launcherCore string) (string, error) {
 	bin := filepath.Join(projectRoot, ".teamup", "programs", "core")
 	selected := filepath.Join(bin, toolchain.ProgramName("teamup-core"))
 	launch, err := toolchain.CoreForLaunch(projectRoot, selected)
 	if err != nil {
 		return "", fmt.Errorf("verify selected project executable: %w", err)
+	}
+	if launcherCore != "" {
+		if launcherCore != launch {
+			return "", errors.New("project core selection changed before startup")
+		}
+		return launch, nil
 	}
 	current, err := os.Executable()
 	if err != nil {

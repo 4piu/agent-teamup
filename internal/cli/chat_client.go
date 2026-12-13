@@ -26,6 +26,9 @@ func ensureChatClient(ctx context.Context) (*chatAPIClient, error) {
 		}
 		return nil, errors.New("could not activate the project server")
 	}
+	if err := applyLauncherTurnOns(ctx, status.SocketPath); err != nil {
+		return nil, err
+	}
 	return newChatAPIClient(status.SocketPath, chatIntentUse), nil
 }
 
@@ -41,6 +44,9 @@ func probeChatClient(ctx context.Context) (*chatAPIClient, error) {
 			return nil, err
 		}
 		return nil, fmt.Errorf("could not reach the project server: %w", err)
+	}
+	if err := applyLauncherTurnOns(ctx, status.SocketPath); err != nil {
+		return nil, err
 	}
 	return newChatAPIClient(status.SocketPath, chatIntentPassive), nil
 }

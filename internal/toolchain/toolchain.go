@@ -60,7 +60,6 @@ type Core struct {
 }
 
 type Plugin struct {
-	PendingEnable    bool   `json:"pending_enable,omitempty"`
 	Source           string `json:"-"`
 	Origin           Origin `json:"source"`
 	SourceRef        string `json:"source_ref,omitempty"`
@@ -199,6 +198,10 @@ func Read(root string) (Document, error) {
 // Update modifies an existing selection and publishes a same-directory atomic
 // replacement. The callback runs while an exclusive project-local file lock is held.
 func Update(root string, change func(*Document) error) error {
+	return updateSelection(root, nil, change)
+}
+
+func updateSelection(root string, prepare func(Document, Document) error, change func(*Document) error) error {
 	if change == nil {
 		return errors.New("nil toolchain update")
 	}
@@ -217,6 +220,11 @@ func Update(root string, change func(*Document) error) error {
 	}
 	if reflect.DeepEqual(doc, original) {
 		return nil
+	}
+	if prepare != nil {
+		if err := prepare(original, doc); err != nil {
+			return err
+		}
 	}
 	return write(root, doc, false)
 }

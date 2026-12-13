@@ -256,10 +256,12 @@ func runSetupWithInput(args []string, input *bufio.Reader, interactive bool) err
 		}
 	}
 
-	_, state, _ := runtimecore.InspectPassive(ctx, selected.Root)
+	roomStatus, state, _ := runtimecore.InspectPassive(ctx, selected.Root)
 	var startOutput string
 	if state != runtimecore.PassiveServerRunning {
 		startOutput, err = setupCoreChildOutput("start")
+	} else {
+		err = cli.ApplyPendingTurnOns(ctx, selected.Root, roomStatus.SocketPath, nil)
 	}
 	if err := printSetupResult(out, "Start the room", state == runtimecore.PassiveServerRunning, err); err != nil {
 		return err
@@ -329,6 +331,19 @@ func setupCoreChildOutput(args ...string) (string, error) {
 		return "", err
 	}
 	_ = os.Unsetenv(installerCurrentFolder)
+	if operatorRoomCommand(args) {
+		root, err := pendingTurnOnProject()
+		if err != nil {
+			return "", err
+		}
+		if root != "" {
+			var stdout, stderr bytes.Buffer
+			if code := cli.RunLauncherOperator(root, executable, args, nil, &stdout, &stderr); code != 0 {
+				return "", errors.New(strings.TrimSpace(stderr.String()))
+			}
+			return stdout.String(), nil
+		}
+	}
 	return setupCommandOutput(exec.Command(executable, args...), runCoreCommand)
 }
 

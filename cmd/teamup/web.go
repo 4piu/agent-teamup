@@ -19,6 +19,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/plugins/webserver"
 	"github.com/4piu/agent-teamup/internal/project"
+	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
 const (
@@ -314,8 +315,13 @@ func ensureWebRoom(ctx context.Context, root string) (webRoomEndpoint, error) {
 		return webRoomEndpoint{}, err
 	}
 	var endpoint webRoomEndpoint
-	err = json.Unmarshal(raw, &endpoint)
-	return endpoint, err
+	if err := json.Unmarshal(raw, &endpoint); err != nil {
+		return webRoomEndpoint{}, err
+	}
+	if err := cli.ApplyPendingTurnOns(ctx, root, endpoint.SocketPath, nil); err != nil {
+		return webRoomEndpoint{}, err
+	}
+	return endpoint, nil
 }
 
 func webStartupFailure(log webserver.LogObservation, fallback error) error {
@@ -349,6 +355,13 @@ func runWebOpen(args []string) error {
 	if err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), webWait)
 		defer cancel()
+		status, state, _ := runtimecore.InspectPassive(ctx, selected.Root)
+		if state == runtimecore.PassiveServerRunning {
+			if err := cli.ApplyPendingTurnOns(ctx, selected.Root, status.SocketPath, nil); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return childExit(1)
+			}
+		}
 		opener := func(ctx context.Context, target string) error {
 			if os.Getenv("TEAMUP_WEBUI_NO_BROWSER") == "1" {
 				return errors.New("browser opening disabled")

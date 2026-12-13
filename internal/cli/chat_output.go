@@ -176,6 +176,9 @@ func chatUsageError(stderr io.Writer, jsonOutput bool, message string) int {
 }
 
 func chatRuntimeError(stderr io.Writer, jsonOutput bool, err error) int {
+	if !jsonOutput && writePendingTurnOnFileError(stderr, err) {
+		return ExitFailure
+	}
 	code, message := "command_failed", err.Error()
 	var apiErr *cliAPIError
 	if errors.As(err, &apiErr) {

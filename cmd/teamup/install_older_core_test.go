@@ -4,6 +4,8 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,7 +26,12 @@ func TestFirstInstallLeavesSelectionReadableByPinnedCore(t *testing.T) {
 	}
 	launcher := filepath.Join(root, "teamup")
 	core := filepath.Join(root, "older-core")
-	buildVersioned(t, "./cmd/teamup", launcher, "dev")
+	releaseAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "test release unavailable", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(releaseAPI.Close)
+	t.Setenv("TEAMUP_RELEASE_API_BASE", releaseAPI.URL)
+	buildVersioned(t, "./cmd/teamup", launcher, "0.3.0")
 	buildVersioned(t, "./cmd/teamup-core", core, "0.2.0", "-overlay", strictPinnedCoreOverlay(t))
 
 	run := func(args ...string) string {
@@ -81,8 +88,10 @@ func TestFirstInstallLeavesSelectionReadableByPinnedCore(t *testing.T) {
 	if output := run("install", bundle); !strings.Contains(output, "Fixture Service turns on when the room starts.") {
 		t.Fatalf("stopped-room install output:\n%s", output)
 	}
-	run("start")
-	if output := run("plugin", "status", "fixture.service"); !strings.Contains(output, "Fixture Service") {
+	if output := run("start"); !strings.Contains(output, "It starts on 0.2.0") {
+		t.Fatalf("start did not fall back to the pinned core:\n%s", output)
+	}
+	if output := run("plugin", "status", "fixture.service"); !strings.Contains(output, "State: Enabled · Stopped") {
 		t.Fatalf("pinned core could not observe the selection:\n%s", output)
 	}
 }
@@ -104,8 +113,17 @@ func strictPinnedCoreOverlay(t *testing.T) string {
 		t.Fatal("plugin selection decoder moved")
 	}
 	legacy := strings.Replace(string(data), decoder, decoder+`
-	if bytes.Contains(data, []byte("\"pending_enable\"")) {
-		return errors.New("unknown field pending_enable")
+	var selection map[string]json.RawMessage
+	if err := json.Unmarshal(data, &selection); err != nil {
+		return err
+	}
+	for key := range selection {
+		switch key {
+		case "source", "source_ref", "version", "revision", "archive_sha256", "executable_sha256",
+			"manifest", "manifest_sha256", "bundle_sha256":
+		default:
+			return fmt.Errorf("unknown field %q", key)
+		}
 	}
 `, 1)
 	dir := t.TempDir()

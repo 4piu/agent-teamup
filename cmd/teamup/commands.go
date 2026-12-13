@@ -25,7 +25,6 @@ import (
 	"github.com/4piu/agent-teamup/internal/plugininstall"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
-	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
@@ -253,6 +252,11 @@ func runInstall(args []string) (result error) {
 	}
 	defer release()
 	defer clearCache(selected.Root)
+	defer func() {
+		if result == nil {
+			result = applyInstallTurnOns(context.Background(), installOut, selected.Root, nil)
+		}
+	}()
 	source := args[0]
 	if source == "" {
 		return usageError("install source is empty")
@@ -518,16 +522,8 @@ func installPlugin(selected project.Project, bundle string, source plugininstall
 			return err
 		}
 	}
-	ctx := context.Background()
-	result, startFailure, err := selectInstallPlugin(ctx, selected, bundle, source, manifest, update)
-	if err != nil {
+	if err := publishInstallPlugin(context.Background(), selected, bundle, source, update); err != nil {
 		return err
-	}
-	if result.FirstInstall && !update && result.ComponentKind != plugins.ComponentClient {
-		_, _ = fmt.Fprintf(installOut, "Selected plugin %s %s (%s).\n", result.PluginID, result.Version, result.Digest)
-		reportInstallEnablement(installOut, result.DisplayName, startFailure)
-	} else {
-		_, _ = fmt.Fprintf(installOut, "Selected plugin %s %s (%s); enablement and running services are unchanged. Runtime state was not checked; run 'teamup plugin status %s' to inspect the current pin, process, and restart need.\n", result.PluginID, result.Version, result.Digest, result.PluginID)
 	}
 	cleanupContext, cancelCleanup := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancelCleanup()
@@ -541,89 +537,6 @@ func installPlugin(selected project.Project, bundle string, source plugininstall
 		_, _ = fmt.Fprintf(os.Stderr, "Plugin cleanup retained an artifact after successful selection: %s\n", problem)
 	}
 	return nil
-}
-
-// selectInstallPlugin keeps room startup and shutdown from crossing the
-// selection and first enablement. A stopped room receives an atomic pending
-// enablement with the selection.
-func selectInstallPlugin(ctx context.Context, selected project.Project, bundle string, source plugininstall.Source, manifest plugins.Manifest, update bool) (plugininstall.Result, installEnablement, error) {
-	if update || manifest.ComponentKind == plugins.ComponentClient {
-		result, err := plugininstall.InstallBundle(ctx, selected.Root, bundle, source)
-		return result, installEnablement{}, err
-	}
-	paths, err := localruntime.ResolvePathsForLock(selected.Root, selected.Binding.ProjectID)
-	if err != nil {
-		return plugininstall.Result{}, installEnablement{}, err
-	}
-	lockContext, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	lock, err := localruntime.AcquireLifecycleLock(lockContext, paths.LifecycleLock)
-	if err != nil {
-		return plugininstall.Result{}, installEnablement{}, err
-	}
-	defer lock.Release()
-
-	document, err := toolchain.Read(selected.Root)
-	if err != nil {
-		return plugininstall.Result{}, installEnablement{}, err
-	}
-	if _, installed := document.Plugins[manifest.PluginID]; installed {
-		result, err := plugininstall.InstallBundleLocked(ctx, selected.Root, bundle, source)
-		return result, installEnablement{}, err
-	}
-	socketPath, err := firstInstallSocket(ctx, selected.Root)
-	if err != nil {
-		return plugininstall.Result{}, installEnablement{}, err
-	}
-	if socketPath == "" {
-		result, err := plugininstall.InstallBundleForStoppedRoomLocked(ctx, selected.Root, bundle, source)
-		return result, installEnablement{pending: true}, err
-	}
-	result, err := plugininstall.InstallBundleLocked(ctx, selected.Root, bundle, source)
-	if err != nil {
-		return plugininstall.Result{}, installEnablement{}, err
-	}
-	return result, enableInstalledPlugin(ctx, result.PluginID, socketPath), nil
-}
-
-// firstInstallSocket is called with the lifecycle lock held. An empty path
-// means inspection confirmed that the room is stopped.
-func firstInstallSocket(ctx context.Context, root string) (string, error) {
-	status, _, err := runtimecore.InspectPassive(ctx, root)
-	if err != nil {
-		return "", fmt.Errorf("check room before turning on plugin: %w", err)
-	}
-	if status.State == "running" {
-		return status.SocketPath, nil
-	}
-	return "", nil
-}
-
-type installEnablement struct {
-	pending bool
-	failure string
-}
-
-func enableInstalledPlugin(ctx context.Context, pluginID, socketPath string) installEnablement {
-	if socketPath == "" {
-		return installEnablement{pending: true}
-	}
-	failure, err := cli.EnableInstalledPlugin(ctx, socketPath, pluginID)
-	if err != nil {
-		failure = err.Error()
-	}
-	return installEnablement{failure: failure}
-}
-
-func reportInstallEnablement(out io.Writer, name string, enabled installEnablement) {
-	switch {
-	case enabled.pending:
-		_, _ = fmt.Fprintf(out, "%s turns on when the room starts.\n", name)
-	case enabled.failure != "":
-		_, _ = fmt.Fprintf(out, "%s is installed but didn't start: %s\n", name, enabled.failure)
-	default:
-		_, _ = fmt.Fprintf(out, "%s is on.\n", name)
-	}
 }
 
 func checkPluginRelease(manifest plugins.Manifest, protocol int, version, packageName string) error {

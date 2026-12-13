@@ -19,7 +19,7 @@ func TestMenuAgentReadsDoNotActivateRoom(t *testing.T) {
 	t.Setenv(AgentMenuPassiveRead, "1")
 	for _, args := range [][]string{{"list", "--json"}, {"hosts", "--json"}, {"history", "member", "--json"}} {
 		var stdout, stderr bytes.Buffer
-		if code := runWorker(args, nil, &stdout, &stderr); code != ExitFailure || stdout.Len() != 0 || !strings.Contains(stderr.String(), "reading never starts it") {
+		if code := runWorker(t.Context(), args, nil, &stdout, &stderr); code != ExitFailure || stdout.Len() != 0 || !strings.Contains(stderr.String(), "reading never starts it") {
 			t.Fatalf("%q returned stdout %q, stderr %q, exit %d", args, stdout.String(), stderr.String(), code)
 		}
 	}

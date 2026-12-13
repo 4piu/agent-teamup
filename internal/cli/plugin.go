@@ -15,12 +15,11 @@ import (
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
-func runPlugin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func runPlugin(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	jsonRequested := pluginJSONRequested(args)
 	if len(args) == 0 {
 		return pluginUsageError(stderr, jsonRequested, "usage: teamup plugin remove|list|status|enable|configure|disable|stop|restart")
 	}
-	ctx := context.Background()
 	switch args[0] {
 	case "remove":
 		pluginID, jsonOutput, parseErr := parsePluginSingle(args[1:], "usage: teamup plugin remove <plugin-id> [--json]")
@@ -232,34 +231,28 @@ func runProjectPluginCommand(ctx context.Context, operation, pluginID string, js
 	return writeProjectPluginHuman(stdout, stderr, operation, output)
 }
 
-// EnableInstalledPlugin uses the same room operation as plugin enable against
-// a verified, already-running room. It never starts a room.
-func EnableInstalledPlugin(ctx context.Context, socketPath, pluginID string) (string, error) {
-	client := newChatAPIClient(socketPath, chatIntentUse)
-	defer client.close()
-	operator, err := client.bootstrap(ctx, false)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = client.closeSession(context.Background(), operator) }()
-	output, err := client.enablePlugin(ctx, operator, "/v1/plugins/"+url.PathEscape(pluginID))
-	if err != nil {
-		return "", err
-	}
-	failure, _ := output["start_failure"].(string)
-	return failure, nil
-}
-
-func (client *chatAPIClient) enablePlugin(ctx context.Context, operator chatSession, pluginPath string) (map[string]any, error) {
+func (client *chatAPIClient) pluginEnablementRevision(ctx context.Context, operator chatSession, pluginPath string) (int64, error) {
 	current, err := client.getObject(ctx, pluginPath, operator.Handle)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	document, ok := current["plugin"].(map[string]any)
 	if !ok {
-		return nil, errors.New("local API returned invalid plugin status")
+		return 0, errors.New("local API returned invalid plugin status")
 	}
 	expected, _ := numberInt64(document["enablement_revision"])
+	return expected, nil
+}
+
+func (client *chatAPIClient) enablePlugin(ctx context.Context, operator chatSession, pluginPath string) (map[string]any, error) {
+	expected, err := client.pluginEnablementRevision(ctx, operator, pluginPath)
+	if err != nil {
+		return nil, err
+	}
+	return client.enablePluginAtRevision(ctx, operator, pluginPath, expected)
+}
+
+func (client *chatAPIClient) enablePluginAtRevision(ctx context.Context, operator chatSession, pluginPath string, expected int64) (map[string]any, error) {
 	body, _ := json.Marshal(map[string]any{"expected_revision": expected})
 	data, _, err := client.request(ctx, http.MethodPut, pluginPath+"/enablement", body, operator.Handle, nil)
 	if err != nil {
@@ -431,6 +424,9 @@ func pluginUsageError(stderr io.Writer, jsonOutput bool, message string) int {
 }
 
 func pluginRuntimeError(stderr io.Writer, jsonOutput bool, code, message, operation string, err error) int {
+	if !jsonOutput && writePendingTurnOnFileError(stderr, err) {
+		return ExitFailure
+	}
 	if jsonOutput {
 		writePluginDiagnostic(stderr, true, code, message)
 	} else {

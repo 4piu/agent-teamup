@@ -76,7 +76,7 @@ func ParseWebUIArguments(args []string, command string) ([]string, error) {
 	return forwarded, nil
 }
 
-func runRegisteredClientCommand(pluginID string, jsonOutput bool, clientArgs []string, stdout, stderr io.Writer) int {
+func runRegisteredClientCommand(ctx context.Context, pluginID string, jsonOutput bool, clientArgs []string, stdout, stderr io.Writer) int {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return pluginRuntimeError(stderr, jsonOutput, "project_unavailable", "the current project is unavailable", "resolve current directory", err)
@@ -98,7 +98,7 @@ func runRegisteredClientCommand(pluginID string, jsonOutput bool, clientArgs []s
 		return pluginRuntimeError(stderr, jsonOutput, "incompatible", "the registered plugin is not a client", "resolve client", plugins.ErrRegisteredPluginNotClient)
 	}
 
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	status, err := runtimecore.Ensure(ctx, selected.Root)
 	if err != nil {
@@ -106,6 +106,10 @@ func runRegisteredClientCommand(pluginID string, jsonOutput bool, clientArgs []s
 	}
 	if status.ProjectID != selected.Binding.ProjectID || status.SocketPath == "" {
 		return pluginRuntimeError(stderr, jsonOutput, "server_unavailable", "the project server identity is invalid", "activate project server", errors.New("runtime identity does not match the discovered project"))
+	}
+
+	if err := applyLauncherTurnOns(ctx, status.SocketPath); err != nil {
+		return commandError(stderr, "apply pending plugin turn-ons", err)
 	}
 
 	if runtime.GOOS == "windows" && pluginID == "teamup.webui" {

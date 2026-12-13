@@ -17,7 +17,7 @@ func TestAllHelpMatchesDispatch(t *testing.T) {
 	for _, route := range []struct{ file, function, prefix string }{
 		{"../../cmd/teamup/main.go", "run", ""},
 		{"../../cmd/teamup/web.go", "parseWebCommand", "web "},
-		{"cli.go", "RunWithIO", ""},
+		{"cli.go", "runWithContext", ""},
 		{"config.go", "runConfig", "config "},
 		{"plugin.go", "runPlugin", "plugin "},
 		{"service.go", "parseService", "service "},

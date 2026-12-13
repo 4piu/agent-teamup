@@ -71,7 +71,7 @@ func (err *cliAPIError) Error() string {
 	return fmt.Sprintf("local API returned HTTP %d", err.Status)
 }
 
-func runChat(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func runChat(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	options, err := parseChat(args)
 	if err != nil {
 		return chatUsageError(stderr, hasJSONFlag(args), err.Error())
@@ -82,7 +82,7 @@ func runChat(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 	if options.command == "watch" {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		if err := runChatWatch(ctx, options, stdout); err != nil {
 			if errors.Is(err, context.Canceled) {
@@ -92,7 +92,7 @@ func runChat(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return ExitOK
 	}
-	if err := runFiniteChat(context.Background(), options, stdin, stdout); err != nil {
+	if err := runFiniteChat(ctx, options, stdin, stdout); err != nil {
 		return chatRuntimeError(stderr, options.json, err)
 	}
 	return ExitOK
