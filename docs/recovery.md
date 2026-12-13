@@ -189,7 +189,7 @@ The trace omits message bodies, prompts and credentials. For a managed worker, c
 
 ### Details
 
-`teamup config path` prints the configuration directory. It contains `settings.json`, `templates.json`, `plugins/<plugin-id>.json`, `members/<member-id>.json`, and `instructions/`. An unreloaded hand edit blocks a command from writing over it.
+`teamup config path` prints the configuration directory. It contains `settings.json`, an optional `templates.json`, `plugin.<short-name>.json`, `members/<member-id>.json`, and `instructions/`. An unreloaded hand edit blocks a command from writing over it.
 
 `on_demand`, `idle_timeout_ms` and `event_batch_window_ms` apply on restart. Startup reports unusable settings and otherwise loads the valid ones. A malformed `settings.json` prevents startup.
 

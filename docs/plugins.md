@@ -124,7 +124,7 @@ Check [Harness support](harness-support.md#managed-workers) for available contro
 |---|---|
 | See creation syntax | `teamup help agent create` |
 | Read Agent manager’s operations | `teamup service operations teamup.session-manager` lists public operations and their inputs. |
-| Find templates | `teamup config show` shows the template IDs. |
+| Find templates | `teamup config show --json` lists the applied choices under `configuration.templates`. |
 | Read command outcomes | `teamup agent history MEMBER_ID` shows outcomes. A submission returns when admitted. |
 | Find a member ID | `teamup agent list --json` lists worker IDs and current state. |
 
@@ -162,17 +162,22 @@ If a worker is waiting for a known usage reset, use **Try now** to retry sooner.
 
 ## Change Agent manager settings
 
-1. Edit `.teamup/config/plugin.session-manager.json` for app paths and timing.
-2. Edit `.teamup/config/templates.json` when you want to add or change a worker template.
-3. Reload the configuration.
+Agent manager ships a built-in choice for each supported app. These choices
+run agents with full access and without approval prompts.
 
-   ```sh
-   teamup config reload
-   ```
+The optional `.teamup/config/templates.json` file adds named choices. A choice
+with the same name as a built-in replaces that built-in.
 
-   Invalid edits report the file and problem. A valid template applies to new workers.
+To change app paths or timing, edit `.teamup/config/plugin.session-manager.json`.
+After changing either file, reload the configuration.
 
-4. Disable and re-enable Agent manager when a service setting needs a restart.
+```sh
+teamup config reload
+```
+
+Invalid edits report the file and problem. A valid template applies to new
+workers. Disable and re-enable Agent manager when a service setting needs a
+restart.
 
 ### Details
 
