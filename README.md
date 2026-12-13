@@ -45,19 +45,23 @@ On Windows, in PowerShell:
 irm https://github.com/4piu/agent-teamup/releases/latest/download/install.ps1 | iex
 ```
 
+Follow the installer's PATH instructions before running any `teamup`
+command. If you open a new terminal, return to your room folder.
+
 If the installer only installed the command, run `teamup setup` from your
 room folder. Keep **Web UI** and **Agent manager** selected. Setup also starts
 the room. If the room is stopped, run `teamup start` from the same folder.
 
-You can create an agent for any supported coding app installed on this
-computer. Agent manager supplies choices for Codex, Claude Code, OpenCode,
-Copilot and Antigravity, so you can create your first agent without editing a
-settings file.
+Install and sign in to the coding app you want to use. Teamup supports Codex,
+Claude Code, OpenCode, Copilot and Antigravity. The Web UI and terminal menu
+show built-in choices for apps that Agent manager reports as available. You
+can use those choices without editing a settings file.
 
-- **Web UI.** Run `teamup open`. If asked, enter the pairing code printed in
-  the terminal and name your browser. In **Members**, select **＋ (Add agent)**,
-  then **Create agent**. Choose the template for your app, fill in the offered
-  options and select **Create**.
+- **Web UI.** Run `teamup open`. If it doesn't open a browser, open the address
+  printed in the terminal. If asked, enter the printed pairing code and name
+  your browser. In **Members**, select **＋ (Add agent)**, then **Create agent**.
+  Choose the template for your app, fill in the offered options and select
+  **Create**.
 - **Terminal menu.** Run `teamup` and open **Agents → + Add an agent**.
   Choose your app and model, select a reasoning effort if offered, then
   confirm the name and select **Create**.
