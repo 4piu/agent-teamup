@@ -358,3 +358,47 @@ func TestDecliningDisableLeavesStoppedRoomAndPendingTurnOn(t *testing.T) {
 		t.Fatalf("declining Disable started the room:\n%s", status)
 	}
 }
+
+// Confirming the Agent manager's Disable with a turn-on pending applies the
+// turn-on first and then disables it, so it ends off and nothing is pending.
+func TestConfirmingDisableEndsOffWithNothingPending(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Fatalf("this case needs tmux: %v", err)
+	}
+	h := newConformanceHarness(t)
+	h.env = replaceEnvironment(h.env, "TERM=xterm-256color", "DISPLAY=", "WAYLAND_DISPLAY=", "SSH_CONNECTION=", "NO_COLOR=")
+	manager := buildTerminalMenuBundle(t, h.root, "session-manager", []string{"plugin.schema.json", "templates.schema.json"})
+	project := h.project(t, "confirmed-disable")
+	command := exec.Command(h.manager, "stop")
+	command.Dir, command.Env = project, h.env
+	_ = command.Run()
+	h.installBundle(t, project, manager)
+	room := &firstInstallRoom{h: h, project: project}
+	menu := newMenuTerminal(t, h.root, 100, 30)
+	menu.open(project, h.env, h.manager, "plugin", "disable", "teamup.session-manager")
+	menu.wait("Disabling the agent manager stops its managed agents.", "[y/N]")
+	menu.keys("y", "Enter")
+	deadline := time.Now().Add(30 * time.Second)
+	// The command is still working until the room answers; a status read
+	// before then is refused, which is not a result.
+	disabled := func() bool {
+		command := exec.Command(h.manager, "plugin", "status")
+		command.Dir, command.Env = project, h.env
+		output, err := command.CombinedOutput()
+		return err == nil && strings.Contains(string(output), "teamup.session-manager\tDisabled")
+	}
+	for !disabled() {
+		if time.Now().After(deadline) {
+			t.Fatalf("the Agent manager did not end disabled")
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	if data, err := os.ReadFile(filepath.Join(project, ".teamup", "run", "pending-turn-on.json")); err == nil && strings.Contains(string(data), "teamup.session-manager") {
+		t.Fatalf("a turn-on is still pending after the confirmed Disable: %s", data)
+	}
+	room.stopRoom(t)
+	room.launch(t, "start")
+	if got := room.status(t, "teamup.session-manager"); got != "Disabled" {
+		t.Fatalf("a restart turned the Agent manager on again: %q", got)
+	}
+}
