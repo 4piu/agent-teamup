@@ -68,7 +68,7 @@ jobs:
           # The release is a draft until every asset is uploaded, so a failed
           # upload publishes nothing.
           gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag \
-            --title "Teamup $VERSION" --notes "Teamup $VERSION" --latest
+            --title "$GITHUB_REF_NAME" --notes "Teamup $VERSION" --latest
           gh release edit "$GITHUB_REF_NAME" --draft=false
 
   dev:
@@ -145,8 +145,10 @@ jobs:
             api "releases/$stale" -X DELETE
           done
           draft_tag="dev-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          printf -v title 'dev · %s · %s-%s-%s %s:%s UTC' \
+            "${HEAD_COMMIT:0:7}" "${STAMP:0:4}" "${STAMP:4:2}" "${STAMP:6:2}" "${STAMP:8:2}" "${STAMP:10:2}"
           id="$(api releases -X POST -f tag_name="$draft_tag" -f target_commitish="$HEAD_COMMIT" \
-            -f name="Teamup dev $VERSION" -f body="Built from $HEAD_COMMIT." \
+            -f name="$title" -f body="Built from $HEAD_COMMIT." \
             -F draft=true -F prerelease=true --jq .id)"
           [[ "$id" =~ ^[0-9]+$ ]] || fail "creating the draft dev returned no release id"
           echo "DRAFT_ID=$id" >>"$GITHUB_ENV"
