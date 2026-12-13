@@ -44,9 +44,28 @@ func newFirstInstallRoom(t *testing.T) *firstInstallRoom {
 
 const fixtureServiceID = "fixture.service"
 
+// prepare puts the fixture service's own configuration file in place, if it is
+// not there, because the service reads it when it starts and an install can
+// turn the plugin on.
+func (r *firstInstallRoom) prepare(t *testing.T) {
+	t.Helper()
+	active := filepath.Join(r.project, ".teamup", "data", "plugins", fixtureServiceID)
+	file := filepath.Join(active, "config.json")
+	if _, err := os.Stat(file); err == nil {
+		return
+	}
+	if err := os.MkdirAll(active, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // install runs `teamup install` on the bundle and returns what it printed.
 func (r *firstInstallRoom) install(t *testing.T, bundle string) string {
 	t.Helper()
+	r.prepare(t)
 	command := exec.Command(r.h.manager, "install", bundle)
 	command.Dir, command.Env = r.project, r.h.env
 	output, err := command.CombinedOutput()
@@ -100,6 +119,7 @@ func TestFirstInstallTurnsPluginOnInRunningRoom(t *testing.T) {
 func TestFirstInstallInStoppedRoomTurnsOnAtNextStart(t *testing.T) {
 	r := newFirstInstallRoom(t)
 	r.stopRoom(t)
+	r.prepare(t)
 	before := snapshotFiles(t, filepath.Join(r.project, ".teamup", "data"))
 	output := r.install(t, filepath.Dir(r.manifest))
 	if !strings.Contains(output, "turns on when the room starts.") {
