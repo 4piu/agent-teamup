@@ -209,7 +209,8 @@ func TestACPHelper(t *testing.T) {
 func helperLauncher(t *testing.T, hold bool, log string) Launcher {
 	t.Helper()
 	return func(ctx context.Context, o acp.LaunchOptions) (Native, error) {
-		if !reflect.DeepEqual(o.Args, []string{"--acp", "--allow-all", "--no-custom-instructions", "--no-auto-update", "--no-color"}) {
+		base := []string{"--acp", "--allow-all", "--no-custom-instructions", "--no-auto-update", "--no-color"}
+		if !reflect.DeepEqual(o.Args, base) && !reflect.DeepEqual(o.Args, append(append([]string{}, base...), "--disable-mcp-server", "teamup")) {
 			t.Errorf("launch args=%v", o.Args)
 		}
 		exe, err := os.Executable()
@@ -369,5 +370,50 @@ func TestCreateChecksCopilotModelList(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The setup prompt of a created conversation runs without the teamup tools;
+// a started conversation keeps them.
+func TestCreateDisablesTheTeamupServerAndStartDoesNot(t *testing.T) {
+	project := copilotToolsProject(t)
+	create := helperLauncher(t, false, filepath.Join(project, "acp.jsonl"))
+	start := helperLauncher(t, true, filepath.Join(project, "acp.jsonl"))
+	var launches [][]string
+	a := &Adapter{Project: project, Executable: "/fake", Launch: func(ctx context.Context, o acp.LaunchOptions) (Native, error) {
+		launches = append(launches, append([]string{}, o.Args...))
+		if len(launches) == 1 {
+			return create(ctx, o)
+		}
+		return start(ctx, o)
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	subject, err := a.Create(ctx, project, nil, "auto", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := a.Start(ctx, adapter.Launch{Subject: subject, Folder: project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Stop(context.Background(), subject)
+	takeEvent(t, events, adapter.Idle)
+	if len(launches) != 2 {
+		t.Fatalf("launches = %v", launches)
+	}
+	has := func(args []string) bool {
+		for i := 0; i+1 < len(args); i++ {
+			if args[i] == "--disable-mcp-server" && args[i+1] == "teamup" {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(launches[0]) {
+		t.Fatalf("Create launched without disabling the teamup server: %v", launches[0])
+	}
+	if has(launches[1]) {
+		t.Fatalf("Start disabled the teamup server: %v", launches[1])
 	}
 }

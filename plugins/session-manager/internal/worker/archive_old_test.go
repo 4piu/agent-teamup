@@ -59,7 +59,7 @@ func clearOnce(t *testing.T, app *archiveApp) (ActorView, []string) {
 func TestClearArchivesTheOldConversationWhereTheAppOffersIt(t *testing.T) {
 	app := &archiveApp{actorApp: &actorApp{}, offer: []string{"keep", "archive", "delete"}}
 	view, logs := clearOnce(t, app)
-	if view.OperationID != "" || value(view.Worker.SubjectValue) != "new" || len(app.archived) != 1 || app.archived[0] != "old" || len(logs) != 0 {
+	if view.OperationID != "" || value(view.Worker.SubjectValue) != "new" || len(app.archived) != 1 || app.archived[0] != "old" || len(logs) != 1 {
 		t.Fatal(view, app.archived, logs)
 	}
 }
@@ -67,7 +67,7 @@ func TestClearArchivesTheOldConversationWhereTheAppOffersIt(t *testing.T) {
 func TestClearKeepsTheOldConversationWhereTheAppHasNoArchive(t *testing.T) {
 	app := &archiveApp{actorApp: &actorApp{}, offer: []string{"keep"}}
 	view, logs := clearOnce(t, app)
-	if view.OperationID != "" || len(app.archived) != 0 || len(logs) != 0 {
+	if view.OperationID != "" || len(app.archived) != 0 || len(logs) != 1 {
 		t.Fatal(view, app.archived, logs)
 	}
 }
@@ -76,7 +76,7 @@ func TestClearCarriesOnWhenArchivingFails(t *testing.T) {
 	app := &archiveApp{actorApp: &actorApp{}, offer: []string{"keep", "archive"}, err: errors.New("thread already archived")}
 	view, logs := clearOnce(t, app)
 	want := "Couldn't archive Codex's old conversation old: thread already archived."
-	if view.OperationID != "" || value(view.Worker.SubjectValue) != "new" || len(logs) != 1 || !strings.Contains(logs[0], want) {
+	if view.OperationID != "" || value(view.Worker.SubjectValue) != "new" || len(logs) != 2 || !strings.Contains(logs[1], want) {
 		t.Fatal(view, logs)
 	}
 }
@@ -86,5 +86,35 @@ func TestPendingArchiveOldRunsAgainAfterARestart(t *testing.T) {
 	got, err := resolvePendingEffect(context.Background(), in, nil)
 	if err != nil || got.Action != pendingNotDone {
 		t.Fatal(got, err)
+	}
+}
+
+// Clear's new conversation is named in the host log with its member, subject and folder.
+func TestClearLogsTheConversationItCreated(t *testing.T) {
+	app := &archiveApp{actorApp: &actorApp{}, offer: []string{"keep"}}
+	_, logs := clearOnce(t, app)
+	if want := "worker member: created conversation claude:new in ."; len(logs) != 1 || logs[0] != want {
+		t.Fatalf("logs = %q, want one line %q", logs, want)
+	}
+}
+
+// Create names the conversation it made in the host log, once.
+func TestCreateLogsTheConversationItCreated(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openActorStore(t)
+	w := sampleWorker()
+	if err := s.save(ctx, &w, nil); err != nil {
+		t.Fatal(err)
+	}
+	var logs []string
+	options := ActorOptions{AppName: "Codex", Log: func(line string) { logs = append(logs, line) }, StartApp: func(context.Context, WorkerRecord) (string, error) { return "nonce", nil }, Wait: func(context.Context, time.Duration) error { return nil }}
+	a, err := NewActor(ctx, s, w.MemberID, &actorApp{}, &actorRoom{}, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.Close() })
+	mustEvent(t, a, ActorEvent{Command: ptrCommand(cmd("create", "create"))})
+	if want := "worker member: created conversation claude:new in ."; len(logs) != 1 || logs[0] != want {
+		t.Fatalf("logs = %q, want one line %q", logs, want)
 	}
 }

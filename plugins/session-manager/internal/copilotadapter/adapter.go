@@ -66,6 +66,11 @@ func (a *Adapter) AppVersion(ctx context.Context) string {
 }
 
 func (a *Adapter) launch(ctx context.Context, folder string, observers ...func(json.RawMessage)) (Native, error) {
+	return a.launchWith(ctx, folder, nil, observers...)
+}
+
+// launchWith starts Copilot with extra arguments after the managed ones.
+func (a *Adapter) launchWith(ctx context.Context, folder string, extra []string, observers ...func(json.RawMessage)) (Native, error) {
 	binary := a.Executable
 	if binary == "" {
 		binary = "copilot"
@@ -78,6 +83,7 @@ func (a *Adapter) launch(ctx context.Context, folder string, observers ...func(j
 		}
 	}
 	o := acp.LaunchOptions{Executable: binary, Args: []string{"--acp", "--allow-all", "--no-custom-instructions", "--no-auto-update", "--no-color"}, Directory: folder, Environment: os.Environ()}
+	o.Args = append(o.Args, extra...)
 	if len(observers) > 0 {
 		o.Update = observers[0]
 	}
@@ -156,7 +162,9 @@ func (a *Adapter) Candidates(ctx context.Context) ([]adapter.Candidate, error) {
 	return a.candidates(ctx, n)
 }
 func (a *Adapter) Create(ctx context.Context, folder string, _ map[string]json.RawMessage, model string, effort adapter.Effort) (adapter.Subject, error) {
-	n, err := a.launch(ctx, folder)
+	// The setup prompt runs before the manager owns the conversation; a
+	// configured teamup server must not let it join the room.
+	n, err := a.launchWith(ctx, folder, []string{"--disable-mcp-server", "teamup"})
 	if err != nil {
 		return adapter.Subject{}, err
 	}

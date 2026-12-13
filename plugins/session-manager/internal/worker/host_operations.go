@@ -100,6 +100,9 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 		if err == nil {
 			w.SubjectNamespace = &subject.Namespace
 			w.SubjectValue = &subject.Value
+			if a.options.Log != nil {
+				a.options.Log(fmt.Sprintf("worker %s: created conversation %s:%s in %s", w.MemberID, subject.Namespace, subject.Value, w.Folder))
+			}
 		}
 	case "adopt":
 		var args struct {

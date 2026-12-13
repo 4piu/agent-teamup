@@ -198,7 +198,10 @@ func (a *Adapter) Create(ctx context.Context, folder string, template map[string
 		}
 		_ = n.Close(context.Background())
 	}()
-	o := codex.StartOptions{CWD: folder, Model: model, ReasoningEffort: value(effort), Sandbox: sandbox(template), BaseInstructions: templateText(template, "base_instructions"), Ephemeral: false}
+	o := codex.StartOptions{CWD: folder, Model: model, ReasoningEffort: value(effort), Sandbox: sandbox(template), BaseInstructions: templateText(template, "base_instructions"), Ephemeral: false,
+		// The setup prompt runs before the manager owns the conversation; a
+		// folder that names its own teamup server must not let it join the room.
+		Config: map[string]any{"mcp_servers": map[string]any{"teamup": map[string]any{"enabled": false}}}}
 	started, err := n.Start(ctx, o)
 	if err != nil {
 		return subject, nativeMessage(err)

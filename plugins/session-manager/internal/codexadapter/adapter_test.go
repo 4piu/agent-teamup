@@ -154,6 +154,9 @@ func TestCreatePersistsOnboardingAndRollsBackFailures(t *testing.T) {
 			if !reflect.DeepEqual(n.calls, want) {
 				t.Fatalf("%v want %v", n.calls, want)
 			}
+			if raw, _ := json.Marshal(n.start.Config); string(raw) != `{"mcp_servers":{"teamup":{"enabled":false}}}` {
+				t.Fatalf("Create's thread/start config = %s, want the teamup server disabled", raw)
+			}
 			if step == "success" {
 				if err != nil || subject.Namespace != "codex" || subject.Value != threadID {
 					t.Fatal(subject, err)
@@ -167,7 +170,7 @@ func TestCreatePersistsOnboardingAndRollsBackFailures(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if !reflect.DeepEqual(launch.Args, []string{"app-server"}) || launch.Directory != "/folder" || n.start.Model != "model" || n.start.ReasoningEffort != "low" || n.start.Sandbox != "read-only" || n.start.BaseInstructions != "instructions" || n.start.Ephemeral || n.start.Config != nil {
+			if !reflect.DeepEqual(launch.Args, []string{"app-server"}) || launch.Directory != "/folder" || n.start.Model != "model" || n.start.ReasoningEffort != "low" || n.start.Sandbox != "read-only" || n.start.BaseInstructions != "instructions" || n.start.Ephemeral {
 				t.Fatal(launch, n.start)
 			}
 			if step != "start" && n.prompt != "Teamup created this conversation. Reply with OK." {
