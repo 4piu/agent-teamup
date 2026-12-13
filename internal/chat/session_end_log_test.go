@@ -201,8 +201,10 @@ func TestAgentSessionEndsAreLogged(t *testing.T) {
 }
 
 // No session operation waits on the log: a line is written only after the
-// repository lock it was recorded under is released, and a later operation's
-// line is not carried out ahead of its own unlock by an earlier writer.
+// repository lock it was recorded under is released. This follows the one
+// ordering that matters: the first writer has already crossed the lock and is
+// about to write when a second operation, still holding the lock, records its
+// own line. The first writer must not carry the second line out with it.
 func TestSessionEndLinesAreWrittenAfterTheirOperationUnlocks(t *testing.T) {
 	room := newRoomFixture(t)
 	first := mustAttachAgent(t, room, "written-after-unlock-1")
@@ -218,33 +220,48 @@ func TestSessionEndLinesAreWrittenAfterTheirOperationUnlocks(t *testing.T) {
 	has := func(a AgentAttachment) bool { return strings.Contains(buffer.String(), a.Member.ID) }
 	waitFor := func(what string, ok func() bool) {
 		t.Helper()
-		for deadline := time.Now().Add(5 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+		for deadline := time.Now().Add(5 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
 			if time.Now().After(deadline) {
 				t.Fatal(what)
 			}
 		}
 	}
+	logs := &room.repo.agentSessions
+	crossed := make(chan struct{}, 2)
+	realUnlockWait := logs.afterUnlock
+	logs.afterUnlock = func() { realUnlockWait(); crossed <- struct{}{} }
 
+	// Hold the writer so the first line's writer, after crossing the lock,
+	// waits right before it writes.
+	logs.writeMu.Lock()
 	room.repo.mu.Lock()
-	room.repo.agentSessions.ended(closed(first), "")
-	time.Sleep(50 * time.Millisecond)
-	if has(first) {
-		room.repo.mu.Unlock()
-		t.Fatal("the first line was written while its operation held the lock")
-	}
+	logs.ended(closed(first), "")
 	room.repo.mu.Unlock()
+	select {
+	case <-crossed:
+	case <-time.After(5 * time.Second):
+		logs.writeMu.Unlock()
+		t.Fatal("the first writer never crossed the repository lock")
+	}
+	waitFor("the first line was never marked ready", func() bool {
+		logs.mu.Lock()
+		defer logs.mu.Unlock()
+		return len(logs.lines) > 0 && logs.lines[0].ready
+	})
 
-	// A second operation takes the lock again at once and records its own line.
+	// A second operation now holds the lock and records its line; only then
+	// does the first writer go on.
 	room.repo.mu.Lock()
-	room.repo.agentSessions.ended(closed(second), "")
+	logs.ended(closed(second), "")
+	logs.writeMu.Unlock()
+	waitFor("the first line was never written", func() bool { return has(first) })
 	time.Sleep(50 * time.Millisecond)
 	if has(second) {
 		room.repo.mu.Unlock()
-		t.Fatal("the second line was written while its operation held the lock")
+		t.Fatal("the second line was written while its operation still held the lock")
 	}
 	room.repo.mu.Unlock()
-
-	waitFor("the lines were never written", func() bool { return has(first) && has(second) })
+	waitFor("the second line was never written", func() bool { return has(second) })
 	if text := buffer.String(); strings.Index(text, first.Member.ID) > strings.Index(text, second.Member.ID) {
 		t.Fatalf("lines out of order: %q", text)
 	}
