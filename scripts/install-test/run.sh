@@ -147,6 +147,16 @@ toolchain() { # PYTHON-EXPRESSION over the project's toolchain.json document d
 no_temp_left() { [[ -z $(ls -A "$work/case-$case_name/tmp") ]]; }
 launcher_version() { teamup version --json | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["manager"]["version"])'; }
 
+# The Agent manager reads Enabled · Running within a few seconds of the room starting.
+agent_manager_running() {
+  local _
+  for _ in $(seq 60); do
+    teamup plugin status 2>/dev/null | grep -qE '^teamup\.session-manager[[:space:]]+Enabled · Running' && return 0
+    sleep 0.5
+  done
+  return 1
+}
+
 shells=${TEAMUP_INSTALL_TEST_SHELLS:-}
 if [[ -z $shells ]]; then
   shells="sh bash-posix"
@@ -195,12 +205,36 @@ for sh_name in $shells; do
   expect "core at the stable version" test "$(toolchain 'd["core"]["version"]')" = "$stable1"
   expect "Web UI at the stable version" test "$(toolchain 'd["plugins"]["teamup.webui"]["version"]')" = "$stable1"
   expect "Agent manager at the stable version" test "$(toolchain 'd["plugins"]["teamup.session-manager"]["version"]')" = "$stable1"
+  expect "Agent manager is on and running after the installer" agent_manager_running
   grep -q 'export PATH=' "$out" && ok || bad "no PATH line although ~/.local/bin isn't on PATH"
   expect "temporary folder removed" no_temp_left
   expect "nothing outside the home, the project and the temp folder" test -z "$(find "$work/case-$case_name" -maxdepth 1 -mindepth 1 -not -name home -not -name proj -not -name tmp -not -name out)"
   expect "the release source isn't printed" bash -c '! grep -q 127.0.0.1 "$1"' _ "$out"
   stop_rooms
 done
+
+# Only the Agent manager chosen, in a new folder: it is on and running, the Web UI isn't installed
+new_case a1-agents-only
+mode=plain
+run_install sh --plugins agents --yes --dir "$proj"
+expect_rc 0
+expect_line "✓ Install Agent manager"
+expect_no_line "✓ Install Web UI"
+expect "Agent manager is on and running" agent_manager_running
+expect "Web UI not installed" test "$(toolchain '"teamup.webui" in d["plugins"]')" = False
+stop_rooms
+
+# A second setup on a finished folder leaves the Agent manager on
+new_case a1-setup-again
+mode=plain
+run_install sh --yes --dir "$proj"
+expect_rc 0
+expect "Agent manager is on and running" agent_manager_running
+teamup setup --yes >"$out" 2>&1
+rc=$?
+expect_rc 0
+expect "Agent manager still on and running" agent_manager_running
+stop_rooms
 
 # Options and questions
 new_case a2-dev-webui
