@@ -150,6 +150,9 @@ launcher_version() { teamup version --json | python3 -I -c 'import json,sys; pri
 # The Agent manager reads Enabled · Running within a few seconds of the room starting.
 agent_manager_running() {
   local _ status
+  # The room may have gone idle since setup left it running; a start brings it
+  # back with what setup turned on, and reading the state never starts it.
+  teamup start >/dev/null 2>&1
   for _ in $(seq 60); do
     status=$(teamup plugin status 2>/dev/null)
     [[ $status =~ (^|$'\n')teamup\.session-manager[[:space:]]+Enabled\ ·\ Running ]] && return 0
