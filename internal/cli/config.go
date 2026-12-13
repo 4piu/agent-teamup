@@ -29,10 +29,11 @@ const configUsage = "usage: teamup config show [--json] | set <key> <value> | re
 // runConfig handles `teamup config`. With the room running it uses the
 // room's routes; with it stopped it loads and writes the folder through the
 // provider's own code, under the lifecycle lock.
-func runConfig(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+func runConfig(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		return usageError(stderr, configUsage)
 	}
+	ctx := context.Background()
 	switch args[0] {
 	case "path":
 		if len(args) != 1 {
@@ -71,9 +72,6 @@ func runningClient(ctx context.Context) (*chatAPIClient, string, error) {
 	status, state, err := runtimecore.InspectPassive(ctx, "")
 	switch state {
 	case runtimecore.PassiveServerRunning:
-		if err := applyLauncherTurnOns(ctx, status.SocketPath); err != nil {
-			return nil, "", err
-		}
 		client := newChatAPIClient(status.SocketPath, chatIntentPassive)
 		session, err := client.bootstrap(ctx, false)
 		if err != nil {

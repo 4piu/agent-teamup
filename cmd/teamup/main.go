@@ -5,11 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/4piu/agent-teamup/internal/cli"
 	"github.com/4piu/agent-teamup/internal/cli/commandset"
 	"github.com/4piu/agent-teamup/internal/destroy"
 	"github.com/4piu/agent-teamup/internal/management"
@@ -22,17 +22,21 @@ func main() {
 }
 
 func runCommand(args []string) int {
-	if err := run(args); err != nil {
+	return reportCommandResult(args, run(args), os.Stderr)
+}
+
+func reportCommandResult(args []string, err error, stderr io.Writer) int {
+	if err != nil {
 		var older *olderLauncherRunning
 		if errors.As(err, &older) {
-			_, _ = fmt.Fprintln(os.Stderr, older)
+			_, _ = fmt.Fprintln(stderr, older)
 			return 1
 		}
 		if len(args) > 0 && args[0] == "update" {
-			return updateExitStatus(err, os.Stderr)
+			return updateExitStatus(err, stderr)
 		}
 		if errors.Is(err, destroy.ErrStateInUse) {
-			_, _ = fmt.Fprintln(os.Stderr, err)
+			_, _ = fmt.Fprintln(stderr, err)
 			return 1
 		}
 		var child childExit
@@ -41,12 +45,12 @@ func runCommand(args []string) int {
 		}
 		var turnOn installTurnOnError
 		if errors.As(err, &turnOn) {
-			_, _ = fmt.Fprintln(os.Stderr, turnOn.Error())
+			_, _ = fmt.Fprintln(stderr, turnOn.Error())
 			return 1
 		}
 		var journalErr *toolchain.PendingTurnOnFileError
 		if errors.As(err, &journalErr) {
-			_, _ = fmt.Fprintln(os.Stderr, journalErr)
+			_, _ = fmt.Fprintln(stderr, journalErr)
 			return 1
 		}
 		var setup setupFailure
@@ -55,10 +59,10 @@ func runCommand(args []string) int {
 		}
 		var unknown unknownCommandError
 		if errors.As(err, &unknown) {
-			_, _ = fmt.Fprintln(os.Stderr, err)
+			_, _ = fmt.Fprintln(stderr, err)
 			return 2
 		}
-		_, _ = fmt.Fprintf(os.Stderr, "teamup: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "teamup: %v\n", err)
 		var invalid usageError
 		if errors.As(err, &invalid) {
 			return 2
@@ -155,53 +159,12 @@ func dispatch(args []string) error {
 	}
 	// The installer selection belongs to the launcher, not the room process.
 	_ = os.Unsetenv(installerCurrentFolder)
-	if operatorRoomCommand(args) {
-		root, err := pendingTurnOnProject()
-		if err != nil {
-			return err
-		}
-		if root != "" {
-			if code := cli.RunLauncherOperator(root, path, args, os.Stdin, os.Stdout, os.Stderr); code != 0 {
-				return childExit(code)
-			}
-			return nil
-		}
+	if command, err := prepareOperatorCommand(path, args, os.Stdin); err != nil {
+		return err
+	} else if command != nil {
+		return command.run(os.Stdout, os.Stderr)
 	}
 	return runCore(path, args)
-}
-
-func operatorRoomCommand(args []string) bool {
-	switch args[0] {
-	case "start", "server", "open", "backup", "agent", "service",
-		"inbox", "send", "history", "channels", "show", "seen", "members", "presence",
-		"watch", "snapshot", "attachments", "remove-attachment", "delete-channel", "dismiss":
-		return true
-	case "plugin":
-		if len(args) > 1 {
-			switch args[1] {
-			case "status", "enable", "disable", "stop", "restart":
-				return true
-			}
-		}
-	case "config":
-		return len(args) > 1 && args[1] != "path"
-	}
-	return false
-}
-
-func pendingTurnOnProject() (string, error) {
-	selected, err := currentProject()
-	if err != nil {
-		return "", err
-	}
-	pending, err := toolchain.PendingTurnOns(selected.Root)
-	if err != nil {
-		return "", installTurnOnError{&toolchain.PendingTurnOnFileError{Err: err}}
-	}
-	if len(pending) == 0 {
-		return "", nil
-	}
-	return selected.Root, nil
 }
 
 // prepareCore checks the project's selected core and returns its path, with

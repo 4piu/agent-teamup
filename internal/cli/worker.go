@@ -131,11 +131,12 @@ func parseWorkerCommand(args []string) (workerCommand, error) {
 // Interactive shell commands keep their usual use intent.
 const AgentMenuPassiveRead = "TEAMUP_AGENT_MENU_PASSIVE_READ"
 
-func runWorker(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.Writer) int {
+func runWorker(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 	c, err := parseWorkerCommand(args)
 	if err != nil {
 		return workerDiagnostic(stderr, err, ExitUsage)
 	}
+	ctx := context.Background()
 	acquire := ensureChatClient
 	if c.json && os.Getenv(AgentMenuPassiveRead) == "1" {
 		switch c.verb {

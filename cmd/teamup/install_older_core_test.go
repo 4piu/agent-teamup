@@ -15,6 +15,8 @@ import (
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
+const pinnedCoreDispatch = "pinned core handled plugin status"
+
 func TestFirstInstallLeavesSelectionReadableByPinnedCore(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping launcher and pinned core builds")
@@ -94,6 +96,22 @@ func TestFirstInstallLeavesSelectionReadableByPinnedCore(t *testing.T) {
 	if output := run("plugin", "status", "fixture.service"); !strings.Contains(output, "State: Enabled · Stopped") {
 		t.Fatalf("pinned core could not observe the selection:\n%s", output)
 	}
+
+	// Start the pinned core directly so the first operator command to reach
+	// this room through the launcher still has a pending turn-on.
+	run("plugin", "disable", "fixture.service")
+	run("plugin", "remove", "fixture.service")
+	run("stop")
+	run("install", bundle)
+	pinned := exec.Command(corePath(project), "start")
+	pinned.Dir = project
+	if output, err := pinned.CombinedOutput(); err != nil {
+		t.Fatalf("start the pinned core directly: %v\n%s", err, output)
+	}
+	if output := run("plugin", "status", "fixture.service"); !strings.Contains(output, pinnedCoreDispatch) ||
+		!strings.Contains(output, "State: Enabled · Stopped") {
+		t.Fatalf("the pinned core did not execute status after the launcher applied the turn-on:\n%s", output)
+	}
 }
 
 // strictPinnedCoreOverlay gives the separately built core the strict selection
@@ -131,7 +149,28 @@ func strictPinnedCoreOverlay(t *testing.T) string {
 	if err := os.WriteFile(oldSource, []byte(legacy), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	overlayData, err := json.Marshal(map[string]map[string]string{"Replace": {source: oldSource}})
+	dispatch, err := filepath.Abs(filepath.Join("..", "..", "internal", "cli", "cli.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatchSource, err := os.ReadFile(dispatch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const entry = "func Run(args []string, getenv Environment, stdout, stderr io.Writer) int {"
+	if !strings.Contains(string(dispatchSource), entry) {
+		t.Fatal("core entry point moved")
+	}
+	marked := strings.Replace(string(dispatchSource), entry, entry+`
+	if len(args) > 1 && args[0] == "plugin" && args[1] == "status" {
+		defer fmt.Fprintln(stdout, "`+pinnedCoreDispatch+`")
+	}
+`, 1)
+	oldDispatch := filepath.Join(dir, "cli.go")
+	if err := os.WriteFile(oldDispatch, []byte(marked), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	overlayData, err := json.Marshal(map[string]map[string]string{"Replace": {source: oldSource, dispatch: oldDispatch}})
 	if err != nil {
 		t.Fatal(err)
 	}

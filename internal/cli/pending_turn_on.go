@@ -3,23 +3,12 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
-	"io"
 	"maps"
 	"net/url"
 	"slices"
 
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
-
-func writePendingTurnOnFileError(stderr io.Writer, err error) bool {
-	var journalErr *toolchain.PendingTurnOnFileError
-	if !errors.As(err, &journalErr) {
-		return false
-	}
-	_, _ = fmt.Fprintln(stderr, journalErr)
-	return true
-}
 
 // ApplyPendingTurnOns uses the operator API without starting a room. The
 // callback reports the start failure, if any, of each committed enablement.
@@ -82,14 +71,4 @@ func (client *chatAPIClient) applyPendingTurnOn(ctx context.Context, operator ch
 	}
 	failure, _ := output["start_failure"].(string)
 	return failure, !stale, nil
-}
-
-type launcherProjectContext struct{}
-
-func applyLauncherTurnOns(ctx context.Context, socketPath string) error {
-	root, _ := ctx.Value(launcherProjectContext{}).(string)
-	if root == "" {
-		return nil
-	}
-	return ApplyPendingTurnOns(ctx, root, socketPath, nil)
 }

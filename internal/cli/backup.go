@@ -17,7 +17,7 @@ import (
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
-func runBackup(ctx context.Context, args []string, getenv Environment, stdout, stderr io.Writer) int {
+func runBackup(args []string, getenv Environment, stdout, stderr io.Writer) int {
 	var target string
 	switch {
 	case len(args) == 0:
@@ -31,7 +31,7 @@ func runBackup(ctx context.Context, args []string, getenv Environment, stdout, s
 		_, _ = fmt.Fprintf(stderr, "teamup: backup: %v\n", err)
 		return ExitFailure
 	}
-	selected, err := project.Discover(ctx, cwd)
+	selected, err := project.Discover(context.Background(), cwd)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "teamup: backup: %v\n", err)
 		return ExitFailure
@@ -43,11 +43,8 @@ func runBackup(ctx context.Context, args []string, getenv Environment, stdout, s
 			return ExitFailure
 		}
 	}
-	result, err := backupProject(ctx, selected.Root, selected.Binding.ProjectID, target, now)
+	result, err := backupProject(context.Background(), selected.Root, selected.Binding.ProjectID, target, now)
 	if err != nil {
-		if writePendingTurnOnFileError(stderr, err) {
-			return ExitFailure
-		}
 		if errors.Is(err, projectbackup.ErrAlreadyRunning) {
 			_, _ = fmt.Fprintln(stderr, "teamup: backup: A backup is already running.")
 		} else {
@@ -88,9 +85,6 @@ func backupProject(ctx context.Context, root, projectID, target string, now time
 	}
 	if err != nil {
 		return projectbackup.Result{}, fmt.Errorf("could not reach the project server: %w", err)
-	}
-	if err := applyLauncherTurnOns(ctx, status.SocketPath); err != nil {
-		return projectbackup.Result{}, err
 	}
 	client := newChatAPIClient(status.SocketPath, chatIntentUse)
 	defer client.close()

@@ -211,17 +211,6 @@ func Ensure(ctx context.Context, start string) (Status, error) {
 // with the project root and job membership when the server is ready.
 // In foreground mode, Up then waits for a child it started to exit.
 func Up(ctx context.Context, start string, foreground bool, onReady func(root string, jobBound bool)) (Status, error) {
-	return UpWithReady(ctx, start, foreground, func(root string, status Status) error {
-		if onReady != nil {
-			onReady(root, status.JobBound)
-		}
-		return nil
-	})
-}
-
-// UpWithReady permits the launcher to complete operator startup before
-// reporting readiness or waiting for a foreground child.
-func UpWithReady(ctx context.Context, start string, foreground bool, onReady func(string, Status) error) (Status, error) {
 	resolved, err := resolveLifecycle(ctx, start)
 	if err != nil {
 		return Status{}, err
@@ -230,19 +219,13 @@ func UpWithReady(ctx context.Context, start string, foreground bool, onReady fun
 	if err != nil {
 		return status, err
 	}
-	if child != nil {
-		defer child.parentPipe.Close()
-	}
-	if err := onReady(resolved.project.Root, status); err != nil {
-		if child != nil {
-			child.parentPipe.Close()
-			_ = parentexit.WaitOwned(child.Cmd)
-		}
-		return status, err
+	if onReady != nil {
+		onReady(resolved.project.Root, status.JobBound)
 	}
 	if child == nil || !foreground {
 		return status, nil
 	}
+	defer child.parentPipe.Close()
 	err = parentexit.WaitOwned(child.Cmd)
 	if err == nil {
 		status = statusUnlocked(resolved)

@@ -91,14 +91,14 @@ func TestAutocompactCommandUsageAndHelp(t *testing.T) {
 			{[]string{"--autocompact", "--json"}, "--autocompact requires one value"},
 		} {
 			var out, errs bytes.Buffer
-			code := runWorker(t.Context(), append(append([]string{}, args...), tc.flags...), strings.NewReader(""), &out, &errs)
+			code := runWorker(append(append([]string{}, args...), tc.flags...), strings.NewReader(""), &out, &errs)
 			if code != ExitUsage || strings.TrimSpace(errs.String()) != tc.want || out.Len() != 0 {
 				t.Errorf("%s %v: code=%d out=%q err=%q", verb, tc.flags, code, out.String(), errs.String())
 			}
 		}
 		for _, bad := range []string{"lots", "0", "-1", "1.5", "1e5", "AUTO", "", " 1", "1 "} {
 			var out, errs bytes.Buffer
-			code := runWorker(t.Context(), append(append([]string{}, args...), "--autocompact", bad), strings.NewReader(""), &out, &errs)
+			code := runWorker(append(append([]string{}, args...), "--autocompact", bad), strings.NewReader(""), &out, &errs)
 			if code != ExitUsage || strings.TrimSpace(errs.String()) != "--autocompact must be auto or a number of tokens" || out.Len() != 0 {
 				t.Errorf("%s %q: code=%d out=%q err=%q", verb, bad, code, out.String(), errs.String())
 			}

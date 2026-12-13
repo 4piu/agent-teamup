@@ -331,18 +331,17 @@ func setupCoreChildOutput(args ...string) (string, error) {
 		return "", err
 	}
 	_ = os.Unsetenv(installerCurrentFolder)
-	if operatorRoomCommand(args) {
-		root, err := pendingTurnOnProject()
-		if err != nil {
+	if command, err := prepareOperatorCommand(executable, args, nil); err != nil {
+		return "", err
+	} else if command != nil {
+		var stdout, stderr bytes.Buffer
+		if err := command.run(&stdout, &stderr); err != nil {
+			if detail := strings.TrimSpace(stderr.String()); detail != "" {
+				return "", errors.New(detail)
+			}
 			return "", err
 		}
-		if root != "" {
-			var stdout, stderr bytes.Buffer
-			if code := cli.RunLauncherOperator(root, executable, args, nil, &stdout, &stderr); code != 0 {
-				return "", errors.New(strings.TrimSpace(stderr.String()))
-			}
-			return stdout.String(), nil
-		}
+		return stdout.String(), nil
 	}
 	return setupCommandOutput(exec.Command(executable, args...), runCoreCommand)
 }

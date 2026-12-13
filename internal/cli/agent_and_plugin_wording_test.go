@@ -18,7 +18,7 @@ func TestPluginDisableAndInboxEmptyText(t *testing.T) {
 		t.Fatalf("--yes error = %v", err)
 	}
 	var out, errs bytes.Buffer
-	if code := runPlugin(t.Context(), []string{"disable", "teamup.session-manager"}, strings.NewReader(""), &out, &errs); code == ExitOK ||
+	if code := runPlugin([]string{"disable", "teamup.session-manager"}, strings.NewReader(""), &out, &errs); code == ExitOK ||
 		!strings.Contains(errs.String(), "disabling the agent manager stops its managed agents. Conversations and history are kept. Confirm in a terminal or pass --yes") {
 		t.Fatalf("code=%d err=%q", code, errs.String())
 	}

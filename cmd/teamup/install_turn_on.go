@@ -86,9 +86,13 @@ func applyInstallTurnOns(ctx context.Context, out io.Writer, root string, result
 			}
 		})
 	}
-	if err == nil {
-		return nil
+	if err != nil {
+		return installTurnOnFailure(root, results, err)
 	}
+	return nil
+}
+
+func installTurnOnFailure(root string, results []plugininstall.Result, err error) error {
 	var fileErr *toolchain.PendingTurnOnFileError
 	if errors.As(err, &fileErr) {
 		return installTurnOnError{fileErr}

@@ -15,7 +15,8 @@ import (
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
-func runPlugin(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func runPlugin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	ctx := context.Background()
 	jsonRequested := pluginJSONRequested(args)
 	if len(args) == 0 {
 		return pluginUsageError(stderr, jsonRequested, "usage: teamup plugin remove|list|status|enable|configure|disable|stop|restart")
@@ -424,9 +425,6 @@ func pluginUsageError(stderr io.Writer, jsonOutput bool, message string) int {
 }
 
 func pluginRuntimeError(stderr io.Writer, jsonOutput bool, code, message, operation string, err error) int {
-	if !jsonOutput && writePendingTurnOnFileError(stderr, err) {
-		return ExitFailure
-	}
 	if jsonOutput {
 		writePluginDiagnostic(stderr, true, code, message)
 	} else {

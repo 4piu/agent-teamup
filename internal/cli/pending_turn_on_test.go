@@ -4,14 +4,32 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
-func TestPendingTurnOnReusesRevisionAfterUnconfirmedEnable(t *testing.T) {
+func TestPendingTurnOnReusesRevisionAfterFailure(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		failRemoval bool
+	}{
+		{name: "unconfirmed enable"},
+		{name: "failed removal", failRemoval: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			testPendingTurnOnRetry(t, test.failRemoval)
+		})
+	}
+}
+
+func testPendingTurnOnRetry(t *testing.T, failRemoval bool) {
+	t.Helper()
 	root := t.TempDir()
 	withCLIPluginProject(t, root)
 	const id = "fixture.service"
@@ -28,6 +46,7 @@ func TestPendingTurnOnReusesRevisionAfterUnconfirmedEnable(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	lockPath := filepath.Join(root, ".teamup", "run", "toolchain.lock")
 	reads, writes := 0, 0
 	client := &chatAPIClient{http: &http.Client{Transport: chatTestTransport(func(req *http.Request) (*http.Response, error) {
 		switch req.Method {
@@ -43,7 +62,16 @@ func TestPendingTurnOnReusesRevisionAfterUnconfirmedEnable(t *testing.T) {
 				t.Fatalf("enable request = %+v, %v", request, err)
 			}
 			if writes == 1 {
-				return nil, errors.New("enable response lost")
+				if !failRemoval {
+					return nil, errors.New("enable response lost")
+				}
+				if err := os.Remove(lockPath); err != nil {
+					t.Fatal(err)
+				}
+				if err := project.CreatePrivateDirectory(lockPath); err != nil {
+					t.Fatal(err)
+				}
+				return chatTestResponse(`{"changed":true}`), nil
 			}
 			response := chatTestResponse(`{"error":{"code":"revision_conflict","message":"plugin enablement revision is stale"}}`)
 			response.StatusCode = http.StatusConflict
@@ -64,8 +92,18 @@ func TestPendingTurnOnReusesRevisionAfterUnconfirmedEnable(t *testing.T) {
 	}
 	ctx := t.Context()
 	operator := chatSession{Handle: "fixture-operator"}
-	if _, applied, err := client.applyPendingTurnOn(ctx, operator, root, id, pending()[id]); err == nil || applied {
-		t.Fatalf("unconfirmed enable: applied=%t, err=%v", applied, err)
+	_, applied, err := client.applyPendingTurnOn(ctx, operator, root, id, pending()[id])
+	if err == nil || applied {
+		t.Fatalf("pending turn-on failure: applied=%t, err=%v", applied, err)
+	}
+	if failRemoval {
+		var fileErr *toolchain.PendingTurnOnFileError
+		if !errors.As(err, &fileErr) {
+			t.Fatalf("failed removal error = %v", err)
+		}
+		if err := os.Remove(lockPath); err != nil {
+			t.Fatal(err)
+		}
 	}
 	record := pending()[id]
 	if record.ExpectedRevision == nil || *record.ExpectedRevision != 7 {

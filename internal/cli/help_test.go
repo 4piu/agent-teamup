@@ -9,7 +9,7 @@ import (
 
 func TestCoreCommandHelpWidth(t *testing.T) {
 	var topics [][]string
-	for _, name := range dispatchSwitchNames(t, "cli.go", "runWithContext") {
+	for _, name := range dispatchSwitchNames(t, "cli.go", "RunWithIO") {
 		if name != "server" && !strings.HasPrefix(name, "-") && !strings.HasPrefix(name, "__") {
 			topics = append(topics, []string{name})
 		}

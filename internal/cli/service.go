@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/plugins"
-	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
 const serviceCommandPollInterval = 100 * time.Millisecond
@@ -32,11 +31,12 @@ type serviceOptions struct {
 	yes            bool
 }
 
-func runService(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func runService(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	options, err := parseService(args)
 	if err != nil {
 		return pluginUsageError(stderr, hasJSONFlag(args), err.Error())
 	}
+	ctx := context.Background()
 	if options.command == "invoke" {
 		var stop context.CancelFunc
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
@@ -456,10 +456,6 @@ func writeServiceRecoveryDiagnostic(output io.Writer, jsonOutput bool, recovery 
 }
 
 func serviceFailureExitCode(err error) int {
-	var journalErr *toolchain.PendingTurnOnFileError
-	if errors.As(err, &journalErr) {
-		return ExitFailure
-	}
 	var apiErr *cliAPIError
 	if !errors.As(err, &apiErr) {
 		return ExitFailure

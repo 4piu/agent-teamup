@@ -16,6 +16,8 @@ import (
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
+const RoomWatchWaitNotice = "teamup: the project server is not running; waiting for it to start"
+
 // SSE support is below so finite command code remains a conventional request/
 // response client and watch is the only long-lived path.
 type sseEvent struct {
@@ -30,7 +32,7 @@ func runChatWatch(ctx context.Context, options chatOptions, stdout io.Writer) er
 	// no server running it waits for one, as it does after a disconnect.
 	client, session, err := bootstrapChatClient(ctx, true, probeChatClient)
 	if errors.Is(err, runtimecore.ErrNotRunning) {
-		_, _ = fmt.Fprintln(os.Stderr, "teamup: the project server is not running; waiting for it to start")
+		_, _ = fmt.Fprintln(os.Stderr, RoomWatchWaitNotice)
 		var replacement *chatSession
 		client, replacement, err = reconnectWatch(ctx, true, probeChatClient)
 		if err == nil {

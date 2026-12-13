@@ -57,17 +57,6 @@ func Run(args []string, getenv Environment, stdout, stderr io.Writer) int {
 // RunWithIO is the testable command entry point, including standard input for
 // commands such as `send --text-file -`.
 func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stderr io.Writer) int {
-	return runWithContext(context.Background(), args, getenv, stdin, stdout, stderr)
-}
-
-// RunLauncherOperator runs an operator command with the launcher's journal
-// handoff at its normal room connection point.
-func RunLauncherOperator(root, core string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	ctx := context.WithValue(runtimecore.WithLauncherCore(context.Background(), core), launcherProjectContext{}, root)
-	return runWithContext(ctx, args, os.Getenv, stdin, stdout, stderr)
-}
-
-func runWithContext(ctx context.Context, args []string, getenv Environment, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		writeUsage(stderr)
 		return ExitUsage
@@ -81,7 +70,7 @@ func runWithContext(ctx context.Context, args []string, getenv Environment, stdi
 	case "check":
 		return runDiagnostics(args[1:], stdout, stderr)
 	case "backup":
-		return runBackup(ctx, args[1:], getenv, stdout, stderr)
+		return runBackup(args[1:], getenv, stdout, stderr)
 	case "licenses":
 		return runLicenses(args[1:], stdout, stderr)
 	case "init":
@@ -89,10 +78,10 @@ func runWithContext(ctx context.Context, args []string, getenv Environment, stdi
 	case "delete":
 		return runDestroy(args[1:], stdin, stdout, stderr)
 	case "start", "stop", "status":
-		return runServer(ctx, args, stdout, stderr)
+		return runServer(args, stdout, stderr)
 	case "server":
 		if len(args) > 1 && args[1] == "ensure" {
-			return runServer(ctx, args[1:], stdout, stderr)
+			return runServer(args[1:], stdout, stderr)
 		}
 		name := args[0]
 		if len(args) > 1 {
@@ -100,23 +89,23 @@ func runWithContext(ctx context.Context, args []string, getenv Environment, stdi
 		}
 		return unknownCommand(stderr, name)
 	case "config":
-		return runConfig(ctx, args[1:], stdout, stderr)
+		return runConfig(args[1:], stdout, stderr)
 	case "inbox", "send", "history", "channels", "show", "seen", "members", "presence", "watch", "snapshot", "attachments", "remove-attachment", "delete-channel", "dismiss":
-		return runChat(ctx, args, stdin, stdout, stderr)
+		return runChat(args, stdin, stdout, stderr)
 	case "connector":
 		return runConnector(args[1:], stdin, stdout, stderr)
 	case "plugin":
-		return runPlugin(ctx, args[1:], stdin, stdout, stderr)
+		return runPlugin(args[1:], stdin, stdout, stderr)
 	case "open":
 		clientArgs, err := webuiArguments(args[1:])
 		if err != nil {
 			return usageError(stderr, err.Error())
 		}
-		return runRegisteredClientCommand(ctx, "teamup.webui", false, clientArgs, stdout, stderr)
+		return runRegisteredClientCommand("teamup.webui", false, clientArgs, stdout, stderr)
 	case "service":
-		return runService(ctx, args[1:], stdin, stdout, stderr)
+		return runService(args[1:], stdin, stdout, stderr)
 	case "agent":
-		return runWorker(ctx, args[1:], stdin, stdout, stderr)
+		return runWorker(args[1:], stdin, stdout, stderr)
 	case "__server-child":
 		if len(args) != 1 {
 			return usageError(stderr, "invalid internal server command")
@@ -798,7 +787,8 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 	return ExitOK
 }
 
-func runServer(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+func runServer(args []string, stdout, stderr io.Writer) int {
+	ctx := context.Background()
 	switch args[0] {
 	case "status":
 		jsonOutput := len(args) == 2 && args[1] == "--json"
@@ -826,9 +816,6 @@ func runServer(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		} else if err != nil {
 			return commandError(stderr, "ensure server", err)
 		}
-		if err := applyLauncherTurnOns(ctx, status.SocketPath); err != nil {
-			return commandError(stderr, "apply pending plugin turn-ons", err)
-		}
 		status.RunningVersion = ""
 		if !writeServerStatus(stdout, stderr, status, jsonOutput) {
 			return ExitFailure
@@ -842,15 +829,11 @@ func runServer(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		if foreground {
 			_, _ = io.WriteString(stdout, "Starting project server in the foreground...\n")
 		}
-		status, err := runtimecore.UpWithReady(ctx, "", foreground, func(root string, ready runtimecore.Status) error {
-			if err := applyLauncherTurnOns(ctx, ready.SocketPath); err != nil {
-				return err
-			}
-			if ready.JobBound {
+		status, err := runtimecore.Up(ctx, "", foreground, func(root string, jobBound bool) {
+			if jobBound {
 				_, _ = fmt.Fprintln(stdout, RoomJobNotice)
 			}
 			_, _ = fmt.Fprintln(stdout, RoomRunningLine(ctx, root))
-			return nil
 		})
 		if err != nil {
 			return commandError(stderr, "start server", err)
@@ -939,9 +922,6 @@ func writeServerStatus(writer, stderr io.Writer, status runtimecore.Status, json
 }
 
 func commandError(stderr io.Writer, operation string, err error) int {
-	if writePendingTurnOnFileError(stderr, err) {
-		return ExitFailure
-	}
 	if errors.Is(err, runtimecore.ErrOnDemandDisabled) {
 		_, _ = fmt.Fprintf(stderr, "teamup: %s: %v\n", operation, err)
 		return ExitFailure
