@@ -154,6 +154,7 @@ agent_manager_running() {
     teamup plugin status 2>/dev/null | grep -qE '^teamup\.session-manager[[:space:]]+Enabled · Running' && return 0
     sleep 0.5
   done
+  printf '    | last plugin status: %s\n' "$(teamup plugin status 2>&1 | tr '\n\t' '|/')"
   return 1
 }
 
