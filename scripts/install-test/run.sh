@@ -311,7 +311,7 @@ stop_rooms
 
 new_case installer-explicit-folder
 mkdir -p "$proj"
-dialogue=("$channel_question" dev "$checklist_help" $'key:\r')
+dialogue=("$channel_question" dev "$checklist_help" $'key:\r' "$start_question" "")
 run_install sh --dir "$proj"
 expect_rc 0
 expect_order "$channel_question" "$checklist_title" "[x] $webui_row" "[x] $agents_row" "✓ $webui_row" "✓ $agents_row"
