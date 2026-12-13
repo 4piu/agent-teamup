@@ -23,6 +23,7 @@ import (
 var ErrConversationUnavailable = errors.New("The conversation can't be opened. Clear it to start a new one, or remove the worker.")
 
 type Native interface {
+	SignedOut(context.Context) (bool, error)
 	ListModels(context.Context) ([]codex.ModelOption, error)
 	ListThreads(context.Context, string, *string) (codex.ThreadListPage, error)
 	Start(context.Context, codex.StartOptions) (codex.ControllerObservation, error)
@@ -98,6 +99,13 @@ func (a *Adapter) Capabilities(ctx context.Context) (adapter.Capabilities, error
 		return adapter.Capabilities{}, nativeMessage(err)
 	}
 	defer n.Close(context.Background())
+	signedOut, err := n.SignedOut(ctx)
+	if err != nil {
+		return adapter.Capabilities{}, nativeMessage(err)
+	}
+	if signedOut {
+		return adapter.Capabilities{}, adapter.ErrSignedOut
+	}
 	models, err := n.ListModels(ctx)
 	if err != nil {
 		return adapter.Capabilities{}, nativeMessage(err)

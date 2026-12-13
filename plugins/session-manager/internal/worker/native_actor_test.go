@@ -191,10 +191,14 @@ func TestModelNoConfirmationRestoresSnapshot(t *testing.T) {
 type failingCatalogApp struct {
 	nativeActorApp
 	reads int
+	err   error
 }
 
 func (a *failingCatalogApp) Capabilities(context.Context) (adapter.Capabilities, error) {
 	a.reads++
+	if a.err != nil {
+		return adapter.Capabilities{}, a.err
+	}
 	return adapter.Capabilities{}, errors.New("probe unavailable")
 }
 
@@ -255,33 +259,44 @@ func TestStaticControlsDoNotReadFailingModelCatalog(t *testing.T) {
 }
 
 func TestModelCatalogFailureHasExactRefusalAndNoEffect(t *testing.T) {
-	ctx := context.Background()
-	s, _ := openActorStore(t)
-	w := sampleWorker()
-	w.State = "running"
-	w.RunSwitch = "run"
-	w.SubState = stringPtr("idle")
-	w.Model = stringPtr("old")
-	if err := s.save(ctx, &w, nil); err != nil {
-		t.Fatal(err)
-	}
-	app := &failingCatalogApp{}
-	room := &actorRoom{}
-	a, err := NewActor(ctx, s, w.MemberID, app, room, ActorOptions{AppName: "Claude Code"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.Close()
-	c := cmd("change", "change_model")
-	c.Args = json.RawMessage(`{"model":"new","effort":null}`)
-	v := mustEvent(t, a, ActorEvent{Command: &c})
-	room.mu.Lock()
-	defer room.mu.Unlock()
-	if r := room.results[c.ID]; r.Outcome != "refused" || r.Text != "Claude Code isn't available because its models couldn't be read." {
-		t.Fatal(r)
-	}
-	if app.reads != 1 || len(app.settings) != 0 || v.OperationID != "" || value(v.Worker.Model) != "old" {
-		t.Fatal(app.reads, app.settings, v)
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"other failure", nil, "Claude Code isn't available because its models couldn't be read."},
+		{"signed out", adapter.ErrSignedOut, "Claude Code isn't signed in. Sign in to Claude Code, then try again."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			s, _ := openActorStore(t)
+			w := sampleWorker()
+			w.State = "running"
+			w.RunSwitch = "run"
+			w.SubState = stringPtr("idle")
+			w.Model = stringPtr("old")
+			if err := s.save(ctx, &w, nil); err != nil {
+				t.Fatal(err)
+			}
+			app := &failingCatalogApp{err: tc.err}
+			room := &actorRoom{}
+			a, err := NewActor(ctx, s, w.MemberID, app, room, ActorOptions{AppName: "Claude Code"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			c := cmd("change", "change_model")
+			c.Args = json.RawMessage(`{"model":"new","effort":null}`)
+			v := mustEvent(t, a, ActorEvent{Command: &c})
+			room.mu.Lock()
+			defer room.mu.Unlock()
+			if r := room.results[c.ID]; r.Outcome != "refused" || r.Text != tc.want {
+				t.Fatal(r)
+			}
+			if app.reads != 1 || len(app.settings) != 0 || v.OperationID != "" || value(v.Worker.Model) != "old" {
+				t.Fatal(app.reads, app.settings, v)
+			}
+		})
 	}
 }
 func TestUnchangedModelPairCompletesWithoutNativeCallOrJournal(t *testing.T) {

@@ -158,6 +158,9 @@ type Adapter interface {
 	Classify(err error) Class
 }
 
+// ErrSignedOut means the app has no signed-in account and cannot run a turn.
+var ErrSignedOut = errors.New("adapter: app is signed out")
+
 var ErrUnsupported = errors.New("unsupported")
 
 // UserActionError is a step failure the person can resolve; Text is shown

@@ -242,7 +242,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 	}
 	defer link.Close()
 	linkServer.Store(link)
-	caps, capabilityPending := readAdapterCapabilities(ctx, base.Workspace, factories, nil)
+	caps, _ := readAdapterCapabilities(ctx, base.Workspace, factories, nil)
 	// lastRead is when each app's list was last read, and failedAt when
 	// each unavailable app's capability read last failed.
 	lastRead, failedAt := map[string]time.Time{}, map[string]time.Time{}
@@ -281,9 +281,8 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 	// Keep native capability reads off the service loop. Only the loop applies
 	// their reports, and a configuration change supersedes an in-flight read.
 	type capabilityRead struct {
-		report  teamup.HostCapabilityReport
-		pending bool
-		ids     []string // the apps read; none means all
+		report teamup.HostCapabilityReport
+		ids    []string // the apps read; none means all
 	}
 	capabilitiesRead := make(chan capabilityRead, 1)
 	// An app's list is read by one thing at a time: a capability build or a conversation-list read. What cannot start
@@ -292,19 +291,19 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 	var queuedIDs []string
 	var drain func()
 	readCtx, stopReads := context.WithCancel(ctx)
-	var capabilityReads sync.WaitGroup
+	var nativeReads sync.WaitGroup
 	defer func() {
 		stopReads()
-		capabilityReads.Wait()
+		nativeReads.Wait()
 	}()
 	startCapabilityRead := func(ids []string) {
 		readingCapabilities = true
-		capabilityReads.Add(1)
+		nativeReads.Add(1)
 		go func() {
-			defer capabilityReads.Done()
-			report, pending := readAdapterCapabilities(readCtx, base.Workspace, factories, ids)
+			defer nativeReads.Done()
+			report, _ := readAdapterCapabilities(readCtx, base.Workspace, factories, ids)
 			select {
-			case capabilitiesRead <- capabilityRead{report, pending, ids}:
+			case capabilitiesRead <- capabilityRead{report, ids}:
 			case <-readCtx.Done():
 			}
 		}()
@@ -338,7 +337,8 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		cursor int64
 		err    error
 	}
-	commandWake, configWake, candidatesWake := make(chan struct{}, 1), make(chan struct{}, 1), make(chan struct{}, 1)
+	commandWake, configWake := make(chan struct{}, 1), make(chan struct{}, 1)
+	candidatesWake, streamCandidatesWake := make(chan struct{}, 1), make(chan struct{}, 1)
 	ended := make(chan streamEnd, 1)
 	var observed atomic.Int64
 	observed.Store(cursor)
@@ -369,7 +369,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 				advance(event.Sequence)
 				if event.EventType == teamup.StreamOpenedEvent {
 					// The opening counts as one wake of each kind.
-					for _, wake := range []chan struct{}{commandWake, configWake, candidatesWake} {
+					for _, wake := range []chan struct{}{commandWake, configWake, streamCandidatesWake} {
 						select {
 						case wake <- struct{}{}:
 						default:
@@ -450,9 +450,10 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			requestCapabilityRead()
 		}
 	}
-	// Conversation lists are read on request, when an app is due, and at the
-	// capability build; never per heartbeat.
-	requested := false
+
+	// A request retries unavailable apps before reading the available lists.
+	// A stream opening or heartbeat only needs a list read.
+	requested, retryUnavailable := false, false
 	candidatesRead := make(chan candidateRead, 1)
 	refreshInterval := func() time.Duration {
 		interval, e := current.Load().CandidateRefresh()
@@ -461,35 +462,47 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		}
 		return interval
 	}
-	availableIDs := func(due func(string) bool) []string {
-		var ids []string
-		for _, item := range caps.Adapters {
-			if item.Available && due(item.Adapter) {
-				ids = append(ids, item.Adapter)
-			}
-		}
-		return ids
-	}
-	startCandidateRead := func(ids []string) {
+	startCandidateRead := func(report teamup.HostCapabilityReport, retryIDs, listIDs []string) {
 		refreshing = true
-		go func() { candidatesRead <- candidateRead{ids, readAdapterCandidates(ctx, ids, factories)} }()
+		nativeReads.Add(1)
+		go func() {
+			defer nativeReads.Done()
+			result := candidateRead{ids: listIDs, retryIDs: retryIDs}
+			if len(retryIDs) > 0 {
+				result.retried, _ = readAdapterCapabilities(readCtx, base.Workspace, factories, retryIDs)
+				report = mergeCapabilities(report, result.retried)
+				result.ids = availableAdapterIDs(report, func(string) bool { return true })
+			}
+			result.lists = readAdapterCandidates(readCtx, result.ids, factories)
+			select {
+			case candidatesRead <- result:
+			case <-readCtx.Done():
+			}
+		}()
 	}
-	// readIfNeeded starts the one read that may run: all available apps for a
-	// request that arrived, otherwise the apps that are due.
 	readIfNeeded := func() {
 		if refreshing || readingCapabilities {
 			return
 		}
 		if requested {
-			requested = false
-			if ids := availableIDs(func(string) bool { return true }); len(ids) > 0 {
-				startCandidateRead(ids)
+			var retryIDs []string
+			if retryUnavailable {
+				for _, item := range caps.Adapters {
+					if !item.Available {
+						retryIDs = append(retryIDs, item.Adapter)
+					}
+				}
+			}
+			requested, retryUnavailable = false, false
+			listIDs := availableAdapterIDs(caps, func(string) bool { return true })
+			if len(retryIDs) > 0 || len(listIDs) > 0 {
+				startCandidateRead(caps, retryIDs, listIDs)
 			}
 			return
 		}
 		interval, now := refreshInterval(), clock()
-		if ids := availableIDs(func(id string) bool { return now.Sub(lastRead[id]) >= interval }); len(ids) > 0 {
-			startCandidateRead(ids)
+		if ids := availableAdapterIDs(caps, func(id string) bool { return now.Sub(lastRead[id]) >= interval }); len(ids) > 0 {
+			startCandidateRead(caps, nil, ids)
 		}
 	}
 	drain = func() {
@@ -525,7 +538,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		case <-heartbeat.C:
 			if configurationPending {
 				refreshConfiguration()
-			} else if capabilityPending {
+			} else if len(failedAt) > 0 {
 				// An unavailable app is read again only when a refresh interval has passed since its failed read.
 				interval, now := refreshInterval(), clock()
 				var due []string
@@ -561,24 +574,37 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			} else {
 				caps = mergeCapabilities(caps, got.report)
 			}
-			capabilityPending = false
-			for _, item := range caps.Adapters {
-				capabilityPending = capabilityPending || !item.Available
-			}
 			publishCapabilities()
 			drain()
 		case got := <-candidatesRead:
 			refreshing = false
+			previous := caps
+			if len(got.retryIDs) > 0 {
+				if queuedAll {
+					// Configuration changed during this round. Rebuild before retrying the request.
+					requested, retryUnavailable = true, true
+					drain()
+					continue
+				}
+				noteCapabilities(got.retried, got.retryIDs)
+				caps = mergeCapabilities(caps, got.retried)
+			}
 			now := clock()
 			for _, id := range got.ids {
 				lastRead[id] = now
 			}
-			if applyCandidateRead(&caps, got.lists) {
+			changed := applyCandidateRead(&caps, got.lists)
+			if len(got.retryIDs) > 0 {
+				changed = !reflect.DeepEqual(previous, caps)
+			}
+			if changed {
 				publishCapabilities()
 			}
-			// A request that arrived during the read causes exactly one more; a capability read that waited starts first.
 			drain()
 		case <-candidatesWake:
+			requested, retryUnavailable = true, true
+			readIfNeeded()
+		case <-streamCandidatesWake:
 			requested = true
 			readIfNeeded()
 		case <-commandWake:
@@ -651,7 +677,7 @@ func reserveWorker(ctx context.Context, c teamup.HostCommand, d *config.Document
 	cancel()
 	if err != nil {
 		log.Printf("Couldn't read %s's models: %v", appName(p.Adapter), err)
-		return worker.WorkerRecord{}, worker.Refuse(fmt.Sprintf("%s isn't available because its models couldn't be read.", appName(p.Adapter)))
+		return worker.WorkerRecord{}, worker.Refuse(worker.ModelReadRefusal(appName(p.Adapter), err))
 	}
 	limit, err := worker.ValidateAutocompact(caps, appName(p.Adapter), args.Autocompact)
 	if err != nil {
@@ -780,7 +806,12 @@ func readAdapterCapabilities(ctx context.Context, folder string, factories map[s
 			log.Printf("Couldn't read %s's models: %v", appName(id), err)
 			item := capabilityReport(id, app.Static())
 			item.Available = false
-			item.UnavailableReason = fmt.Sprintf("Couldn't read %s's models.", appName(id))
+			if errors.Is(err, adapter.ErrSignedOut) {
+				item.UnavailableReason = worker.SignedOutMessage(appName(id))
+			} else {
+				item.UnavailableReason = fmt.Sprintf("Couldn't read %s's models. Try again in a moment.", appName(id))
+			}
+			item.Models = []teamup.WorkerModelChoice{}
 			report.Adapters = append(report.Adapters, item)
 		} else {
 			report.Adapters = append(report.Adapters, capabilityReport(id, caps))
@@ -832,10 +863,22 @@ func applyCandidateRead(report *teamup.HostCapabilityReport, got map[string][]ad
 	return changed
 }
 
-// candidateRead is the result of one round of list reads: the apps read and the lists that succeeded.
+func availableAdapterIDs(report teamup.HostCapabilityReport, include func(string) bool) []string {
+	var ids []string
+	for _, item := range report.Adapters {
+		if item.Available && include(item.Adapter) {
+			ids = append(ids, item.Adapter)
+		}
+	}
+	return ids
+}
+
+// candidateRead contains the capability retries and successful lists from one round.
 type candidateRead struct {
-	ids   []string
-	lists map[string][]adapter.Candidate
+	ids      []string
+	lists    map[string][]adapter.Candidate
+	retryIDs []string
+	retried  teamup.HostCapabilityReport
 }
 
 // mergeCapabilities replaces the apps of fresh in current, keeping the order of current.

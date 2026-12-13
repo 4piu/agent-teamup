@@ -83,6 +83,7 @@ func (n *fakeNative) WaitNotificationAfter(ctx context.Context, _ uint64) (codex
 	<-ctx.Done()
 	return codex.Notification{}, ctx.Err()
 }
+func (*fakeNative) SignedOut(context.Context) (bool, error) { return false, nil }
 func (n *fakeNative) ListModels(context.Context) ([]codex.ModelOption, error) {
 	n.modelReads++
 	return n.models, nil

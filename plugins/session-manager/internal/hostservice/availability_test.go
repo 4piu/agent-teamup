@@ -3,10 +3,13 @@ package hostservice
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"reflect"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 type availabilityApp struct {
@@ -19,8 +22,12 @@ type availabilityApp struct {
 }
 
 func (a *availabilityApp) ID() string { return a.id }
-func (a *availabilityApp) Capabilities(context.Context) (adapter.Capabilities, error) {
+func (a *availabilityApp) Capabilities(ctx context.Context) (adapter.Capabilities, error) {
 	a.reads++
+	if a.err == context.DeadlineExceeded {
+		<-ctx.Done()
+		return adapter.Capabilities{}, ctx.Err()
+	}
 	c := a.Static()
 	c.Models = []adapter.ModelChoice{{Model: a.model}}
 	c.Candidates = a.candidates
@@ -45,7 +52,7 @@ func TestAdapterFailureIsLocalAndRecoveryUsesOnlyCurrentRead(t *testing.T) {
 	if a.Adapter != good.id || !a.Available || a.Models[0].Model != "claude-current" {
 		t.Fatal(a)
 	}
-	if b.Adapter != bad.id || b.Available || b.UnavailableReason != "Couldn't read Codex's models." || len(b.Models) != 0 || len(b.Candidates) != 0 || b.DefaultModel != nil || b.DefaultEffort != nil || !b.Capabilities.ChangeModel || b.Autocompact == nil || !reflect.DeepEqual(b.RemoveOptions, []string{"keep"}) {
+	if b.Adapter != bad.id || b.Available || b.UnavailableReason != "Couldn't read Codex's models. Try again in a moment." || len(b.Models) != 0 || len(b.Candidates) != 0 || b.DefaultModel != nil || b.DefaultEffort != nil || !b.Capabilities.ChangeModel || b.Autocompact == nil || !reflect.DeepEqual(b.RemoveOptions, []string{"keep"}) {
 		t.Fatal(b)
 	}
 	bad.err = nil
@@ -94,4 +101,33 @@ func TestCandidateHeartbeatReadsOnlyCandidatesAndKeepsLastOnFailure(t *testing.T
 	if app.candidateReads != 3 {
 		t.Fatal("unavailable adapter read")
 	}
+}
+
+func TestCapabilityReportExplainsUnavailableApps(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		factories := map[string]Factory{}
+		reasons := map[string]string{}
+		for _, tc := range []struct {
+			id     string
+			err    error
+			reason string
+		}{
+			{config.CodexAdapterID, fmt.Errorf("native probe: %w", adapter.ErrSignedOut), "Codex isn't signed in. Sign in to Codex, then try again."},
+			{config.ClaudeAdapterID, errors.New("native failure"), "Couldn't read Claude Code's models. Try again in a moment."},
+			{config.OpenCodeAdapterID, context.DeadlineExceeded, "Couldn't read OpenCode's models. Try again in a moment."},
+		} {
+			factories[tc.id] = func() adapter.Adapter { return &availabilityApp{id: tc.id, model: "stale", err: tc.err} }
+			reasons[tc.id] = tc.reason
+		}
+		started := time.Now()
+		report, pending := readAdapterCapabilities(context.Background(), "/project", factories, nil)
+		if !pending || len(report.Adapters) != len(reasons) || time.Since(started) != 15*time.Second {
+			t.Fatal(report, pending, time.Since(started))
+		}
+		for _, item := range report.Adapters {
+			if item.Available || item.Models == nil || len(item.Models) != 0 || item.UnavailableReason != reasons[item.Adapter] {
+				t.Errorf("unexpected report for %s: %+v", item.Adapter, item)
+			}
+		}
+	})
 }

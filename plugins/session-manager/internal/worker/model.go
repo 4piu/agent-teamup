@@ -116,3 +116,16 @@ func (a *Actor) resumeAfterModelChange(ctx context.Context) error {
 	}
 	return nil
 }
+
+// SignedOutMessage tells the person how to make an app available again.
+func SignedOutMessage(app string) string {
+	return fmt.Sprintf("%s isn't signed in. Sign in to %s, then try again.", app, app)
+}
+
+// ModelReadRefusal describes a failed model read during a worker command.
+func ModelReadRefusal(app string, err error) string {
+	if errors.Is(err, adapter.ErrSignedOut) {
+		return SignedOutMessage(app)
+	}
+	return fmt.Sprintf("%s isn't available because its models couldn't be read.", app)
+}

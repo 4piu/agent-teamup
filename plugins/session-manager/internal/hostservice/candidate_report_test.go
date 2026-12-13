@@ -23,6 +23,7 @@ type titleNative struct {
 	thread codex.ThreadSummary
 }
 
+func (*titleNative) SignedOut(context.Context) (bool, error)                   { return false, nil }
 func (n *titleNative) ListModels(context.Context) ([]codex.ModelOption, error) { return nil, nil }
 func (n *titleNative) ListThreads(context.Context, string, *string) (codex.ThreadListPage, error) {
 	return codex.ThreadListPage{Threads: []codex.ThreadSummary{n.thread}}, nil

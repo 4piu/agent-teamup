@@ -166,12 +166,28 @@ type accountReadResponse struct {
 	Account            json.RawMessage `json:"account"`
 }
 
-func (c *Controller) readAccountContext(ctx context.Context) (string, error) {
+func (r accountReadResponse) hasAccount() bool {
+	return len(r.Account) != 0 && string(r.Account) != "null"
+}
+
+func (c *Controller) readAccount(ctx context.Context) (accountReadResponse, error) {
 	var response accountReadResponse
-	if err := c.call(ctx, "account/read", map[string]any{"refreshToken": false}, &response, false); err != nil {
+	err := c.call(ctx, "account/read", map[string]any{"refreshToken": false}, &response, false)
+	return response, err
+}
+
+// SignedOut reports whether the app server requires an account and has none.
+func (c *Controller) SignedOut(ctx context.Context) (bool, error) {
+	response, err := c.readAccount(ctx)
+	return response.RequiresOpenAIAuth && !response.hasAccount(), err
+}
+
+func (c *Controller) readAccountContext(ctx context.Context) (string, error) {
+	response, err := c.readAccount(ctx)
+	if err != nil {
 		return "", err
 	}
-	if len(response.Account) == 0 || string(response.Account) == "null" {
+	if !response.hasAccount() {
 		if response.RequiresOpenAIAuth {
 			return "", &PreflightError{Code: PreflightAuthRequired, Summary: "Codex requires a provider login"}
 		}

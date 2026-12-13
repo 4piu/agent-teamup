@@ -326,7 +326,7 @@ func (r *Repository) CreateWorker(ctx context.Context, actor Actor, request Crea
 			for _, item := range adapters {
 				if item.Adapter == admission.TemplateAdapter && !item.Available {
 					app := appNames[admission.TemplateAdapter]
-					return workerError(409, "adapter_unavailable", app+" isn't available on "+admission.HostName+": Couldn't read "+app+"'s models.")
+					return workerError(409, "adapter_unavailable", app+" isn't available on "+admission.HostName+": "+item.UnavailableReason)
 				}
 			}
 		}

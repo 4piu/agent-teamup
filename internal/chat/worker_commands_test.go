@@ -423,7 +423,7 @@ func TestUnavailableAdapterRefusesCreateAndAdoptAtLatestReport(t *testing.T) {
 			host, actor := installWorkerHost(t, room)
 			host.Adapters = map[string]string{"codex-app-server": "codex"}
 			admission := WorkerAdmission{Host: host, HostName: "Fixture", ConnectedHosts: []HostRef{host}, TemplateAdapter: "codex-app-server"}
-			report := CapabilityReport{DefaultFolder: "/fixture", Adapters: []AdapterCapabilities{{Adapter: "codex-app-server", Available: false, UnavailableReason: "Couldn't read Codex's models."}}}
+			report := CapabilityReport{DefaultFolder: "/fixture", Adapters: []AdapterCapabilities{{Adapter: "codex-app-server", Available: false, UnavailableReason: "Codex isn't signed in. Sign in to Codex, then try again."}}}
 			if err := room.repo.PutHostReport(room.ctx, actor, host, report); err != nil {
 				t.Fatal(err)
 			}
@@ -431,7 +431,7 @@ func TestUnavailableAdapterRefusesCreateAndAdoptAtLatestReport(t *testing.T) {
 			req := CreateWorkerRequest{Kind: kind, Args: args, IdempotencyKey: kind}
 			_, err := room.repo.CreateWorker(room.ctx, room.actor, req, admission)
 			var refusal *WorkerError
-			if !errors.As(err, &refusal) || refusal.Status != 409 || refusal.Code != "adapter_unavailable" || refusal.Message != "Codex isn't available on Fixture: Couldn't read Codex's models." {
+			if !errors.As(err, &refusal) || refusal.Status != 409 || refusal.Code != "adapter_unavailable" || refusal.Message != "Codex isn't available on Fixture: Codex isn't signed in. Sign in to Codex, then try again." {
 				t.Fatal(err)
 			}
 			assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM worker_commands`, 0)
