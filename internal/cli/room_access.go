@@ -16,6 +16,7 @@ const (
 	NoRoomAccess RoomAccess = iota
 	ReadRoom
 	UseRoom
+	ConfirmRoomUse
 	StartRoom
 	WaitForRoom
 )
@@ -103,8 +104,14 @@ func pluginRoomAccess(args []string, stdin io.Reader) RoomAccess {
 		}
 	case "disable":
 		id, _, err := parsePluginDisable(args[1:])
-		if err == nil && (id != "teamup.session-manager" || interactiveInput(stdin) || slices.Contains(args[2:], "--yes")) {
+		if err != nil {
+			return NoRoomAccess
+		}
+		if id != "teamup.session-manager" || slices.Contains(args[2:], "--yes") {
 			return UseRoom
+		}
+		if interactiveInput(stdin) {
+			return ConfirmRoomUse
 		}
 	}
 	return NoRoomAccess

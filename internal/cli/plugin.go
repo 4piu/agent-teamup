@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/4piu/agent-teamup/internal/plugins"
@@ -89,8 +90,10 @@ func runPlugin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if parseErr != nil {
 			return pluginUsageError(stderr, jsonRequested, parseErr.Error())
 		}
-		if pluginID == "teamup.session-manager" && !pluginDisableConfirmed(args[1:], stdin, stdout, stderr) {
-			return pluginUsageError(stderr, jsonOutput, "disabling the agent manager stops its managed agents. Conversations and history are kept. Confirm in a terminal or pass --yes")
+		if pluginID == "teamup.session-manager" {
+			if code := ConfirmAgentManagerDisable(args[2:], stdin, stdout, stderr, jsonOutput); code != ExitOK {
+				return code
+			}
 		}
 		return runProjectPluginCommand(ctx, "disable", pluginID, jsonOutput, stdout, stderr)
 	case "stop", "restart":
@@ -158,11 +161,17 @@ func parsePluginDisable(args []string) (string, bool, error) {
 	return pluginID, jsonOutput, nil
 }
 
-func pluginDisableConfirmed(args []string, stdin io.Reader, stdout, stderr io.Writer) bool {
-	for _, argument := range args {
-		if argument == "--yes" {
-			return true
-		}
+// ConfirmAgentManagerDisable handles the shared launcher and core prompt.
+func ConfirmAgentManagerDisable(flags []string, stdin io.Reader, stdout, stderr io.Writer, jsonOutput bool) int {
+	if pluginDisableConfirmed(flags, stdin, stdout) {
+		return ExitOK
+	}
+	return pluginUsageError(stderr, jsonOutput, "disabling the agent manager stops its managed agents. Conversations and history are kept. Confirm in a terminal or pass --yes")
+}
+
+func pluginDisableConfirmed(flags []string, stdin io.Reader, stdout io.Writer) bool {
+	if slices.Contains(flags, "--yes") {
+		return true
 	}
 	if !interactiveInput(stdin) {
 		return false

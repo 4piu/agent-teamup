@@ -127,11 +127,11 @@ func TestProjectPluginHumanOutputDistinguishesBundleStates(t *testing.T) {
 }
 
 func TestSessionManagerDisableRequiresExplicitConfirmation(t *testing.T) {
-	var output, diagnostic bytes.Buffer
-	if pluginDisableConfirmed([]string{"teamup.session-manager"}, strings.NewReader("yes\n"), &output, &diagnostic) {
+	var output bytes.Buffer
+	if pluginDisableConfirmed([]string{"teamup.session-manager"}, strings.NewReader("yes\n"), &output) {
 		t.Fatal("non-interactive input was treated as an interactive confirmation")
 	}
-	if !pluginDisableConfirmed([]string{"teamup.session-manager", "--yes"}, strings.NewReader(""), &output, &diagnostic) {
+	if !pluginDisableConfirmed([]string{"teamup.session-manager", "--yes"}, strings.NewReader(""), &output) {
 		t.Fatal("explicit --yes was rejected")
 	}
 }

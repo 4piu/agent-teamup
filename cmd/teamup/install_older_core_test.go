@@ -58,35 +58,7 @@ func TestFirstInstallLeavesSelectionReadableByPinnedCore(t *testing.T) {
 	run("start")
 	run("stop")
 
-	bundle := filepath.Join(root, "bundle")
-	if err := os.Mkdir(bundle, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	executable := toolchain.ProgramName("fixture-service")
-	manifest, err := json.Marshal(map[string]any{
-		"manifest_version": 2, "plugin_id": "fixture.service", "component_kind": "service",
-		"display_name": "Fixture Service", "plugin_version": "1.0.0",
-		"protocol":   map[string]int{"min": 2, "max": 2},
-		"entrypoint": map[string]any{"executable": executable, "arguments": []string{}},
-		"operations": []any{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, contents := range map[string][]byte{
-		"manifest.json":           manifest,
-		"LICENSE":                 []byte("fixture license\n"),
-		"THIRD_PARTY_NOTICES.txt": []byte("fixture has no third-party dependencies\n"),
-		executable:                []byte("#!/bin/sh\nexit 1\n"),
-	} {
-		mode := os.FileMode(0o600)
-		if name == executable {
-			mode = 0o700
-		}
-		if err := os.WriteFile(filepath.Join(bundle, name), contents, mode); err != nil {
-			t.Fatal(err)
-		}
-	}
+	bundle := makeTurnOnFixture(t, root, "fixture.service")
 	if output := run("install", bundle); !strings.Contains(output, "fixture.service turns on when the room starts.") {
 		t.Fatalf("stopped-room install output:\n%s", output)
 	}
@@ -112,6 +84,40 @@ func TestFirstInstallLeavesSelectionReadableByPinnedCore(t *testing.T) {
 		!strings.Contains(output, "State: Enabled · Stopped") {
 		t.Fatalf("the pinned core did not execute status after the launcher applied the turn-on:\n%s", output)
 	}
+}
+
+func makeTurnOnFixture(t *testing.T, root, id string) string {
+	t.Helper()
+	bundle := filepath.Join(root, "bundle")
+	if err := os.Mkdir(bundle, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	executable := toolchain.ProgramName("fixture-service")
+	manifest, err := json.Marshal(map[string]any{
+		"manifest_version": 2, "plugin_id": id, "component_kind": "service",
+		"display_name": "Fixture Service", "plugin_version": "1.0.0",
+		"protocol":   map[string]int{"min": 2, "max": 2},
+		"entrypoint": map[string]any{"executable": executable, "arguments": []string{}},
+		"operations": []any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, contents := range map[string][]byte{
+		"manifest.json":           manifest,
+		"LICENSE":                 []byte("fixture license\n"),
+		"THIRD_PARTY_NOTICES.txt": []byte("fixture has no third-party dependencies\n"),
+		executable:                []byte("#!/bin/sh\nexit 1\n"),
+	} {
+		mode := os.FileMode(0o600)
+		if name == executable {
+			mode = 0o700
+		}
+		if err := os.WriteFile(filepath.Join(bundle, name), contents, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return bundle
 }
 
 // strictPinnedCoreOverlay gives the separately built core the strict selection

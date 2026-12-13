@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
@@ -46,7 +47,15 @@ func testPendingTurnOnRetry(t *testing.T, failRemoval bool) {
 		t.Fatal(err)
 	}
 
-	lockPath := filepath.Join(root, ".teamup", "run", "toolchain.lock")
+	binding, err := project.ReadBinding(filepath.Join(root, ".teamup", "project.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockDir, err := localruntime.ProjectLockDirectory(root, binding.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(lockDir, "toolchain.lock")
 	reads, writes := 0, 0
 	client := &chatAPIClient{http: &http.Client{Transport: chatTestTransport(func(req *http.Request) (*http.Response, error) {
 		switch req.Method {

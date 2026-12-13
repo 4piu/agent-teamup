@@ -331,11 +331,13 @@ func setupCoreChildOutput(args ...string) (string, error) {
 		return "", err
 	}
 	_ = os.Unsetenv(installerCurrentFolder)
-	if command, err := prepareOperatorCommand(executable, args, nil); err != nil {
+	var stdout, stderr bytes.Buffer
+	command, err := prepareOperatorCommand(executable, args, nil, &stdout, &stderr)
+	if err != nil {
 		return "", err
-	} else if command != nil {
-		var stdout, stderr bytes.Buffer
-		if err := command.run(&stdout, &stderr); err != nil {
+	}
+	if command.start != nil {
+		if err := command.start.run(&stdout, &stderr); err != nil {
 			if detail := strings.TrimSpace(stderr.String()); detail != "" {
 				return "", errors.New(detail)
 			}
@@ -343,7 +345,7 @@ func setupCoreChildOutput(args ...string) (string, error) {
 		}
 		return stdout.String(), nil
 	}
-	return setupCommandOutput(exec.Command(executable, args...), runCoreCommand)
+	return setupCommandOutput(exec.Command(executable, command.args...), runCoreCommand)
 }
 
 func setupCommandOutput(cmd *exec.Cmd, run func(*exec.Cmd) error) (string, error) {

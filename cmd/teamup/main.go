@@ -159,12 +159,14 @@ func dispatch(args []string) error {
 	}
 	// The installer selection belongs to the launcher, not the room process.
 	_ = os.Unsetenv(installerCurrentFolder)
-	if command, err := prepareOperatorCommand(path, args, os.Stdin); err != nil {
+	command, err := prepareOperatorCommand(path, args, os.Stdin, os.Stdout, os.Stderr)
+	if err != nil {
 		return err
-	} else if command != nil {
-		return command.run(os.Stdout, os.Stderr)
 	}
-	return runCore(path, args)
+	if command.start != nil {
+		return command.start.run(os.Stdout, os.Stderr)
+	}
+	return runCore(path, command.args)
 }
 
 // prepareCore checks the project's selected core and returns its path, with

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
@@ -16,24 +17,39 @@ import (
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
+type operatorCommand struct {
+	args  []string
+	start *roomStartingCommand
+}
+
 // prepareOperatorCommand applies a pending install before the selected core
-// handles the original arguments. A command that explicitly starts the room
+// handles the command. A command that explicitly starts the room
 // is run by the selected core with its readiness output held until application.
-func prepareOperatorCommand(core string, args []string, stdin io.Reader) (*roomStartingCommand, error) {
+func prepareOperatorCommand(core string, args []string, stdin io.Reader, stdout, stderr io.Writer) (operatorCommand, error) {
+	command := operatorCommand{args: args}
 	access := cli.OperatorRoomAccess(args, stdin)
 	if access == cli.NoRoomAccess {
-		return nil, nil
+		return command, nil
 	}
 	selected, err := currentProject()
 	if err != nil {
-		return nil, err
+		return command, err
 	}
 	pending, err := toolchain.PendingTurnOns(selected.Root)
 	if err != nil {
-		return nil, installTurnOnError{&toolchain.PendingTurnOnFileError{Err: err}}
+		return command, installTurnOnError{&toolchain.PendingTurnOnFileError{Err: err}}
 	}
 	if len(pending) == 0 {
-		return nil, nil
+		return command, nil
+	}
+
+	if access == cli.ConfirmRoomUse {
+		if code := cli.ConfirmAgentManagerDisable(args[2:], stdin, stdout, stderr, slices.Contains(args[2:], "--json")); code != cli.ExitOK {
+			return command, childExit(code)
+		}
+		// The pinned core receives the recorded consent and owns the disable.
+		command.args = append(slices.Clone(args), "--yes")
+		access = cli.UseRoom
 	}
 
 	ctx := context.Background()
@@ -41,29 +57,30 @@ func prepareOperatorCommand(core string, args []string, stdin io.Reader) (*roomS
 	if state != runtimecore.PassiveServerRunning {
 		switch access {
 		case cli.StartRoom:
-			return &roomStartingCommand{core: core, args: args, root: selected.Root, stdin: stdin}, nil
+			command.start = &roomStartingCommand{core: core, args: command.args, root: selected.Root, stdin: stdin}
+			return command, nil
 		case cli.UseRoom:
 			if args[0] == "open" && !webUISelected(selected.Root) {
-				return nil, nil
+				return command, nil
 			}
 			status, err = runtimecore.Ensure(runtimecore.WithLauncherCore(ctx, core), selected.Root)
 		case cli.WaitForRoom:
 			status, err = waitForOperatorRoom(selected.Root)
 		default:
-			return nil, nil
+			return command, nil
 		}
 		if errors.Is(err, runtimecore.ErrOnDemandDisabled) {
 			// Let the selected command write its own stopped-room diagnostic.
-			return nil, nil
+			return command, nil
 		}
 		if err != nil {
-			return nil, installTurnOnError{err}
+			return command, installTurnOnError{err}
 		}
 	}
 	if err := cli.ApplyPendingTurnOns(ctx, selected.Root, status.SocketPath, nil); err != nil {
-		return nil, installTurnOnError{err}
+		return command, installTurnOnError{err}
 	}
-	return nil, nil
+	return command, nil
 }
 
 func webUISelected(root string) bool {
