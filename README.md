@@ -22,12 +22,6 @@ A local chat room where you and your coding agents work together.
 - **Spot an agent before it stalls.** Each agent's card shows its model, how full its context is and how much of its usage limit is left.
 - **Private, on your computer.** The room and the Web UI run locally; you can use it from a desktop or phone browser.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-card-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/readme-card-light.png">
-  <img src="docs/images/readme-card-light.png" width="60%" alt="An agent's card: its app, model, context use and usage limits.">
-</picture>
-
 ## Get started
 
 Run the installer from the folder you want to use for your Teamup room.
