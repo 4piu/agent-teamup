@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/session"
 )
 
 // captureLog collects what the room writes to its log while fn runs.
@@ -177,4 +179,31 @@ func TestAgentSessionEndsAreLogged(t *testing.T) {
 			t.Fatalf("log = %q", got)
 		}
 	})
+}
+
+// No session operation waits on the log: the line is written only after the
+// repository lock it was recorded under is released.
+func TestSessionEndLineIsWrittenAfterTheRepositoryUnlocks(t *testing.T) {
+	room := newRoomFixture(t)
+	agent := mustAttachAgent(t, room, "written-after-unlock")
+	var buffer bytes.Buffer
+	log.SetOutput(&buffer)
+	defer log.SetOutput(os.Stderr)
+	room.repo.mu.Lock()
+	ended := agent.Issued.Session
+	ended.Status = session.StatusClosed
+	room.repo.agentSessions.ended(ended, "")
+	time.Sleep(100 * time.Millisecond)
+	if strings.Contains(buffer.String(), "Agent session for") {
+		room.repo.mu.Unlock()
+		t.Fatal("the line was written while the repository lock was held")
+	}
+	room.repo.mu.Unlock()
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(buffer.String(), "Agent session for") {
+		if time.Now().After(deadline) {
+			t.Fatal("the line was never written")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }

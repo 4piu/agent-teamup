@@ -13,10 +13,13 @@ import (
 // that the room learned of first. live is guarded by the repository lock, like
 // the sessions it describes; the lines are written after that lock is free.
 type agentSessionLog struct {
-	live    map[string]struct{} // session IDs issued and not yet ended in the log
-	mu      sync.Mutex          // guards lines
-	writeMu sync.Mutex          // keeps lines in order while they are written
-	lines   []string
+	live map[string]struct{} // session IDs issued and not yet ended in the log
+	// afterUnlock returns once the repository lock the end was recorded under
+	// has been released.
+	afterUnlock func()
+	mu          sync.Mutex // guards lines
+	writeMu     sync.Mutex // keeps lines in order while they are written
+	lines       []string
 }
 
 func (l *agentSessionLog) issue(sessionID string) {
@@ -63,7 +66,12 @@ func (l *agentSessionLog) hold(line string) {
 	l.mu.Lock()
 	l.lines = append(l.lines, line)
 	l.mu.Unlock()
-	go l.flush()
+	go func() {
+		if l.afterUnlock != nil {
+			l.afterUnlock()
+		}
+		l.flush()
+	}()
 }
 
 // flush writes the held lines in order. It never runs under the repository lock.

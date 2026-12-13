@@ -449,7 +449,7 @@ func runOpenCodeConnector(args []string, projectRoot string, stdin io.Reader, st
 			err = errors.New("Managed OpenCode needs the agent manager's launch environment.")
 		}
 		if err == nil {
-			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			ctx, stop := connectorchat.StopContext(context.Background())
 			defer stop()
 			err = teamupopencode.RunManagedMCP(ctx, stdin, stdout, *launch, projectRoot)
 		}
@@ -473,7 +473,7 @@ func runOpenCodeConnector(args []string, projectRoot string, stdin io.Reader, st
 		return runOpenCodeRefresh(stdout, stderr)
 	}
 	if len(args) == 5 && args[0] == "tool" && args[1] == "--session-id" && args[3] == "--method" {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		ctx, stop := connectorchat.StopContext(context.Background())
 		defer stop()
 		if err := teamupopencode.RunTool(ctx, stdin, stdout, args[2], args[4]); err != nil && !errors.Is(err, context.Canceled) {
 			return commandError(stderr, "run OpenCode connector tool", err)
@@ -481,7 +481,7 @@ func runOpenCodeConnector(args []string, projectRoot string, stdin io.Reader, st
 		return ExitOK
 	}
 	if len(args) == 1 && args[0] == "bridge" {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		ctx, stop := connectorchat.StopContext(context.Background())
 		defer stop()
 		if err := teamupopencode.RunBridge(ctx, stdin, stdout); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.EOF) {
 			return commandError(stderr, "run OpenCode connector bridge", err)

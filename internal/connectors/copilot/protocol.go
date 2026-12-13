@@ -501,6 +501,7 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) (resultEr
 		}
 		switch frame.Kind {
 		case "goodbye":
+			connectorchat.NoteMCPEnd(ctx, nil)
 			return nil
 		case "event":
 			if frame.Method != "mail.land_result" {

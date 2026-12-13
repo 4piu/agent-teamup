@@ -278,13 +278,16 @@ func runManagedMCP(parent context.Context, stdout io.Writer, launch managedlink.
 			}
 			ready = nil
 		case err := <-served:
+			connectorchat.NoteMCPEnd(ctx, err)
 			if errors.Is(err, http.ErrServerClosed) {
 				return nil
 			}
 			return err
 		case <-link.Done():
+			connectorchat.NoteMCPEnd(ctx, nil)
 			return nil
 		case <-ctx.Done():
+			connectorchat.NoteMCPEnd(ctx, nil)
 			return ctx.Err()
 		}
 	}

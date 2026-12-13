@@ -158,6 +158,7 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 	repository.scheduleIdlePass()
 	repository.mu.Unlock()
 	holder.OnChange(repository.onIdleSettingsChanged)
+	repository.agentSessions.afterUnlock = func() { repository.mu.Lock(); repository.mu.Unlock() }
 	return repository, nil
 }
 

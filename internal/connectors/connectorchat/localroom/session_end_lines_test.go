@@ -167,3 +167,21 @@ func TestStoppedServingLineKeepsTheRefusalWordingOnOneLine(t *testing.T) {
 		}
 	}
 }
+
+// A connector that fences its room before it closes (the bridge owners do)
+// still says why the process is ending.
+func TestFenceThenCloseStillSaysWhyTheProcessEnded(t *testing.T) {
+	connectorchat.ResetExitReasonForTest()
+	t.Cleanup(connectorchat.ResetExitReasonForTest)
+	connectorchat.NoteMCPEnd(context.Background(), nil)
+	room, atDelete, done := closeRoom(t)
+	room.Fence()
+	done()
+	got := lines(room, "Closing room session")
+	if len(got) != 1 || !strings.HasSuffix(got[0], "Closing room session 1: the app ended the MCP connection.") {
+		t.Fatalf("lines = %q", got)
+	}
+	if len(atDelete()) == 0 {
+		t.Fatal("the line was not written before the session delete")
+	}
+}

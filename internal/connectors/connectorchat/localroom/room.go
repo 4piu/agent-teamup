@@ -29,6 +29,7 @@ const invalidDormantSettingsWarning = "The saved settings file can't be read; wa
 
 type Room struct {
 	mu                sync.RWMutex
+	stopLogged        bool // a "stopped serving" line was written: the end is already said
 	attachment        connectorchat.Attachment
 	contextSnapshot   connectorchat.ContextSnapshot
 	session           session
@@ -850,7 +851,9 @@ func (room *Room) attemptOnSession(ctx context.Context, method, path string, att
 // its own two-second budget, then the caller-bounded worker drain.
 func (room *Room) Close(ctx context.Context) error {
 	defer room.closeDiagnosticLog()
-	alreadyEnded := room.isClosed()
+	room.mu.RLock()
+	alreadyEnded := room.stopLogged
+	room.mu.RUnlock()
 	room.markFenced(nil)
 	room.exitOnce.Do(func() {
 		current := room.currentSession()
@@ -907,6 +910,9 @@ func (room *Room) markFenced(cause error) {
 	room.mu.Lock()
 	generation, first := room.session.generation, !room.closed
 	room.markFencedLocked(cause)
+	if first && cause != nil {
+		room.stopLogged = true
+	}
 	room.mu.Unlock()
 	if first && cause != nil {
 		text := cause.Error()
