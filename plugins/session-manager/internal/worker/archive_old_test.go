@@ -118,3 +118,27 @@ func TestCreateLogsTheConversationItCreated(t *testing.T) {
 		t.Fatalf("logs = %q, want one line %q", logs, want)
 	}
 }
+
+// A folder name with a line break still gives one log line.
+func TestCreateLogLineStaysOneLineForAFolderWithLineBreaks(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openActorStore(t)
+	w := sampleWorker()
+	w.Folder = "/work/a\nb\rc"
+	if err := s.save(ctx, &w, nil); err != nil {
+		t.Fatal(err)
+	}
+	var logs []string
+	options := ActorOptions{AppName: "Codex", Log: func(line string) { logs = append(logs, line) }, StartApp: func(context.Context, WorkerRecord) (string, error) { return "nonce", nil }, Wait: func(context.Context, time.Duration) error { return nil }}
+	a, err := NewActor(ctx, s, w.MemberID, &actorApp{}, &actorRoom{}, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.Close() })
+	mustEvent(t, a, ActorEvent{Command: ptrCommand(cmd("create", "create"))})
+	// Starting in a folder that doesn't exist adds its own line; only ours is judged.
+	want := `worker member: created conversation claude:new in /work/a\nb\rc`
+	if len(logs) == 0 || logs[0] != want {
+		t.Fatalf("logs = %q, want first line %q", logs, want)
+	}
+}

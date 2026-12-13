@@ -101,7 +101,7 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 			w.SubjectNamespace = &subject.Namespace
 			w.SubjectValue = &subject.Value
 			if a.options.Log != nil {
-				a.options.Log(fmt.Sprintf("worker %s: created conversation %s:%s in %s", w.MemberID, subject.Namespace, subject.Value, w.Folder))
+				a.options.Log(fmt.Sprintf("worker %s: created conversation %s:%s in %s", w.MemberID, subject.Namespace, oneLine(subject.Value), oneLine(w.Folder)))
 			}
 		}
 	case "adopt":
@@ -603,4 +603,9 @@ func (a *Actor) archiveOld(ctx context.Context, op operationRecord) error {
 		a.options.Log(fmt.Sprintf("Couldn't archive %s's old conversation %s: %v.", a.options.AppName, snapshot.Subject.Value, err))
 	}
 	return nil
+}
+
+// oneLine keeps a logged name on its line: a folder name may hold line breaks.
+func oneLine(text string) string {
+	return strings.NewReplacer("\r", `\r`, "\n", `\n`).Replace(text)
 }
