@@ -11,6 +11,7 @@ the releases between runs. It holds a JSON list of releases:
 `drop_prefix` leaves out assets whose name starts with it; `tamper` serves the
 launcher archive with a changed byte (its checksum line stays the real one);
 `refuse_prefix` lists assets that are listed but whose download answers 403.
+Every request's path is appended to STATE_FILE.requests.
 """
 import json
 import os
@@ -39,6 +40,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        # One line per request, so a test can see whether anything asked for a release.
+        with open(state_file + ".requests", "a") as log:
+            log.write(self.path + "\n")
         parts = urlsplit(self.path)
         base = "https://127.0.0.1:%d" % self.server.server_address[1]
         if parts.path == "/releases" or parts.path.startswith("/releases/tags/"):

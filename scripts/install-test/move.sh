@@ -198,7 +198,7 @@ launcher_to_newer() {
 }
 
 channel_question='Channel: stable or dev? [stable]'
-setup_question() { printf 'Set up Teamup in %s and start it? [y/N]' "$proj"; }
+setup_question() { printf 'Set up Teamup in %s? [y/N]' "$proj"; }
 expect_order() {
   expect "output in order: $*" "$py" -I -c '
 import sys
