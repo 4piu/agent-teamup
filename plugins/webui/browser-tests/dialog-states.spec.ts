@@ -53,74 +53,95 @@ const builtInAdapters = {
 test.describe("First-run app choices", () => {
     for (const mode of ["create", "add_existing"] as const) {
         for (const choices of ["no applied templates", "only Claude Code available", "all apps unavailable"] as const) {
-            const dialogName = mode === "create" ? "Create agent" : "Add existing conversation";
+            for (const theme of choices === "no applied templates" ? ["light"] as const : ["light", "dark"] as const) {
+                const dialogName = mode === "create" ? "Create agent" : "Add existing conversation";
 
-            test(`${dialogName} with ${choices}`, async ({ page }, info) => {
-                const hasBuiltIns = choices !== "no applied templates";
-                const hasAvailableApp = choices === "only Claude Code available";
-                const fixture = await workerFixture(page);
-                fixture.templates = hasBuiltIns ? Object.fromEntries(Object.entries(builtInAdapters).map(([name, adapter]) => [
-                    name, { adapter, sandbox: "danger-full-access", approval_policy: "never" }
-                ])) : {};
-                const [host] = fixture.hosts;
-                const claudeReason = "Claude Code couldn't answer the agent manager. Check that Claude Code is running on this host.";
-                const codexReason = "Codex isn't installed on this host.";
-                const unavailable = (adapter: string, reason: string) => ({
-                    adapter, available: false, unavailable_reason: reason,
-                    capabilities: { compact: false, stop_task: false, change_model: false },
-                    models: [], default_model: null, default_effort: null, remove_options: [], candidates: []
-                });
-                const adapters = choices === "all apps unavailable" ? [unavailable(builtInAdapters.claude, claudeReason)] : host.report.adapters;
-                const hostReport = { ...host, report: { ...host.report, adapters: [...adapters, unavailable(builtInAdapters.codex, codexReason)] } };
-                await page.route(url => url.pathname.endsWith("/api/v1/hosts"), route => route.fulfill({ json: { hosts: [hostReport] } }));
-                const registered = await page.request.post(`${mock}/test/hosts`, { data: { hosts: [hostReport] } });
-                expect(registered.ok()).toBe(true);
+                test(`${dialogName} with ${choices} in ${theme}`, async ({ page }, info) => {
+                    await page.emulateMedia({ colorScheme: theme });
+                    if (info.project.name === "desktop") await page.setViewportSize({ width: 1440, height: 900 });
+                    const hasBuiltIns = choices !== "no applied templates";
+                    const hasAvailableApp = choices === "only Claude Code available";
+                    const fixture = await workerFixture(page);
+                    fixture.templates = hasBuiltIns ? Object.fromEntries(Object.entries(builtInAdapters).map(([name, adapter]) => [
+                        name, { adapter, sandbox: "danger-full-access", approval_policy: "never" }
+                    ])) : {};
+                    const [host] = fixture.hosts;
+                    const claudeReason = "Couldn't read Claude Code's models. Try again in a moment.";
+                    const codexReason = "Codex isn't signed in. Sign in to Codex, then try again.";
+                    const unavailable = (adapter: string, reason: string) => ({
+                        adapter, available: false, unavailable_reason: reason,
+                        capabilities: { compact: false, stop_task: false, change_model: false },
+                        models: [], default_model: null, default_effort: null, remove_options: [], candidates: []
+                    });
+                    const adapters = choices === "all apps unavailable" ? [unavailable(builtInAdapters.claude, claudeReason)] : host.report.adapters;
+                    const hostReport = { ...host, report: { ...host.report, adapters: [...adapters, unavailable(builtInAdapters.codex, codexReason)] } };
+                    await page.route(url => url.pathname.endsWith("/api/v1/hosts"), route => route.fulfill({ json: { hosts: [hostReport] } }));
+                    const registered = await page.request.post(`${mock}/test/hosts`, { data: { hosts: [hostReport] } });
+                    expect(registered.ok()).toBe(true);
 
-                const dialog = await openAddWorker(page, mode);
-                const template = select(dialog, "Template");
-                const statusLine = dialog.getByRole("status");
-                if (hasAvailableApp) {
-                    await expect(template).toBeEnabled();
-                    await expect(template.locator("option")).toHaveText(["claude"]);
-                    await expect(template).toHaveValue("claude");
-                    await expect(dialog.getByText("App: Claude Code", { exact: true })).toBeVisible();
-                    await expect(statusLine).toHaveText(`${codexReason} Trying again…`);
-                } else {
-                    const reason = hasBuiltIns ? `${codexReason} Trying again… ${claudeReason} Trying again…` : noApp;
-                    await expect(statusLine).toHaveText(reason);
-                    await expect(statusLine).toBeVisible();
-                    await expect(dialog.getByRole("button", { name: mode === "create" ? "Create" : "Add", exact: true })).toBeDisabled();
-                    if (page.viewportSize()!.width === 390) {
-                        await dialog.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished.catch(() => undefined))));
+                    const dialog = await openAddWorker(page, mode);
+                    const template = select(dialog, "Template");
+                    const statusLine = dialog.getByRole("status");
+                    const submit = dialog.getByRole("button", { name: mode === "create" ? "Create" : "Add", exact: true });
+                    if (hasBuiltIns) {
+                        await expect(statusLine).toBeEmpty();
+                        await expect(template).toBeEnabled();
+                        const options = template.locator("option");
+                        await expect(options).toHaveText([
+                            ...(hasAvailableApp ? ["claude"] : ["Choose a template", `claude · ${claudeReason}`]),
+                            `codex · ${codexReason}`
+                        ]);
+                        await expect(template.locator('option[value="codex"]')).toBeDisabled();
+                        await expect(template.locator('option[value="claude"]')).toHaveJSProperty("disabled", !hasAvailableApp);
+                        await expect(template).toHaveValue(hasAvailableApp ? "claude" : "");
+                        if (!hasAvailableApp) {
+                            await expect(template.locator("option:checked")).toBeDisabled();
+                            await expect(dialog.getByText("App: Unavailable", { exact: true })).toBeVisible();
+                            await placeholder(dialog, mode === "create" ? ["Model", "Effort", "Auto-compact"] : ["Conversation", "Auto-compact"], "Unavailable");
+                            await expect(submit).toBeDisabled();
+                        } else {
+                            await expect(dialog.getByText("App: Claude Code", { exact: true })).toBeVisible();
+                        }
                         const choicesRegion = dialog.getByRole("region", { name: "Agent choices", exact: true });
-                        await expect(choicesRegion.getByRole("status")).toHaveText(reason);
-                        const geometry = await statusLine.evaluate(element => ({
-                            horizontalOverflow: element.scrollWidth - element.clientWidth,
-                            verticalOverflow: element.scrollHeight - element.clientHeight,
-                            height: element.clientHeight,
-                            lineHeight: Number.parseFloat(getComputedStyle(element).lineHeight)
-                        }));
-                        expect(geometry.horizontalOverflow, "blocking status fits without ellipsis").toBeLessThanOrEqual(1);
-                        expect(geometry.verticalOverflow, "all status lines fit").toBeLessThanOrEqual(1);
-                        expect(geometry.height, "blocking status wraps").toBeGreaterThan(geometry.lineHeight);
+                        await expect(template).toBeInViewport({ ratio: 1 });
                         expect(await choicesRegion.evaluate(element => element.scrollTop), "Choices opens at the top").toBe(0);
-                        const regionBox = (await choicesRegion.boundingBox())!;
-                        const statusBox = (await statusLine.boundingBox())!;
-                        const templateBox = (await template.boundingBox())!;
-                        expect(statusBox.y, "blocking status starts inside Choices").toBeGreaterThanOrEqual(regionBox.y - 1);
-                        expect(statusBox.y + statusBox.height, "blocking status is fully visible without scrolling").toBeLessThanOrEqual(regionBox.y + regionBox.height + 1);
-                        expect(statusBox.y + statusBox.height, "blocking status precedes Template").toBeLessThanOrEqual(templateBox.y + 1);
+                    } else {
+                        await expect(statusLine).toHaveText(noApp);
+                        await expect(statusLine).toBeVisible();
+                        await expect(submit).toBeDisabled();
+                        if (page.viewportSize()!.width === 390) {
+                            await dialog.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished.catch(() => undefined))));
+                            const choicesRegion = dialog.getByRole("region", { name: "Agent choices", exact: true });
+                            await expect(choicesRegion.getByRole("status")).toHaveText(noApp);
+                            const geometry = await statusLine.evaluate(element => ({
+                                horizontalOverflow: element.scrollWidth - element.clientWidth,
+                                verticalOverflow: element.scrollHeight - element.clientHeight,
+                                height: element.clientHeight,
+                                lineHeight: Number.parseFloat(getComputedStyle(element).lineHeight)
+                            }));
+                            expect(geometry.horizontalOverflow, "blocking status fits without ellipsis").toBeLessThanOrEqual(1);
+                            expect(geometry.verticalOverflow, "all status lines fit").toBeLessThanOrEqual(1);
+                            expect(geometry.height, "blocking status wraps").toBeGreaterThan(geometry.lineHeight);
+                            expect(await choicesRegion.evaluate(element => element.scrollTop), "Choices opens at the top").toBe(0);
+                            const regionBox = (await choicesRegion.boundingBox())!;
+                            const statusBox = (await statusLine.boundingBox())!;
+                            const templateBox = (await template.boundingBox())!;
+                            expect(statusBox.y, "blocking status starts inside Choices").toBeGreaterThanOrEqual(regionBox.y - 1);
+                            expect(statusBox.y + statusBox.height, "blocking status is fully visible without scrolling").toBeLessThanOrEqual(regionBox.y + regionBox.height + 1);
+                            expect(statusBox.y + statusBox.height, "blocking status precedes Template").toBeLessThanOrEqual(templateBox.y + 1);
+                        }
                     }
-                }
 
-                const scope = ".add-agent[role=dialog][data-open]";
-                await expect(page.locator(scope)).toHaveCount(1);
-                await dialog.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished.catch(() => undefined))));
-                await expectLayoutBounds(page, info, info.title, scope);
-                const scan = await new AxeBuilder({ page }).include(scope).options({ resultTypes: ["violations"] }).analyze();
-                expect(scan.violations).toEqual([]);
-                expect(fixture.posts).toHaveLength(0);
-            });
+                    const scope = ".add-agent[role=dialog][data-open]";
+                    await expect(page.locator(scope)).toHaveCount(1);
+                    await dialog.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished.catch(() => undefined))));
+                    await expectLayoutBounds(page, info, info.title, scope);
+                    const scan = await new AxeBuilder({ page }).include(scope).options({ resultTypes: ["violations"] }).analyze();
+                    expect(scan.violations).toEqual([]);
+                    if (hasBuiltIns) await info.attach("dialog", { body: await page.screenshot(), contentType: "image/png" });
+                    expect(fixture.posts).toHaveLength(0);
+                });
+            }
         }
     }
 });

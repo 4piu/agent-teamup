@@ -181,18 +181,30 @@ test(`prefill ${value}, ${outcome}, stopped also offers limit`,async({page})=>{
 });
 for(const mode of ["create","add_existing"] as const)for(const mixed of [false,true])
 test(`${mode} unavailable Codex, mixed=${mixed}, live recovery`,async({page})=>{
- const available=room.offers;room.templates(!mixed);await room.setOffers(available.map(offer=>offer.adapter===codex?{...offer,available:false,models:[],candidates:[],default_model:null,default_effort:null,unavailable_reason:"Couldn't read Codex's models."}:offer));
+ const reason="Couldn't read Codex's models. Try again in a moment.";
+ const available=room.offers;
+ room.templates(!mixed);
+ await room.setOffers(available.map(offer=>offer.adapter===codex?{...offer,available:false,models:[],candidates:[],default_model:null,default_effort:null,unavailable_reason:reason}:offer));
  await room.load(page);await page.getByRole("button",{name:"Add agent",exact:true}).click();
  const title=mode==="create"?"Create agent":"Add existing conversation";await page.getByRole("menuitem",{name:title,exact:true}).click();
  const dialog=page.getByRole("dialog",{name:title,exact:true}),picker=select(dialog,"Template");
- await expect(dialog.getByRole("status")).toHaveText("Couldn't read Codex's models. Trying again…");
- await expect(picker.locator('option[value="w3codex"]')).toHaveCount(0);
- if(mixed){await expect(picker.locator('option[value="w3"]')).toHaveText("w3");await expect(picker).toBeEnabled();}
- else {await expect(picker).toBeDisabled();await expect(picker.locator('option[value]:not([value=""])')).toHaveCount(0);}
+ const status=dialog.getByRole("status"),codexChoice=picker.locator('option[value="w3codex"]');
+ await expect(status).toBeEmpty();
+ await expect(picker).toBeEnabled();
+ await expect(picker.locator("option")).toHaveText([mixed?"w3":"Choose a template",`w3codex · ${reason}`]);
+ await expect(codexChoice).toBeDisabled();
+ await expect(picker).toHaveValue(mixed?"w3":"");
+ if(mixed)await expect(picker.locator("option:checked")).toBeEnabled();
+ else {
+  await expect(picker.locator("option:checked")).toBeDisabled();
+  await expect(dialog.getByRole("button",{name:mode==="create"?"Create":"Add",exact:true})).toBeDisabled();
+ }
  await field(dialog,"Name").fill("Retained while recovering");
  const refresh=page.waitForResponse(r=>r.request().method()==="GET"&&new URL(r.url()).pathname.endsWith("/hosts"));
  await room.setOffers(available);await refresh;
- await expect(dialog).toBeVisible();await expect(picker.locator('option[value="w3codex"]')).toHaveText("w3codex");
- await expect(dialog.getByText("Couldn't read Codex's models. Trying again…",{exact:true})).toHaveCount(0);
+ await expect(dialog).toBeVisible();
+ await expect(codexChoice).toHaveText("w3codex");
+ await expect(codexChoice).toBeEnabled();
+ await expect(status).toBeEmpty();
  await expect(field(dialog,"Name")).toHaveValue("Retained while recovering");
 });
