@@ -5,6 +5,35 @@ import (
 	"testing"
 )
 
+func TestLaunchTeamupMCPHonorsExplicitDisable(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		server string
+	}{
+		{"disabled", `{"enabled":false}`},
+		{"enabled", `{"enabled":true}`},
+		{"enabled by default", `{}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := json.RawMessage(`{"mcp_servers":{"teamup":` + tc.server + `}}`)
+			process, err := launchTeamupMCP(config)
+			if process != nil {
+				process.close()
+				t.Fatal("fixture launched without absolute paths")
+			}
+			if tc.name == "disabled" {
+				if err != nil {
+					t.Fatalf("disabled server should skip launch validation: %v", err)
+				}
+				return
+			}
+			if err == nil || err.Error() != "fixture MCP launch paths must be absolute" {
+				t.Fatalf("enabled server should require absolute launch paths, got %v", err)
+			}
+		})
+	}
+}
+
 func TestCurrentTextAttachReceipt(t *testing.T) {
 	const subject = "123e4567-e89b-12d3-a456-426614174000"
 	body := `{"attached":true,"native_subject":"` + subject + `","room_instructions":{"text":"whole policy"}}`

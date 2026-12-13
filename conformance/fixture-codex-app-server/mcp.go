@@ -16,6 +16,7 @@ import (
 )
 
 type mcpLaunch struct {
+	Enabled *bool             `json:"enabled"`
 	Command string            `json:"command"`
 	Args    []string          `json:"args"`
 	CWD     string            `json:"cwd"`
@@ -46,7 +47,7 @@ func launchTeamupMCP(raw json.RawMessage) (*mcpProcess, error) {
 		return nil, nil
 	}
 	launch, present := overlay.Servers["teamup"]
-	if !present {
+	if !present || (launch.Enabled != nil && !*launch.Enabled) {
 		return nil, nil
 	}
 	if !filepath.IsAbs(launch.Command) || !filepath.IsAbs(launch.CWD) {
