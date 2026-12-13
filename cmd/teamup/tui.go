@@ -35,12 +35,13 @@ func runTUI() error {
 	}
 	if !model.status.setUp() {
 		input := bufio.NewReader(os.Stdin)
-		question := fmt.Sprintf("Set up Teamup in %s and start it? [y/N]", model.status.ProjectPath)
+		question := fmt.Sprintf("Set up Teamup in %s? [y/N]", model.status.ProjectPath)
 		if !askSetupQuestion(input, os.Stdout, question, false) {
 			fmt.Fprintln(os.Stdout, "Nothing changed. Run teamup here when you want to set it up.")
 			return nil
 		}
-		if err := runSetupWithInput(nil, input, true); err != nil {
+		roomReady, err := runSetupWithInput(nil, input, true)
+		if err != nil || !roomReady {
 			return err
 		}
 		model = newTUIModel(executable)

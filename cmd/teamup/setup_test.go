@@ -203,12 +203,13 @@ func TestSetupQuestionDefaultAndAnswers(t *testing.T) {
 	}{
 		{"\n", true, true, 1},
 		{"\n", false, false, 1},
-		{"", true, true, 1},
+		{"", true, false, 1},
 		{"", false, false, 1},
 		{" Y \n", false, true, 1},
 		{"n\n", true, false, 1},
 		{"later\n", false, false, 2},
-		{"later", true, true, 2},
+		{"later\n", true, false, 2},
+		{"later", true, false, 1},
 	} {
 		var out bytes.Buffer
 		got := askSetupQuestion(bufio.NewReader(strings.NewReader(tc.input)), &out, "Question?", tc.defaultYes)

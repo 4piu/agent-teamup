@@ -402,7 +402,7 @@ namespace Teamup.Installer {
             }
             $useFolder = !$hasCorePin -and $dirGiven
             if (!$hasCorePin -and !$dirGiven -and $ask) {
-                $question = "Set up Teamup in $Dir and start it? [y/N]"
+                $question = "Set up Teamup in ${Dir}? [y/N]"
                 $useFolder = (Read-Choice $question @('y', 'yes', 'n', 'no')) -in @('y', 'yes')
             }
 

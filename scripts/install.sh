@@ -214,7 +214,7 @@ if [ "$has_core_pin" = 0 ]; then
     use_folder=1
   elif [ "$have_tty" = 1 ]; then
     dir=$(pwd)
-    ask_yes_no "Set up Teamup in $dir and start it? [y/N]"
+    ask_yes_no "Set up Teamup in $dir? [y/N]"
     use_folder=$answer
   fi
 fi

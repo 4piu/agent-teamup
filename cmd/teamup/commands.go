@@ -62,7 +62,7 @@ its current enablement. Client plugins are only selected.
 	case "self-update":
 		page = "Usage: teamup self-update --from <checkout>\n\nBuild and atomically install " + launcherHelpPath() + ".\n"
 	case "setup":
-		page = "Usage: " + setupUsage + "\n\nSet up the folder, install Teamup and the chosen plugins, connect coding apps and start the room. On a terminal it asks about each plugin and app; --yes takes the defaults.\n"
+		page = "Usage: " + setupUsage + "\n\nSet up the folder, install Teamup and the chosen plugins, connect coding apps and start the room. On a terminal it asks about each plugin and app and whether to start the room. Use --yes to take the defaults.\n"
 	case "channel":
 		page = "Usage: teamup channel [stable|dev]\n\nShow or set this computer's release channel. Run teamup update to install its newest release.\n"
 	case "update":

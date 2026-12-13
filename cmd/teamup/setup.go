@@ -98,7 +98,10 @@ func parseSetup(args []string) (setupOptions, error) {
 func askSetupQuestion(input *bufio.Reader, out io.Writer, question string, defaultYes bool) bool {
 	for {
 		fmt.Fprintln(out, question)
-		line, _ := input.ReadString('\n')
+		line, err := input.ReadString('\n')
+		if err != nil {
+			return false
+		}
 		switch strings.ToLower(strings.TrimSpace(line)) {
 		case "":
 			return defaultYes
@@ -162,17 +165,18 @@ func (o *setupOptions) choose(out io.Writer, interactive bool, installedPlugins 
 type setupFailure struct{ error }
 
 func runSetup(args []string) error {
-	return runSetupWithInput(args, bufio.NewReader(os.Stdin), noArgTerminal(os.Stdin, os.Stdout))
+	_, err := runSetupWithInput(args, bufio.NewReader(os.Stdin), noArgTerminal(os.Stdin, os.Stdout))
+	return err
 }
 
-func runSetupWithInput(args []string, input *bufio.Reader, interactive bool) error {
+func runSetupWithInput(args []string, input *bufio.Reader, interactive bool) (bool, error) {
 	options, err := parseSetup(args)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	if _, err := readChannel(); err != nil {
-		return err
+		return false, err
 	}
 
 	ctx := context.Background()
@@ -180,7 +184,7 @@ func runSetupWithInput(args []string, input *bufio.Reader, interactive bool) err
 	initialized := projectErr == nil
 	out := os.Stdout
 	if !initialized && !isNoProject(projectErr) {
-		return printSetupResult(out, "Set up this folder", false, projectErr)
+		return false, printSetupResult(out, "Set up this folder", false, projectErr)
 	}
 	var doc toolchain.Document
 	var pinErr error = os.ErrNotExist
@@ -202,43 +206,43 @@ func runSetupWithInput(args []string, input *bufio.Reader, interactive bool) err
 	})
 	if errors.Is(err, errSetupCancelled) {
 		fmt.Fprintln(out, "Nothing changed.")
-		return setupFailure{err}
+		return false, setupFailure{err}
 	}
 	if err != nil {
-		return printSetupResult(out, "Choose what to set up", false, err)
+		return false, printSetupResult(out, "Choose what to set up", false, err)
 	}
 
 	if !initialized {
 		selected, projectErr = project.Init(ctx, ".")
 	}
 	if err := printSetupResult(out, "Set up this folder", initialized, projectErr); err != nil {
-		return err
+		return false, err
 	}
 
 	installed := toolchain.VerifyCore(selected.Root, corePath(selected.Root)) == nil
 	err = setupCore(options, installed, pinErr)
 	if err := printSetupResult(out, "Install Teamup", installed, err); err != nil {
-		return err
+		return false, err
 	}
 
 	for _, plugin := range setupPlugins {
 		_, installed := doc.Plugins["teamup."+plugin.name]
 		chosen := slices.Contains(options.plugins, plugin.option)
 		if err := runSetupPlugin(out, plugin.step, plugin.name, installed, chosen, setupChild); err != nil {
-			return err
+			return false, err
 		}
 	}
 
 	// The connector and start steps share one attempt to move the project.
 	if err := moveBeforeCore("start"); err != nil {
-		return err
+		return false, err
 	}
 
 	if len(options.connectors) == 0 {
 		fmt.Fprintln(out, "– Connect coding tools (skipped)")
 	} else {
 		if launcherErr != nil {
-			return printSetupResult(out, "Connect coding tools", false, launcherErr)
+			return false, printSetupResult(out, "Connect coding tools", false, launcherErr)
 		}
 		connected := true
 		for _, connector := range options.connectors {
@@ -252,25 +256,30 @@ func runSetupWithInput(args []string, input *bufio.Reader, interactive bool) err
 			}
 		}
 		if err := printSetupResult(out, "Connect coding tools", connected, err); err != nil {
-			return err
+			return false, err
 		}
 	}
 
 	roomStatus, state, _ := runtimecore.InspectPassive(ctx, selected.Root)
 	var startOutput string
 	if state != runtimecore.PassiveServerRunning {
+		if interactive && !options.yes && !askSetupQuestion(input, out, "Start the room now? [Y/n]", true) {
+			fmt.Fprintln(out, "– Start the room (not chosen)")
+			fmt.Fprintln(out, "Teamup is set up. Start the room with: teamup start")
+			return false, nil
+		}
 		startOutput, err = setupCoreChildOutput("start")
 	} else {
 		err = cli.ApplyPendingTurnOns(ctx, selected.Root, roomStatus.SocketPath, nil)
 	}
 	if err := printSetupResult(out, "Start the room", state == runtimecore.PassiveServerRunning, err); err != nil {
-		return err
+		return false, err
 	}
 	if strings.HasPrefix(startOutput, cli.RoomJobNotice+"\n") {
 		fmt.Fprintln(out, cli.RoomJobNotice)
 	}
 	fmt.Fprintln(out, cli.RoomRunningLine(ctx, selected.Root))
-	return nil
+	return true, nil
 }
 
 func setupCore(options setupOptions, installed bool, pinErr error) error {
