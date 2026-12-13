@@ -19,7 +19,7 @@ type agentSessionLog struct {
 	afterUnlock func()
 	mu          sync.Mutex // guards lines
 	writeMu     sync.Mutex // keeps lines in order while they are written
-	lines       []string
+	lines       []*heldLine
 }
 
 func (l *agentSessionLog) issue(sessionID string) {
@@ -60,9 +60,18 @@ func (l *agentSessionLog) ended(s session.Session, revokedBy string) {
 	l.hold(fmt.Sprintf("Agent session for %s ended: %s.", s.ActingMemberID, how))
 }
 
+// heldLine is one line waiting for the repository lock it was recorded under
+// to be released.
+type heldLine struct {
+	text  string
+	ready bool
+}
+
 // hold keeps a line until the repository lock is released: the log may be
-// slow, and no session operation waits on it.
-func (l *agentSessionLog) hold(line string) {
+// slow, and no session operation waits on it. A line is written only once its
+// own operation has unlocked, and never before an earlier line.
+func (l *agentSessionLog) hold(text string) {
+	line := &heldLine{text: text}
 	l.mu.Lock()
 	l.lines = append(l.lines, line)
 	l.mu.Unlock()
@@ -70,20 +79,29 @@ func (l *agentSessionLog) hold(line string) {
 		if l.afterUnlock != nil {
 			l.afterUnlock()
 		}
-		l.flush()
+		l.mu.Lock()
+		line.ready = true
+		l.mu.Unlock()
+		l.flush(false)
 	}()
 }
 
-// flush writes the held lines in order. It never runs under the repository lock.
-func (l *agentSessionLog) flush() {
+// flush writes the lines at the front of the queue whose operations have
+// unlocked, in order. With force, the caller says every operation has unlocked.
+// It never runs under the repository lock.
+func (l *agentSessionLog) flush(force bool) {
 	l.writeMu.Lock()
 	defer l.writeMu.Unlock()
 	l.mu.Lock()
-	lines := l.lines
-	l.lines = nil
+	n := 0
+	for n < len(l.lines) && (force || l.lines[n].ready) {
+		n++
+	}
+	lines := l.lines[:n:n]
+	l.lines = l.lines[n:]
 	l.mu.Unlock()
 	for _, line := range lines {
-		log.Print(line)
+		log.Print(line.text)
 	}
 }
 

@@ -6,20 +6,39 @@ import (
 	"log"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/session"
 )
 
+// lockedBuffer is a log destination the test can read while the room writes.
+type lockedBuffer struct {
+	mu   sync.Mutex
+	data bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.data.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.data.String()
+}
+
 // captureLog collects what the room writes to its log while fn runs.
 func captureLog(t *testing.T, room *roomFixture, fn func()) []string {
 	t.Helper()
-	var buffer bytes.Buffer
+	var buffer lockedBuffer
 	log.SetOutput(&buffer)
 	defer log.SetOutput(os.Stderr)
 	fn()
-	room.repo.agentSessions.flush()
+	room.repo.agentSessions.flush(true)
 	var found []string
 	for _, line := range strings.Split(buffer.String(), "\n") {
 		if strings.Contains(line, "Agent session for") {
@@ -181,29 +200,52 @@ func TestAgentSessionEndsAreLogged(t *testing.T) {
 	})
 }
 
-// No session operation waits on the log: the line is written only after the
-// repository lock it was recorded under is released.
-func TestSessionEndLineIsWrittenAfterTheRepositoryUnlocks(t *testing.T) {
+// No session operation waits on the log: a line is written only after the
+// repository lock it was recorded under is released, and a later operation's
+// line is not carried out ahead of its own unlock by an earlier writer.
+func TestSessionEndLinesAreWrittenAfterTheirOperationUnlocks(t *testing.T) {
 	room := newRoomFixture(t)
-	agent := mustAttachAgent(t, room, "written-after-unlock")
-	var buffer bytes.Buffer
+	first := mustAttachAgent(t, room, "written-after-unlock-1")
+	second := mustAttachAgent(t, room, "written-after-unlock-2")
+	var buffer lockedBuffer
 	log.SetOutput(&buffer)
 	defer log.SetOutput(os.Stderr)
+	closed := func(a AgentAttachment) session.Session {
+		ended := a.Issued.Session
+		ended.Status = session.StatusClosed
+		return ended
+	}
+	has := func(a AgentAttachment) bool { return strings.Contains(buffer.String(), a.Member.ID) }
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal(what)
+			}
+		}
+	}
+
 	room.repo.mu.Lock()
-	ended := agent.Issued.Session
-	ended.Status = session.StatusClosed
-	room.repo.agentSessions.ended(ended, "")
-	time.Sleep(100 * time.Millisecond)
-	if strings.Contains(buffer.String(), "Agent session for") {
+	room.repo.agentSessions.ended(closed(first), "")
+	time.Sleep(50 * time.Millisecond)
+	if has(first) {
 		room.repo.mu.Unlock()
-		t.Fatal("the line was written while the repository lock was held")
+		t.Fatal("the first line was written while its operation held the lock")
 	}
 	room.repo.mu.Unlock()
-	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(buffer.String(), "Agent session for") {
-		if time.Now().After(deadline) {
-			t.Fatal("the line was never written")
-		}
-		time.Sleep(10 * time.Millisecond)
+
+	// A second operation takes the lock again at once and records its own line.
+	room.repo.mu.Lock()
+	room.repo.agentSessions.ended(closed(second), "")
+	time.Sleep(50 * time.Millisecond)
+	if has(second) {
+		room.repo.mu.Unlock()
+		t.Fatal("the second line was written while its operation held the lock")
+	}
+	room.repo.mu.Unlock()
+
+	waitFor("the lines were never written", func() bool { return has(first) && has(second) })
+	if text := buffer.String(); strings.Index(text, first.Member.ID) > strings.Index(text, second.Member.ID) {
+		t.Fatalf("lines out of order: %q", text)
 	}
 }

@@ -490,6 +490,12 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) (resultEr
 		}
 		var frame Frame
 		err := decoder.Decode(&frame)
+		if err != nil {
+			// The transport has ended, whatever the cause (the app's input,
+			// or our own close after a failed write): say so before any room
+			// is retired.
+			connectorchat.NoteMCPEnd(ctx, err)
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/project"
 )
 
@@ -18,6 +19,8 @@ import (
 func TestOwnBridgeExitPaths(t *testing.T) {
 	for _, mode := range []string{"eof", "goodbye", "caller_cancel", "output_closed", "output_closed_and_eof"} {
 		t.Run(mode, func(t *testing.T) {
+			connectorchat.ResetExitReasonForTest()
+			t.Cleanup(connectorchat.ResetExitReasonForTest)
 			root, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
@@ -82,6 +85,9 @@ func TestOwnBridgeExitPaths(t *testing.T) {
 					if err == nil || errors.Is(err, context.Canceled) {
 						t.Fatalf("failed output would be classified as clean by CLI: %v", err)
 					}
+				}
+				if mode != "caller_cancel" && connectorchat.ExitReason() == "" {
+					t.Fatalf("%s exit left no reason for the closing line", mode)
 				}
 			case <-time.After(3 * time.Second):
 				cancel()

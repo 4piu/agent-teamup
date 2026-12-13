@@ -253,7 +253,7 @@ func (r *Repository) ReapExpiredSessions(ctx context.Context) ([]session.Session
 
 // ShutdownSessions ends the process-local sessions and records last-seen.
 func (r *Repository) ShutdownSessions(ctx context.Context) error {
-	defer r.agentSessions.flush() // after the lock is released, before the process can exit
+	defer r.agentSessions.flush(true) // after the lock is released, before the process can exit
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, snapshot := range r.sessions.Snapshots() {
