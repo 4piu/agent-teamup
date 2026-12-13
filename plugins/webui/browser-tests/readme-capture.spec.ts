@@ -1,7 +1,7 @@
-import {readFileSync, statSync, writeFileSync} from "node:fs";
+import {readFileSync, statSync} from "node:fs";
 import {join} from "node:path";
 import {openPaired, expectPageConnected} from "./auth-helpers";
-import {memberCard, openMemberCard, personRow} from "./member-card-helpers";
+import {memberCard, personRow} from "./member-card-helpers";
 import {readmeNow} from "./readme-room.mjs";
 import {expect, test, type Page} from "./csp-test";
 
@@ -52,33 +52,12 @@ function checkPNG(path: string) {
   expect(statSync(path).size, `${path} must be at most 400 KB`).toBeLessThanOrEqual(400 * 1024);
 }
 
-async function plainTopPadding(page: Page, png: Buffer, color: string) {
-  const encoded = await page.evaluate(async ({source, color}) => {
-    const raw = atob(source);
-    const bytes = Uint8Array.from(raw, character => character.charCodeAt(0));
-    const image = await createImageBitmap(new Blob([bytes], {type: "image/png"}));
-    const canvas = new OffscreenCanvas(image.width, image.height);
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("The README crop canvas has no 2D context.");
-    context.drawImage(image, 0, 0);
-    context.fillStyle = color;
-    context.fillRect(0, 0, image.width, 24);
-    const output = new Uint8Array(await (await canvas.convertToBlob({type: "image/png"})).arrayBuffer());
-    let result = "";
-    for (let offset = 0; offset < output.length; offset += 8192) {
-      result += String.fromCharCode(...output.subarray(offset, offset + 8192));
-    }
-    return btoa(result);
-  }, {source: png.toString("base64"), color});
-  return Buffer.from(encoded, "base64");
-}
-
 test("the command-line readme seed exposes the frozen scene", async ({page}) => {
   await openScene(page);
 });
 
 for (const theme of ["light", "dark"] as const) {
-  test(`captures the README room and member card in ${theme}`, async ({page, request}) => {
+  test(`captures the README room in ${theme}`, async ({page, request}) => {
     await expect(await request.post(`${mock}/test/reset`)).toBeOK();
     await expect(await request.post(`${mock}/test/seed-readme`)).toBeOK();
     await page.emulateMedia({colorScheme: theme});
@@ -87,25 +66,6 @@ for (const theme of ["light", "dark"] as const) {
     const roomPath = join(images, `readme-room-${theme}.png`);
     await page.screenshot({path: roomPath, animations: "disabled"});
     checkPNG(roomPath);
-
-    const card = await openMemberCard(page, personRow(page, "Codex the Developer"));
-    await expect(card).toContainText("Codex 0.162.1");
-    await expect(card).toContainText("gpt-6.1-sol");
-    await expect(card).toContainText("medium");
-    await expect(card.getByRole("meter")).toHaveCount(3);
-    await settled(page);
-    const box = await memberCard(page).boundingBox();
-    if (!box) throw new Error("Codex member card has no rendered bounds.");
-    expect(box.x).toBeGreaterThanOrEqual(24);
-    expect(box.y).toBeGreaterThanOrEqual(24);
-    const cardPath = join(images, `readme-card-${theme}.png`);
-    const panelColor = await page.locator("#roster-panel").evaluate(element => getComputedStyle(element).backgroundColor);
-    const cardWithPadding = await page.screenshot({
-      animations: "disabled",
-      clip: {x: box.x - 24, y: box.y - 24, width: box.width + 48, height: box.height + 48},
-    });
-    writeFileSync(cardPath, await plainTopPadding(page, cardWithPadding, panelColor));
-    checkPNG(cardPath);
   });
 }
 
