@@ -85,7 +85,7 @@ func TestFirstInstallLeavesSelectionReadableByPinnedCore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if output := run("install", bundle); !strings.Contains(output, "Fixture Service turns on when the room starts.") {
+	if output := run("install", bundle); !strings.Contains(output, "fixture.service turns on when the room starts.") {
 		t.Fatalf("stopped-room install output:\n%s", output)
 	}
 	if output := run("start"); !strings.Contains(output, "It starts on 0.2.0") {

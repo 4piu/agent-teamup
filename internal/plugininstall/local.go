@@ -33,7 +33,6 @@ type Result struct {
 	Revision      int64
 	Changed       bool
 	FirstInstall  bool
-	DisplayName   string
 	ComponentKind plugins.ComponentKind
 }
 
@@ -193,7 +192,7 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	if err := selection.Validate(); err != nil {
 		return Result{}, fmt.Errorf("invalid plugin artifact source: %w", err)
 	}
-	result := Result{PluginID: manifest.PluginID, Version: manifest.PluginVersion, ManifestPath: filepath.Join(finalDir, "manifest.json"), Digest: digest, DisplayName: manifest.DisplayName, ComponentKind: manifest.ComponentKind}
+	result := Result{PluginID: manifest.PluginID, Version: manifest.PluginVersion, ManifestPath: filepath.Join(finalDir, "manifest.json"), Digest: digest, ComponentKind: manifest.ComponentKind}
 	apply := func(document *toolchain.Document) error {
 		if err := ctx.Err(); err != nil {
 			return err

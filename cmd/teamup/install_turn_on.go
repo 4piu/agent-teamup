@@ -67,15 +67,11 @@ func applyInstallTurnOns(ctx context.Context, out io.Writer, root string, result
 	if len(pending) == 0 {
 		return nil
 	}
-	names := make(map[string]string, len(results))
-	for _, result := range results {
-		names[result.PluginID] = result.DisplayName
-	}
 	status, state, err := runtimecore.InspectPassive(ctx, root)
 	if err == nil && state == runtimecore.PassiveServerAbsent {
 		for _, result := range results {
 			if _, waiting := pending[result.PluginID]; waiting {
-				_, _ = fmt.Fprintf(out, "%s turns on when the room starts.\n", result.DisplayName)
+				_, _ = fmt.Fprintf(out, "%s turns on when the room starts.\n", result.PluginID)
 			}
 		}
 		return nil
@@ -83,14 +79,10 @@ func applyInstallTurnOns(ctx context.Context, out io.Writer, root string, result
 
 	if err == nil {
 		err = cli.ApplyPendingTurnOns(ctx, root, status.SocketPath, func(id, failure string) {
-			name := names[id]
-			if name == "" {
-				name = id
-			}
 			if failure == "" {
-				_, _ = fmt.Fprintf(out, "%s is on.\n", name)
+				_, _ = fmt.Fprintf(out, "%s is on.\n", id)
 			} else {
-				_, _ = fmt.Fprintf(out, "%s is installed but didn't start: %s\n", name, failure)
+				_, _ = fmt.Fprintf(out, "%s is installed but didn't start: %s\n", id, failure)
 			}
 		})
 	}
@@ -108,7 +100,7 @@ func applyInstallTurnOns(ctx context.Context, out io.Writer, root string, result
 	for _, result := range results {
 		if _, waiting := remaining[result.PluginID]; waiting {
 			reason := strings.TrimSuffix(err.Error(), ".")
-			return installTurnOnError{fmt.Errorf("%s is installed but couldn't be turned on: %s. It turns on the next time Teamup reaches the room.", result.DisplayName, reason)}
+			return installTurnOnError{fmt.Errorf("%s is installed but couldn't be turned on: %s. It turns on the next time Teamup reaches the room.", result.PluginID, reason)}
 		}
 	}
 	return installTurnOnError{err}
