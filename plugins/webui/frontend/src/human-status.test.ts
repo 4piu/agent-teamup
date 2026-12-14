@@ -10,7 +10,7 @@ afterEach(() => vi.useRealTimers());
 function setup() {
   let shared = 0;
   const writes = vi.fn((time: number) => { shared = time; });
-  const report = vi.fn(async () => {});
+  const report = vi.fn(async (_signal?: AbortSignal) => {});
   const clock: AwayClock = {report, now: Date.now, later: (callback, ms) => Number(setTimeout(callback, ms)), cancel: clearTimeout,
     readActivity: () => shared, writeActivity: writes};
   const send = vi.fn(async (state: HumanStatusState, _signal: AbortSignal, _idle?: number) => status(state, state === "away"));
@@ -78,6 +78,23 @@ it("activity while this tab's automatic away is unanswered reports only: nothing
   expect(report).toHaveBeenCalledTimes(reports + 1); expect(send).toHaveBeenCalledTimes(1); expect(signal.aborted).toBe(false);
   finish(status("away", true)); await vi.advanceTimersByTimeAsync(0);
   expect(send).toHaveBeenCalledTimes(1); machine.stop();
+});
+it("a report held with no answer holds the limit for 10 s, is then cancelled as failed, and the next key reports at once", async () => {
+  const {machine, report} = setup();
+  report.mockImplementationOnce((signal?: AbortSignal) => new Promise<void>((_resolve, reject) => { signal?.addEventListener("abort", () => reject(new Error("cancelled"))); }));
+  machine.activity(); await vi.advanceTimersByTimeAsync(1000);
+  machine.activity(); await vi.advanceTimersByTimeAsync(0);
+  expect(report).toHaveBeenCalledTimes(1);
+  const signal = report.mock.calls[0][0] as AbortSignal; expect(signal.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(9_000); expect(signal.aborted).toBe(true);
+  await vi.advanceTimersByTimeAsync(1_000); machine.activity(); await vi.advanceTimersByTimeAsync(0);
+  expect(report).toHaveBeenCalledTimes(2); machine.stop();
+});
+it("a burst of activity under 10 s sends one report", async () => {
+  const {machine, report} = setup();
+  report.mockImplementationOnce(() => new Promise<void>(() => {}));
+  for (let step = 0; step < 9; step++) { machine.activity(); await vi.advanceTimersByTimeAsync(1000); }
+  expect(report).toHaveBeenCalledTimes(1); machine.stop();
 });
 it("a late away answer never overwrites a newer status from the room, so the next idle still sends an away", async () => {
   const {machine, send} = setup(); let finish!: (value: HumanStatus) => void;

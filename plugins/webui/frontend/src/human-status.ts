@@ -5,8 +5,10 @@ import {HTTPError} from "./transport";
 import {preferenceKey, useBrowserStorage, usePreference} from "./browser-storage";
 import {t} from "./i18n";
 
+/** How long an activity report may stay unanswered before it counts as failed. An internal bound, far above a local room's answer time. */
+export const reportDeadlineMs = 10_000;
 export const awayChoices = [5, 10, 15, 30, 60, 0] as const;
-export interface AwayClock {report(): Promise<void>; now(): number; later(callback: () => void, ms: number): number; cancel(handle: number): void; readActivity(): number; writeActivity(time: number): void}
+export interface AwayClock {report(signal?: AbortSignal): Promise<void>; now(): number; later(callback: () => void, ms: number): number; cancel(handle: number): void; readActivity(): number; writeActivity(time: number): void}
 
 // Decision: one inactivity timer per tab, sharing activity via storage.
 // Serves: automatic away without keeping the room running. Evidence: only
@@ -58,10 +60,14 @@ export class AutoAway {
       this.trailingReport = this.clock.later(() => { this.trailingReport = undefined; this.sendReport(); }, this.lastReport + 60_000 - now);
     }
   }
+  // A report unanswered after reportDeadlineMs is cancelled and counts as failed, so a report held before the room never
+  // blocks the next one for long, while a pending one still holds the limit and a burst sends one.
   private sendReport() {
-    const before = this.lastReport, sentAt = this.clock.now();
+    const before = this.lastReport, sentAt = this.clock.now(), abort = new AbortController();
     this.lastReport = sentAt;
-    this.clock.report().catch(() => { if (this.lastReport === sentAt) this.lastReport = before; });
+    const failed = () => { if (this.lastReport === sentAt) this.lastReport = before; };
+    const deadline = this.clock.later(() => { failed(); abort.abort(); }, reportDeadlineMs);
+    this.clock.report(abort.signal).then(() => this.clock.cancel(deadline), () => { this.clock.cancel(deadline); failed(); });
   }
   private shareActivity() {
     const now = this.clock.now();
@@ -137,7 +143,7 @@ export function useHumanStatus(controller: RoomController, memberID: string | un
     if (!memberID) return;
     // Native browser methods need their Window receiver. The fake-clock
     // equivalents don't, so the real-room gate also exercises native time.
-    const clock: AwayClock = {report: () => controller.reportHumanActivity(), now: Date.now, later: (cb, ms) => window.setTimeout(cb, ms), cancel: (handle) => window.clearTimeout(handle),
+    const clock: AwayClock = {report: (signal) => controller.reportHumanActivity(signal), now: Date.now, later: (cb, ms) => window.setTimeout(cb, ms), cancel: (handle) => window.clearTimeout(handle),
       readActivity: () => store.read("last-human-activity", memberID),
       writeActivity: (time) => store.write("last-human-activity", time, memberID)};
     const auto = new AutoAway(clock, (state, signal, idle) => controller.setHumanStatus(state, true, signal, idle));
