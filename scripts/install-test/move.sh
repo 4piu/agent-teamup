@@ -389,7 +389,7 @@ mode=tty
 dialogue=("$(setup_question)" n)
 run_install sh
 expect_rc 0
-expect_line "✓ Download teamup $dev"
+expect_line "√ Download teamup $dev"
 expect "the channel question is not asked" bash -c '! grep -qF "$2" "$1"' _ "$out" "$channel_question"
 expect "the dev launcher is installed" test "$(launcher_version)" = "$dev"
 expect "the saved channel is still dev" test "$(teamup channel)" = dev

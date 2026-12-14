@@ -194,8 +194,8 @@ for sh_name in $shells; do
   mode=plain
   run_install "$(shell_words "$sh_name")" --yes --dir "$proj"
   expect_rc 0
-  expect_line "✓ Download teamup $stable1"
-  expect_line "✓ Install the teamup command"
+  expect_line "√ Download teamup $stable1"
+  expect_line "√ Install the teamup command"
   expect_line "√ Install Web UI"
   expect_line "√ Install Agent manager"
   expect_line "Teamup $stable1 is ready in $proj."
@@ -249,7 +249,7 @@ new_case a2-dev-webui
 with_dev
 run_install sh --channel dev --plugins webui --yes --dir "$proj"
 expect_rc 0
-expect_line "✓ Download teamup $dev"
+expect_line "√ Download teamup $dev"
 expect_line "√ Install Web UI"
 expect_no_line "√ Install Agent manager"
 expect "dev channel recorded" test "$(teamup channel)" = dev
@@ -315,7 +315,7 @@ dialogue=("$channel_question" dev "$checklist_help" $'key:\r' "$start_question" 
 run_install sh --dir "$proj"
 expect_rc 0
 expect_order "$channel_question" "$checklist_title" "[x] $webui_row" "[x] $agents_row" "√ $webui_row" "√ $agents_row"
-expect_line "✓ Download teamup $dev"
+expect_line "√ Download teamup $dev"
 expect_line "√ Install Web UI"
 expect_line "√ Install Agent manager"
 expect "no folder question with --dir" bash -c '! grep -qF "$2" "$1"' _ "$out" "$(setup_question)"
@@ -644,7 +644,7 @@ for invalid in '{"channel":null}' '{"channel":"beta"}' '{"channel":"dev","channe
   printf '%s\n' "$invalid" >"$settings"
   run_install sh --yes --dir "$proj"
   expect_rc 1
-  expect_line "✗ Choose the release channel: $settings: expected a single channel field with value stable or dev."
+  expect_line "× Choose the release channel: $settings: expected a single channel field with value stable or dev."
   expect "launcher preserved after invalid settings" cmp -s "$launcher" "$work/previous-launcher"
 done
 
@@ -652,7 +652,7 @@ new_case a3-tampered
 set_releases "[$(rel v$stable1 false $stable1 '"tamper":true')]"
 run_install sh --yes --dir "$proj"
 expect_rc 1
-expect_line "✗ Download teamup: the download doesn't match its checksum."
+expect_line "× Download teamup: the download doesn't match its checksum."
 expect "nothing installed" test ! -e "$home/.local" -a ! -e "$proj"
 expect "temporary folder removed" no_temp_left
 only_stable
@@ -661,7 +661,7 @@ new_case a3-no-platform
 set_releases "[$(rel v$stable1 false $stable1 '"drop_prefix":["teamup_"]')]"
 run_install sh --yes --dir "$proj"
 expect_rc 1
-expect_line "✗ Download teamup: no stable release for this computer yet."
+expect_line "× Download teamup: no stable release for this computer yet."
 expect "nothing installed" test ! -e "$home/.local"
 expect "temporary folder removed" no_temp_left
 only_stable
@@ -672,14 +672,14 @@ mkdir -p "$no_tar"
 for f in "$work"/bin/*; do [[ ${f##*/} == tar ]] || ln -s "$(readlink "$f")" "$no_tar/${f##*/}"; done
 test_path=$no_tar run_install sh --yes --dir "$proj"
 expect_rc 1
-expect_line "✗ Check tools: install tar first."
+expect_line "× Check tools: install tar first."
 expect "nothing installed" test ! -e "$home/.local"
 expect "no download was made" test -z "$(ls -A "$work/case-a3-no-tar/tmp")"
 
 new_case a3-unreachable
 TEAMUP_RELEASE_API_BASE=https://127.0.0.1:1/releases run_install sh --yes --dir "$proj"
 expect_rc 1
-expect_line "✗ Download teamup: couldn't reach the release list."
+expect_line "× Download teamup: couldn't reach the release list."
 expect "the release source isn't printed" bash -c '! grep -q "127.0.0.1" "$1"' _ "$out"
 expect "temporary folder removed" no_temp_left
 
@@ -721,7 +721,7 @@ expect "the snapshot lists the project record" grep -q "project.json" "$work/cas
 with_newer
 run_install sh --yes --plugins webui,agents --dir "$proj"
 expect_rc 0
-expect_line "✓ Download teamup $stable2"
+expect_line "√ Download teamup $stable2"
 expect_line "$(installed_pinned_line "$stable2")"
 expect_no_line "√ Install Agent manager"
 expect_no_line "√ Set up this folder"
@@ -785,7 +785,7 @@ mode=tty
 dialogue=("$(setup_question)" n)
 run_install sh
 expect_rc 0
-expect_line "✓ Download teamup $dev"
+expect_line "√ Download teamup $dev"
 expect_no_line "$channel_question"
 expect "launcher kept the dev channel" test "$(teamup channel)" = dev
 expect "no project was initialized" test ! -e "$proj/.teamup"
