@@ -21,23 +21,36 @@ type HumanActiveElsewhereError struct {
 
 func (*HumanActiveElsewhereError) Error() string { return "active_elsewhere" }
 
-// RecordHumanActivity records browser activity by member, using the room clock.
+// RecordHumanActivity records browser activity using the room clock and
+// restores the member's status if the room had marked them away automatically.
 func (r *Repository) RecordHumanActivity(ctx context.Context, actor Actor) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.drainRequested.Load() || r.draining {
-		return ErrServerStopping
-	}
-	tx, err := r.store.DB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+
+	var human Member
+	var activityAt time.Time
+	var restored bool
+	err := r.withWrite(ctx, func(tx *sql.Tx) error {
+		var err error
+		human, err = r.authorizeHumanTx(ctx, tx, actor)
+		if err != nil {
+			return err
+		}
+		activityAt = r.now()
+		if human.HumanStatus.State != HumanAway || !human.HumanStatus.Automatic {
+			return nil
+		}
+		human, err = r.writeHumanStatusTx(ctx, tx, actor, human.ID, HumanAvailable, false)
+		restored = err == nil
+		return err
+	})
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck
-	human, err := r.authorizeHumanTx(ctx, tx, actor)
-	if err != nil {
-		return err
+	r.humanActivity[human.ID] = activityAt
+	if restored {
+		r.applyOnlineAfterCommitLocked(ctx, &human)
 	}
-	r.humanActivity[human.ID] = r.now()
 	return nil
 }
 
@@ -90,17 +103,9 @@ func (r *Repository) SetHumanStatus(ctx context.Context, actor Actor, state stri
 				return &HumanActiveElsewhereError{RetryAfter: retry}
 			}
 		}
-		updatedAt := now.UnixMicro()
-		if _, err := tx.ExecContext(ctx, `UPDATE members SET human_status = ?, human_status_automatic = ?,
-human_status_updated_at_us = ?, revision = revision + 1, updated_at_us = max(?, updated_at_us)
-WHERE member_id = ?`, state, automatic && state == HumanAway, updatedAt, updatedAt, human.ID); err != nil {
-			return fmt.Errorf("set human status: %w", err)
-		}
-		if result, err = getMemberTx(ctx, tx, human.ID, ""); err != nil {
-			return err
-		}
-		changed = true
-		return r.appendEvent(ctx, tx, actor, "member.updated", "member", human.ID, &result.Revision)
+		result, err = r.writeHumanStatusTx(ctx, tx, actor, human.ID, state, automatic && state == HumanAway)
+		changed = err == nil
+		return err
 	})
 	if err != nil {
 		return HumanStatus{}, err
@@ -109,6 +114,21 @@ WHERE member_id = ?`, state, automatic && state == HumanAway, updatedAt, updated
 		r.applyOnlineAfterCommitLocked(ctx, &result)
 	}
 	return *result.HumanStatus, nil
+}
+
+// writeHumanStatusTx persists a validated status change and its event together.
+func (r *Repository) writeHumanStatusTx(ctx context.Context, tx *sql.Tx, actor Actor, memberID, state string, automatic bool) (Member, error) {
+	updatedAt := r.now().UnixMicro()
+	if _, err := tx.ExecContext(ctx, `UPDATE members SET human_status = ?, human_status_automatic = ?,
+human_status_updated_at_us = ?, revision = revision + 1, updated_at_us = max(?, updated_at_us)
+WHERE member_id = ?`, state, automatic, updatedAt, updatedAt, memberID); err != nil {
+		return Member{}, fmt.Errorf("set human status: %w", err)
+	}
+	member, err := getMemberTx(ctx, tx, memberID, "")
+	if err != nil {
+		return Member{}, err
+	}
+	return member, r.appendEvent(ctx, tx, actor, "member.updated", "member", memberID, &member.Revision)
 }
 
 // authorizeHumanTx admits a current operator session attached to the human.
