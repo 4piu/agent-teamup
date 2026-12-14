@@ -124,3 +124,41 @@ test("an automatic failure is silent and never becomes a retry loop", async ({pa
   await expect(page.getByRole("alert").filter({hasText: "Couldn’t update status."})).toHaveCount(0);
   await page.clock.fastForward(10 * 60000); expect(attempts).toHaveLength(1);
 });
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`automatic and manual Away keep the same profile height in ${colorScheme}`, async ({page}, info) => {
+    const width = info.project.name === "phone" ? 390 : 1440;
+    if (width === 1440) await page.setViewportSize({width, height: 900});
+    await page.emulateMedia({colorScheme});
+    const picker = await profile(page);
+    const detail = picker.locator(".profile-label small");
+
+    await chooseStatus(page, picker, "away");
+    await expect(picker).toHaveAttribute("title", "Away · Online");
+    await expect(detail).toHaveText("Online · Away");
+    const manual = await picker.boundingBox();
+    expect(manual).not.toBeNull();
+
+    await chooseStatus(page, picker, "available");
+    const panel = await settings(page);
+    await panel.getByRole("combobox", {name: "Away after idle", exact: true}).selectOption("5");
+    await page.keyboard.press("Escape");
+    await page.clock.fastForward(5 * 60000);
+    await expect(picker).toHaveAttribute("data-status", "away");
+    await expect(detail).toHaveText("Online · Away");
+    await expect(picker).toHaveAttribute("title", "Away (automatic) · Online");
+    expect((await picker.boundingBox())?.height).toBe(manual!.height);
+    await expectLayoutBounds(page, info, `Away profile ${width} ${colorScheme}`);
+    await info.attach("automatic-away-profile", {body: await page.screenshot(), contentType: "image/png"});
+
+    // A pointer or key would restore Available before the choices could be read.
+    await picker.evaluate(button => button.click());
+    await expect(panel).toBeVisible();
+    await expect(picker).toHaveAttribute("data-status", "away");
+    await expect(panel.locator(".status-choice[aria-pressed=false]")).toHaveCount(3);
+    await expectLayoutBounds(page, info, `Away popover ${width} ${colorScheme}`);
+    const results = await new AxeBuilder({page}).options({resultTypes: ["violations"]})
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations).toEqual([]);
+  });
+}

@@ -217,7 +217,8 @@ test("real core manual status works through session:use with activity URLs block
 });
 
 test("real core publishes manual status and browser automatic away independently of presence", async ({page}) => {
-  await page.clock.install(); await pairFromTerminal(page, launchURL, () => browserOutput);
+  test.setTimeout(390_000);
+  await pairFromTerminal(page, launchURL, () => browserOutput);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const picker = page.getByRole("button", {name: "Your status", exact: true});
   await chooseStatus(page, picker, "busy");
@@ -227,10 +228,9 @@ test("real core publishes manual status and browser automatic away independently
   const panel = page.getByRole("dialog", {name: "Choose your status", exact: true});
   await panel.getByRole("combobox", {name: "Away after idle", exact: true}).selectOption("5");
   await page.keyboard.press("Escape");
-  await page.clock.fastForward(5 * 60000);
-  await expect(picker).toHaveAttribute("data-status", "away");
-  await expect(picker).toContainText("Away (automatic)");
-  await expect(picker).toHaveAttribute("title", /Online/);
+  // The room checks its own idle deadline, including the trailing activity report.
+  await expect(picker).toHaveAttribute("data-status", "away", {timeout: 370_000});
+  await expect(picker).toHaveAttribute("title", "Away (automatic) · Online");
   await page.getByRole("textbox", {name: "Message", exact: true}).press("a");
   await expect(picker).toHaveAttribute("data-status", "available");
 });
