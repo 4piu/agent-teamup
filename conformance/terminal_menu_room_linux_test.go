@@ -60,11 +60,11 @@ func testMenuUpdate(t *testing.T, h *conformanceHarness) {
 		menu.keys("Right")
 		menu.wait(tab)
 	}
-	menu.selectRow("Update Teamup", newest)
+	menu.selectRow("Update to "+newest, newest+" available")
 	menu.keys("Enter")
-	menu.wait("Update Teamup now? The room stops while it updates, then starts again.", "[No]", "[Yes]")
+	menu.wait("Update "+filepath.Base(project)+" to "+newest+"? Its room stops while it updates, then starts again.", "[No]", "[Yes]")
 	menu.keys("Right", "Enter")
-	menu.wait("Teamup updated. Quit and reopen the menu to use the new version.")
+	menu.wait("Updated to " + newest + ". Quit and reopen the menu to use the new version.")
 
 	doc, err := toolchain.Read(project)
 	if err != nil || doc.Core.Version != newest {
