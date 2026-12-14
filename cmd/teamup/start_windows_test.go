@@ -85,7 +85,7 @@ func TestWindowsRoomStartJobNotice(t *testing.T) {
 			}
 			switch test.command {
 			case "setup":
-				if !strings.HasSuffix(output, "✓ Start the room\n"+want) || strings.Count(output, notice) != 1 {
+				if !strings.HasSuffix(output, "√ Start the room\n"+want) || strings.Count(output, notice) != 1 {
 					t.Fatalf("setup output = %q, want one notice immediately before the room line", output)
 				}
 			case "ensure":

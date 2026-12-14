@@ -113,8 +113,8 @@ func TestMenuPluginRestartRowShowsOneActionArrow(t *testing.T) {
 			m.data.room.State = state
 			row := menuRow(t, m, "restart")
 			line := m.rowLine(row, false, 16, 60)
-			if got := strings.Join(strings.Fields(line), " "); got != "Restart ▸" {
-				t.Errorf("Restart row = %q, want %q", got, "Restart ▸")
+			if got := strings.Join(strings.Fields(line), " "); got != "Restart ›" {
+				t.Errorf("Restart row = %q, want %q", got, "Restart ›")
 			}
 		})
 	}

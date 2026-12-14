@@ -100,7 +100,7 @@ func TestMenuStoppedPluginsKeepInstalledSelections(t *testing.T) {
 	}
 	m.selectRow("teamup.webui")
 	menuSpecial(m, tea.KeyDown)
-	menuContains(t, m.View(), "▸ update to 2.0.0", "Install the available plugin update.")
+	menuContains(t, m.View(), "> update to 2.0.0", "Install the available plugin update.")
 }
 
 func TestMenuKeepsPluginRegistrationsWhenRoomStopsDuringRefresh(t *testing.T) {

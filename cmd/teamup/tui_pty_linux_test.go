@@ -130,7 +130,7 @@ func TestTerminalMenuSetupResizeAndMousePTY(t *testing.T) {
 		pty := startTerminalMenuPTY(t, launcher, dir, env)
 		pty.awaitText(0, "offer Start on the Room row", func(text string) string {
 			return strings.Join(strings.Fields(text), " ")
-		}, "[Room]", "▸ Room ○ Stopped [Start]")
+		}, "[Room]", "> Room ○ Stopped [Start]")
 		start := pty.send("\r")
 		pty.await(start, "start from the Room row", "Room started.", "● Running", "[Stop]")
 

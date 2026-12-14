@@ -34,7 +34,7 @@ func TestMenuSettingsGroupsAndUnits(t *testing.T) {
 	m := menuFixture(t)
 	m.tab = settingsTab
 	m.data.config = menuConfigFixture(t)
-	menuContains(t, m.View(), "▾ Room", "▸ Messages", "▸ Delivery", "▸ Attachments", "▸ Usage", "▸ Logs and backups", "▸ Advanced")
+	menuContains(t, m.View(), "▼ Room", "► Messages", "► Delivery", "► Attachments", "► Usage", "► Logs and backups", "► Advanced")
 	for _, row := range m.rows() {
 		if row.id == "idle_timeout_ms" || row.id == "max_message_bytes" || row.id == "format_version" {
 			t.Fatalf("hidden row %s", row.id)

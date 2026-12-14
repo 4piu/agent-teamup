@@ -93,7 +93,7 @@ func TestMenuWidthAndColour(t *testing.T) {
 			}
 			continue
 		}
-		menuContains(t, plain, "Teamup ·", "● Running", size.tabs, size.footer, "▸ Room")
+		menuContains(t, plain, "Teamup ·", "● Running", size.tabs, size.footer, "> Room")
 		if strings.Contains(plain, "│") != size.side {
 			t.Errorf("%d columns: incorrect help panel", size.width)
 		}
@@ -115,7 +115,7 @@ func TestMenuAddressBlockKeepsOneSelection(t *testing.T) {
 		if column < 0 {
 			continue
 		}
-		if !strings.Contains(line, "▸ Address") {
+		if !strings.Contains(line, "> Address") {
 			t.Fatalf("address block begins on the wrong row: %q", line)
 		}
 		wantColumn := ansi.StringWidth(line[:column])
@@ -130,7 +130,7 @@ func TestMenuAddressBlockKeepsOneSelection(t *testing.T) {
 	}
 	menuContains(t, strings.Join(lines, "\n"), addresses...)
 	menuSpecial(m, tea.KeyDown)
-	menuContains(t, m.View(), "▸ Pairing code")
+	menuContains(t, m.View(), "> Pairing code")
 }
 
 func TestMenuScrollsEntireAddressBlock(t *testing.T) {
@@ -161,7 +161,7 @@ func TestMenuScrollsEntireAddressBlock(t *testing.T) {
 			if *m.selection() != "address" {
 				t.Fatalf("selected %q while scrolling the Address block", *m.selection())
 			}
-			menuContains(t, view, "▸ ")
+			menuContains(t, view, "> ")
 			for _, address := range addresses {
 				seen[address] = seen[address] || strings.Contains(view, address)
 			}
@@ -225,7 +225,7 @@ func TestMenuFirstFrameWaitsForReadValues(t *testing.T) {
 			hasPendingValue := false
 			for _, line := range strings.Split(frame, "\n") {
 				body, _, _ := strings.Cut(line, "│")
-				body = strings.TrimPrefix(strings.TrimSpace(body), "▸ ")
+				body = strings.TrimPrefix(strings.TrimSpace(body), "> ")
 				if strings.Join(strings.Fields(body), " ") == strings.TrimSpace(name+" …") {
 					hasPendingValue = true
 					break
@@ -302,7 +302,7 @@ func TestMenuFeedbackAndFailureDetails(t *testing.T) {
 	for range 7 {
 		m.Update(tuiSpinnerTick(m.generation))
 	}
-	menuContains(t, m.View(), "◐ Stop the room…")
+	menuContains(t, m.View(), "| Stop the room…")
 	if m.cancel == nil || m.result != "" {
 		t.Fatal("second action hid the progress of the running command")
 	}
@@ -326,7 +326,7 @@ func TestMenuCancelAndConfirmKeys(t *testing.T) {
 	m := menuFixture(t)
 	m.tab = helpTab
 	menuEnter(t, m, "remove-project")
-	menuContains(t, m.View(), "Remove Teamup from this folder?", "▸ [No]", "[Yes]")
+	menuContains(t, m.View(), "Remove Teamup from this folder?", "> [No]", "[Yes]")
 	if cmd := menuSpecial(m, tea.KeyEnter); cmd != nil || m.cancel != nil {
 		t.Fatal("default confirmation ran a command")
 	}
@@ -393,7 +393,7 @@ func TestMenuAlignsValuesAfterTheLongestName(t *testing.T) {
 		valueColumn := min(4+len(longest), listWidth/2)
 		for _, label := range []string{"Save a diagnostics report", longest} {
 			name := ansi.Truncate(label, valueColumn-4, "…")
-			want := tuiFit(name, valueColumn-4) + "  ▸"
+			want := tuiFit(name, valueColumn-4) + "  ›"
 			menuContains(t, m.View(), want)
 		}
 	}
@@ -454,7 +454,7 @@ func TestMenuCannotConfirmWhenConsequencesDoNotFit(t *testing.T) {
 				t.Fatal("hidden confirmation ran the command")
 			}
 			m.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
-			menuContains(t, m.View(), "Remove Teamup from this folder?", "▸ [No]", "[Yes]")
+			menuContains(t, m.View(), "Remove Teamup from this folder?", "> [No]", "[Yes]")
 		})
 	}
 }

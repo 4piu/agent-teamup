@@ -149,7 +149,7 @@ func (o *setupOptions) choose(out io.Writer, interactive bool, installedPlugins 
 		}
 		for _, row := range rows {
 			if row.selected {
-				fmt.Fprintf(out, "✓ %s\n", row.label)
+				fmt.Fprintf(out, "√ %s\n", row.label)
 			} else {
 				fmt.Fprintf(out, "– %s (not chosen)\n", row.label)
 			}
@@ -315,13 +315,13 @@ func runSetupPlugin(out io.Writer, step, name string, installed, chosen bool, ru
 func printSetupResult(out io.Writer, step string, alreadyDone bool, err error) error {
 	switch {
 	case err != nil:
-		fmt.Fprintf(out, "✗ %s: %s\n", step, strings.Join(strings.Fields(err.Error()), " "))
+		fmt.Fprintf(out, "× %s: %s\n", step, strings.Join(strings.Fields(err.Error()), " "))
 		fmt.Fprintln(out, "Setup stopped here. Run teamup again to continue.")
 		return setupFailure{err}
 	case alreadyDone:
 		fmt.Fprintf(out, "– %s (already done)\n", step)
 	default:
-		fmt.Fprintf(out, "✓ %s\n", step)
+		fmt.Fprintf(out, "√ %s\n", step)
 	}
 	return nil
 }

@@ -91,9 +91,9 @@ func TestSetupChecklistDefaultsKeysAndResults(t *testing.T) {
 	if first != wantFirst || !strings.HasSuffix(screen.String(), "\r\x1b[J") {
 		t.Errorf("checklist screen = %q", screen.String())
 	}
-	want := "– " + labels[0] + " (not chosen)\n✓ " + labels[1] +
+	want := "– " + labels[0] + " (not chosen)\n√ " + labels[1] +
 		"\n– Connect Claude Code (not chosen)\n– Connect Codex (not chosen)\n" +
-		"✓ Connect OpenCode\n✓ Connect Copilot\n– Connect Antigravity (not chosen)\n"
+		"√ Connect OpenCode\n√ Connect Copilot\n– Connect Antigravity (not chosen)\n"
 	if result.String() != want || !slices.Equal(options.plugins, []string{"agents"}) ||
 		!slices.Equal(options.connectors, []string{"opencode", "copilot"}) {
 		t.Errorf("result = %q, choices = %+v", result.String(), options)
@@ -290,8 +290,8 @@ func TestSetupPluginSteps(t *testing.T) {
 	}{
 		{true, true, false, nil, "– Install Web UI (already done)\n"},
 		{false, false, false, nil, "– Install Web UI (skipped)\n"},
-		{false, true, true, nil, "✓ Install Web UI\n"},
-		{false, true, true, errors.New("release not found"), "✗ Install Web UI: release not found\nSetup stopped here. Run teamup again to continue.\n"},
+		{false, true, true, nil, "√ Install Web UI\n"},
+		{false, true, true, errors.New("release not found"), "× Install Web UI: release not found\nSetup stopped here. Run teamup again to continue.\n"},
 	} {
 		var out bytes.Buffer
 		var argv []string

@@ -42,9 +42,9 @@ func tuiState(state string) (string, string) {
 	case "stopped", "not_running":
 		return "○ Stopped", "33"
 	case "starting":
-		return "◌ Starting…", "33"
+		return "○ Starting…", "33"
 	case "stopping":
-		return "◌ Stopping…", "33"
+		return "○ Stopping…", "33"
 	default:
 		return "? Can't tell if the room is running", ""
 	}

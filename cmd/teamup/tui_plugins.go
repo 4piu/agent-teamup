@@ -145,7 +145,7 @@ func (m *tuiModel) pluginRows() []tuiRow {
 				if pkg != "webui" && pkg != "session-manager" {
 					continue
 				}
-				row.alternateLabel = "update to " + update.Newest + " ▸"
+				row.alternateLabel = "update to " + update.Newest + " ›"
 				row.alternate = func() tea.Cmd {
 					return m.invoke("Update "+name, name+" updated to "+update.Newest+".", "install", pkg+"@"+update.Newest)
 				}

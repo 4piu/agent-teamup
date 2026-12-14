@@ -79,7 +79,7 @@ func (m *tuiModel) View() string {
 			keys = ansi.Truncate(keys, m.width-ansi.StringWidth(hint), "…") + hint
 		}
 	} else if m.cancel != nil {
-		keys = []string{"◐", "◓", "◑", "◒"}[m.spinner%4] + " " + tuiSingleLine(m.command.verb) + "…"
+		keys = []string{"|", "/", "-", `\`}[m.spinner%4] + " " + tuiSingleLine(m.command.verb) + "…"
 	}
 	lines = append(lines, body[:m.bodyHeight()]...)
 	lines = append(lines, bottom, keys)
@@ -200,9 +200,9 @@ func (m *tuiModel) body() []string {
 			text := m.confirmationLines(m.dialog.title)
 			no, yes := "[No]", "[Yes]"
 			if m.dialog.index == 0 {
-				no = "▸ " + no
+				no = "> " + no
 			} else {
-				yes = "▸ " + yes
+				yes = "> " + yes
 			}
 			box := tuiBox(append(text, no+"  "+yes), width)
 			pad := strings.Repeat(" ", (m.width-width)/2)
@@ -280,7 +280,7 @@ func (m *tuiModel) body() []string {
 			indent := labelWidth + 4
 			prefix := strings.Repeat(" ", indent)
 			if i == index && start+j+1 == 0 {
-				prefix = "▸ " + prefix[2:]
+				prefix = "> " + prefix[2:]
 			}
 			lines = append(lines, prefix+ansi.Truncate(value, max(1, width-indent), "…"))
 		}
@@ -313,7 +313,7 @@ func (m *tuiModel) body() []string {
 func (m *tuiModel) rowLine(row tuiRow, selected bool, nameWidth, width int) string {
 	marker := "  "
 	if selected {
-		marker = "▸ "
+		marker = "> "
 	}
 	name, value, suffix := tuiSingleLine(row.name), tuiSingleLine(row.value), tuiSingleLine(row.suffix)
 	if row.heading || name == "" {
@@ -333,12 +333,12 @@ func (m *tuiModel) rowLine(row tuiRow, selected bool, nameWidth, width int) stri
 	if row.disabled != "" {
 		name = m.style(name, "2")
 		if row.action {
-			suffix += "▸"
+			suffix += "›"
 		}
 		value = m.style(value+suffix, "2")
 	} else {
 		if row.action {
-			suffix += m.style("▸", row.colour)
+			suffix += m.style("›", row.colour)
 		}
 		value = m.style(value, row.colour) + suffix
 	}
@@ -346,7 +346,7 @@ func (m *tuiModel) rowLine(row tuiRow, selected bool, nameWidth, width int) stri
 		label := tuiSingleLine(row.alternateLabel)
 		if selected && m.alternate {
 			marker = "  "
-			label = "▸ " + label
+			label = "> " + label
 		}
 		value += "  " + label
 	}
@@ -358,7 +358,7 @@ func (m *tuiModel) rowHelp(row tuiRow) []string {
 		return nil
 	}
 	if row.heading {
-		name := strings.TrimLeft(tuiSingleLine(row.name), "▸▾ ")
+		name := strings.TrimLeft(tuiSingleLine(row.name), "►▼ ")
 		return []string{name, "Enter opens or folds this group."}
 	}
 	help := []string{tuiSingleLine(row.name)}
@@ -402,7 +402,7 @@ func (m *tuiModel) inlineDialog(width, height int) []string {
 		for i := start; i < min(start+count, len(d.options)); i++ {
 			marker := "  "
 			if i == d.index {
-				marker = "▸ "
+				marker = "> "
 			}
 			label := tuiSingleLine(d.options[i].label)
 			if i == d.current {

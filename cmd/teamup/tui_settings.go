@@ -191,9 +191,9 @@ func (m *tuiModel) settingRows() []tuiRow {
 		}
 	}
 	for _, group := range tuiGroups {
-		marker := "▸ "
+		marker := "► "
 		if m.groups[group.label] {
-			marker = "▾ "
+			marker = "▼ "
 		}
 		rows = append(rows, tuiRow{id: group.key, name: marker + group.label, heading: true, colour: "1", enter: func() tea.Cmd {
 			m.groups[group.label] = !m.groups[group.label]
