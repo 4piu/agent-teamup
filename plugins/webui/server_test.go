@@ -484,7 +484,7 @@ func TestPairActivateProxyAndReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response.StatusCode != http.StatusMisdirectedRequest || response.Header.Get("Content-Security-Policy") == "" || response.Header.Get("Referrer-Policy") != "no-referrer" {
+	if response.StatusCode != http.StatusMisdirectedRequest || !strings.Contains(response.Header.Get("Content-Security-Policy"), "; media-src 'self' blob:;") || response.Header.Get("Referrer-Policy") != "no-referrer" {
 		t.Fatalf("wrong-host response = %s, %#v", response.Status, response.Header)
 	}
 	_ = response.Body.Close()

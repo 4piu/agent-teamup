@@ -511,7 +511,7 @@ func (launcher *launcher) serveAuthenticated(writer http.ResponseWriter, request
 func setBrowserSecurityHeaders(header http.Header) {
 	// data: images are generated member avatars and the tab icon; message Markdown renders no images.
 	header.Set("Cache-Control", "no-store")
-	header.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; worker-src 'none'")
+	header.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; worker-src 'none'")
 	header.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
 	header.Set("Referrer-Policy", "no-referrer")
 	header.Set("X-Content-Type-Options", "nosniff")
@@ -924,7 +924,7 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 		request.Body = http.MaxBytesReader(writer, request.Body, maximumBrowserBodyBytes)
 	}
 	headers := make(http.Header)
-	for _, name := range []string{"Content-Type", "Idempotency-Key", "If-Match", "Last-Event-ID"} {
+	for _, name := range []string{"Content-Type", "Idempotency-Key", "If-Match", "Last-Event-ID", "Range", "If-Range"} {
 		if value := request.Header.Get(name); value != "" {
 			headers.Set(name, value)
 		}
@@ -1050,7 +1050,7 @@ type proxyBodyError struct{ err error }
 func (body proxyBodyError) Read([]byte) (int, error) { return 0, body.err }
 
 func copySafeResponseHeaders(destination, source http.Header) {
-	for _, name := range []string{"Content-Type", "Content-Length", "Content-Disposition", "ETag", "Last-Modified", "Retry-After", "Cache-Control", "X-Content-Type-Options"} {
+	for _, name := range []string{"Content-Type", "Content-Length", "Content-Disposition", "ETag", "Last-Modified", "Retry-After", "Cache-Control", "X-Content-Type-Options", "Content-Range", "Accept-Ranges"} {
 		if len(source.Values(name)) > 0 {
 			destination.Del(name)
 		}

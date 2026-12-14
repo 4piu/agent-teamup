@@ -395,3 +395,51 @@ func TestMultipartMessagePartFilenameAndTransferEncoding(t *testing.T) {
 		t.Fatalf("quoted-printable part: %d %s", r.Code, r.Body.String())
 	}
 }
+
+func TestAttachmentPDFResponseAndRange(t *testing.T) {
+	f := newMailboxAPIFixture(t)
+	data := []byte("%PDF-1.7\npreview test\n")
+	files := []testFile{
+		{"report.PDF", "application/octet-stream", data},
+		{"report.bin", "Application/PDF; version=1.7", data},
+		{"report.html", "text/html", []byte("<p>report</p>")},
+		{"report.pdf", "image/png", pngBytes},
+		{"report.log", "application/pdf", data},
+	}
+	response := sendFiles(f, f.operator, "preview-files", "", files...)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("send = %d %s", response.Code, response.Body)
+	}
+	var sent messageAdmissionDocument
+	decodeResponse(t, response, &sent)
+	if len(sent.Message.Attachments) != len(files) {
+		t.Fatalf("sent %d attachments, want %d", len(sent.Message.Attachments), len(files))
+	}
+	for index, want := range []struct{ mediaType, disposition string }{
+		{"application/pdf", "inline"},
+		{"application/pdf", "inline"},
+		{"text/html", "attachment"},
+		{"image/png", "inline"},
+		{"text/plain; charset=utf-8", "inline"},
+	} {
+		file := files[index]
+		t.Run(file.name, func(t *testing.T) {
+			path := "/v1/attachments/" + sent.Message.Attachments[index].ID
+			read := f.api.request(http.MethodGet, path, "", f.operator, nil)
+			disposition := want.disposition + "; filename*=UTF-8''" + file.name
+			if read.Code != http.StatusOK || read.Header().Get("Content-Type") != want.mediaType ||
+				read.Header().Get("Content-Disposition") != disposition || !bytes.Equal(read.Body.Bytes(), file.data) {
+				t.Fatalf("read = %d %v %q", read.Code, read.Header(), read.Body)
+			}
+		})
+	}
+	t.Run("range", func(t *testing.T) {
+		path := "/v1/attachments/" + sent.Message.Attachments[0].ID
+		read := f.api.request(http.MethodGet, path, "", f.operator, map[string]string{"Range": "bytes=0-7"})
+		if read.Code != http.StatusPartialContent || read.Header().Get("Content-Type") != "application/pdf" ||
+			read.Header().Get("Content-Range") != fmt.Sprintf("bytes 0-7/%d", len(data)) ||
+			!bytes.Equal(read.Body.Bytes(), data[:8]) {
+			t.Fatalf("range = %d %v %q", read.Code, read.Header(), read.Body)
+		}
+	})
+}

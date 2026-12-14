@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAttachmentProxyStreamsMultipartPastJSONCapAndKeepsDownloadHeaders(t *testing.T) {
@@ -64,5 +65,56 @@ func TestAttachmentProxyStreamsMultipartPastJSONCapAndKeepsDownloadHeaders(t *te
 	}
 	if _, allowed := browserRouteAllowed(http.MethodPost, "/v1/attachments/att_test", ""); allowed {
 		t.Fatal("unexpected attachment write route")
+	}
+}
+
+func TestAttachmentProxyForwardsRanges(t *testing.T) {
+	core := newCoreClient("unused", nil)
+	core.tabs = map[tabLoadKey]*tabConn{{testTabID, testLoadID}: {clientID: testClientID, handle: testCoreHandle}}
+	const etag = `"attachment"`
+	data := strings.Repeat("a", 100) + strings.Repeat("b", 100) + strings.Repeat("c", 100)
+	var receivedRange, receivedIfRange string
+	core.httpClient.Transport = budgetTransport(func(request *http.Request) (*http.Response, error) {
+		receivedRange = request.Header.Get("Range")
+		receivedIfRange = request.Header.Get("If-Range")
+		room := httptest.NewRecorder()
+		room.Header().Set("ETag", etag)
+		http.ServeContent(room, request, "clip.mp4", time.Time{}, strings.NewReader(data))
+		return room.Result(), nil
+	})
+	instance, cookie, _ := activatedTestLauncher(core)
+	const route = "/api/v1/attachments/att_test"
+	for _, tc := range []struct {
+		name, requestedRange, ifRange string
+		status                        int
+		contentRange, acceptRanges    string
+		body                          string
+	}{
+		{"matching If-Range", "bytes=100-199", etag, http.StatusPartialContent, "bytes 100-199/300", "bytes", data[100:200]},
+		{"stale If-Range", "bytes=100-199", `"old"`, http.StatusOK, "", "bytes", data},
+		{"unsatisfiable", "bytes=300-399", "", http.StatusRequestedRangeNotSatisfiable, "bytes */300", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:12345"+route, nil)
+			addTestBrowserIdentity(request)
+			request.AddCookie(cookie)
+			request.Header.Set("Range", tc.requestedRange)
+			if tc.ifRange != "" {
+				request.Header.Set("If-Range", tc.ifRange)
+			}
+			writer := httptest.NewRecorder()
+			instance.proxyAPI(writer, request, route)
+			if receivedRange != tc.requestedRange || receivedIfRange != tc.ifRange {
+				t.Errorf("room received Range=%q If-Range=%q", receivedRange, receivedIfRange)
+			}
+			if writer.Code != tc.status || writer.Header().Get("Content-Range") != tc.contentRange ||
+				writer.Header().Get("Accept-Ranges") != tc.acceptRanges {
+				t.Errorf("proxy response = %d %v, want %d, Content-Range=%q, Accept-Ranges=%q",
+					writer.Code, writer.Header(), tc.status, tc.contentRange, tc.acceptRanges)
+			}
+			if tc.body != "" && writer.Body.String() != tc.body {
+				t.Errorf("response body = %d bytes, want %d bytes from the requested representation", writer.Body.Len(), len(tc.body))
+			}
+		})
 	}
 }

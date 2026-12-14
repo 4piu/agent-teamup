@@ -211,6 +211,8 @@ func attachmentResponseType(entry chat.AttachmentEntry) (contentType, dispositio
 		return entry.MediaType, "inline"
 	case entry.MediaType == "text/plain" || strings.HasSuffix(lower, ".log") || strings.HasSuffix(lower, ".txt"):
 		return "text/plain; charset=utf-8", "inline"
+	case entry.MediaType == "application/pdf" || strings.HasSuffix(lower, ".pdf"):
+		return "application/pdf", "inline"
 	default:
 		return entry.MediaType, "attachment"
 	}
