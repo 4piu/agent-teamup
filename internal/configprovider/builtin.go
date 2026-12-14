@@ -3,8 +3,10 @@ package configprovider
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/4piu/agent-teamup/internal/project"
 )
@@ -32,6 +34,10 @@ const BuiltInRoomInstructions = `A message can reach each agent you address and 
 // the built-in text. A file that exists is never touched. The caller holds the
 // lifecycle lock.
 func WriteBuiltInRoomInstructions(root string) error {
+	return writeBuiltInRoomInstructions(root, strings.NewReader(BuiltInRoomInstructions))
+}
+
+func writeBuiltInRoomInstructions(root string, text io.Reader) error {
 	path := filepath.Join(root, filepath.FromSlash(roomInstrFile))
 	dir := filepath.Dir(path)
 	for _, folder := range []string{root, dir} {
@@ -51,7 +57,7 @@ func WriteBuiltInRoomInstructions(root string) error {
 	temporary := file.Name()
 	defer os.Remove(temporary)
 
-	_, writeErr := file.WriteString(BuiltInRoomInstructions)
+	_, writeErr := io.Copy(file, text)
 	if writeErr == nil {
 		writeErr = file.Sync()
 	}
