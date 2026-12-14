@@ -151,11 +151,15 @@ teamup update
 
 This updates the `teamup` command first, then brings this project's core and installed first-party plugins to the same release, including parts built from source.
 
+In the `teamup` menu, **Help → Check for updates** checks your channel at once. When a newer release exists, or this project's room runs an older version, it offers **Update to** *version*. That installs the update. If the room is running, the menu restarts it. If the web page server was also running and restarts successfully, the menu asks you to reload the page. With the room stopped, it uses the new version the next time it starts. `teamup update --check` gives the same answer at the command line without installing anything.
+
+After `teamup update` at the command line, a running room and web page server keep their old version until they restart: run `teamup stop`, `teamup start`, then `teamup web stop` and start the page server again.
+
 When you next start a stopped room in another project with `teamup`, the launcher tries to move its release-installed parts to the launcher's release. Source builds stay pinned during this automatic move. If the move fails, Teamup warns you and tries to start with the installed core. A running room keeps its version until it restarts. `teamup status` shows both versions when the room and the command differ. For chats that are already open, see [Reconnect after an upgrade](connect-apps.md#reconnect-after-an-upgrade).
 
 ### Details
 
-Run `teamup channel` in any folder to see the channel for your OS account. To switch, run `teamup channel dev` or `teamup channel stable`, then run `teamup update`. You can also switch and update in one step with `teamup update --channel dev` or `teamup update --channel stable`.
+Run `teamup channel` in any folder to see the channel for your OS account. To switch, run `teamup channel dev` or `teamup channel stable`, then run `teamup update`, or choose **Help → Release channel** in the menu. You can also switch and update in one step with `teamup update --channel dev` or `teamup update --channel stable`.
 
 If the folder already has a Teamup core installed, the installer installs the `teamup` command and leaves the folder alone. This also applies to a folder you select with `--dir` or `-Dir`. When you next start that room with `teamup`, the launcher tries the automatic update described above.
 
