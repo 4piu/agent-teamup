@@ -640,20 +640,14 @@ func (menu *menuTerminal) assertAgentRemoved(run func(...string) ([]byte, error)
 
 func (menu *menuTerminal) forceFailedSave(project string, run func(...string) ([]byte, error)) {
 	menu.t.Helper()
-	dir := filepath.Join(project, ".teamup", "config")
-	info, err := os.Stat(dir)
-	if err != nil {
-		menu.t.Fatal(err)
-	}
-	// A read-only settings directory lets the editor accept the text but makes
-	// the real config command fail to persist it.
-	menu.t.Cleanup(func() { _ = os.Chmod(dir, info.Mode().Perm()) })
-	if err := os.Chmod(dir, 0o500); err != nil {
-		menu.t.Fatal(err)
-	}
-	output, err := run("config", "set", "display_name", "Rejected room name")
+	// A room name over the length limit lets the editor accept the text but
+	// makes the real config command refuse it. The refusal is the same text
+	// every time (a failed write names a random temporary file), and it is
+	// longer than 80 columns, so the narrow terminal has to wrap it.
+	rejected := strings.Repeat("x", 129)
+	output, err := run("config", "set", "display_name", rejected)
 	if err == nil {
-		menu.t.Fatalf("read-only settings fixture unexpectedly saved: %s", output)
+		menu.t.Fatalf("an over-long room name unexpectedly saved: %s", output)
 	}
 	stderr := strings.TrimSuffix(string(output), "\n")
 	lines := strings.Split(stderr, "\n")
@@ -664,7 +658,7 @@ func (menu *menuTerminal) forceFailedSave(project string, run func(...string) ([
 	menu.selectRow("Room name", "")
 	menu.keys("Enter")
 	menu.wait("Enter save", "Esc cancel")
-	menu.replaceInput("Rejected room name")
+	menu.replaceInput(rejected)
 	menu.keys("Enter")
 	reasonStart := strings.Fields(reason)[0]
 	menu.wait("Couldn't save Room name: "+reasonStart, "d details")
@@ -689,9 +683,6 @@ func (menu *menuTerminal) forceFailedSave(project string, run func(...string) ([
 		return len(body) >= len(wantDetails) && slices.Equal(body[:len(wantDetails)], wantDetails) &&
 			!slices.ContainsFunc(body[len(wantDetails):], func(row string) bool { return row != "" })
 	})
-	if err := os.Chmod(dir, info.Mode().Perm()); err != nil {
-		menu.t.Fatalf("restore settings directory mode: %v", err)
-	}
 	menu.keys("Escape")
 	menu.wait("[Room]", "Room name")
 	menu.assertSetting(run, "display_name", "Menu journey")

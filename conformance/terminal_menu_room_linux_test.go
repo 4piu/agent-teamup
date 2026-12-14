@@ -27,6 +27,18 @@ func testMenuUpdate(t *testing.T, h *conformanceHarness) {
 	local := *h
 	source, certificate := serveMenuCoreReleases(t, installed, newest)
 	local.env = replaceEnvironment(h.env, "SSL_CERT_FILE="+certificate, "TEAMUP_RELEASE_API_BASE="+source)
+	// The installed teamup command is the part that reports the update.
+	home := ""
+	for _, entry := range local.env {
+		if value, ok := strings.CutPrefix(entry, "HOME="); ok {
+			home = value
+		}
+	}
+	launcher := filepath.Join(home, ".local", "bin", "teamup")
+	if err := os.MkdirAll(filepath.Dir(launcher), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	buildBinary(t, "..", launcher, "-ldflags", menuReleaseFlags(installed), "./cmd/teamup")
 	project := local.project(t, "menu-update")
 	run := webProjectCommand(&local, project, 30*time.Second)
 	menuCommand(t, run, "install", "core@"+installed)
@@ -64,6 +76,12 @@ func testMenuUpdate(t *testing.T, h *conformanceHarness) {
 		t.Fatalf("expected a restarted and reachable room after updating: before=%#v after=%#v", before, after)
 	}
 	menu.quit()
+}
+
+// menuReleaseFlags stamps a build with a release's version.
+func menuReleaseFlags(version string) string {
+	const module = "github.com/4piu/agent-teamup/internal/buildinfo"
+	return fmt.Sprintf("-X %[1]s.Version=%[2]s -X %[1]s.Commit=%[3]s -X %[1]s.BuildTime=2026-12-01T00:00:00Z", module, version, strings.Repeat("a", 40))
 }
 
 func menuRoomPID(status map[string]any) int64 {
@@ -120,28 +138,28 @@ func serveMenuCoreReleases(t *testing.T, versions ...string) (source, certificat
 		name string
 		data []byte
 	}
-	releases := make(map[string]releaseAsset, len(versions))
+	// A release carries the core and the teamup command, as the real
+	// releases do; the update check and the update follow the command.
+	releases := make(map[string][]releaseAsset, len(versions))
 	for _, version := range versions {
-		path := filepath.Join(dir, version)
-		const module = "github.com/4piu/agent-teamup/internal/buildinfo"
-		flags := fmt.Sprintf("-X %[1]s.Version=%[2]s -X %[1]s.Commit=%[3]s -X %[1]s.BuildTime=2026-12-01T00:00:00Z", module, version, strings.Repeat("a", 40))
-		buildBinary(t, "..", path, "-ldflags", flags, "./cmd/teamup-core")
-		releases[version] = releaseAsset{
-			name: "teamup-core_" + version + "_" + packageacquire.Platform() + ".tar.gz",
-			data: menuCoreArchive(t, path),
+		for _, program := range []string{"teamup-core", "teamup"} {
+			path := filepath.Join(dir, program+"-"+version)
+			buildBinary(t, "..", path, "-ldflags", menuReleaseFlags(version), "./cmd/"+program)
+			releases[version] = append(releases[version], releaseAsset{
+				name: program + "_" + version + "_" + packageacquire.Platform() + ".tar.gz",
+				data: menuCoreArchive(t, path, program),
+			})
 		}
 	}
 
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		base := "https://" + r.Host
 		describe := func(version string) map[string]any {
-			return map[string]any{
-				"tag_name": "v" + version,
-				"assets": []map[string]string{
-					{"name": releases[version].name, "browser_download_url": base + "/archive/" + version},
-					{"name": "SHA256SUMS", "browser_download_url": base + "/checksum/" + version},
-				},
+			assets := []map[string]string{{"name": "SHA256SUMS", "browser_download_url": base + "/checksum/" + version}}
+			for _, asset := range releases[version] {
+				assets = append(assets, map[string]string{"name": asset.name, "browser_download_url": base + "/archive/" + version + "/" + asset.name})
 			}
+			return map[string]any{"tag_name": "v" + version, "assets": assets}
 		}
 		if r.URL.Path == "/releases" {
 			list := make([]map[string]any, 0, len(versions))
@@ -151,9 +169,12 @@ func serveMenuCoreReleases(t *testing.T, versions ...string) (source, certificat
 			_ = json.NewEncoder(w).Encode(list)
 			return
 		}
-		route, version, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
-		version = strings.TrimPrefix(version, "tags/v")
-		asset, found := releases[version]
+		route, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+		version, file := strings.TrimPrefix(rest, "tags/v"), ""
+		if route != "releases" {
+			version, file, _ = strings.Cut(rest, "/")
+		}
+		assets, found := releases[version]
 		if !found {
 			http.NotFound(w, r)
 			return
@@ -162,9 +183,17 @@ func serveMenuCoreReleases(t *testing.T, versions ...string) (source, certificat
 		case "releases":
 			_ = json.NewEncoder(w).Encode(describe(version))
 		case "archive":
-			_, _ = w.Write(asset.data)
+			for _, asset := range assets {
+				if asset.name == file {
+					_, _ = w.Write(asset.data)
+					return
+				}
+			}
+			http.NotFound(w, r)
 		case "checksum":
-			_, _ = fmt.Fprintf(w, "%x  %s\n", sha256.Sum256(asset.data), asset.name)
+			for _, asset := range assets {
+				_, _ = fmt.Fprintf(w, "%x  %s\n", sha256.Sum256(asset.data), asset.name)
+			}
 		default:
 			http.NotFound(w, r)
 		}
@@ -177,7 +206,7 @@ func serveMenuCoreReleases(t *testing.T, versions ...string) (source, certificat
 	return server.URL + "/releases", certificate
 }
 
-func menuCoreArchive(t *testing.T, path string) []byte {
+func menuCoreArchive(t *testing.T, path, entry string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -186,7 +215,7 @@ func menuCoreArchive(t *testing.T, path string) []byte {
 	var compressed bytes.Buffer
 	gz := gzip.NewWriter(&compressed)
 	archive := tar.NewWriter(gz)
-	if err := archive.WriteHeader(&tar.Header{Name: "teamup-core", Mode: 0o755, Size: int64(len(data))}); err != nil {
+	if err := archive.WriteHeader(&tar.Header{Name: entry, Mode: 0o755, Size: int64(len(data))}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := archive.Write(data); err != nil {
