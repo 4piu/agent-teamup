@@ -196,15 +196,15 @@ for sh_name in $shells; do
   expect_rc 0
   expect_line "✓ Download teamup $stable1"
   expect_line "✓ Install the teamup command"
-  expect_line "✓ Install Web UI"
-  expect_line "✓ Install Agent manager"
+  expect_line "√ Install Web UI"
+  expect_line "√ Install Agent manager"
   expect_line "Teamup $stable1 is ready in $proj."
   expect "room line includes a way to open the page" grep -Eq "^Room running\. Open it (at http://127\.0\.0\.1:[0-9]+/|with: teamup open)$" "$out"
-  expect_line "✓ Set up this folder"
-  expect_line "✓ Install Teamup"
+  expect_line "√ Set up this folder"
+  expect_line "√ Install Teamup"
   expect_no_line "– Set up this folder (already done)"
   expect_no_line "– Install Teamup (already done)"
-  expect "setup step printed once" test "$(grep -xcF '✓ Set up this folder' "$out")" = 1
+  expect "setup step printed once" test "$(grep -xcF '√ Set up this folder' "$out")" = 1
   expect "launcher is mode 0755" "$py" -I -c 'import os, stat, sys; sys.exit(stat.S_IMODE(os.stat(sys.argv[1]).st_mode) != 0o755)' "$home/.local/bin/teamup"
   expect "launcher version" test "$(launcher_version)" = "$stable1"
   expect "stable channel recorded" test "$(teamup channel)" = stable
@@ -226,8 +226,8 @@ new_case a1-agents-only
 mode=plain
 run_install sh --plugins agents --yes --dir "$proj"
 expect_rc 0
-expect_line "✓ Install Agent manager"
-expect_no_line "✓ Install Web UI"
+expect_line "√ Install Agent manager"
+expect_no_line "√ Install Web UI"
 expect "Agent manager is on and running" agent_manager_running
 expect "Web UI not installed" test "$(toolchain '"teamup.webui" in d["plugins"]')" = False
 stop_rooms
@@ -250,8 +250,8 @@ with_dev
 run_install sh --channel dev --plugins webui --yes --dir "$proj"
 expect_rc 0
 expect_line "✓ Download teamup $dev"
-expect_line "✓ Install Web UI"
-expect_no_line "✓ Install Agent manager"
+expect_line "√ Install Web UI"
+expect_no_line "√ Install Agent manager"
 expect "dev channel recorded" test "$(teamup channel)" = dev
 expect "core at the dev version" test "$(toolchain 'd["core"]["version"]')" = "$dev"
 expect "Web UI at the dev version" test "$(toolchain 'd["plugins"]["teamup.webui"]["version"]')" = "$dev"
@@ -301,9 +301,9 @@ dialogue=("$channel_question" stable "$(setup_question)" y
 run_install sh
 expect_rc 0
 expect_order "$channel_question" "$(setup_question)" "$checklist_title" "[x] $webui_row" "[x] $agents_row" \
-  "✓ $webui_row" "– $agents_row (not chosen)" "✓ Set up this folder" "✓ Install Teamup" "✓ Install Web UI" "– Install Agent manager (skipped)" \
-  "– Connect coding tools (skipped)" "$start_question" "✓ Start the room" "Room running. Open it" "Teamup $stable1 is ready in $proj."
-expect_no_line "✓ Install Agent manager"
+  "√ $webui_row" "– $agents_row (not chosen)" "√ Set up this folder" "√ Install Teamup" "√ Install Web UI" "– Install Agent manager (skipped)" \
+  "– Connect coding tools (skipped)" "$start_question" "√ Start the room" "Room running. Open it" "Teamup $stable1 is ready in $proj."
+expect_no_line "√ Install Agent manager"
 expect "stable chosen by the answer" test "$(teamup channel)" = stable
 expect "Web UI installed" test "$(toolchain 'd["plugins"]["teamup.webui"]["version"]')" = "$stable1"
 expect "Agent manager declined" test "$(toolchain '"teamup.session-manager" in d["plugins"]')" = False
@@ -314,10 +314,10 @@ mkdir -p "$proj"
 dialogue=("$channel_question" dev "$checklist_help" $'key:\r' "$start_question" "")
 run_install sh --dir "$proj"
 expect_rc 0
-expect_order "$channel_question" "$checklist_title" "[x] $webui_row" "[x] $agents_row" "✓ $webui_row" "✓ $agents_row"
+expect_order "$channel_question" "$checklist_title" "[x] $webui_row" "[x] $agents_row" "√ $webui_row" "√ $agents_row"
 expect_line "✓ Download teamup $dev"
-expect_line "✓ Install Web UI"
-expect_line "✓ Install Agent manager"
+expect_line "√ Install Web UI"
+expect_line "√ Install Agent manager"
 expect "no folder question with --dir" bash -c '! grep -qF "$2" "$1"' _ "$out" "$(setup_question)"
 expect "dev chosen by the answer" test "$(teamup channel)" = dev
 stop_rooms
@@ -344,8 +344,8 @@ mode=plain
 new_case installer-off-terminal-explicit-folder
 run_install sh --dir "$proj"
 expect_rc 0
-expect_line "✓ Install Web UI"
-expect_line "✓ Install Agent manager"
+expect_line "√ Install Web UI"
+expect_line "√ Install Agent manager"
 expect "asked nothing" bash -c '! grep -qF "?" "$1"' _ "$out"
 stop_rooms
 
@@ -366,8 +366,8 @@ mkdir -p "$proj"
 expect "child starts unbound" test ! -e "$proj/.teamup"
 run_install sh --channel dev --plugins none --yes --dir "$proj"
 expect_rc 0
-expect_line "✓ Set up this folder"
-expect_line "✓ Start the room"
+expect_line "√ Set up this folder"
+expect_line "√ Start the room"
 expect "child has its own project" test -f "$proj/.teamup/project.json"
 if [[ -f $proj/.teamup/toolchain.json ]]; then
   expect "child pins the requested dev core" test "$(teamup channel) $(toolchain 'd["core"]["version"]')" = "dev $dev"
@@ -386,7 +386,7 @@ new_case installer-retries-unpinned-folder
 set_releases "[$(rel v$stable1 false $stable1 '"drop_prefix":["teamup-core_"]')]"
 run_install sh --channel stable --plugins none --yes --dir "$proj"
 expect_rc 1
-expect "first setup failed at the core install" grep -q '^✗ Install Teamup:' "$out"
+expect "first setup failed at the core install" grep -q '^× Install Teamup:' "$out"
 expect "first setup left a project binding" test -f "$proj/.teamup/project.json"
 expect "first setup left no core pin" test ! -e "$proj/.teamup/toolchain.json"
 cp "$out" "$work/case-$case_name/first-setup.out"
@@ -398,7 +398,7 @@ dialogue=("$(setup_question)" y "$start_question" "")
 run_install sh --channel stable --plugins none
 expect_rc 0
 expect_order "$(setup_question)" "– Set up this folder (already done)" \
-  "✓ Install Teamup" "$start_question" "✓ Start the room" "Teamup $stable1 is ready in $proj."
+  "√ Install Teamup" "$start_question" "√ Start the room" "Teamup $stable1 is ready in $proj."
 expect "retry did not offer an update" bash -c '! grep -qF "$2" "$1"' _ "$out" "Update Teamup in $proj and restart it? [y/N]"
 expect "retry kept the original project binding" cmp "$work/case-$case_name/project-before-retry.json" "$proj/.teamup/project.json"
 expect "retry recorded a core pin" test -f "$proj/.teamup/toolchain.json"
@@ -432,10 +432,10 @@ test_path=$app_path:$work/bin run_child "$home/.local/bin/teamup"
 expect_rc 0
 expect_order "$(setup_question)" "$checklist_title" "[x] $webui_row" "[x] $agents_row" "[x] Connect Codex" \
   "– $webui_row (not chosen)" "– $agents_row (not chosen)" "– Connect Codex (not chosen)" \
-  "✓ Set up this folder" "✓ Install Teamup" "– Install Web UI (skipped)" "– Install Agent manager (skipped)" \
-  "– Connect coding tools (skipped)" "$start_question" "✓ Start the room" "Room running." "Stop the room"
-for line in "✓ Set up this folder" "✓ Install Teamup" "– Install Web UI (skipped)" \
-  "– Install Agent manager (skipped)" "– Connect coding tools (skipped)" "✓ Start the room" "Room running."; do
+  "√ Set up this folder" "√ Install Teamup" "– Install Web UI (skipped)" "– Install Agent manager (skipped)" \
+  "– Connect coding tools (skipped)" "$start_question" "√ Start the room" "Room running." "Stop the room"
+for line in "√ Set up this folder" "√ Install Teamup" "– Install Web UI (skipped)" \
+  "– Install Agent manager (skipped)" "– Connect coding tools (skipped)" "√ Start the room" "Room running."; do
   expect_line "$line"
 done
 expect "core installed from the release source" test "$(toolchain 'd["core"]["version"]')" = "$stable1"
@@ -463,8 +463,8 @@ dialogue=("$channel_question" stable "$(setup_question)" y
 mode=tty
 run_child bash -c "$stty_wrapper" bash "$work/case-$case_name" bash -c 'cat "$1" | sh -s -- "${@:2}"' bash "$script"
 expect_rc 0
-expect_order "$(setup_question)" "$checklist_title" "✓ $webui_row" "– $agents_row (not chosen)" \
-  "✓ Install Web UI" "– Install Agent manager (skipped)" "$start_question" "✓ Start the room" "Room running."
+expect_order "$(setup_question)" "$checklist_title" "√ $webui_row" "– $agents_row (not chosen)" \
+  "√ Install Web UI" "– Install Agent manager (skipped)" "$start_question" "√ Start the room" "Room running."
 expect "Web UI installed in the shared folder" test "$(toolchain 'd["plugins"]["teamup.webui"]["version"]')" = "$stable1"
 expect "Agent manager not chosen" test "$(toolchain '"teamup.session-manager" in d["plugins"]')" = False
 expect_mode_775 "project folder after setup" "$proj"
@@ -486,8 +486,8 @@ mode=tty
 dialogue=("$(setup_question)" y "$checklist_help" key:j "$checklist_help" key:j "$checklist_help" "key: " "$checklist_help" $'key:\r' "$start_question" "" "Stop the room" key:q)
 test_path=$app_path:$work/bin run_child bash -c "$stty_wrapper" bash "$work/case-$case_name" "$home/.local/bin/teamup"
 expect_rc 0
-expect_order "$(setup_question)" "$checklist_title" "✓ $webui_row" "✓ $agents_row" "– Connect Codex (not chosen)" \
-  "✓ Install Web UI" "✓ Install Agent manager" "– Connect coding tools (skipped)" "$start_question" "✓ Start the room" "Room running."
+expect_order "$(setup_question)" "$checklist_title" "√ $webui_row" "√ $agents_row" "– Connect Codex (not chosen)" \
+  "√ Install Web UI" "√ Install Agent manager" "– Connect coding tools (skipped)" "$start_question" "√ Start the room" "Room running."
 expect "Web UI installed in the shared folder" test "$(toolchain 'd["plugins"]["teamup.webui"]["version"]')" = "$stable1"
 expect "unchosen app has no connector config in the project" test ! -e "$proj/.codex/config.toml" -a ! -e "$proj/.codex/hooks.json"
 expect_terminal_restored
@@ -505,7 +505,7 @@ mode=tty
 dialogue=("$(setup_question)" y "$checklist_help" $'key:\r' "$start_question" "" "Stop the room" key:q)
 run_child "$home/.local/bin/teamup"
 expect_rc 0
-expect_order "$(setup_question)" "$checklist_title" "✓ Install Web UI" "✓ Install Agent manager" "$start_question" "✓ Start the room" "Room running."
+expect_order "$(setup_question)" "$checklist_title" "√ Install Web UI" "√ Install Agent manager" "$start_question" "√ Start the room" "Room running."
 mode=plain
 expect "Web UI installed before the chmod" test "$(toolchain 'd["plugins"]["teamup.webui"]["version"]')" = "$stable1"
 expect "state folder opened up" chmod -R go+rX "$proj/.teamup"
@@ -528,7 +528,7 @@ for answer in n 'key:'$'\x04'; do
   dialogue=("$(setup_question)" y "$checklist_help" $'key:\r' "$start_question" "$answer")
   run_child "$home/.local/bin/teamup"
   expect_rc 0
-  expect_order "$(setup_question)" "$checklist_title" "✓ Install Teamup" "✓ Install Agent manager" "$start_question" \
+  expect_order "$(setup_question)" "$checklist_title" "√ Install Teamup" "√ Install Agent manager" "$start_question" \
     "– Start the room (not chosen)" "Teamup is set up. Start the room with: teamup start"
   expect_no_line "Room running."
   expect "no menu opened" bash -c '! grep -qF "Stop the room" "$1"' _ "$out"
@@ -723,8 +723,8 @@ run_install sh --yes --plugins webui,agents --dir "$proj"
 expect_rc 0
 expect_line "✓ Download teamup $stable2"
 expect_line "$(installed_pinned_line "$stable2")"
-expect_no_line "✓ Install Agent manager"
-expect_no_line "✓ Set up this folder"
+expect_no_line "√ Install Agent manager"
+expect_no_line "√ Set up this folder"
 expect "launcher updated" test "$(launcher_version)" = "$stable2"
 expect "core stays pinned" test "$(toolchain 'd["core"]["version"]')" = "$stable1"
 expect "Web UI stays pinned" test "$(toolchain 'd["plugins"]["teamup.webui"]["version"]')" = "$stable1"

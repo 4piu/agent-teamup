@@ -345,10 +345,10 @@ func (menu *menuTerminal) waitSelected(label string) {
 		for _, line := range strings.Split(screen, "\n") {
 			row, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(line), "│"), "│")
 			row = strings.TrimSpace(row)
-			if !strings.HasPrefix(row, "▸") {
+			if !strings.HasPrefix(row, ">") {
 				continue
 			}
-			row = strings.TrimSpace(strings.TrimPrefix(row, "▸"))
+			row = strings.TrimSpace(strings.TrimPrefix(row, ">"))
 			if row == label || strings.HasPrefix(row, label+"  ") {
 				return
 			}
@@ -401,7 +401,7 @@ func (menu *menuTerminal) waitState(timeout time.Duration, words string) {
 		screen = menu.screen()
 		for _, line := range strings.Split(screen, "\n") {
 			row := strings.Join(strings.Fields(strings.ReplaceAll(line, "│", " ")), " ")
-			if strings.HasPrefix(strings.TrimPrefix(row, "▸ "), "State "+words) {
+			if strings.HasPrefix(strings.TrimPrefix(row, "> "), "State "+words) {
 				return
 			}
 		}
@@ -433,10 +433,10 @@ func TestMenuPluginPages(t *testing.T) {
 			// The Agent manager's page.
 			menu.selectRow("Agent manager", "Enabled · Running")
 			menu.keys("Enter")
-			menu.wait("State", "Enabled · Running", "Enabled", "[Disable]", "Restart ▸")
+			menu.wait("State", "Enabled · Running", "Enabled", "[Disable]", "Restart ›")
 			menu.selectRow("Enabled", "[Disable]")
 			menu.waitHelp("Enabled: the room starts it now and after every restart. Disabled: it stays stopped until you enable it.")
-			menu.selectRow("Restart", "▸")
+			menu.selectRow("Restart", "›")
 			menu.waitHelp("Stops it and starts it again, to apply an update or settings.")
 			menu.selectRow("Enabled", "[Disable]")
 			menu.keys("Enter")
@@ -445,13 +445,13 @@ func TestMenuPluginPages(t *testing.T) {
 			menu.wait("Agent manager disabled.")
 			menu.waitState(30*time.Second, "Disabled")
 			menu.wait("[Enable]")
-			menu.assertAbsent("Restart ▸")
+			menu.assertAbsent("Restart ›")
 			menu.selectRow("Enabled", "[Enable]")
 			menu.keys("Enter")
 			menu.wait("Agent manager enabled.")
 			menu.waitState(60*time.Second, "Enabled · Running")
-			menu.wait("[Disable]", "Restart ▸")
-			menu.selectRow("Restart", "▸")
+			menu.wait("[Disable]", "Restart ›")
+			menu.selectRow("Restart", "›")
 			menu.keys("Enter")
 			menu.wait("Restart the Agent manager? Every managed agent stops and starts again; work in progress is interrupted.", "[No]", "[Yes]")
 			menu.keys("Right", "Enter")
@@ -465,14 +465,14 @@ func TestMenuPluginPages(t *testing.T) {
 			menu.keys("Enter")
 			menu.waitState(10*time.Second, "Stopped")
 			menu.wait("Web page server", "[Start]")
-			menu.assertAbsent("[Enable]", "[Disable]", "Restart ▸", "Enabled")
+			menu.assertAbsent("[Enable]", "[Disable]", "Restart ›", "Enabled")
 			menu.selectRow("Web page server", "[Start]")
 			menu.waitHelp("The web page runs while this computer's server runs. Settings changes apply at its next start.")
 			menu.keys("Enter")
 			menu.wait("Web page server started.")
 			menu.waitState(30*time.Second, "Running on 127.0.0.1:")
 			menu.wait("[Stop]")
-			menu.assertAbsent("[Enable]", "[Disable]", "Restart ▸")
+			menu.assertAbsent("[Enable]", "[Disable]", "Restart ›")
 			menu.selectRow("Web page server", "[Stop]")
 			menu.keys("Enter")
 			menu.wait("Web page server stopped.")
@@ -491,12 +491,12 @@ func TestMenuPluginPages(t *testing.T) {
 			menu.waitLong(30*time.Second, "Agent manager", "—")
 			menu.selectRow("Agent manager", "")
 			menu.keys("Enter")
-			menu.wait("State", "Enabled", "Restart ▸")
+			menu.wait("State", "Enabled", "Restart ›")
 			// A disabled row says why when the person tries it.
 			menu.selectRow("Enabled", "")
 			menu.keys("Enter")
 			menu.wait("Start the room first.")
-			menu.selectRow("Restart", "▸")
+			menu.selectRow("Restart", "›")
 			menu.keys("Enter")
 			menu.wait("Start the room first.")
 			menu.keys("Escape")

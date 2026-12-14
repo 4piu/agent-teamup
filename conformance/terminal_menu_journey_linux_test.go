@@ -127,7 +127,7 @@ func testMenuAppliesHandEditedSettings(t *testing.T, h *conformanceHarness) {
 		lines := strings.Split(strings.TrimSuffix(screen, "\n"), "\n")
 		for _, line := range lines[:len(lines)-1] {
 			row, _, _ := strings.Cut(line, "│")
-			if strings.TrimSpace(strings.TrimLeft(row, " ▸")) == problem {
+			if strings.TrimSpace(strings.TrimLeft(row, " >")) == problem {
 				return true
 			}
 		}
@@ -260,7 +260,7 @@ func runLocalMenuJourney(t *testing.T, h *conformanceHarness, web, manager strin
 	menu.wait("Reasoning effort", "medium")
 	// Codex reports no adapter default, so the picker should already have
 	// the fixture model's first effort selected.
-	selectedEffort := regexp.MustCompile(`(?m)^│[ \t]+▸[ \t]+low(?:[ \t]+●)?[ \t]+│`)
+	selectedEffort := regexp.MustCompile(`(?m)^│[ \t]+>[ \t]+low(?:[ \t]+●)?[ \t]+│`)
 	menu.waitForScreen(12*time.Second, "low selected in the Reasoning effort picker", selectedEffort.MatchString)
 	menu.keys("Enter")
 	menu.wait("Name", "Codex agent")
@@ -494,15 +494,15 @@ func (menu *menuTerminal) moveToRow(label, value string, heading bool) {
 		for _, line := range strings.Split(screen, "\n") {
 			row, _, _ := strings.Cut(strings.TrimPrefix(line, "│"), "│")
 			row = strings.TrimSpace(row)
-			if !strings.HasPrefix(row, "▸") {
+			if !strings.HasPrefix(row, ">") {
 				continue
 			}
-			row = strings.TrimSpace(strings.TrimPrefix(row, "▸"))
-			if heading && !strings.HasPrefix(row, "▸ ") && !strings.HasPrefix(row, "▾ ") {
+			row = strings.TrimSpace(strings.TrimPrefix(row, ">"))
+			if heading && !strings.HasPrefix(row, "► ") && !strings.HasPrefix(row, "▼ ") {
 				continue
 			}
-			row = strings.TrimLeft(row, " ▸▾")
-			if (row == label || strings.HasPrefix(row, label+"  ") || strings.HasPrefix(row, label+" ▸")) && strings.Contains(row, value) {
+			row = strings.TrimLeft(row, " ►▼")
+			if (row == label || strings.HasPrefix(row, label+"  ") || strings.HasPrefix(row, label+" ›")) && strings.Contains(row, value) {
 				return true
 			}
 		}
