@@ -62,8 +62,8 @@
         param([string]$Channel, [string[]]$Plugins, [string]$Dir, [switch]$Yes)
 
         $ErrorActionPreference = 'Stop'
-        $tick = [char]0x2713
-        $cross = [char]0x2717
+        $tick = [char]0x221A
+        $cross = [char]0x00D7
         $platform = 'windows_amd64'
 
         function Read-Choice([string]$Question, [string[]]$Choices) {

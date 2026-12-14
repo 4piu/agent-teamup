@@ -33,9 +33,9 @@ usage_error() {
   exit 2
 }
 
-# fail STEP REASON: print the step's ✗ line and stop.
+# fail STEP REASON: print the step's × line and stop.
 fail() {
-  printf '✗ %s: %s\n' "$1" "$2"
+  printf '× %s: %s\n' "$1" "$2"
   exit 1
 }
 
@@ -355,7 +355,7 @@ fi
 if [ -z "$want_sum" ] || [ "$want_sum" != "$got_sum" ]; then
   fail "Download teamup" "the download doesn't match its checksum."
 fi
-printf '✓ Download teamup %s\n' "$version"
+printf '√ Download teamup %s\n' "$version"
 
 # --- install the command -------------------------------------------------
 
@@ -369,7 +369,7 @@ if ! cp "$tmp/unpacked/teamup" "$staged" 2>/dev/null || ! chmod 755 "$staged" ||
   rm -f "$staged"
   fail "Install the teamup command" "couldn't write $bin_dir/teamup."
 fi
-printf '✓ Install the teamup command\n'
+printf '√ Install the teamup command\n'
 teamup=$bin_dir/teamup
 
 # --- set up the folder ---------------------------------------------------

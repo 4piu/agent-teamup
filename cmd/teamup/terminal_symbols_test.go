@@ -9,6 +9,8 @@ import (
 	"go/types"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -208,5 +210,89 @@ func TestMenuSpinnerCyclesAsciiFrames(t *testing.T) {
 	}
 	if len(seen) != 4 {
 		t.Fatalf("frames seen = %v, want all four", seen)
+	}
+}
+
+// The install scripts are checked against a closed list, not parsed. Their
+// text is read as UTF-8 and every non-ASCII character must be in the common
+// set. Any construct that can build a character (a PowerShell [char] cast in
+// any letter case, \x, \u, `u{ or a backslash and three octal digits) is
+// allowed only on the exact lines listed here; a new style of escape needs an
+// explicit edit to this list.
+var scriptCharacterConstruct = regexp.MustCompile("(?i)\\[char\\]|\\\\x|\\\\u|`u\\{|\\\\[0-7]{3}")
+
+var allowedScriptConstructLines = map[string][]string{
+	"install.ps1": {
+		"$tick = [char]0x221A",
+		"$cross = [char]0x00D7",
+	},
+	// Decodes \uXXXX escapes of the JSON the script reads.
+	"install.sh": {
+		`quoted = "\"([^\"\\\\[:cntrl:]]|\\\\u[[:xdigit:]][[:xdigit:]][[:xdigit:]][[:xdigit:]])*\""`,
+	},
+}
+
+// scriptProblems reports, as "file:line: ...", every non-ASCII character
+// outside the common font set and every character-building construct that is
+// not on an allowed line.
+func scriptProblems(name, text string) []string {
+	var problems []string
+	for number, line := range strings.Split(text, "\n") {
+		for _, r := range line {
+			if r > 0x7F && !inWGL4(r) {
+				problems = append(problems, fmt.Sprintf("%s:%d: %c (U+%04X)", name, number+1, r, r))
+			}
+		}
+		if !scriptCharacterConstruct.MatchString(line) || slices.Contains(allowedScriptConstructLines[name], strings.TrimSpace(line)) {
+			continue
+		}
+		for _, construct := range scriptCharacterConstruct.FindAllString(line, -1) {
+			problems = append(problems, fmt.Sprintf("%s:%d: %s", name, number+1, construct))
+		}
+	}
+	return problems
+}
+
+// The install scripts print the same step marks as the launcher's setup, so
+// their text stays inside the same set.
+func TestInstallScriptsPrintOnlyCharactersEveryTerminalFontDraws(t *testing.T) {
+	for _, name := range []string{"install.sh", "install.ps1"} {
+		data, err := os.ReadFile(filepath.Join("..", "..", "scripts", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if problems := scriptProblems(name, string(data)); len(problems) != 0 {
+			t.Errorf("characters or escapes outside the allowed list:\n%s", strings.Join(problems, "\n"))
+		}
+	}
+}
+
+// The script guard names the file, the line and the character or construct,
+// and accepts the allowed lines.
+func TestScriptGuardNamesTheFileLineAndConstruct(t *testing.T) {
+	cases := []struct {
+		name, file, text string
+		want             []string
+	}{
+		{"literal tick in the shell script", "install.sh", "a\nprintf '\u2713 %s\\n' x", []string{"install.sh:2: \u2713 (U+2713)"}},
+		{"literal cross in the PowerShell script", "install.ps1", "$cross = '\u2717'", []string{"install.ps1:1: \u2717 (U+2717)"}},
+		{"upper-case cast", "install.ps1", "x\n$tick = [CHAR]0x2713", []string{"install.ps1:2: [CHAR]"}},
+		{"cast inside a double-quoted string", "install.ps1", "Write-Host \"$('Result: ' + ([string]1) + [char]0x2713)\"", []string{"install.ps1:1: [char]"}},
+		{"shell octal escapes in data", "install.sh", "printf '%s\\n' '\\342\\234\\223'", []string{"install.sh:1: \\342", "install.sh:1: \\234", "install.sh:1: \\223"}},
+		{"backtick escape in a single-quoted string", "install.ps1", "Write-Host '`u{2713}'", []string{"install.ps1:1: `u{"}},
+		{"shell hex escape", "install.sh", "printf '\\xe2'", []string{"install.sh:1: \\x"}},
+		{"shell unicode escape", "install.sh", "printf '\\u2713'", []string{"install.sh:1: \\u"}},
+		{"construct named in a comment", "install.ps1", "# [char]0x2713 is the old mark", []string{"install.ps1:1: [char]"}},
+		{"allowed tick line", "install.ps1", "        $tick = [char]0x221A", nil},
+		{"allowed cross line", "install.ps1", "        $cross = [char]0x00D7", nil},
+		{"the allowed line with another value", "install.ps1", "$tick = [char]0x2713", []string{"install.ps1:1: [char]"}},
+		{"listed characters", "install.sh", "printf '\u221a \u00d7 %s\\n' x", nil},
+		{"colour escape", "install.sh", "printf '\\033[1m'", []string{"install.sh:1: \\033"}},
+	}
+	for _, c := range cases {
+		got := scriptProblems(c.file, c.text)
+		if strings.Join(got, "\n") != strings.Join(c.want, "\n") {
+			t.Errorf("%s: problems = %q, want %q", c.name, got, c.want)
+		}
 	}
 }
