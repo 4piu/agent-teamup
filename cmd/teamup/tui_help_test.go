@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/4piu/agent-teamup/internal/project"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -144,5 +147,75 @@ func TestMenuHelpClosesUpdateConfirmationWhenTargetChanges(t *testing.T) {
 	m.Update(snapshot)
 	if m.dialog != nil || menuRow(t, m, "update").name != "Update to 1.4.0" {
 		t.Fatalf("target changed but update confirmation stayed open: %+v", m.dialog)
+	}
+}
+
+func TestMenuHelpUsesCurrentRoomStateAfterExternalStop(t *testing.T) {
+	for _, action := range []struct {
+		row, stoppedQuestion, result, update string
+	}{
+		{"update", "Its room uses it when it next starts.", "Updated to 1.3.0. The room uses it when it next starts.", "update"},
+		{"channel", "Its room uses the new version when it next starts.", "Now on dev. Quit and reopen the menu to use the new version.", "update --channel dev"},
+	} {
+		for _, timing := range []string{"before confirmation", "after confirmation"} {
+			t.Run(action.row+"/"+timing, func(t *testing.T) {
+				m := menuFixture(t)
+				if _, err := project.Init(context.Background(), m.cwd); err != nil {
+					t.Fatal(err)
+				}
+				m.tab = helpTab
+				m.data.version.Manager.Version = "1.2.0"
+				m.data.version.Manager.Channel = "stable"
+				m.data.room.Updates = []updateNotice{{Part: "teamup", Newest: "1.3.0"}}
+				m.executable = testCommand(t, commandFixture{Exit: 1, Cases: []commandFixtureCase{
+					{Contains: "web status --json", Output: `{"state":"running","listen":"127.0.0.1:44581"}`},
+					{Contains: action.update, Output: "updated"},
+				}})
+				// Help keeps its running snapshot throughout. For a stop after the
+				// question, report running once, then inspect the stopped room.
+				questionEnd := action.stoppedQuestion
+				m.inspectHelpRoom = inspectHelpRoomRunning
+				if timing == "after confirmation" {
+					questionEnd = "Its room stops while it updates, then starts again."
+					m.inspectHelpRoom = func(context.Context, string) (bool, error) { return true, nil }
+				}
+				menuEnter(t, m, action.row)
+				if action.row == "channel" {
+					menuSpecial(m, tea.KeyDown)
+					menuSpecial(m, tea.KeyEnter)
+				}
+				if m.dialog == nil || !strings.HasSuffix(m.dialog.title, questionEnd) {
+					t.Fatalf("confirmation with a stale running snapshot: %+v", m.dialog)
+				}
+				m.inspectHelpRoom = inspectHelpRoomRunning
+				menuSpecial(m, tea.KeyRight)
+				result := runMenuCommand(t, menuSpecial(m, tea.KeyEnter))
+				m.Update(result)
+				want := action.result + " Restart the web page server to load the new page."
+				if result.err != nil || result.output != "updated" || m.result != want {
+					t.Fatalf("stopped update: %+v, notice %q", result, m.result)
+				}
+			})
+		}
+	}
+}
+
+func TestMenuHelpRequiresRestartConsentIfRoomStartsAfterConfirmation(t *testing.T) {
+	m := menuFixture(t)
+	m.tab = helpTab
+	m.data.version.Manager.Version = "1.2.0"
+	m.data.room.Updates = []updateNotice{{Part: "teamup", Newest: "1.3.0"}}
+	m.executable = testCommand(t, commandFixture{Default: "unexpected command", Cases: []commandFixtureCase{
+		{Contains: "web status --json", Output: `{"state":"running","listen":"127.0.0.1:44581"}`},
+	}})
+	m.inspectHelpRoom = func(context.Context, string) (bool, error) { return false, nil }
+	menuEnter(t, m, "update")
+	m.inspectHelpRoom = func(context.Context, string) (bool, error) { return true, nil }
+	menuSpecial(m, tea.KeyRight)
+	result := runMenuCommand(t, menuSpecial(m, tea.KeyEnter))
+	m.Update(result)
+	if result.err == nil || result.output != "" ||
+		m.result != "Couldn't update to 1.3.0: the room started after you opened the confirmation. Choose the update again to confirm a restart." {
+		t.Fatalf("update without consent to restart: %+v, notice %q", result, m.result)
 	}
 }

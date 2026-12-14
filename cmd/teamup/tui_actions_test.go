@@ -188,7 +188,9 @@ func TestMenuUpdateRestoresRoom(t *testing.T) {
 			defer cancel()
 			var calls []string
 			refusal := errors.New("child failed")
-			result := runTUIUpdate(ctx, test.running, func(ctx context.Context, args []string) tuiCommandResult {
+			result, running := runTUIUpdate(ctx, test.running, func(context.Context) (bool, error) {
+				return test.running, nil
+			}, func(ctx context.Context, args []string) tuiCommandResult {
 				if ctx.Err() != nil {
 					t.Fatalf("attempted %v with a cancelled context", args)
 				}
@@ -209,7 +211,7 @@ func TestMenuUpdateRestoresRoom(t *testing.T) {
 				return tuiCommandResult{output: "output: " + call}
 			}, []string{"update", "--channel", "dev"})
 			want := append([]string{"web status --json"}, test.want...)
-			if !slices.Equal(calls, want) || result.notice != test.notice || result.reason != test.reason || errors.Is(result.err, refusal) != (test.fail != "") {
+			if running != test.running || !slices.Equal(calls, want) || result.notice != test.notice || result.reason != test.reason || errors.Is(result.err, refusal) != (test.fail != "") {
 				t.Fatalf("calls %q, result %+v, want calls %q, reason %q and notice %q", calls, result, want, test.reason, test.notice)
 			}
 		})

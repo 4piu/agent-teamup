@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strconv"
@@ -14,11 +15,13 @@ import (
 
 func menuFixture(t *testing.T) *tuiModel {
 	t.Helper()
-	return &tuiModel{
+	m := &tuiModel{
 		cwd: t.TempDir(), executable: "private-launcher-path", width: 120, height: 36,
 		noColor: true, input: textinput.New(), groups: map[string]bool{"Room": true},
 		data: tuiSnapshot{room: tuiRoomStatus{State: "running"}},
 	}
+	m.inspectHelpRoom = func(context.Context, string) (bool, error) { return m.roomState() == "running", nil }
+	return m
 }
 
 func menuKey(m *tuiModel, r rune) tea.Cmd {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/packageacquire"
+	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -83,7 +84,9 @@ func (m *tuiModel) helpRows() []tuiRow {
 				}
 				question := "Switch to " + choice + " and update " + filepath.Base(m.cwd) + "?"
 				return m.confirmHelpUpdate(question, " Its room uses the new version when it next starts.",
-					"Switch to "+choice, "Now on "+choice+". Quit and reopen the menu to use the new version.", "--channel", choice)
+					"Switch to "+choice, func(bool) string {
+						return "Now on " + choice + ". Quit and reopen the menu to use the new version."
+					}, "--channel", choice)
 			})
 		}
 	}
@@ -121,18 +124,31 @@ func (m *tuiModel) helpUpdateRow(version, roomVersion string) tuiRow {
 	case "running", "stopped", "not_running":
 		row.enter = func() tea.Cmd {
 			question := "Update " + filepath.Base(m.cwd) + " to " + target + "?"
-			success := "Updated to " + target + ". The room uses it when it next starts."
-			if m.roomState() == "running" {
-				success = "Updated to " + target + ". Quit and reopen the menu to use the new version."
-			}
-			return m.confirmHelpUpdate(question, " Its room uses it when it next starts.", row.name, success)
+			return m.confirmHelpUpdate(question, " Its room uses it when it next starts.", row.name, func(running bool) string {
+				if running {
+					return "Updated to " + target + ". Quit and reopen the menu to use the new version."
+				}
+				return "Updated to " + target + ". The room uses it when it next starts."
+			})
 		}
 	}
 	return row
 }
 
-func (m *tuiModel) confirmHelpUpdate(question, whenStopped, verb, success string, options ...string) tea.Cmd {
-	running := m.roomState() == "running"
+func inspectHelpRoomRunning(ctx context.Context, dir string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	_, state, err := runtimecore.InspectPassive(ctx, dir)
+	return state == runtimecore.PassiveServerRunning, err
+}
+
+func (m *tuiModel) confirmHelpUpdate(question, whenStopped, verb string, success func(bool) string, options ...string) tea.Cmd {
+	running, err := m.inspectHelpRoom(context.Background(), m.cwd)
+	if err != nil {
+		m.result = "Couldn't read room status: " + tuiReason("", err)
+		m.details = err.Error()
+		return nil
+	}
 	ending := whenStopped
 	if running {
 		ending = " Its room stops while it updates, then starts again."
@@ -216,39 +232,48 @@ func saveTUIReport(path, text string) error {
 	return closeErr
 }
 
-func (m *tuiModel) updateTeamup(running bool, verb, success string, options ...string) tea.Cmd {
-	executable, dir := m.executable, m.cwd
+func (m *tuiModel) updateTeamup(restartConfirmed bool, verb string, success func(bool) string, options ...string) tea.Cmd {
+	executable, dir, inspectRoom := m.executable, m.cwd, m.inspectHelpRoom
 	args := append([]string{"update"}, options...)
 	return m.start(tuiCommand{
-		verb: verb, result: success, args: args,
+		verb: verb, args: args,
 		run: func(ctx context.Context) tuiCommandResult {
-			result := runTUIUpdate(ctx, running, func(ctx context.Context, args []string) tuiCommandResult {
+			result, running := runTUIUpdate(ctx, restartConfirmed, func(ctx context.Context) (bool, error) {
+				return inspectRoom(ctx, dir)
+			}, func(ctx context.Context, args []string) tuiCommandResult {
 				return tuiRun(ctx, executable, dir, args)
 			}, args)
-			if result.notice != "" {
-				result.notice = success + result.notice
+			if result.err == nil {
+				result.notice = success(running) + result.notice
 			}
 			return result
 		},
 	})
 }
 
-func runTUIUpdate(ctx context.Context, running bool, child func(context.Context, []string) tuiCommandResult, args []string) tuiCommandResult {
+func runTUIUpdate(ctx context.Context, restartConfirmed bool, inspectRoom func(context.Context) (bool, error), child func(context.Context, []string) tuiCommandResult, args []string) (tuiCommandResult, bool) {
 	if ctx.Err() != nil {
-		return tuiCommandResult{err: ctx.Err()}
+		return tuiCommandResult{err: ctx.Err()}, false
 	}
 	var web tuiWebStatus
 	probe := child(ctx, []string{"web", "status", "--json"})
 	webRunning := probe.err == nil && json.Unmarshal([]byte(probe.output), &web) == nil && web.State == "running"
 	if ctx.Err() != nil {
-		return tuiCommandResult{err: ctx.Err()}
+		return tuiCommandResult{err: ctx.Err()}, false
+	}
+	running, err := inspectRoom(ctx)
+	if err != nil {
+		return tuiCommandResult{err: fmt.Errorf("couldn't read room status: %w", err)}, false
+	}
+	if running && !restartConfirmed {
+		return tuiCommandResult{err: errors.New("the room started after you opened the confirmation. Choose the update again to confirm a restart.")}, false
 	}
 	if !running {
 		result := child(ctx, args)
 		if result.err == nil && webRunning {
 			result.notice = " Restart the web page server to load the new page."
 		}
-		return result
+		return result, false
 	}
 	var output strings.Builder
 	var first tuiCommandResult
@@ -285,5 +310,5 @@ func runTUIUpdate(ctx context.Context, running bool, child func(context.Context,
 		}
 	}
 	first.output = output.String()
-	return first
+	return first, true
 }

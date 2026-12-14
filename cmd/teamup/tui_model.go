@@ -87,6 +87,7 @@ type tuiModel struct {
 	width, height                              int
 	generation                                 uint64
 	refreshing, refreshAgain                   bool
+	inspectHelpRoom                            func(context.Context, string) (bool, error)
 	helpCheck                                  tuiUpdateCheck
 	helpCheckSequence                          uint64
 	firstReads                                 tuiReadSection
@@ -103,9 +104,10 @@ func newTUIModel(executable string) *tuiModel {
 	return &tuiModel{
 		executable: executable, cwd: status.ProjectPath, status: status,
 		width: 100, height: 30, input: textinput.New(),
-		firstReads:  tuiReadRoom | tuiReadWeb | tuiReadConfig | tuiReadAgents | tuiReadPlugins | tuiReadVersion | tuiReadHosts | tuiReadPluginStatus,
-		noColor:     noColor || colorprofile.Detect(os.Stdout, os.Environ()) == colorprofile.NoTTY,
-		hideBrowser: tuiHideBrowser(), groups: map[string]bool{"Room": true},
+		firstReads:      tuiReadRoom | tuiReadWeb | tuiReadConfig | tuiReadAgents | tuiReadPlugins | tuiReadVersion | tuiReadHosts | tuiReadPluginStatus,
+		noColor:         noColor || colorprofile.Detect(os.Stdout, os.Environ()) == colorprofile.NoTTY,
+		inspectHelpRoom: inspectHelpRoomRunning,
+		hideBrowser:     tuiHideBrowser(), groups: map[string]bool{"Room": true},
 	}
 }
 
