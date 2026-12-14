@@ -32,25 +32,37 @@ const BuiltInRoomInstructions = `A message can reach each agent you address and 
 // the built-in text. A file that exists is never touched. The caller holds the
 // lifecycle lock.
 func WriteBuiltInRoomInstructions(root string) error {
-	for _, dir := range []string{root, filepath.Join(root, "instructions")} {
-		if err := project.MakePrivateDirectoryIfAbsent(dir); err != nil {
+	path := filepath.Join(root, filepath.FromSlash(roomInstrFile))
+	dir := filepath.Dir(path)
+	for _, folder := range []string{root, dir} {
+		if err := project.MakePrivateDirectoryIfAbsent(folder); err != nil {
 			return err
 		}
 	}
-	file, err := project.CreatePrivateFile(filepath.Join(root, filepath.FromSlash(roomInstrFile)))
-	if errors.Is(err, os.ErrExist) {
+	if _, err := os.Lstat(path); err == nil {
 		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
+	file, err := project.CreatePrivateTemp(dir, ".room.md.tmp-")
 	if err != nil {
 		return err
 	}
+	temporary := file.Name()
+	defer os.Remove(temporary)
+
 	_, writeErr := file.WriteString(BuiltInRoomInstructions)
 	if writeErr == nil {
 		writeErr = file.Sync()
 	}
 	if err := errors.Join(writeErr, file.Close()); err != nil {
-		_ = os.Remove(file.Name())
 		return fmt.Errorf("write the built-in room instructions: %w", err)
 	}
-	return nil
+	if err := os.Link(temporary, path); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return nil
+		}
+		return fmt.Errorf("publish the built-in room instructions: %w", err)
+	}
+	return syncDir(dir)
 }
