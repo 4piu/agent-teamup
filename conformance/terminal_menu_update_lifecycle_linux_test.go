@@ -121,6 +121,28 @@ func freeLoopbackPort(t *testing.T) int {
 
 // pageServerReads pairs a browser with the page server at address and reads
 // what its Diagnostics page renders from: the plugin list and the page itself.
+// webStatus requires `web status --json` to report a running page server and
+// adds the process and start time, which only the server's own record holds.
+func (room *menuUpdateRoom) webStatus(t *testing.T) (webServerFile, error) {
+	t.Helper()
+	var state struct {
+		State string `json:"state"`
+		webServerFile
+	}
+	output, err := room.run("web", "status", "--json")
+	if err != nil {
+		return webServerFile{}, fmt.Errorf("web status --json: %w: %s", err, output)
+	}
+	if err := json.Unmarshal(output, &state); err != nil || state.State != "running" {
+		return webServerFile{}, fmt.Errorf("page server not running: %s (%v)", output, err)
+	}
+	record, err := loadWebServerFile(room.project)
+	if err != nil || record.Listen != state.Listen || record.Address != state.Address {
+		return webServerFile{}, fmt.Errorf("the server's record disagrees with its status %s: %#v (%v)", output, record, err)
+	}
+	return record, nil
+}
+
 func startedLater(after, before webServerFile) bool {
 	a, errA := time.Parse(time.RFC3339, after.StartedAt)
 	b, errB := time.Parse(time.RFC3339, before.StartedAt)
@@ -275,7 +297,7 @@ func TestTerminalMenuUpdateLifecycle(t *testing.T) {
 		listen := fmt.Sprintf("127.0.0.1:%d", freeLoopbackPort(t))
 		menuCommand(t, room.runOld, "start")
 		menuCommand(t, room.run, "web", "start", "--listen", listen)
-		beforeWeb, err := loadWebServerFile(room.project)
+		beforeWeb, err := room.webStatus(t)
 		if err != nil || beforeWeb.Listen != listen {
 			t.Fatalf("page server before the update: %#v (%v)", beforeWeb, err)
 		}
@@ -285,7 +307,7 @@ func TestTerminalMenuUpdateLifecycle(t *testing.T) {
 		menu.keys("Right", "Enter")
 		menu.wait("Updated to 0.1.1. Quit and reopen the menu to use the new version. Reload the web page to use it.")
 		room.assertPageServesInstalled(t)
-		afterWeb, err := loadWebServerFile(room.project)
+		afterWeb, err := room.webStatus(t)
 		if err != nil || afterWeb.Listen != listen || afterWeb.PID == beforeWeb.PID || !startedLater(afterWeb, beforeWeb) {
 			t.Fatalf("page server should restart on %s: before=%#v after=%#v (%v)", listen, beforeWeb, afterWeb, err)
 		}
@@ -304,7 +326,7 @@ func TestTerminalMenuUpdateLifecycle(t *testing.T) {
 		var beforeWeb webServerFile
 		deadline := time.Now().Add(15 * time.Second)
 		for ; time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
-			record, err := loadWebServerFile(room.project)
+			record, err := room.webStatus(t)
 			if err == nil {
 				beforeWeb = record
 				break
@@ -321,7 +343,7 @@ func TestTerminalMenuUpdateLifecycle(t *testing.T) {
 		menu.wait("Update "+filepath.Base(room.project)+" to 0.1.1? Its room stops while it updates, then starts again.", "[No]", "[Yes]")
 		menu.keys("Right", "Enter")
 		menu.wait("Updated to 0.1.1. Quit and reopen the menu to use the new version. Reload the web page to use it.")
-		afterWeb, err := loadWebServerFile(room.project)
+		afterWeb, err := room.webStatus(t)
 		if err != nil || afterWeb.Listen != beforeWeb.Listen || afterWeb.PID == beforeWeb.PID || !startedLater(afterWeb, beforeWeb) {
 			t.Fatalf("page server should return on %s with a later start: before=%#v after=%#v (%v)", beforeWeb.Listen, beforeWeb, afterWeb, err)
 		}
