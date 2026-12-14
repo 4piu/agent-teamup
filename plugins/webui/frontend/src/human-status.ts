@@ -18,6 +18,8 @@ export class AutoAway {
   private epoch = 0;
   private minutes = 0;
   private status?: HumanStatus;
+  // Counts the room's own status updates: an answer to a request never overwrites a newer one.
+  private observed = 0;
   private lastActivity: number;
   private lastActivityWrite?: number;
   private activityWrite?: number;
@@ -33,7 +35,7 @@ export class AutoAway {
   }
   observe(status?: HumanStatus | null) {
     if (this.status?.state === status?.state && this.status?.automatic === status?.automatic && this.status?.updated_at === status?.updated_at) return;
-    this.status = status ?? undefined; this.arm();
+    this.status = status ?? undefined; this.observed++; this.arm();
   }
   sharedActivity() { this.arm(); }
   activity() {
@@ -98,11 +100,11 @@ export class AutoAway {
     this.timer = this.clock.later(() => { this.timer = undefined; this.arm(); }, ms);
   }
   private requestAway() {
-    const epoch = this.epoch, abort = new AbortController();
+    const epoch = this.epoch, observed = this.observed, abort = new AbortController();
     this.pending = {state: "away", abort};
     void this.send("away", abort.signal, this.minutes).then((status) => {
       if (epoch !== this.epoch || this.stopped) return;
-      this.status = status;
+      if (observed === this.observed) this.status = status;
       this.pending = undefined;
       this.arm();
     }).catch((error) => {

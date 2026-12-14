@@ -79,6 +79,15 @@ it("activity while this tab's automatic away is unanswered reports only: nothing
   finish(status("away", true)); await vi.advanceTimersByTimeAsync(0);
   expect(send).toHaveBeenCalledTimes(1); machine.stop();
 });
+it("a late away answer never overwrites a newer status from the room, so the next idle still sends an away", async () => {
+  const {machine, send} = setup(); let finish!: (value: HumanStatus) => void;
+  send.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  await vi.advanceTimersByTimeAsync(300_000); expect(send).toHaveBeenCalledTimes(1);
+  machine.activity(); machine.observe(status("available")); await vi.advanceTimersByTimeAsync(0);
+  finish(status("away", true)); await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(300_000);
+  expect(send).toHaveBeenCalledTimes(2); expect(send).toHaveBeenLastCalledWith("away", expect.any(AbortSignal), 5); machine.stop();
+});
 it("with the interval Never, no away is sent and activity still reports", async () => {
   const {machine, send, report} = setup(); machine.configure(0);
   await vi.advanceTimersByTimeAsync(3_600_000); expect(send).not.toHaveBeenCalled();
