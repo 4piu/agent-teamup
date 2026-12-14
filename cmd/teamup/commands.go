@@ -217,33 +217,39 @@ func runInit(args []string) error {
 }
 
 func initProject(ctx context.Context, path string) (project.Project, error) {
-	_, bindingErr := os.Lstat(filepath.Join(path, ".teamup", "project.json"))
-	selected, err := project.Init(ctx, path)
-	if err != nil || !errors.Is(bindingErr, os.ErrNotExist) {
-		return selected, err
-	}
-
-	lockDir, err := localruntime.PrepareProjectLocks(selected.Root, selected.Binding.ProjectID)
+	root, err := filepath.Abs(path)
 	if err != nil {
-		return project.Project{}, err
+		return project.Init(ctx, path)
 	}
-	if err := project.MakePrivateDirectoryIfAbsent(lockDir); err != nil {
-		return project.Project{}, err
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil || project.CheckDirectory(root) != nil {
+		return project.Init(ctx, path)
 	}
-	lock, err := localruntime.AcquireLifecycleLock(ctx, filepath.Join(lockDir, "lifecycle.lock"))
+	stateDir := filepath.Join(root, ".teamup")
+	bindingPath := filepath.Join(stateDir, "project.json")
+	if _, err := os.Lstat(bindingPath); !errors.Is(err, os.ErrNotExist) {
+		return project.Init(ctx, path)
+	}
+	runDir := filepath.Join(stateDir, "run")
+	for _, dir := range []string{stateDir, runDir} {
+		if err := project.MakePrivateDirectoryIfAbsent(dir); err != nil {
+			return project.Project{}, err
+		}
+	}
+	// Lock at the project path before a project ID exists. Recheck the binding
+	// after waiting, and publish it only after the first write succeeds.
+	lock, err := localruntime.AcquireLifecycleLock(ctx, filepath.Join(runDir, "lifecycle.lock"))
 	if err != nil {
 		return project.Project{}, err
 	}
 	defer lock.Release()
 
-	settingsDir, err := localruntime.ProjectSettingsDir(selected.Root, selected.Binding.ProjectID)
-	if err != nil {
-		return project.Project{}, err
+	if _, err := os.Lstat(bindingPath); errors.Is(err, os.ErrNotExist) {
+		if err := configprovider.WriteBuiltInRoomInstructions(filepath.Join(stateDir, "config")); err != nil {
+			return project.Project{}, fmt.Errorf("write the built-in room instructions: %w", err)
+		}
 	}
-	if err := configprovider.WriteBuiltInRoomInstructions(settingsDir); err != nil {
-		return project.Project{}, fmt.Errorf("write the built-in room instructions: %w", err)
-	}
-	return selected, nil
+	return project.Init(ctx, root)
 }
 
 func runInstall(args []string) (result error) {

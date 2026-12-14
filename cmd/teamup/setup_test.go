@@ -416,6 +416,36 @@ func TestSetupAndInitWriteBuiltInRoomInstructionsOnce(t *testing.T) {
 	}
 }
 
+func TestInitRetriesRoomInstructionsAfterWriteFailure(t *testing.T) {
+	root := t.TempDir()
+	stateDir := filepath.Join(root, ".teamup")
+	settings := filepath.Join(stateDir, "config")
+	for _, dir := range []string{stateDir, settings} {
+		if err := project.MakePrivateDirectoryIfAbsent(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	instructions := filepath.Join(settings, "instructions")
+	if err := os.WriteFile(instructions, []byte("obstruction"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"init", root}); err == nil {
+		t.Fatal("init succeeded with an obstructed instructions directory")
+	}
+	if _, err := os.Lstat(filepath.Join(stateDir, "project.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed init should leave the binding unpublished: %v", err)
+	}
+	if err := os.Remove(instructions); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"init", root}); err != nil {
+		t.Fatalf("retry init: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(instructions, "room.md")); err != nil || string(data) != configprovider.BuiltInRoomInstructions {
+		t.Fatalf("room instructions after retry = %q, %v", data, err)
+	}
+}
+
 func TestInstallerSetupDoesNotUseAncestorProject(t *testing.T) {
 	buildDir := t.TempDir()
 	binary := filepath.Join(buildDir, toolchain.ProgramName("teamup-core"))
