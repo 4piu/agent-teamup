@@ -54,7 +54,8 @@ func testMenuUpdate(t *testing.T, h *conformanceHarness) {
 	}
 
 	menu := newMenuTerminal(t, local.root, 120, 36)
-	menu.open(project, local.env, local.manager)
+	// The menu runs as the installed command, the part whose release it offers.
+	menu.open(project, local.env, launcher)
 	menu.wait("[Room]")
 	for _, tab := range []string{"[Agents]", "[Settings]", "[Plugins]", "[Help]"} {
 		menu.keys("Right")
