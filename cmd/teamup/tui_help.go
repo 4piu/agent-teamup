@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
+	"github.com/4piu/agent-teamup/internal/packageacquire"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -23,54 +26,164 @@ func readTUIVersion(executable, dir string, snapshot *tuiSnapshot) {
 	snapshot.versionErr = tuiRead(executable, dir, &snapshot.version, "version", "--json")
 }
 
+type tuiUpdateCheck struct {
+	value, newest string
+}
+
+func (m *tuiModel) applyHelpStatus(snapshot *tuiSnapshot) {
+	if snapshot.helpCheckSequence != m.helpCheckSequence {
+		// A read already in flight may have seen the cache before the check.
+		snapshot.room.Updates, snapshot.room.Release = m.data.room.Updates, m.data.room.Release
+		return
+	}
+	version := snapshot.version.Manager.Version
+	if tuiNewestRelease(snapshot.room.Updates, version) != "" ||
+		snapshot.room.Release != nil && snapshot.room.Release.Installed != version {
+		m.helpCheck = tuiUpdateCheck{}
+	}
+}
+
+func tuiNewestRelease(updates []updateNotice, version string) string {
+	for _, update := range updates {
+		if update.Part == "teamup" && update.Newest != "" && packageacquire.CompareVersions(update.Newest, version) > 0 {
+			return update.Newest
+		}
+	}
+	return ""
+}
+
 func (m *tuiModel) helpRows() []tuiRow {
 	report := tuiRow{id: "report", name: "Save a diagnostics report", action: true, meaning: "Save a report to attach when you report a problem.", enter: m.saveDiagnostics}
 	if m.firstReads&tuiReadVersion != 0 {
 		report = tuiPendingRow(report.id, report.name)
-	}
-	rows := []tuiRow{report}
-	for _, update := range m.data.room.Updates {
-		if update.Part != "teamup" {
-			continue
-		}
-		rows = append(rows, tuiRow{id: "update", name: "Update Teamup", value: update.Installed + " → " + update.Newest, action: true, meaning: "Install the latest Teamup release.", enter: func() tea.Cmd {
-			return m.confirm("Update Teamup now? The room stops while it updates, then starts again.", func() tea.Cmd {
-				return m.updateTeamup("Update Teamup", "Teamup updated.")
-			})
-		}})
-		break
-	}
-	if m.firstReads&tuiReadVersion != 0 {
-		return append(rows,
-			tuiPendingRow("version", "Version"),
-			tuiPendingRow("channel", "Release channel"),
-			tuiPendingRow("remove-project", "Remove Teamup from this folder"),
-		)
+		return []tuiRow{report, tuiPendingRow("update", "Check for updates"), tuiPendingRow("version", "Version"),
+			tuiPendingRow("channel", "Release channel"), tuiPendingRow("remove-project", "Remove Teamup from this folder")}
 	}
 	version, channel := m.data.version.Manager.Version, m.data.version.Manager.Channel
-	versionLabel := version
-	if channel != "" {
-		versionLabel += " (" + channel + ")"
+	roomVersion := version
+	if release := m.data.room.Release; release != nil {
+		roomVersion = release.Installed
 	}
-	var changeChannel func() tea.Cmd
+	update := tuiPendingRow("update", "Check for updates")
+	versionLabel := version + " (" + channel + ") · this room runs " + roomVersion
 	if m.firstReads&tuiReadRoom == 0 {
-		changeChannel = func() tea.Cmd {
+		update = m.helpUpdateRow(version, roomVersion)
+	} else {
+		versionLabel = "…"
+	}
+	channelRow := tuiRow{id: "channel", name: "Release channel", value: channel,
+		meaning: "Choose which Teamup releases this computer installs. Switching updates this project."}
+	switch m.roomState() {
+	case "running", "stopped", "not_running":
+		channelRow.enter = func() tea.Cmd {
 			return m.pick("Release channel", channel, []tuiChoice{{label: "stable", value: "stable"}, {label: "dev", value: "dev"}}, func(choice string) tea.Cmd {
-				return m.confirm("Switch to "+choice+" and update now? The room stops while it updates, then starts again.", func() tea.Cmd {
-					return m.updateTeamup("Switch to "+choice, "Now on "+choice+".", "--channel", choice)
-				})
+				if choice == channel {
+					m.result, m.details = "Already on "+channel+". Use Check for updates to look for a newer release.", ""
+					return nil
+				}
+				question := "Switch to " + choice + " and update " + filepath.Base(m.cwd) + "?"
+				return m.confirmHelpUpdate(question, " Its room uses the new version when it next starts.",
+					"Switch to "+choice, "Now on "+choice+". Quit and reopen the menu to use the new version.", "--channel", choice)
 			})
 		}
 	}
-	return append(rows,
-		tuiRow{id: "version", name: "Version", value: versionLabel, meaning: "The installed Teamup version and its release channel."},
-		tuiRow{id: "channel", name: "Release channel", value: channel, meaning: "Choose which Teamup releases to install.", enter: changeChannel},
-		tuiRow{id: "remove-project", name: "Remove Teamup from this folder", action: true, colour: "31", meaning: "Remove Teamup and this room's data from the folder.", enter: func() tea.Cmd {
+	return []tuiRow{report, update,
+		{id: "version", name: "Version", value: versionLabel, meaning: "The installed Teamup version and the version this room runs."},
+		channelRow,
+		{id: "remove-project", name: "Remove Teamup from this folder", action: true, colour: "31", meaning: "Remove Teamup and this room's data from the folder.", enter: func() tea.Cmd {
 			return m.confirm("Remove Teamup from this folder? Its room, messages and settings are deleted. Your apps' own conversations stay.", func() tea.Cmd {
 				return m.start(tuiCommand{verb: "Remove Teamup from this folder", args: []string{"delete", "--yes"}, finish: func() { m.destroyed = true }})
 			})
 		}},
-	)
+	}
+}
+
+func (m *tuiModel) helpUpdateRow(version, roomVersion string) tuiRow {
+	newest := tuiNewestRelease(m.data.room.Updates, version)
+	if newest == "" && m.helpCheck.newest != "" && packageacquire.CompareVersions(m.helpCheck.newest, version) > 0 {
+		newest = m.helpCheck.newest
+	}
+	row := tuiRow{id: "update", name: "Check for updates", value: m.helpCheck.value, action: true,
+		meaning: "Check for a newer Teamup release.", enter: m.checkForUpdates}
+	target := version
+	switch {
+	case newest != "":
+		target, row.value = newest, newest+" available"
+	case roomVersion != version:
+		row.value = "this room runs " + roomVersion
+	default:
+		return row
+	}
+	row.name = "Update to " + target
+	row.meaning = "Install this Teamup release in the project."
+	row.enter = nil
+	switch m.roomState() {
+	case "running", "stopped", "not_running":
+		row.enter = func() tea.Cmd {
+			question := "Update " + filepath.Base(m.cwd) + " to " + target + "?"
+			success := "Updated to " + target + ". The room uses it when it next starts."
+			if m.roomState() == "running" {
+				success = "Updated to " + target + ". Quit and reopen the menu to use the new version."
+			}
+			return m.confirmHelpUpdate(question, " Its room uses it when it next starts.", row.name, success)
+		}
+	}
+	return row
+}
+
+func (m *tuiModel) confirmHelpUpdate(question, whenStopped, verb, success string, options ...string) tea.Cmd {
+	running := m.roomState() == "running"
+	ending := whenStopped
+	if running {
+		ending = " Its room stops while it updates, then starts again."
+	}
+	return m.confirm(question+ending, func() tea.Cmd {
+		return m.updateTeamup(running, verb, success, options...)
+	})
+}
+
+func (m *tuiModel) checkForUpdates() tea.Cmd {
+	executable, dir := m.executable, m.cwd
+	args := []string{"update", "--check"}
+	return m.start(tuiCommand{verb: "Check for updates", progress: "Checking for updates", args: args, run: func(ctx context.Context) tuiCommandResult {
+		result := tuiRun(ctx, executable, dir, args)
+		if result.err != nil {
+			reason := tuiReason(result.stderr, result.err)
+			if strings.HasPrefix(reason, "couldn't check the ") {
+				if _, detail, ok := strings.Cut(reason, ": "); ok {
+					reason = detail
+				}
+			}
+			result.reason = reason
+			return result
+		}
+		line := strings.TrimPrefix(strings.TrimSpace(result.output), "teamup: ")
+		answer := tuiUpdateCheck{}
+		if newest, ok := strings.CutSuffix(line, " available"); ok {
+			if _, target, ok := strings.Cut(newest, " → "); ok && target != "" {
+				answer.newest = target
+				result.notice = "Teamup " + target + " is available."
+			}
+		} else {
+			switch {
+			case strings.HasPrefix(line, "up to date ("):
+				answer.value = "Up" + strings.TrimPrefix(line, "up")
+				result.notice = "Teamup is up to date."
+			case strings.HasPrefix(line, "no ") && strings.HasSuffix(line, " release for this computer"):
+				answer.value = "No release for this computer"
+				result.notice = "No" + strings.TrimPrefix(line, "no") + "."
+			case strings.HasPrefix(line, "built from source ("):
+				answer.value = "Built from source"
+				result.notice = "This Teamup is built from source, so it isn't checked for releases."
+			}
+		}
+		if result.notice == "" {
+			result.err = errors.New("Teamup didn't return an update check result.")
+		} else {
+			result.updateCheck = &answer
+		}
+		return result
+	}})
 }
 
 func (m *tuiModel) saveDiagnostics() tea.Cmd {
@@ -103,30 +216,43 @@ func saveTUIReport(path, text string) error {
 	return closeErr
 }
 
-func (m *tuiModel) updateTeamup(verb, success string, options ...string) tea.Cmd {
+func (m *tuiModel) updateTeamup(running bool, verb, success string, options ...string) tea.Cmd {
 	executable, dir := m.executable, m.cwd
 	args := append([]string{"update"}, options...)
-	running := m.roomState() == "running"
 	return m.start(tuiCommand{
-		verb: verb, result: success + " Quit and reopen the menu to use the new version.", args: args,
+		verb: verb, result: success, args: args,
 		run: func(ctx context.Context) tuiCommandResult {
-			return runTUIUpdate(ctx, running, func(ctx context.Context, args []string) tuiCommandResult {
+			result := runTUIUpdate(ctx, running, func(ctx context.Context, args []string) tuiCommandResult {
 				return tuiRun(ctx, executable, dir, args)
 			}, args)
+			if result.notice != "" {
+				result.notice = success + result.notice
+			}
+			return result
 		},
 	})
 }
 
 func runTUIUpdate(ctx context.Context, running bool, child func(context.Context, []string) tuiCommandResult, args []string) tuiCommandResult {
-	if !running {
-		return child(ctx, args)
-	}
 	if ctx.Err() != nil {
 		return tuiCommandResult{err: ctx.Err()}
 	}
+	var web tuiWebStatus
+	probe := child(ctx, []string{"web", "status", "--json"})
+	webRunning := probe.err == nil && json.Unmarshal([]byte(probe.output), &web) == nil && web.State == "running"
+	if ctx.Err() != nil {
+		return tuiCommandResult{err: ctx.Err()}
+	}
+	if !running {
+		result := child(ctx, args)
+		if result.err == nil && webRunning {
+			result.notice = " Restart the web page server to load the new page."
+		}
+		return result
+	}
 	var output strings.Builder
 	var first tuiCommandResult
-	run := func(ctx context.Context, args []string) {
+	run := func(ctx context.Context, args []string) bool {
 		result := child(ctx, args)
 		if result.err != nil && first.err == nil {
 			first.err = result.err
@@ -138,18 +264,26 @@ func runTUIUpdate(ctx context.Context, running bool, child func(context.Context,
 			}
 			output.WriteString(strings.TrimSuffix(detail, "\n"))
 		}
+		return result.err == nil
 	}
-	run(ctx, []string{"stop"})
+	webStopped := webRunning && run(ctx, []string{"web", "stop"})
+	roomStopped := ctx.Err() == nil && run(ctx, []string{"stop"})
+	if roomStopped && ctx.Err() == nil {
+		run(ctx, args)
+	}
 	if first.err == nil {
-		if first.err = ctx.Err(); first.err == nil {
-			run(ctx, args)
-		}
+		first.err = ctx.Err()
 	}
-	// Restore a room that was running even when the update failed or was
-	// cancelled. Recovery has its own bound so quitting cannot leave it waiting.
+	// Restore the services even when the update failed or was cancelled.
 	restart, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	run(restart, []string{"start"})
+	roomStarted := run(restart, []string{"start"})
+	if webStopped && roomStarted {
+		webStarted := run(restart, []string{"web", "start", "--listen", web.Listen})
+		if webStarted && first.err == nil {
+			first.notice = " Reload the web page to use it."
+		}
+	}
 	first.output = output.String()
 	return first
 }

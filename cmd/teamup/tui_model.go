@@ -41,12 +41,12 @@ func tuiPendingRow(id, name string) tuiRow {
 }
 
 type tuiCommand struct {
-	verb, result   string
-	args, env      []string
-	run            func(context.Context) tuiCommandResult
-	finish         func()
-	fail           func(string) string
-	refreshFailure string
+	verb, progress, result string
+	args, env              []string
+	run                    func(context.Context) tuiCommandResult
+	finish                 func()
+	fail                   func(string) string
+	refreshFailure         string
 }
 
 type tuiChoice struct {
@@ -87,6 +87,8 @@ type tuiModel struct {
 	width, height                              int
 	generation                                 uint64
 	refreshing, refreshAgain                   bool
+	helpCheck                                  tuiUpdateCheck
+	helpCheckSequence                          uint64
 	firstReads                                 tuiReadSection
 	firstHistories                             int
 	awaitingSettingsRefresh                    bool
@@ -113,6 +115,7 @@ type tuiCommandResult struct {
 	output, stderr, reason string
 	notice                 string
 	settingsProblems       []string
+	updateCheck            *tuiUpdateCheck
 	err                    error
 }
 
@@ -161,6 +164,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.applyFirstHistory(msg)
 	case tuiSnapshot:
 		m.refreshing = false
+		m.applyHelpStatus(&msg)
 		m.data = msg
 		if msg.pluginsErr == nil && m.pluginID != "" && m.currentPlugin() == nil {
 			m.pluginID, m.pluginRow = "", ""
@@ -502,6 +506,11 @@ func (result tuiCommandResult) details() string {
 }
 
 func (m *tuiModel) completed(result tuiCommandResult) tea.Cmd {
+	if result.updateCheck != nil {
+		m.helpCheck = *result.updateCheck
+		m.helpCheckSequence++
+		m.data.room.Updates = nil
+	}
 	if result.err == nil && result.notice == "" && m.command.refreshFailure != "" {
 		m.awaitingSettingsRefresh = true
 		return m.requestRefresh()
@@ -591,7 +600,10 @@ func (m *tuiModel) tabReadError() (string, error) {
 			return "plugin status", m.data.pluginStatusErr
 		}
 	case helpTab:
-		return "version", m.data.versionErr
+		if m.data.versionErr != nil {
+			return "version", m.data.versionErr
+		}
+		return "room status", m.data.roomErr
 	}
 	return "", nil
 }
@@ -600,10 +612,11 @@ type tuiReadView struct {
 	tab      tuiTab
 	rows     []tuiRow
 	selected tuiRow
+	running  bool
 }
 
 func (m *tuiModel) readView() tuiReadView {
-	view := tuiReadView{tab: m.tab, rows: m.rows()}
+	view := tuiReadView{tab: m.tab, rows: m.rows(), running: m.roomState() == "running"}
 	if index := m.rowIndex(view.rows); index >= 0 {
 		view.selected = view.rows[index]
 	}
@@ -642,6 +655,21 @@ func (m *tuiModel) closeDialogWhenViewChanges(dialog *tuiDialog, before tuiReadV
 	if before.tab != after.tab || before.replacement() != after.replacement() || !after.keepsDialogRow(before.selected) {
 		m.closeDialog()
 		return
+	}
+	if after.tab == helpTab {
+		changed := after.selected.name != before.selected.name
+		roomChanged := after.running != before.running && dialog.kind == "confirm"
+		switch after.selected.id {
+		case "update":
+			if dialog.kind == "confirm" && (changed || roomChanged) {
+				m.closeDialog()
+			}
+		case "channel":
+			if (dialog.kind == "pick" || dialog.kind == "confirm") &&
+				(after.selected.value != before.selected.value || roomChanged) {
+				m.closeDialog()
+			}
+		}
 	}
 	if dialog.kind == "pick" && dialog.title == "App" && m.creation != nil {
 		var highlighted string

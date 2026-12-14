@@ -22,9 +22,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/project"
 )
 
-// Update notice. The bounds are internal and documented in
-// The answer is reused for 24 hours and a read takes at most
-// 5 seconds in total.
+// Status reuses an answer for 24 hours. A fresh check takes at most 5 seconds.
 const (
 	updateCheckTTL     = 24 * time.Hour
 	updateCheckTimeout = 5 * time.Second
@@ -220,13 +218,12 @@ func updatesFor(ctx context.Context, root, channel string, parts []updatePart) (
 		for i, part := range parts {
 			names[i] = part.pkg
 		}
-		read, err := packageacquire.NewestVersions(ctx, nil, os.Getenv("TEAMUP_RELEASE_API_BASE"), channel, names)
+		read, err := readNewestVersions(ctx, root, channel, names)
 		if err != nil {
 			// The old cache stays; there is no answer this time.
 			return nil, false
 		}
 		newest = read
-		writeUpdateCache(root, updateCheckFile{CheckedAt: time.Now().UTC(), Channel: channel, Newest: newest})
 	}
 	updates = []updateNotice{}
 	for _, part := range parts {
@@ -239,6 +236,55 @@ func updatesFor(ctx context.Context, root, channel string, parts []updatePart) (
 		}
 	}
 	return updates, true
+}
+
+func runUpdateCheck() error {
+	channel, err := readChannel()
+	if err != nil {
+		return err
+	}
+	selected, err := currentProject()
+	if err != nil && !isNoProject(err) {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
+	defer cancel()
+	part := launcherUpdatePart(ctx)
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("couldn't check the %s releases: %w", channel, err)
+	}
+	if part.installed == "none" {
+		part.installed = buildinfo.Version
+	}
+	if part.installed == "dev" {
+		fmt.Fprintf(os.Stdout, "teamup: built from source (%s); no release check\n", part.installed)
+		return nil
+	}
+	newest, err := readNewestVersions(ctx, selected.Root, channel, []string{part.pkg})
+	if err != nil {
+		return fmt.Errorf("couldn't check the %s releases: %w", channel, err)
+	}
+	latest := newest[part.pkg]
+	switch {
+	case latest == "":
+		fmt.Fprintf(os.Stdout, "teamup: no %s release for this computer\n", channel)
+	case packageacquire.CompareVersions(latest, part.installed) > 0:
+		fmt.Fprintf(os.Stdout, "teamup: %s → %s available\n", part.installed, latest)
+	default:
+		fmt.Fprintf(os.Stdout, "teamup: up to date (%s)\n", part.installed)
+	}
+	return nil
+}
+
+func readNewestVersions(ctx context.Context, root, channel string, names []string) (map[string]string, error) {
+	newest, err := packageacquire.NewestVersions(ctx, nil, os.Getenv("TEAMUP_RELEASE_API_BASE"), channel, names)
+	if err != nil {
+		return nil, err
+	}
+	if root != "" {
+		writeUpdateCache(root, updateCheckFile{CheckedAt: time.Now().UTC(), Channel: channel, Newest: newest})
+	}
+	return newest, nil
 }
 
 // readUpdateCache returns the cached newest versions when the file is

@@ -354,7 +354,7 @@ func TestMenuReadFailureClosesActionDialog(t *testing.T) {
 							next.room.State = "running"
 						}
 						m.Update(next)
-						wantClosed := tc.tab == agentsTab || tc.tab == pluginsTab
+						wantClosed := tc.tab == agentsTab || tc.tab == pluginsTab || tc.tab == helpTab && tc.kind == "confirm"
 						if gotClosed := m.dialog == nil; gotClosed != wantClosed {
 							t.Fatalf("dialog closed = %t, want %t", gotClosed, wantClosed)
 						}
@@ -375,7 +375,7 @@ func TestMenuReadFailureClosesActionDialog(t *testing.T) {
 						t.Fatal("the read failure left the action dialog available")
 					}
 					menuContains(t, m.View(), "Couldn't read "+tc.what+": fixture read failed")
-					if tc.tab != helpTab {
+					if tc.tab != helpTab && tc.section != tuiReadRoom {
 						m.tab = helpTab
 						if row := menuRow(t, m, "update"); row.enter == nil {
 							t.Fatal("the failure disabled an unrelated tab")

@@ -21,6 +21,7 @@ const commandFixtureEnv = "TEAMUP_CMD_TEAMUP_TEST_HELPER"
 type commandFixture struct {
 	ReportInvocation bool                 `json:"report_invocation,omitempty"`
 	Default          string               `json:"default,omitempty"`
+	Stderr           string               `json:"stderr,omitempty"`
 	Hosts            string               `json:"hosts,omitempty"`
 	History          string               `json:"history,omitempty"`
 	Exit             int                  `json:"exit,omitempty"`
@@ -104,6 +105,7 @@ func runCommandFixture(raw string) int {
 		}
 	}
 	_, _ = io.WriteString(os.Stdout, output)
+	_, _ = io.WriteString(os.Stderr, fixture.Stderr)
 	return exit
 }
 

@@ -62,7 +62,7 @@ func TestMenuActionsRunExactArgumentsWithoutTerminal(t *testing.T) {
 		}, []tea.KeyType{tea.KeyRight, tea.KeyEnter}, []string{"plugin", "restart", plugins.SessionManagerPluginID}, "Agent manager restarted."},
 		{"update plugin", pluginsTab, "teamup.webui", func(m *tuiModel) { m.alternate = true }, nil, []string{"install", "webui@2.0.0"}, "Web UI updated to 2.0.0."},
 		{"update agent manager", pluginsTab, plugins.SessionManagerPluginID, func(m *tuiModel) { m.alternate = true }, nil, []string{"install", "session-manager@2.0.0"}, "Agent manager updated to 2.0.0."},
-		{"update teamup", helpTab, "update", menuStopped, []tea.KeyType{tea.KeyRight, tea.KeyEnter}, []string{"update"}, "Teamup updated. Quit and reopen the menu to use the new version."},
+		{"update teamup", helpTab, "update", menuStopped, []tea.KeyType{tea.KeyRight, tea.KeyEnter}, []string{"update"}, "Updated to 2.0.0. The room uses it when it next starts."},
 		{"switch channel", helpTab, "channel", menuStopped, []tea.KeyType{tea.KeyDown, tea.KeyEnter, tea.KeyRight, tea.KeyEnter}, []string{"update", "--channel", "dev"}, "Now on dev. Quit and reopen the menu to use the new version."},
 		{"remove project", helpTab, "remove-project", nil, []tea.KeyType{tea.KeyRight, tea.KeyEnter}, []string{"delete", "--yes"}, ""},
 	}
@@ -89,6 +89,7 @@ func TestMenuActionsRunExactArgumentsWithoutTerminal(t *testing.T) {
 			m.data.config = menuConfigFixture(t)
 			m.data.plugins = []plugins.PluginStatus{{PluginID: "teamup.webui", ComponentKind: plugins.ComponentClient}, {PluginID: plugins.SessionManagerPluginID, Enabled: true}}
 			m.data.version.Manager.Channel = "stable"
+			m.data.version.Manager.Version = "1.0.0"
 			m.data.room.Updates = []updateNotice{{Part: "teamup", Installed: "1.0.0", Newest: "2.0.0"}, {Part: "teamup.webui", Newest: "2.0.0"}, {Part: plugins.SessionManagerPluginID, Newest: "2.0.0"}}
 			if strings.HasPrefix(test.name, "connect ") {
 				path := filepath.Join(t.TempDir(), programName(test.row))
@@ -166,15 +167,20 @@ func menuStopped(m *tuiModel) { m.data.room.State = "not_running" }
 
 func TestMenuUpdateRestoresRoom(t *testing.T) {
 	for _, test := range []struct {
-		name, fail, reason       string
-		running, cancelAfterStop bool
-		want                     []string
+		name, fail, reason, notice    string
+		running, web, cancelAfterStop bool
+		want                          []string
 	}{
 		{name: "stopped", want: []string{"update --channel dev"}},
 		{name: "running", running: true, want: []string{"stop", "update --channel dev", "start"}},
 		{name: "stop fails", running: true, fail: "stop", reason: "stop refused", want: []string{"stop", "start"}},
 		{name: "update and restart fail", running: true, fail: "update --channel dev", reason: "update --channel dev refused", want: []string{"stop", "update --channel dev", "start"}},
 		{name: "restart fails", running: true, fail: "start", reason: "start refused", want: []string{"stop", "update --channel dev", "start"}},
+		{name: "running with page server", running: true, web: true, notice: " Reload the web page to use it.", want: []string{"web stop", "stop", "update --channel dev", "start", "web start --listen [::1]:44581"}},
+		{name: "stopped with page server", web: true, notice: " Restart the web page server to load the new page.", want: []string{"update --channel dev"}},
+		{name: "page stop fails", running: true, web: true, fail: "web stop", reason: "web stop refused", want: []string{"web stop", "stop", "update --channel dev", "start"}},
+		{name: "page start fails", running: true, web: true, fail: "web start --listen [::1]:44581", reason: "web start --listen [::1]:44581 refused", want: []string{"web stop", "stop", "update --channel dev", "start", "web start --listen [::1]:44581"}},
+		{name: "room restart fails with page server", running: true, web: true, fail: "start", reason: "start refused", want: []string{"web stop", "stop", "update --channel dev", "start"}},
 		{name: "cancelled after stop", running: true, cancelAfterStop: true, want: []string{"stop", "start"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -188,6 +194,12 @@ func TestMenuUpdateRestoresRoom(t *testing.T) {
 				}
 				call := strings.Join(args, " ")
 				calls = append(calls, call)
+				if call == "web status --json" {
+					if test.web {
+						return tuiCommandResult{output: `{"state":"running","listen":"[::1]:44581"}`}
+					}
+					return tuiCommandResult{output: `{"state":"stopped"}`}
+				}
 				if call == "stop" && test.cancelAfterStop {
 					cancel()
 				}
@@ -196,8 +208,9 @@ func TestMenuUpdateRestoresRoom(t *testing.T) {
 				}
 				return tuiCommandResult{output: "output: " + call}
 			}, []string{"update", "--channel", "dev"})
-			if !slices.Equal(calls, test.want) || result.reason != test.reason || errors.Is(result.err, refusal) != (test.fail != "") {
-				t.Fatalf("calls %q, result %+v, want calls %q and reason %q", calls, result, test.want, test.reason)
+			want := append([]string{"web status --json"}, test.want...)
+			if !slices.Equal(calls, want) || result.notice != test.notice || result.reason != test.reason || errors.Is(result.err, refusal) != (test.fail != "") {
+				t.Fatalf("calls %q, result %+v, want calls %q, reason %q and notice %q", calls, result, want, test.reason, test.notice)
 			}
 		})
 	}

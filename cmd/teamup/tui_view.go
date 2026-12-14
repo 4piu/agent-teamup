@@ -79,7 +79,11 @@ func (m *tuiModel) View() string {
 			keys = ansi.Truncate(keys, m.width-ansi.StringWidth(hint), "…") + hint
 		}
 	} else if m.cancel != nil {
-		keys = []string{"|", "/", "-", `\`}[m.spinner%4] + " " + tuiSingleLine(m.command.verb) + "…"
+		progress := m.command.progress
+		if progress == "" {
+			progress = m.command.verb
+		}
+		keys = []string{"|", "/", "-", `\`}[m.spinner%4] + " " + tuiSingleLine(progress) + "…"
 	}
 	lines = append(lines, body[:m.bodyHeight()]...)
 	lines = append(lines, bottom, keys)

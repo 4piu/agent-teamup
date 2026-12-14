@@ -20,6 +20,7 @@ import (
 type tuiRoomStatus struct {
 	State   string
 	Updates []updateNotice
+	Release *releaseDifference
 }
 
 type tuiWebStatus struct {
@@ -42,6 +43,7 @@ type tuiSnapshot struct {
 	hosts                                 []tuiHost
 	hostsErr, agentHistoryErr             error
 	afterSettingsSave                     bool
+	helpCheckSequence                     uint64
 }
 
 type tuiReadSection uint8
@@ -204,10 +206,11 @@ func (m *tuiModel) requestRefresh() tea.Cmd {
 	executable, dir := m.executable, m.cwd
 	// A snapshot already being read may have captured the revision before
 	// the save. Only a refresh started afterwards can acknowledge it.
-	afterSave := m.awaitingSettingsRefresh
+	afterSave, helpCheckSequence := m.awaitingSettingsRefresh, m.helpCheckSequence
 	return func() tea.Msg {
 		snapshot := readTUISnapshot(executable, dir)
 		snapshot.afterSettingsSave = afterSave
+		snapshot.helpCheckSequence = helpCheckSequence
 		return snapshot
 	}
 }

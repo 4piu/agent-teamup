@@ -66,7 +66,7 @@ its current enablement. Client plugins are only selected.
 	case "channel":
 		page = "Usage: teamup channel [stable|dev]\n\nShow or set this computer's release channel. Run teamup update to install its newest release.\n"
 	case "update":
-		page = "Usage: teamup update [--channel stable|dev]\n\nUpdate the teamup command and bring this project's core and installed plugins to that release. --channel sets this computer's release channel first.\n"
+		page = "Usage: teamup update [--channel stable|dev] [--check]\n\nUpdate the teamup command and bring this project's core and installed plugins to that release. --channel sets this computer's release channel first. --check reads the latest release for this computer without installing it.\n"
 	case "web":
 		switch topic {
 		case "web":

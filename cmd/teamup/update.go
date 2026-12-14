@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -21,7 +22,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
-const updateUsage = "usage: teamup update [--channel stable|dev]"
+const updateUsage = "usage: teamup update [--channel stable|dev] [--check]"
 const continueUpdateArg = "--continue-update"
 const updateHandoverFD = "TEAMUP_UPDATE_HANDOVER_FD"
 const updateHandoverRequestFD = "TEAMUP_UPDATE_HANDOVER_REQUEST_FD"
@@ -37,6 +38,10 @@ func updateExitStatus(err error, stderr io.Writer) int {
 	if !errors.Is(err, errUpdateAlreadyReported) && !errors.Is(err, errUpdateInterrupted) {
 		_, _ = fmt.Fprintf(stderr, "teamup: %v\n", err)
 	}
+	var invalid usageError
+	if errors.As(err, &invalid) {
+		return 2
+	}
 	var settingsErr channelSettingsError
 	if errors.As(err, &settingsErr) {
 		return 4
@@ -48,6 +53,15 @@ func updateExitStatus(err error, stderr io.Writer) int {
 // first-party plugin to the release selected by the computer's channel.
 // It reports one line per part.
 func runUpdate(args []string) error {
+	if slices.Contains(args, "--check") {
+		if slices.Contains(args, "--channel") {
+			return usageError("--check takes no --channel; choose the channel with teamup channel")
+		}
+		if len(args) != 1 {
+			return usageError(updateUsage)
+		}
+		return runUpdateCheck()
+	}
 	var update updateOptions
 	if len(args) > 0 && args[0] == continueUpdateArg {
 		handover, err := readUpdateHandover()
