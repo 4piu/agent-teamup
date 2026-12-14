@@ -216,7 +216,7 @@ func runSetupWithInput(args []string, input *bufio.Reader, interactive bool) (bo
 	}
 
 	if !initialized {
-		selected, projectErr = project.Init(ctx, ".")
+		selected, projectErr = initProject(ctx, ".")
 	}
 	if err := printSetupResult(out, setupFolderStep, initialized, projectErr); err != nil {
 		return false, err

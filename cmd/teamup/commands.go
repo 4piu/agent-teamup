@@ -16,6 +16,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/cli"
 	"github.com/4piu/agent-teamup/internal/cli/commandset"
+	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/coreinstall"
 	"github.com/4piu/agent-teamup/internal/destroy"
 	"github.com/4piu/agent-teamup/internal/localruntime"
@@ -207,12 +208,42 @@ func runInit(args []string) error {
 	if len(args) == 1 {
 		path = args[0]
 	}
-	selected, err := project.Init(context.Background(), path)
+	selected, err := initProject(context.Background(), path)
 	if err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(os.Stdout, "Initialized Teamup project %s at %s. Run 'teamup install SOURCE' to select a core.\n", selected.Binding.ProjectID, selected.Root)
 	return nil
+}
+
+func initProject(ctx context.Context, path string) (project.Project, error) {
+	_, bindingErr := os.Lstat(filepath.Join(path, ".teamup", "project.json"))
+	selected, err := project.Init(ctx, path)
+	if err != nil || !errors.Is(bindingErr, os.ErrNotExist) {
+		return selected, err
+	}
+
+	lockDir, err := localruntime.PrepareProjectLocks(selected.Root, selected.Binding.ProjectID)
+	if err != nil {
+		return project.Project{}, err
+	}
+	if err := project.MakePrivateDirectoryIfAbsent(lockDir); err != nil {
+		return project.Project{}, err
+	}
+	lock, err := localruntime.AcquireLifecycleLock(ctx, filepath.Join(lockDir, "lifecycle.lock"))
+	if err != nil {
+		return project.Project{}, err
+	}
+	defer lock.Release()
+
+	settingsDir, err := localruntime.ProjectSettingsDir(selected.Root, selected.Binding.ProjectID)
+	if err != nil {
+		return project.Project{}, err
+	}
+	if err := configprovider.WriteBuiltInRoomInstructions(settingsDir); err != nil {
+		return project.Project{}, fmt.Errorf("write the built-in room instructions: %w", err)
+	}
+	return selected, nil
 }
 
 func runInstall(args []string) (result error) {

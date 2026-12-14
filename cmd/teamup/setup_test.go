@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
+	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
@@ -358,6 +359,58 @@ func TestSetupFolderFailureWords(t *testing.T) {
 			}
 			if failure, ok := err.(setupFailure); !ok || failure.error != tc.err {
 				t.Errorf("error = %v, want setupFailure carrying %v", err, tc.err)
+			}
+		})
+	}
+}
+
+func TestSetupAndInitWriteBuiltInRoomInstructionsOnce(t *testing.T) {
+	buildDir := t.TempDir()
+	core := filepath.Join(buildDir, toolchain.ProgramName("teamup-core"))
+	launcher := filepath.Join(buildDir, toolchain.ProgramName("teamup"))
+	buildVersioned(t, "./cmd/teamup-core", core, "0.1.0")
+	buildVersioned(t, "./cmd/teamup", launcher, "0.1.0")
+	localAppData := setInstallFixtureHome(t, t.TempDir())
+	useTestConfig(t)
+	if err := os.MkdirAll(localAppData, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"setup", "--yes", "--core", core, "--plugins", "none", "--connect", "none"},
+		{"init"},
+	} {
+		t.Run(args[0], func(t *testing.T) {
+			root := t.TempDir()
+			run := func(args ...string) {
+				t.Helper()
+				command := exec.Command(launcher, args...)
+				command.Dir = root
+				if output, err := command.CombinedOutput(); err != nil {
+					t.Fatalf("teamup %v: %v\n%s", args, err, output)
+				}
+			}
+			file := filepath.Join(root, ".teamup", "config", "instructions", "room.md")
+			run(args...)
+			if args[0] == "setup" {
+				t.Cleanup(func() { run("stop", "--force") })
+			}
+			if data, err := os.ReadFile(file); err != nil || string(data) != configprovider.BuiltInRoomInstructions {
+				t.Fatalf("new room instructions = %q, %v", data, err)
+			}
+			const custom = "Use our team's room rules.\n"
+			if err := os.WriteFile(file, []byte(custom), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			run(args...)
+			if data, err := os.ReadFile(file); err != nil || string(data) != custom {
+				t.Fatalf("existing room instructions = %q, %v", data, err)
+			}
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+			run(args...)
+			if _, err := os.Lstat(file); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("existing room should still have no instructions: %v", err)
 			}
 		})
 	}
