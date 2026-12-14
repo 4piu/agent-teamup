@@ -3,7 +3,9 @@ import {Icon, IconButton} from "./icons";
 import {useOpenFailure} from "./open-failure";
 import {useBrowserResource} from "./browser-resources";
 import {AttachmentPager, attachmentPageSizes, pageCount, pageRange, parseAttachmentPageSize, type AttachmentOrder} from "./attachment-pager";
-import {FileDownload, ImageViewer} from "./image-viewer";
+import {ImageViewer} from "./image-viewer";
+import {FileViewer} from "./file-viewer";
+import {FileDownload} from "./viewer-frame";
 import {attachmentLimitsOf, type RoomController} from "./state";
 import type {Attachment, AttachmentEntry, AttachmentLimits, RoomView} from "./types";
 import {Alert, Button, Dialog, FileInput, Input, ListRow, Menu, Select, Time, usePhone, type MenuItem} from "./ui";
@@ -81,11 +83,20 @@ function useAttachmentGrid(chipIdentity: string) {
   return ref;
 }
 
-export function attachmentKind(item: Pick<Attachment, "media_type" | "file_name">): "image" | "text" | "download" {
-  const media = item.media_type.split(";")[0].toLowerCase();
-  if (["image/png", "image/jpeg", "image/gif", "image/webp"].includes(media)) return "image";
-  if (media === "text/plain" || /\.(log|txt)$/i.test(item.file_name)) return "text";
-  return "download";
+export {attachmentKind} from "./attachment-kind";
+import {attachmentKind, type AttachmentKind, type PreviewKind} from "./attachment-kind";
+
+function hasViewer(kind: AttachmentKind): kind is "image" | PreviewKind {
+  return kind !== "pdf" && kind !== "download";
+}
+
+function AttachmentPreview({kind, ...props}: {
+  kind: AttachmentKind; name: string; size: number; url: string; file?: File;
+  close: () => void; returnTo: RefObject<HTMLElement | null>;
+}) {
+  if (kind === "image") return <ImageViewer {...props}/>;
+  if (hasViewer(kind)) return <FileViewer kind={kind} {...props}/>;
+  return null;
 }
 
 const nameMark = "\u0001";
@@ -157,14 +168,14 @@ export function DraftAttachments({files, setFiles, disabled, limits, error, load
   const [previews, setPreviews] = useState<Map<File, string>>(new Map());
   const grid = useAttachmentGrid(files.map(file => `${chipKey(file)}:${previews.has(file)}`).join(","));
   const urls = useRef(new Map<File, string>());
-  const [image, setImage] = useState<File>();
+  const [opened, setOpened] = useState<File>();
+  const opener = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     // Keep a retained file's URL stable while other files are added/removed.
-    // Text previews force plain text: a .txt containing HTML is not a page.
     for (const [file, url] of urls.current) if (!files.includes(file)) { URL.revokeObjectURL(url); urls.current.delete(file); }
     for (const file of files) if (!urls.current.has(file)) {
       const kind = attachmentKind({media_type: file.type, file_name: file.name});
-      urls.current.set(file, URL.createObjectURL(kind === "text" ? new Blob([file], {type: "text/plain;charset=utf-8"}) : file));
+      urls.current.set(file, URL.createObjectURL(kind === "pdf" ? file.slice(0, file.size, "application/pdf") : file));
     }
     setPreviews(new Map(urls.current));
   }, [files]);
@@ -178,11 +189,14 @@ export function DraftAttachments({files, setFiles, disabled, limits, error, load
       const kind = attachmentKind({media_type: file.type, file_name: file.name});
       const label = <>{kind === "image" && previews.has(file) && <img src={previews.get(file)} alt="" />}<span className="draft-file-label"><TruncatedText text={file.name} filename /><small>{attachmentBytes(file.size)}</small></span></>;
       return <li key={chipKey(file)} data-error={limits && file.size > limits.max_attachment_bytes}>
-      {kind === "image" ? <Button variant="link" type="button" className="draft-file" title={file.name} aria-label={t("attach.preview", {name: file.name})} disabled={!previews.has(file)} onClick={() => setImage(file)}>{label}</Button>
-        : <a className="draft-file" title={file.name} aria-label={kind === "text" ? t("attach.preview", {name: file.name}) : t("attach.download", {name: file.name})} href={previews.get(file)} target={kind === "text" ? "_blank" : undefined} rel="noreferrer" download={kind === "download" ? file.name : undefined}>{label}</a>}
+      {hasViewer(kind) ? <Button variant="link" type="button" className="draft-file" title={file.name} aria-label={t("attach.preview", {name: file.name})}
+        disabled={!previews.has(file)} onClick={event => { opener.current = event.currentTarget; setOpened(file); }}>{label}</Button>
+        : <a className="draft-file" title={file.name} aria-label={kind === "pdf" ? t("attach.preview", {name: file.name}) : t("attach.download", {name: file.name})} href={previews.get(file)} target={kind === "pdf" ? "_blank" : undefined} rel="noopener noreferrer" download={kind === "download" ? file.name : undefined}>{label}</a>}
       <IconButton icon="close" label={t("attach.removeDraft", {name: file.name})} disabled={disabled} onClick={() => setFiles(files.filter((_, position) => position !== index))} />
     </li>; })}</ul></div>}
-    <Presence>{image && files.includes(image) && previews.has(image) && <ImageViewer url={previews.get(image)!} name={image.name} close={() => setImage(undefined)} />}</Presence>
+    <Presence>{opened && files.includes(opened) && previews.has(opened) && <AttachmentPreview
+      kind={attachmentKind({media_type: opened.type, file_name: opened.name})} url={previews.get(opened)!} file={opened}
+      name={opened.name} size={opened.size} returnTo={opener} close={() => setOpened(undefined)}/>}</Presence>
     {issues.map((issue, index) => {
       const message = say(issue.text);
       // The file's name sits in its own span (it may be cut with an ellipsis); the text around it is the catalog's, split at the name's place and nowhere else.
@@ -197,7 +211,8 @@ export function DraftAttachments({files, setFiles, disabled, limits, error, load
 export function AttachmentItem({item, controller, owner, afterRemove, returnTo, details, actions}: {item: Attachment; controller: RoomController; owner: boolean; afterRemove?: () => void; returnTo?: RefObject<HTMLElement | null>; details?: React.ReactNode; actions?: React.ReactNode}) {
   const t = useT();
   const root = useRef<HTMLDivElement>(null);
-  const [imageOpen, setImageOpen] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Text>();
@@ -207,15 +222,16 @@ export function AttachmentItem({item, controller, owner, afterRemove, returnTo, 
     <Icon name="attachment" />
     {item.removed ? <span className="attachment-name" title={item.file_name}><TruncatedText text={item.file_name} filename /> {t("attach.removedSuffix")}</span> : <>
       <div className="attachment-file"><div className="attachment-file-title">
-      {kind === "image" ? <Button variant="link" type="button" className="attachment-name" aria-label={item.file_name} title={item.file_name} onClick={() => setImageOpen(true)}><TruncatedText text={item.file_name} filename /></Button>
-        : <a className="attachment-name" aria-label={item.file_name} title={item.file_name} href={url} target={kind === "text" ? "_blank" : undefined} rel="noreferrer" download={kind === "download" ? item.file_name : undefined}><TruncatedText text={item.file_name} filename /></a>}
+      {hasViewer(kind) ? <Button ref={opener} variant="link" type="button" className="attachment-name" aria-label={item.file_name} title={item.file_name} onClick={() => setPreviewOpen(true)}><TruncatedText text={item.file_name} filename /></Button>
+        : <a className="attachment-name" aria-label={item.file_name} title={item.file_name} href={url} target={kind === "pdf" ? "_blank" : undefined} rel="noopener noreferrer" download={kind === "download" ? item.file_name : undefined}><TruncatedText text={item.file_name} filename /></a>}
       </div>{details}</div>
       <div className="attachment-actions-row"><small>{attachmentBytes(item.size_bytes)}</small>
         <FileDownload url={url} name={item.file_name} />
         {actions}
         {owner && <IconButton icon="trash" className="destructive-action text-error-ink hover:text-error-ink" label={t("attach.removeNamed", {name: item.file_name})} disabled={busy} onClick={() => setConfirm(true)} />}
       </div>
-      <Presence>{imageOpen && <ImageViewer url={url} name={item.file_name} close={() => setImageOpen(false)} />}</Presence>
+      <Presence>{previewOpen && <AttachmentPreview kind={kind} url={url} name={item.file_name} size={item.size_bytes}
+        returnTo={opener} close={() => setPreviewOpen(false)}/>}</Presence>
       <Presence>{confirm && <Dialog open actions="footer" title={t("attach.removeTitle", {name: item.file_name})} confirmLabel={t("attach.removePermanently")} confirmVariant="destructive" returnTo={returnTo ?? root} onClose={() => setConfirm(false)} onConfirm={() => {
         setConfirm(false); setBusy(true); setError(undefined);
         void controller.removeAttachment(item.id).then(() => afterRemove?.()).catch((cause) => setError(attachmentFailure(cause))).finally(() => setBusy(false));
@@ -254,21 +270,27 @@ export function runAttachmentRowAction(id: string, actions: {download: () => voi
 
 function AttachmentListRow({item,room,controller,showMessage,removed}:{item:AttachmentEntry;room:RoomView;controller:RoomController;showMessage:(item:AttachmentEntry)=>Promise<boolean|undefined>;removed:()=>void}) {
   const t = useT();
-  const phone=usePhone(),actionsRef=useRef<HTMLButtonElement>(null),[image,setImage]=useState(false),[confirm,setConfirm]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState<Text>(),showOpen=useOpenFailure(item.id);
+  const phone=usePhone(),actionsRef=useRef<HTMLButtonElement>(null),[previewOpen,setPreviewOpen]=useState(false),[confirm,setConfirm]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState<Text>(),showOpen=useOpenFailure(item.id);
+  const opener = useRef<HTMLButtonElement>(null);
   const kind=attachmentKind(item),url=useBrowserResource(`/api/v1/attachments/${encodeURIComponent(item.id)}`);
   const sender=room.snapshot?.members.find((member)=>member.id===item.sender_member_id)?.display_name??item.sender_member_id;
   const channel=room.snapshot?.channels.find((entry)=>entry.id===item.channel_id)?.name??t("attach.deletedChannel");
-  const activate=()=>{if(kind==="image")setImage(true);else window.open(url,"_blank","noopener,noreferrer");};
+  const activate = () => {
+    if (hasViewer(kind)) setPreviewOpen(true);
+    else if (kind === "pdf") window.open(url, "_blank", "noopener,noreferrer");
+    else downloadFile(url, item.file_name);
+  };
   return <>
-    <ListRow className="attachment-list-row attachment-item hover:bg-transparent focus-within:bg-transparent" dataAttributes={{"data-attachment-id":item.id}} media={<Icon name="attachment"/>} title={item.file_name} filenameTitle onActivate={kind === "download" ? undefined : activate}
+    <ListRow className="attachment-list-row attachment-item hover:bg-transparent focus-within:bg-transparent" dataAttributes={{"data-attachment-id":item.id}} media={<Icon name="attachment"/>} title={item.file_name} filenameTitle primaryButtonRef={opener} onActivate={item.removed ? undefined : activate}
       meta={<span className="attachment-details"><span>{t("attach.senderChannel", {sender, channel})}</span></span>} footer={showOpen.failed ? <span>{showOpen.retry}</span> : error ? <span role="alert">{say(error)}</span> : undefined}
-      trailing={<><span className="attachment-facts"><span className="attachment-size">{attachmentBytes(item.size_bytes)}</span><Time value={item.created_at}/></span>{phone
+      trailing={item.removed ? undefined : <><span className="attachment-facts"><span className="attachment-size">{attachmentBytes(item.size_bytes)}</span><Time value={item.created_at}/></span>{phone
         ? <Menu className="attachment-row-menu" trigger={<IconButton buttonRef={actionsRef} className="attachment-row-actions" icon="more" label={t("attach.actionsFor", {name: item.file_name})}/>} items={attachmentRowMenuItems(busy)}
             onSelect={(id)=>runAttachmentRowAction(id,{download:()=>downloadFile(url,item.file_name),message:()=>showOpen.run(()=>showMessage(item)),remove:()=>setConfirm(true)})}/>
         : <><FileDownload url={url} name={item.file_name}/>
         <IconButton icon="message" label={t("attach.showMessage")} onClick={()=>showOpen.run(()=>showMessage(item))}/>
         <IconButton icon="trash" className="destructive-action text-error-ink hover:text-error-ink" label={t("attach.removeNamed", {name: item.file_name})} disabled={busy} onClick={()=>setConfirm(true)}/></>}</>}/>
-    <Presence>{image&&<ImageViewer url={url} name={item.file_name} close={()=>setImage(false)}/>}</Presence>
+    <Presence>{previewOpen && !item.removed && <AttachmentPreview kind={kind} url={url} name={item.file_name}
+      size={item.size_bytes} returnTo={opener} close={() => setPreviewOpen(false)}/>}</Presence>
     <Presence>{confirm&&<Dialog returnTo={phone?actionsRef:undefined} actions="footer" title={t("attach.removeTitle", {name: item.file_name})} context={t("attach.removeWarning")} confirmLabel={t("attach.removePermanently")} confirmVariant="destructive" onClose={()=>setConfirm(false)} onConfirm={()=>{setConfirm(false);setBusy(true);setError(undefined);void controller.removeAttachment(item.id).then(removed).catch(cause=>setError(attachmentFailure(cause))).finally(()=>setBusy(false));}}/>}</Presence>
   </>;
 }

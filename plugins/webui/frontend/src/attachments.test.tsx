@@ -27,7 +27,7 @@ describe("attachments", () => {
     expect(html).toContain('data-tooltip="Attach files · 4 KB each · up to 3"');
     expect(html).toContain('aria-label="Attach files"');
   });
-  it("uses the ordered image/plain-text/download policy", () => {
+  it("classifies common attachments in precedence order", () => {
     expect(attachmentKind({media_type: "image/png", file_name: "a.log"})).toBe("image");
     expect(attachmentKind({media_type: "application/octet-stream", file_name: "a.LOG"})).toBe("text");
     expect(attachmentKind({media_type: "text/html", file_name: "a.html"})).toBe("download");

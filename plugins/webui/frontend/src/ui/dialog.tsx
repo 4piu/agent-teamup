@@ -7,8 +7,8 @@ import {focusLost} from "./focus-return";
 import {captureFocusReturn} from "../focus-keeper";
 import {useClosing, useReleaseClosed} from "../presence";
 
-/** The side panels and the image viewer keep their own layout until their screens are rebuilt; they take no dialog chrome. */
-const panelClass = /\b(details-panel|worker-conversation-panel|conversation-panel|image-viewer)\b/;
+/** The side panels and the viewers keep their own layout until their screens are rebuilt; they take no dialog chrome. */
+const panelClass = /\b(details-panel|worker-conversation-panel|conversation-panel|image-viewer|file-viewer)\b/;
 /** The panels that slide in from the edge rather than appear in the middle. */
 const drawerClass = /\b(details-panel|worker-conversation-panel|conversation-panel)\b/;
 

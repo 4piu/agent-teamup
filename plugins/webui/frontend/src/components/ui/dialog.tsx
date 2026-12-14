@@ -40,7 +40,7 @@ function DialogOverlay({
 
 /**
  * The popup, drawn on a `<dialog>` element that Base UI keeps open and in order (it is not the browser's modal: Base UI traps focus and makes the
- * page behind inert). A dialog is centred by the page's base rule (`.ui-dialog` in shadcn.css); a `panel` (the side panels and the image viewer,
+ * page behind inert). A dialog is centred by the page's base rule (`.ui-dialog` in shadcn.css); a `panel` (the side panels and the viewers,
  * which keep their own layout until their screens are rebuilt) takes no chrome from here.
  */
 function DialogContent({
@@ -53,7 +53,7 @@ function DialogContent({
 }) {
   return (
     <DialogPortal keepMounted>
-      <DialogOverlay className={panel ? (typeof className === "string" && /\bimage-viewer\b/.test(className) ? "z-overlay bg-scrim-strong backdrop-blur-sm" : "z-overlay") : "z-modal"} />
+      <DialogOverlay className={panel ? (typeof className === "string" && /\b(?:image|file)-viewer\b/.test(className) ? "z-overlay bg-scrim-strong backdrop-blur-sm" : "z-overlay") : "z-modal"} />
       <DialogPrimitive.Popup
         render={<dialog />}
         data-slot="dialog-content"

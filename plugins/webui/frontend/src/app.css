@@ -16,6 +16,7 @@
 @import "./usage.css" layer(legacy);
 @import "./worker-conversation.css" layer(legacy);
 @import "./styles.css" layer(legacy);
+@import "./file-viewer.css" layer(legacy);
 @import "./phone.css" layer(legacy);
 
 /* The panel widths are not inherited: a divider drag changes them on the shell alone, so the page's ~5,000 elements are not restyled on every move. They are declared here, outside `@layer legacy` (a rule inside a layer does not register the property), with initial values in px (a registered initial value cannot use rem). */
@@ -25,11 +26,16 @@
 @property --roster-track { syntax: "<length-percentage>"; inherits: false; initial-value: 380px; }
 
 /* dialog and sheet frames share the raised surface with menus and popovers. */
-.ui-dialog:not(.image-viewer), .ui-sheet { background-color: var(--surface-raised); }
+.ui-dialog:not(.image-viewer, .file-viewer), .ui-sheet { background-color: var(--surface-raised); }
+
+.file-viewer-switch .ui-button[aria-pressed="true"] {
+  background: var(--viewer-foreground);
+  color: var(--viewer-bar);
+}
 
 /* Keep controls clear of overlay scrollbars and reserve the classic gutter. */
 /* Frames with their own scrolling body reserve space on that body only. */
-:is(.ui-dialog:not(.image-viewer, .add-agent, .settings-panel, .worker-conversation-panel),
+:is(.ui-dialog:not(.image-viewer, .file-viewer, .add-agent, .settings-panel, .worker-conversation-panel),
     .ui-sheet-body, .settings-body, .add-agent-content, .add-agent-result,
     .worker-conversation-scroller, .worker-panel-tab > .worker-history, .member-card.ui-popover,
     .recipient-choices, .model-picker-list, .agent-checklist) {

@@ -1,0 +1,115 @@
+.file-viewer-backdrop {
+  position: absolute;
+  inset: 0;
+}
+.file-viewer-body {
+  position: absolute;
+  inset: 3.5rem 0 0;
+  display: flex;
+  justify-content: center;
+  min-height: 0;
+  padding: 0 var(--space-6) var(--space-6);
+  pointer-events: none;
+}
+.file-viewer-body > * { pointer-events: auto; }
+.file-viewer-body[data-media] { align-items: center; }
+.file-viewer-panel, .file-viewer-audio {
+  min-width: 0;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--surface-raised);
+  color: var(--foreground);
+}
+.file-viewer-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 120ch;
+  overflow: hidden;
+  font: var(--text-sm)/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.file-viewer-panel[data-formatted] {
+  max-width: 80ch;
+  font: inherit;
+}
+.file-viewer-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-3_5) var(--space-4);
+  overflow-wrap: anywhere;
+}
+.file-viewer-scroll.markdown pre, .file-viewer-scroll.markdown pre code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.file-viewer-scroll.markdown :is(h1, h2, h3, h4, h5, h6) { font-weight: 600; }
+.file-viewer-scroll:focus-visible { outline-offset: -3px; }
+.file-viewer-scroll:not(.markdown) pre {
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.file-viewer-note {
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font: var(--text-sm)/var(--leading-sm) ui-sans-serif, system-ui, sans-serif;
+}
+.file-viewer-state {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  align-content: center;
+  gap: var(--space-2_5);
+  padding: var(--space-4);
+  color: var(--muted-foreground);
+  font: var(--text-sm)/var(--leading-sm) ui-sans-serif, system-ui, sans-serif;
+}
+.file-viewer-state a { min-height: 2rem; padding: 0 var(--space-2_5); }
+.file-viewer-audio {
+  display: grid;
+  gap: var(--space-2_5);
+  width: min(480px, 100%);
+  padding: var(--space-3_5);
+}
+.file-viewer-audio bdi { font-weight: 600; overflow-wrap: anywhere; }
+.file-viewer-audio audio { display: block; width: 100%; }
+.file-viewer-video {
+  width: min(820px, 100%);
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--radius-md);
+  background: black;
+}
+.file-viewer-switch { display: flex; }
+.file-viewer-switch .ui-button { padding-inline: var(--space-2); border-radius: 0; }
+.file-viewer-switch .ui-button:first-child { border-start-start-radius: var(--radius-sm); border-end-start-radius: var(--radius-sm); }
+.file-viewer-switch .ui-button:last-child { border-start-end-radius: var(--radius-sm); border-end-end-radius: var(--radius-sm); }
+.file-viewer-switch .ui-button + .ui-button { border-inline-start: 0; }
+.file-viewer-copy-status:not(:empty) {
+  position: absolute;
+  inset-inline-end: 0;
+  top: calc(100% + var(--space-1));
+  background: var(--viewer-bar);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  .file-viewer-body { inset-block-start: 6.2rem; padding: 0 var(--space-4) var(--space-4); }
+}
+
+.file-viewer-scroll :is(.hljs-keyword, .hljs-selector-tag, .hljs-meta) { color: var(--syntax-keyword); }
+.file-viewer-scroll :is(.hljs-string, .hljs-regexp, .hljs-addition) { color: var(--syntax-string); }
+.file-viewer-scroll :is(.hljs-number, .hljs-literal, .hljs-symbol) { color: var(--syntax-number); }
+.file-viewer-scroll :is(.hljs-title, .hljs-section, .hljs-built_in, .hljs-attr, .hljs-attribute, .hljs-type) { color: var(--syntax-title); }
+.file-viewer-scroll :is(.hljs-comment, .hljs-quote) { color: var(--muted-foreground); font-style: italic; }
+.file-viewer-scroll .hljs-deletion { color: var(--syntax-deleted); }
+.file-viewer-scroll .hljs-emphasis { font-style: italic; }
+.file-viewer-scroll .hljs-strong { font-weight: 700; }

@@ -159,8 +159,8 @@ details[open] > .ui-details-summary > .icon { transform: none; }
 .ui-dialog[data-starting-style],.ui-dialog:not([data-open]){opacity:0;transform:scale(.98)}
 @starting-style{.ui-dialog[data-open]{opacity:0;transform:scale(.98)}}
 .ui-dialog:not([data-open]){transition-duration:var(--duration-fast)}
-.ui-dialog.image-viewer[data-starting-style],.ui-dialog.image-viewer:not([data-open]){transform:none}
-@starting-style{.ui-dialog.image-viewer[data-open]{transform:none}}
+.ui-dialog:is(.image-viewer, .file-viewer)[data-starting-style],.ui-dialog:is(.image-viewer, .file-viewer):not([data-open]){transform:none}
+@starting-style{.ui-dialog:is(.image-viewer, .file-viewer)[data-open]{transform:none}}
 /* The side panels (the worker conversation, a channel's details, the room settings) slide in from the right and back out; the worker conversation from the bottom on a phone. */
 .ui-dialog.drawer[data-starting-style],.ui-dialog.drawer:not([data-open]){opacity:1;transform:translateX(calc(var(--inline-sign) * 100%))}
 @starting-style{.ui-dialog.drawer[data-open]{opacity:1;transform:translateX(calc(var(--inline-sign) * 100%))}}

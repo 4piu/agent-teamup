@@ -1,4 +1,4 @@
-import type {ReactNode} from "react";
+import type {ReactNode, Ref} from "react";
 import {Item, ItemContent, ItemDescription, ItemMedia, ItemTitle} from "@/components/ui/item";
 import {useT} from "../i18n";
 import {Button} from "./button";
@@ -15,6 +15,7 @@ export interface ListRowProps {
   /** Navigation: the primary target is an `<a href>`. `onActivate` makes it a ghost Button; without either it is static text. */
   href?: string;
   onActivate?: () => void;
+  primaryButtonRef?: Ref<HTMLButtonElement>;
   /** Preserve the end of a filename in the shortened title. */
   filenameTitle?: boolean;
   /** Beside the title: `# channel`, a Badge. */
@@ -40,13 +41,13 @@ export interface ListRowProps {
  * stretched over the whole row by `::after`, so a click anywhere activates it; trailing actions are siblings above that area,
  * never nested inside it. Tab reaches the primary target, then each trailing action; the row shows the focus ring.
  */
-export function ListRow({media, title, filenameTitle, href, onActivate, meta, body, summary, footer, time, unread, current, trailing, className, dataAttributes}: ListRowProps) {
+export function ListRow({media, title, filenameTitle, href, onActivate, primaryButtonRef, meta, body, summary, footer, time, unread, current, trailing, className, dataAttributes}: ListRowProps) {
   const t = useT();
   const label = summary ? `${title}: ${firstLine(summary)}` : filenameTitle ? title : undefined;
   const titleNode = filenameTitle || title.length > 40 ? <TruncatedText text={title} filename={filenameTitle} /> : <bdi className="ui-list-name" dir="auto">{title}</bdi>;
   const primary = href !== undefined
     ? <a className="ui-list-primary" href={href} aria-label={label} aria-current={current ? "true" : undefined} onClick={onActivate ? (event) => { event.preventDefault(); onActivate(); } : undefined}>{titleNode}</a>
-    : onActivate ? <Button variant="ghost" className="ui-list-primary hover:bg-transparent" aria-label={label} aria-current={current ? "true" : undefined} onClick={onActivate}>{titleNode}</Button>
+    : onActivate ? <Button ref={primaryButtonRef} variant="ghost" className="ui-list-primary hover:bg-transparent" aria-label={label} aria-current={current ? "true" : undefined} onClick={onActivate}>{titleNode}</Button>
     : <span className="ui-list-primary" aria-label={label}>{titleNode}</span>;
   return <Item render={<li />} size="sm" className={`ui-list-row relative min-w-0 flex-nowrap items-start gap-3 rounded-lg px-3 py-3 hover:bg-(--row-hover) data-current:bg-(--row-hover) focus-within:bg-(--row-hover)${className ? ` ${className}` : ""}`} data-unread={unread || undefined} data-current={current || undefined} {...dataAttributes}>
     {media && <ItemMedia className="ui-list-media">{media}</ItemMedia>}

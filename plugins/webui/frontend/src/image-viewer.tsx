@@ -1,21 +1,15 @@
-import {useEffect, useRef, useState} from "react";
-import {createPortal} from "react-dom";
-import {Icon, IconButton} from "./icons";
-import {Button, Dialog} from "./ui";
+import {useEffect, useRef, useState, type RefObject} from "react";
+import {IconButton} from "./icons";
+import {FileDownload, ViewerFrame} from "./viewer-frame";
 import {FIT, clampScale, doubleTap, drag as dragView, BackdropCloser, isBackdropTap, isDoubleTap, pinch, safariPinch, wheelZoom, DOUBLE_TAP_MS, DOUBLE_TAP_PX, distance, type Point, type View} from "./viewer-gesture";
 import {useClosing} from "./presence";
 import {useT} from "./i18n";
-
-export function FileDownload({url, name}: {url: string; name: string}) {
-  const t = useT();
-  return <a className="icon-button" href={url} download={name} aria-label={t("viewer.download", {name})} data-tooltip={t("viewer.download", {name})}><Icon name="download" /></a>;
-}
 
 // Decision: native modal overlay with pointer/keyboard pan and fit-relative
 // zoom (25–800%). Serves: the owner's image-viewer request. Evidence: the
 // previous popup could not inspect screenshot detail. Alternative: browser
 // zoom changes all controls. Cost: a small transform state; no image library.
-export function ImageViewer({url, name, close}: {url: string; name: string; close: () => void}) {
+export function ImageViewer({url, name, close, returnTo}: {url: string; name: string; close: () => void; returnTo?: RefObject<HTMLElement | null>}) {
   const t = useT();
   const viewport = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -101,15 +95,14 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
   }, [closing]);
   // Lists hide their own row actions until hover. A body portal keeps the
   // viewer out of those selectors and of the drawer's inherited styles.
-  return createPortal(<Dialog open title={name} className="image-viewer" actions="none" onClose={close}>
-    <div className="image-viewer-toolbar">
+  return <ViewerFrame name={name} kind="image" close={close} returnTo={returnTo} toolbar={<>
       <IconButton icon="minus" label={t("viewer.zoomOut")} disabled={unavailable || view.scale <= .25} onClick={() => zoom(1 / 1.25)} />
       <output aria-label={t("viewer.zoom")}>{Math.round(view.scale * 100)}%</output>
       <IconButton icon="plus" label={t("viewer.zoomIn")} disabled={unavailable || view.scale >= 8} onClick={() => zoom(1.25)} />
       <IconButton icon="fit" label={t("viewer.fit")} disabled={unavailable} onClick={fit} />
       <FileDownload url={url} name={name} />
       <IconButton buttonRef={closeButton} data-autofocus icon="close" label={t("viewer.close")} onClick={close} />
-    </div>
+    </>}>
     <div ref={viewport} className="image-viewport" tabIndex={0} role="group" aria-label={t("viewer.view")}
       onKeyDown={(event) => {
         if (unavailable) return;
@@ -146,5 +139,5 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
       {unavailable ? <p role="alert">{t("viewer.unavailable")}</p> : <img src={url} alt={name} draggable={false} onError={() => setUnavailable(true)}
         style={{transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`}} />}
     </div>
-  </Dialog>, document.body);
+  </ViewerFrame>;
 }

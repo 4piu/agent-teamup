@@ -6,7 +6,7 @@ import {copyText} from "./copy-text";
 import type {RoomController} from "./state";
 import type {ConversationItem, Member} from "./types";
 import {renderMarkdown} from "./markdown";
-import {RenderedHTML} from "./message-row";
+import {RenderedHTML} from "./rendered-markdown";
 import {hostOffline, workerActivity, workerBusy} from "./member-row-state";
 import {useWorkers} from "./worker-ui";
 import {WorkerCardCommands} from "./member-runtime";
