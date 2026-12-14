@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"slices"
@@ -20,6 +21,7 @@ import (
 )
 
 const setupUsage = "teamup setup [--from DIR | --core SOURCE] [--plugins LIST|none] [--connect LIST|none] [--yes]"
+const setupFolderStep = "Set up this folder"
 
 var setupConnectors = []string{"claude", "codex", "opencode", "copilot", "antigravity"}
 
@@ -185,7 +187,7 @@ func runSetupWithInput(args []string, input *bufio.Reader, interactive bool) (bo
 	initialized := projectErr == nil
 	out := os.Stdout
 	if !initialized && !isNoProject(projectErr) {
-		return false, printSetupResult(out, "Set up this folder", false, projectErr)
+		return false, printSetupResult(out, setupFolderStep, false, projectErr)
 	}
 	var doc toolchain.Document
 	var pinErr error = os.ErrNotExist
@@ -216,7 +218,7 @@ func runSetupWithInput(args []string, input *bufio.Reader, interactive bool) (bo
 	if !initialized {
 		selected, projectErr = project.Init(ctx, ".")
 	}
-	if err := printSetupResult(out, "Set up this folder", initialized, projectErr); err != nil {
+	if err := printSetupResult(out, setupFolderStep, initialized, projectErr); err != nil {
 		return false, err
 	}
 
@@ -315,7 +317,11 @@ func runSetupPlugin(out io.Writer, step, name string, installed, chosen bool, ru
 func printSetupResult(out io.Writer, step string, alreadyDone bool, err error) error {
 	switch {
 	case err != nil:
-		fmt.Fprintf(out, "× %s: %s\n", step, strings.Join(strings.Fields(err.Error()), " "))
+		reason := err.Error()
+		if step == setupFolderStep {
+			reason = setupFolderFailureReason(err)
+		}
+		fmt.Fprintf(out, "× %s: %s\n", step, strings.Join(strings.Fields(reason), " "))
 		fmt.Fprintln(out, "Setup stopped here. Run teamup again to continue.")
 		return setupFailure{err}
 	case alreadyDone:
@@ -324,6 +330,26 @@ func printSetupResult(out io.Writer, step string, alreadyDone bool, err error) e
 		fmt.Fprintf(out, "√ %s\n", step)
 	}
 	return nil
+}
+
+func setupFolderFailureReason(err error) string {
+	permissionDenied := errors.Is(err, fs.ErrPermission)
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		if permissionDenied {
+			return fmt.Sprintf("can't write in %s (permission denied)", pathErr.Path)
+		}
+		return fmt.Sprintf("can't use %s (%v)", pathErr.Path, pathErr.Err)
+	}
+	var invalid *project.InvalidError
+	if permissionDenied && errors.As(err, &invalid) {
+		return fmt.Sprintf("can't write in %s (permission denied)", invalid.Path)
+	}
+	var conflict *project.ConflictError
+	if errors.As(err, &conflict) {
+		return fmt.Sprintf("two Teamup setups apply here: %s and %s. Remove the one you don't use", conflict.FirstPath, conflict.SecondPath)
+	}
+	return strings.TrimPrefix(err.Error(), "project: ")
 }
 
 func setupChild(args ...string) error {

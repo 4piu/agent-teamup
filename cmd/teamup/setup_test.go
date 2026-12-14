@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -304,6 +306,60 @@ func TestSetupPluginSteps(t *testing.T) {
 			(tc.run && !slices.Equal(argv, []string{"install", "webui@latest"})) || (!tc.run && argv != nil) {
 			t.Errorf("step gave %q, argv %q, error %v", out.String(), argv, err)
 		}
+	}
+}
+
+func TestSetupFolderFailureWords(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		step   string
+		err    error
+		reason string
+	}{
+		{
+			name: "permission refusal",
+			step: "Set up this folder",
+			err: &project.InvalidError{Path: "project", Err: &fs.PathError{
+				Op: "mkdir", Path: "project/.teamup", Err: fs.ErrPermission,
+			}},
+			reason: "can't write in project/.teamup (permission denied)",
+		},
+		{
+			name:   "another filesystem failure",
+			step:   "Set up this folder",
+			err:    &fs.PathError{Op: "open", Path: "project file", Err: errors.New("no space left on device")},
+			reason: "can't use project file (no space left on device)",
+		},
+		{
+			name:   "conflicting setups",
+			step:   "Set up this folder",
+			err:    fmt.Errorf("discover: %w", &project.ConflictError{FirstPath: "first path", SecondPath: "second path"}),
+			reason: "two Teamup setups apply here: first path and second path. Remove the one you don't use",
+		},
+		{
+			name:   "other error joins whitespace",
+			step:   "Set up this folder",
+			err:    errors.New("project: folder\n\tname is invalid"),
+			reason: "folder name is invalid",
+		},
+		{
+			name:   "another step keeps its reason",
+			step:   "Install Teamup",
+			err:    errors.New("project: release not found"),
+			reason: "project: release not found",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			err := printSetupResult(&out, tc.step, false, tc.err)
+			want := "× " + tc.step + ": " + tc.reason + "\nSetup stopped here. Run teamup again to continue.\n"
+			if out.String() != want {
+				t.Errorf("output = %q, want %q", out.String(), want)
+			}
+			if failure, ok := err.(setupFailure); !ok || failure.error != tc.err {
+				t.Errorf("error = %v, want setupFailure carrying %v", err, tc.err)
+			}
+		})
 	}
 }
 
