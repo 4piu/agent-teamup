@@ -28,9 +28,40 @@
 /* dialog and sheet frames share the raised surface with menus and popovers. */
 .ui-dialog:not(.image-viewer, .file-viewer), .ui-sheet { background-color: var(--surface-raised); }
 
-.file-viewer-switch .ui-button[aria-pressed="true"] {
-  background: var(--viewer-foreground);
+/* Keep the viewer's own panel inset and toolbar colors above the button utilities. */
+.file-viewer-scroll { padding: var(--space-3_5) var(--space-4); }
+.file-viewer .image-viewer-toolbar :is(button, .icon-button) {
+  border: 1px solid var(--viewer-border);
+  background-color: transparent;
+  color: var(--viewer-foreground);
+  height: 2rem;
+  min-width: 2rem;
+}
+.file-viewer .image-viewer-toolbar :is(button, .icon-button):hover {
+  background-color: var(--viewer-hover);
+}
+.file-viewer .image-viewer-toolbar .file-viewer-switch .ui-button {
+  padding-inline: var(--space-2);
+  border-radius: 0;
+}
+.file-viewer .image-viewer-toolbar .file-viewer-switch .ui-button:first-child {
+  border-start-start-radius: var(--radius-sm);
+  border-end-start-radius: var(--radius-sm);
+}
+.file-viewer .image-viewer-toolbar .file-viewer-switch .ui-button:last-child {
+  border-start-end-radius: var(--radius-sm);
+  border-end-end-radius: var(--radius-sm);
+  margin-inline-start: -1px;
+}
+.file-viewer .image-viewer-toolbar .file-viewer-switch .ui-button[aria-pressed="true"] {
+  background-color: var(--viewer-foreground);
   color: var(--viewer-bar);
+}
+@media (max-width: 640px) {
+  .file-viewer .image-viewer-toolbar :is(button, .icon-button) {
+    height: 2.75rem;
+    min-width: 2.75rem;
+  }
 }
 
 /* Keep controls clear of overlay scrollbars and reserve the classic gutter. */

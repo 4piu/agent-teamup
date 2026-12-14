@@ -37,7 +37,6 @@
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: var(--space-3_5) var(--space-4);
   overflow-wrap: anywhere;
 }
 .file-viewer-scroll.markdown pre, .file-viewer-scroll.markdown pre code {
@@ -71,7 +70,6 @@
   color: var(--muted-foreground);
   font: var(--text-sm)/var(--leading-sm) ui-sans-serif, system-ui, sans-serif;
 }
-.file-viewer-state a { min-height: 2rem; padding: 0 var(--space-2_5); }
 .file-viewer-audio {
   display: grid;
   gap: var(--space-2_5);
@@ -88,10 +86,6 @@
   background: black;
 }
 .file-viewer-switch { display: flex; }
-.file-viewer-switch .ui-button { padding-inline: var(--space-2); border-radius: 0; }
-.file-viewer-switch .ui-button:first-child { border-start-start-radius: var(--radius-sm); border-end-start-radius: var(--radius-sm); }
-.file-viewer-switch .ui-button:last-child { border-start-end-radius: var(--radius-sm); border-end-end-radius: var(--radius-sm); }
-.file-viewer-switch .ui-button + .ui-button { border-inline-start: 0; }
 .file-viewer-copy-status:not(:empty) {
   position: absolute;
   inset-inline-end: 0;
