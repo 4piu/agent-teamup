@@ -17,13 +17,13 @@ function setup() {
   const auto = new AutoAway(clock,send);auto.observe(status("available"));auto.configure(5);
   return {auto,send,write};
 }
-it("Never suppresses restoration as well as away", async () => {
+it("Never stops only the idle timer: activity is still reported and no status is sent", async () => {
   const {auto,send} = setup();auto.observe(status("away",true));auto.configure(0);auto.activity();
-  await vi.advanceTimersByTimeAsync(600_000);expect(send).not.toHaveBeenCalled();auto.stop();
+  await vi.advanceTimersByTimeAsync(3_600_000);expect(send).not.toHaveBeenCalled();auto.stop();
 });
-it("activity in another tab restores automatic away", async () => {
+it("activity in another tab sends no status", async () => {
   const {auto,send} = setup();auto.observe(status("away",true));auto.sharedActivity();
-  await Promise.resolve();expect(send).toHaveBeenCalledWith("available",expect.any(AbortSignal));auto.stop();
+  await vi.advanceTimersByTimeAsync(0);expect(send).not.toHaveBeenCalled();auto.stop();
 });
 it("coalesces consecutive pointer events and publishes the final activity", () => {
   const {auto,write} = setup();auto.activity();vi.advanceTimersByTime(20);auto.activity();

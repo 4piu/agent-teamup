@@ -29,19 +29,20 @@ it("coalesces a burst into immediate and trailing writes of the latest activity"
   await vi.advanceTimersByTimeAsync(100);machine.activity();machine.stop();
   await vi.advanceTimersByTimeAsync(900);expect(writes.mock.calls).toEqual([[100_000],[100_900],[101_100]]);
 });
-it("restores automatic Available immediately while an activity write is queued", async () => {
-  const {machine, writes, send} = setup();machine.activity();
+it("activity while the room shows an automatic away reports and shares it, and sends no status", async () => {
+  const {machine, writes, send, report} = setup();machine.activity();
   await vi.advanceTimersByTimeAsync(100);machine.observe(status("away",true));machine.activity();
-  expect(send).toHaveBeenCalledWith("available",expect.any(AbortSignal));expect(writes).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(send).not.toHaveBeenCalled();expect(report).toHaveBeenCalledTimes(1);expect(writes).toHaveBeenCalledTimes(1);
   await vi.advanceTimersByTimeAsync(900);expect(writes).toHaveBeenLastCalledWith(100_100);machine.stop();
 });
-it("marks idle away and restores only on real activity", async () => {
+it("marks idle away, and activity afterwards sends no status", async () => {
   const {machine, send} = setup();
   await vi.advanceTimersByTimeAsync(299_999); expect(send).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1); expect(send).toHaveBeenCalledWith("away", expect.any(AbortSignal), 5);
   machine.observe(status("away", true));
   expect(send).toHaveBeenCalledTimes(1);
-  machine.activity(); await Promise.resolve(); expect(send).toHaveBeenLastCalledWith("available", expect.any(AbortSignal));
+  machine.activity(); await vi.advanceTimersByTimeAsync(0); expect(send).toHaveBeenCalledTimes(1);
   machine.stop();
 });
 it("manual busy and manual away are never automatically changed", async () => {
@@ -68,11 +69,30 @@ it("changing the interval aborts and ignores an old result; rendering does not r
   machine.observe(status("away", true)); expect(send).toHaveBeenCalledTimes(1);
   machine.activity(); await Promise.resolve(); expect(send).toHaveBeenCalledTimes(1); machine.stop();
 });
-it("activity during an in-flight away restores after it settles, not before", async () => {
-  const {machine, send} = setup(); let finish!: (value: HumanStatus) => void;
+it("activity while this tab's automatic away is unanswered reports only: nothing is cancelled and no status is sent", async () => {
+  const {machine, send, report} = setup(); let finish!: (value: HumanStatus) => void;
   send.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  await vi.advanceTimersByTimeAsync(300_000); machine.activity(); expect(send).toHaveBeenCalledTimes(1);
-  finish(status("away", true)); await Promise.resolve(); expect(send).toHaveBeenLastCalledWith("available", expect.any(AbortSignal)); machine.stop();
+  await vi.advanceTimersByTimeAsync(300_000);
+  const signal = send.mock.calls[0][1]; const reports = report.mock.calls.length;
+  machine.activity(); await vi.advanceTimersByTimeAsync(0);
+  expect(report).toHaveBeenCalledTimes(reports + 1); expect(send).toHaveBeenCalledTimes(1); expect(signal.aborted).toBe(false);
+  finish(status("away", true)); await vi.advanceTimersByTimeAsync(0);
+  expect(send).toHaveBeenCalledTimes(1); machine.stop();
+});
+it("with the interval Never, no away is sent and activity still reports", async () => {
+  const {machine, send, report} = setup(); machine.configure(0);
+  await vi.advanceTimersByTimeAsync(3_600_000); expect(send).not.toHaveBeenCalled();
+  machine.observe(status("away", true)); machine.activity(); await vi.advanceTimersByTimeAsync(0);
+  expect(report).toHaveBeenCalledTimes(1); expect(send).not.toHaveBeenCalled(); machine.stop();
+});
+it("a failed report does not hold back the next: the next activity reports at once", async () => {
+  const {machine, report} = setup(); report.mockRejectedValueOnce(new Error("down"));
+  machine.activity(); await vi.advanceTimersByTimeAsync(1000);
+  expect(report).toHaveBeenCalledTimes(1);
+  machine.activity(); await vi.advanceTimersByTimeAsync(0);
+  expect(report).toHaveBeenCalledTimes(2);
+  machine.activity(); await vi.advanceTimersByTimeAsync(0);
+  expect(report).toHaveBeenCalledTimes(2); machine.stop();
 });
 it("failed automatic requests have no retry timer, and stop retires callbacks", async () => {
   const {machine, send} = setup(); send.mockRejectedValueOnce(new Error("down"));

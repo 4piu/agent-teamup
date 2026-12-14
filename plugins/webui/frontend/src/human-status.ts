@@ -14,7 +14,7 @@ export interface AwayClock {report(): Promise<void>; now(): number; later(callba
 // connections, not activity. Cost: best-effort across devices; no core lock.
 export class AutoAway {
   private timer?: number;
-  private pending?: {state: HumanStatusState; abort: AbortController};
+  private pending?: {state: "away"; abort: AbortController};
   private epoch = 0;
   private minutes = 0;
   private status?: HumanStatus;
@@ -23,31 +23,30 @@ export class AutoAway {
   private activityWrite?: number;
   private lastReport?: number;
   private trailingReport?: number;
-  private restore = false;
   private stopped = false;
   constructor(private readonly clock: AwayClock, private readonly send: (state: HumanStatusState, signal: AbortSignal, idleMinutes?: number) => Promise<HumanStatus>) {
     this.lastActivity = clock.now();
   }
   configure(minutes: number) {
-    this.epoch++; this.pending?.abort.abort(); this.pending = undefined; this.restore = false;
+    this.epoch++; this.pending?.abort.abort(); this.pending = undefined;
     this.minutes = minutes; this.arm();
   }
   observe(status?: HumanStatus | null) {
     if (this.status?.state === status?.state && this.status?.automatic === status?.automatic && this.status?.updated_at === status?.updated_at) return;
     this.status = status ?? undefined; this.arm();
   }
-  sharedActivity() { this.restoreOnActivity(); this.arm(); }
+  sharedActivity() { this.arm(); }
   activity() {
     if (this.stopped) return;
     this.lastActivity = this.clock.now();
     this.reportActivity();
     this.shareActivity();
-    this.restoreOnActivity();
     this.arm();
   }
   // One report to the room at once, then at most one a minute; the latest
   // activity is always reported by the trailing one. A failed report is not
-  // retried: the next activity reports again.
+  // retried and does not count toward the minute: the next activity reports at once.
+  // The room restores an automatic Away when it records activity, so the page sends no status for it.
   private reportActivity() {
     const now = this.clock.now();
     if (this.lastReport === undefined || now - this.lastReport >= 60_000) {
@@ -58,8 +57,9 @@ export class AutoAway {
     }
   }
   private sendReport() {
-    this.lastReport = this.clock.now();
-    this.clock.report().catch(() => { /* the next activity reports again */ });
+    const before = this.lastReport, sentAt = this.clock.now();
+    this.lastReport = sentAt;
+    this.clock.report().catch(() => { if (this.lastReport === sentAt) this.lastReport = before; });
   }
   private shareActivity() {
     const now = this.clock.now();
@@ -76,11 +76,6 @@ export class AutoAway {
       }, this.lastActivityWrite + 1000 - now);
     }
   }
-  private restoreOnActivity() {
-    if (this.stopped || !this.minutes) return;
-    if (this.pending?.state === "away") this.restore = true;
-    else if (!this.pending && this.status?.state === "away" && this.status.automatic) this.request("available");
-  }
   // A queued storage-only write completes at its deadline so the final
   // activity is shared without an early extra write. It sends no request.
   stop() { this.stopped = true; if (this.trailingReport !== undefined) this.clock.cancel(this.trailingReport); this.trailingReport = undefined; this.epoch++; this.pending?.abort.abort(); if (this.timer !== undefined) this.clock.cancel(this.timer); }
@@ -95,25 +90,24 @@ export class AutoAway {
       // Check again at the boundary: a tab's latest shared activity can
       // arrive after this timer was armed, even before its storage event.
       if (this.clock.now() < Math.max(this.lastActivity, Math.min(this.clock.now(), this.clock.readActivity())) + this.minutes * 60000) this.arm();
-      else this.request("away");
+      else this.requestAway();
     }, remaining);
   }
   private retryAfter(ms: number) {
     if (this.timer !== undefined) this.clock.cancel(this.timer);
     this.timer = this.clock.later(() => { this.timer = undefined; this.arm(); }, ms);
   }
-  private request(state: HumanStatusState) {
+  private requestAway() {
     const epoch = this.epoch, abort = new AbortController();
-    this.pending = {state, abort};
-    void (state === "away" ? this.send(state, abort.signal, this.minutes) : this.send(state, abort.signal)).then((status) => {
+    this.pending = {state: "away", abort};
+    void this.send("away", abort.signal, this.minutes).then((status) => {
       if (epoch !== this.epoch || this.stopped) return;
       this.status = status;
       this.pending = undefined;
-      if (this.restore && status.state === "away" && status.automatic) { this.restore = false; this.request("available"); }
-      else { this.restore = false; this.arm(); }
+      this.arm();
     }).catch((error) => {
       if (epoch !== this.epoch || this.stopped) return;
-      this.pending = undefined; this.restore = false;
+      this.pending = undefined;
       // The room saw this person active in another browser: wait for the time it names.
       const wait = activeElsewhere(error);
       if (wait !== undefined) { this.retryAfter(wait); return; }
