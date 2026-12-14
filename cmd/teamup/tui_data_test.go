@@ -39,7 +39,7 @@ func TestMenuRendersCommandJSON(t *testing.T) {
 			{Contains: "agent history pending --limit 1 --json"},
 			{Contains: "agent hosts --json"},
 			{Contains: "plugin list --json", Output: `{"plugins":[{"plugin_id":"teamup.webui","component_kind":"client","observed_version":"1.0.0","source_kind":"release"}]}`},
-			{Contains: "version --json", Output: `{"manager":{"version":"v1.0.0","channel":"dev"}}`},
+			{Contains: "version --json", Output: `{"manager":{"version":"1.0.0","channel":"dev"}}`},
 		},
 	})
 	command := m.requestRefresh()
@@ -52,7 +52,7 @@ func TestMenuRendersCommandJSON(t *testing.T) {
 		{agentsTab, []string{"JSON Agent", "Idle", "fixture-model", "Pending Helper", "Creating…"}},
 		{settingsTab, []string{"Room name", "JSON room"}},
 		{pluginsTab, []string{"Web UI", "Running on 0.0.0.0:8123", "1.0.0", "update to 2.0.0"}},
-		{helpTab, []string{"v1.0.0 (dev)", "1.0.0 → 2.0.0"}},
+		{helpTab, []string{"1.0.0 (dev) · this room runs 1.0.0", "Update to 2.0.0", "2.0.0 available"}},
 	} {
 		m.tab = test.tab
 		menuContains(t, m.View(), test.phrases...)

@@ -31,6 +31,8 @@ const updateProceed = byte(1)
 var errUpdateAlreadyReported = errors.New("the updated teamup command reported an update failure")
 var errUpdateInterrupted = errors.New("the update was interrupted; run teamup update again")
 
+type updateCheckUsageError struct{ usageError }
+
 func updateExitStatus(err error, stderr io.Writer) int {
 	if err == nil {
 		return 0
@@ -38,7 +40,7 @@ func updateExitStatus(err error, stderr io.Writer) int {
 	if !errors.Is(err, errUpdateAlreadyReported) && !errors.Is(err, errUpdateInterrupted) {
 		_, _ = fmt.Fprintf(stderr, "teamup: %v\n", err)
 	}
-	var invalid usageError
+	var invalid updateCheckUsageError
 	if errors.As(err, &invalid) {
 		return 2
 	}
@@ -55,10 +57,10 @@ func updateExitStatus(err error, stderr io.Writer) int {
 func runUpdate(args []string) error {
 	if slices.Contains(args, "--check") {
 		if slices.Contains(args, "--channel") {
-			return usageError("--check takes no --channel; choose the channel with teamup channel")
+			return updateCheckUsageError{"--check takes no --channel; choose the channel with teamup channel"}
 		}
 		if len(args) != 1 {
-			return usageError(updateUsage)
+			return updateCheckUsageError{updateUsage}
 		}
 		return runUpdateCheck()
 	}
