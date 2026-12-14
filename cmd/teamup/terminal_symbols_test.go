@@ -3,12 +3,13 @@ package main
 import (
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -53,30 +54,6 @@ func inWGL4(r rune) bool {
 	return false
 }
 
-// joinedStrings returns the value of a concatenation of string literals, so a
-// character spelled as separate escaped bytes is seen as one.
-func joinedStrings(expr ast.Expr) (string, bool) {
-	switch node := expr.(type) {
-	case *ast.BasicLit:
-		if node.Kind != token.STRING {
-			return "", false
-		}
-		value, err := strconv.Unquote(node.Value)
-		return value, err == nil
-	case *ast.BinaryExpr:
-		if node.Op != token.ADD {
-			return "", false
-		}
-		left, ok := joinedStrings(node.X)
-		if !ok {
-			return "", false
-		}
-		right, ok := joinedStrings(node.Y)
-		return left + right, ok
-	}
-	return "", false
-}
-
 // symbolProblems reports every character the launcher's strings print outside
 // ASCII and WGL4, as "file: U+XXXX 'c'", once per file and character.
 func symbolProblems(t *testing.T, dir string) []string {
@@ -86,41 +63,51 @@ func symbolProblems(t *testing.T, dir string) []string {
 		t.Fatal(err)
 	}
 	found := map[string]bool{}
+	fset := token.NewFileSet()
+	var parsed []*ast.File
+	names := map[*ast.File]string{}
 	for _, file := range files {
 		if strings.HasSuffix(file, "_test.go") {
 			continue
 		}
-		tree, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+		tree, err := parser.ParseFile(fset, file, nil, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
+		parsed = append(parsed, tree)
+		names[tree] = filepath.Base(file)
+	}
+	// Constant values come from the type checker, so every spelling of a
+	// string (escapes, concatenation, string(rune(n)), named constants) is seen
+	// as the text it prints. Unresolved imports don't stop it evaluating them.
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}}
+	conf := types.Config{Error: func(error) {}}
+	_, _ = conf.Check("main", fset, parsed, info)
+	for _, tree := range parsed {
+		name := names[tree]
 		check := func(value string) {
 			for i := 0; i < len(value); {
 				r, size := utf8.DecodeRuneInString(value[i:])
 				i += size
 				if r > 0x7F && (r == utf8.RuneError && size == 1 || !inWGL4(r)) {
-					found[fmt.Sprintf("%s: %c (U+%04X)", filepath.Base(file), r, r)] = true
+					found[fmt.Sprintf("%s: %c (U+%04X)", name, r, r)] = true
 				}
 			}
 		}
 		ast.Inspect(tree, func(n ast.Node) bool {
-			switch node := n.(type) {
-			case *ast.BasicLit:
-				switch node.Kind {
-				case token.STRING:
-					if value, err := strconv.Unquote(node.Value); err == nil {
-						check(value)
-					}
-				case token.CHAR:
-					if r, _, _, err := strconv.UnquoteChar(node.Value[1:len(node.Value)-1], '\''); err == nil {
-						check(string(r))
-					}
+			expr, ok := n.(ast.Expr)
+			if !ok {
+				return true
+			}
+			if lit, ok := expr.(*ast.BasicLit); ok && lit.Kind == token.CHAR {
+				if value, ok := constant.Int64Val(constant.ToInt(constant.MakeFromLiteral(lit.Value, lit.Kind, 0))); ok {
+					check(string(rune(value)))
 				}
-			case *ast.BinaryExpr:
-				if value, ok := joinedStrings(node); ok {
-					check(value)
-					return false
-				}
+				return true
+			}
+			if tv, ok := info.Types[expr]; ok && tv.Value != nil && tv.Value.Kind() == constant.String {
+				check(constant.StringVal(tv.Value))
+				return false
 			}
 			return true
 		})
@@ -144,44 +131,39 @@ func TestLauncherPrintsOnlyCharactersEveryTerminalFontDraws(t *testing.T) {
 // The guard names the character and the file, however the character is
 // spelled, and accepts every symbol the menu uses.
 func TestSymbolGuardNamesTheCharacterAndFile(t *testing.T) {
-	spellings := map[string]string{
-		"direct":      "var marker = \"\u25b8 \"",
-		"unicode":     "var marker = \"\\u25b8 \"",
-		"rune":        "var marker = string('\u25b8')",
-		"rune escape": "var marker = string('\\u25b8')",
-		"bytes":       "var marker = \"\\xe2\" + \"\\x96\" + \"\\xb8\"",
-		"raw":         "var marker = `\u25b8`",
-		"replacement": "var marker = \"\\ufffd\"",
-		"one operand": "var marker = \"x\" + \"\\u2603\"",
-		"private use": "var marker = \"\\uf001\"",
+	cases := []struct{ name, line, want string }{
+		{"direct", "var marker = \"\u25b8 \"", "U+25B8"},
+		{"unicode", "var marker = \"\\u25b8 \"", "U+25B8"},
+		{"rune", "var marker = string('\u25b8')", "U+25B8"},
+		{"rune escape", "var marker = string('\\u25b8')", "U+25B8"},
+		{"rune conversion", "var marker = string(rune(0x25B8))", "U+25B8"},
+		{"bytes", "var marker = \"\\xe2\" + \"\\x96\" + \"\\xb8\"", "U+25B8"},
+		{"bytes in parentheses", "var marker = \"\\xe2\" + (\"\\x96\" + \"\\xb8\")", "U+25B8"},
+		{"named constant", "const raw = \"\\xe2\\x96\\xb8\"\nvar marker = raw", "U+25B8"},
+		{"raw", "var marker = `\u25b8`", "U+25B8"},
+		{"replacement", "var marker = \"\\ufffd\"", "U+FFFD"},
+		{"one operand", "var marker = \"x\" + \"\\u2603\"", "U+2603"},
+		{"private use", "var marker = \"\\uf001\"", "U+F001"},
+		{"split bytes of a listed character", "var marker = \"\\xc4\" + (\"\\x80\")", ""},
+		{"listed characters", "var fine = \"\\u203a \\u25ba \\u25bc \\u221a \\u00d7 \\u25cb \\u0100 \\ufb01\"", ""},
 	}
-	for name, line := range spellings {
-		t.Run(name, func(t *testing.T) {
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
-			source := "package main\n\n" + line + "\n"
-			if err := os.WriteFile(filepath.Join(dir, "menu.go"), []byte(source), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "menu.go"), []byte("package main\n\n"+c.line+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			problems := symbolProblems(t, dir)
-			if len(problems) == 0 || !strings.Contains(problems[0], "menu.go") {
-				t.Fatalf("problems = %q, want one naming menu.go", problems)
+			if c.want == "" {
+				if len(problems) != 0 {
+					t.Fatalf("problems = %q, want none", problems)
+				}
+				return
+			}
+			if len(problems) != 1 || !strings.HasPrefix(problems[0], "menu.go: ") || !strings.Contains(problems[0], "("+c.want+")") {
+				t.Fatalf("problems = %q, want exactly one naming menu.go and %s", problems, c.want)
 			}
 		})
-	}
-	dir := t.TempDir()
-	source := "package main\n\nvar fine = \"\u203a \u25ba \u25bc \u221a \u00d7 \u25cb \u0100 \ufb01\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "menu.go"), []byte(source), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if problems := symbolProblems(t, dir); len(problems) != 0 {
-		t.Fatalf("problems = %q, want none", problems)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "menu.go"), []byte("package main\n\nvar marker = \"\u25b8 \"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	problems := symbolProblems(t, dir)
-	if len(problems) != 1 || !strings.Contains(problems[0], "menu.go") || !strings.Contains(problems[0], "\u25b8") || !strings.Contains(problems[0], "25B8") {
-		t.Fatalf("problems = %q, want one naming the file and U+25B8", problems)
 	}
 }
 
