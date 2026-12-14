@@ -31,12 +31,13 @@ it.each(["connecting","lost","terminal"] as const)("own profile is Offline durin
  expect(node.querySelector('.profile-label small')?.textContent).toBe("Offline");
  expect(node.querySelector('.declared-status-dot')?.getAttribute('data-status')).toBe("offline");
 });
-it("keeps automatic away visible in the connected user's own profile", () => {
+it.each([[true, "Away (automatic) · Online"], [false, "Away · Online"]])("own profile line stays one pill and the tooltip says when away was automatic (automatic: %s)", (automatic, title) => {
   const human: Member = {...member, kind: "human", presence: "online",
-    human_status: {state: "away", automatic: true, updated_at: "2026-10-30T00:00:00Z"}};
+    human_status: {state: "away", automatic, updated_at: "2026-10-30T00:00:00Z"}};
   const node = dom(renderToStaticMarkup(<HumanProfile member={human} connection="connected"
     choices={{minutes: 10, set: () => {}, choose: async () => {}, changing: false}} />));
-  expect(node.querySelector(".profile-label small")?.textContent).toBe("Online · Away (automatic)");
+  expect(node.querySelector(".profile-label small")?.textContent).toBe("Online · Away");
+  expect(node.querySelector(".profile-status-button")?.getAttribute("title")).toBe(title);
 });
 it("secondary dialog styling cannot override a destructive action",()=>{
  const css=readFileSync("frontend/src/dialog-controls.css","utf8");

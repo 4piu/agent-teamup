@@ -1334,7 +1334,7 @@
   "state.resolveChannel": "Resuelve la creación exacta de canal anterior antes de crear otro canal.",
   "state.resolveMessage": "Resuelve el envío exacto de mensaje anterior antes de enviar otro mensaje.",
   "state.sending": "Enviando el mensaje…",
-  "status.automaticNote": " (automático)",
+  "status.automaticStatus": "{{status}} (automático)",
   "status.awayAfter": "Ausente tras inactividad",
   "status.awayHint": "Sin actividad de teclado, puntero ni foco",
   "status.awayHour": "1 hora",

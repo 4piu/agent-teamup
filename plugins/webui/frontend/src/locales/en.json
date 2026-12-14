@@ -1306,7 +1306,7 @@
   "state.resolveChannel": "Resolve the previous exact channel creation before creating another channel.",
   "state.resolveMessage": "Resolve the previous exact message submission before sending another message.",
   "state.sending": "Sending the message…",
-  "status.automaticNote": " (automatic)",
+  "status.automaticStatus": "{{status}} (automatic)",
   "status.awayAfter": "Away after idle",
   "status.awayHint": "Without keyboard, pointer or focus activity",
   "status.awayHour": "1 hour",

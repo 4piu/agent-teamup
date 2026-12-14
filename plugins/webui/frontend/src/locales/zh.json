@@ -1278,7 +1278,7 @@
   "state.resolveChannel": "创建另一个频道前，先处理之前的精确频道创建。",
   "state.resolveMessage": "发送另一条消息前，先处理之前的精确消息提交。",
   "state.sending": "正在发送消息…",
-  "status.automaticNote": " (自动)",
+  "status.automaticStatus": "{{status}} (自动)",
   "status.awayAfter": "闲置后设为离开",
   "status.awayHint": "无键盘、指针或焦点活动",
   "status.awayHour": "1 小时",

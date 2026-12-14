@@ -1418,7 +1418,7 @@
   "state.resolveChannel": "احسم عملية إنشاء القناة السابقة نفسها قبل إنشاء قناة أخرى.",
   "state.resolveMessage": "احسم عملية إرسال الرسالة السابقة نفسها قبل إرسال رسالة أخرى.",
   "state.sending": "جار إرسال الرسالة…",
-  "status.automaticNote": " (تلقائي)",
+  "status.automaticStatus": "{{status}} (تلقائي)",
   "status.awayAfter": "بعيد بعد الخمول",
   "status.awayHint": "دون نشاط من لوحة المفاتيح أو المؤشر أو التركيز",
   "status.awayHour": "ساعة واحدة",

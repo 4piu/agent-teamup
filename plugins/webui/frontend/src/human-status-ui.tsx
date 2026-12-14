@@ -31,17 +31,18 @@ export function HumanProfile({member, choices, connection}: {member: Member; cho
   const online = !lost && member.presence === "online";
   const presence = online ? t("status.online") : t("status.offline");
   const seen = member.presence === "offline" ? member.last_online_at : undefined;
+  const statusWord = !status ? t("status.unavailable") : status.automatic ? t("status.automaticStatus", {status: statusLabel(status.state)}) : statusLabel(status.state);
   const declared = status ? ` · ${statusLabel(status.state)}` : "";
   return <div className="human-profile">
     <Popover label={t("status.choose")} side="top" align="start" className="status-popover" collisionBoundary={boundary} open={open} onOpenChange={setOpen}
       trigger={<Button variant="ghost" ref={trigger} type="button" className="profile-status-button" aria-label={t("status.yours")} data-status={status?.state}
-        disabled={!status || choices.changing} title={`${status ? statusLabel(status.state) : t("status.unavailable")} · ${presence}`}>
+        disabled={!status || choices.changing} title={`${statusWord} · ${presence}`}>
         <span className="profile-picture"><Avatar memberID={member.id} size={32} /><i className="declared-status-dot" data-status={online ? status?.state : "offline"} aria-hidden="true" /></span>
         <span className="profile-label"><strong dir="auto" title={member.display_name}>{member.display_name}</strong>
           <small>{lost ? t("status.offline") : <><span className="member-presence">
             <Badge>{seen ? presence : presence + declared}</Badge>
             {seen && <> · {t("status.lastSeen")} <Time value={seen}/>{declared}</>}
-          </span>{status?.automatic ? t("status.automaticNote") : ""}</>}</small>
+          </span></>}</small>
         </span>
       </Button>}>
       {(["available", "busy", "away"] as const).map((state) => <Button variant="ghost" type="button" key={state} className="status-choice" aria-pressed={status?.state === state && !status.automatic}

@@ -1334,7 +1334,7 @@
   "state.resolveChannel": "Réglez la création de canal précédente avant de créer un autre canal.",
   "state.resolveMessage": "Réglez l'envoi de message précédent avant d'envoyer un autre message.",
   "state.sending": "Envoi du message…",
-  "status.automaticNote": " (automatique)",
+  "status.automaticStatus": "{{status}} (automatique)",
   "status.awayAfter": "Absent après inactivité",
   "status.awayHint": "Sans activité au clavier, au pointeur ni de focus",
   "status.awayHour": "1 heure",
