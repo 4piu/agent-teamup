@@ -7,6 +7,7 @@ import (
 	"errors"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/conversation"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
 	"log"
 	"os"
@@ -559,7 +560,7 @@ func (a *Adapter) DeleteSession(ctx context.Context, s adapter.Subject) error {
 		if err != nil {
 			return err
 		}
-		defer adapter.CloseTemporaryServer(ctx, n.Close)
+		defer nativeprocess.WaitForCleanup(ctx, func() { _ = n.Close(ctx) })
 	}
 	return n.DeleteSession(ctx, s.Value)
 }

@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"github.com/gorilla/websocket"
 )
 
@@ -190,4 +191,54 @@ func TestLaunchUnixCarriesTheUsageHooks(t *testing.T) {
 	if controller.usage == nil || controller.usageUnauthorized == nil {
 		t.Fatal("the launch dropped a usage hook")
 	}
+}
+
+func TestLaunchStartupDeadlineStillReapsProcess(t *testing.T) {
+	dir := t.TempDir()
+	executable := filepath.Join(dir, "never-ready")
+	const script = `#!/bin/sh
+trap '' TERM
+printf "%s" "${2#unix://}" > endpoint
+while :; do :; done
+`
+	if err := os.WriteFile(executable, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const startupLimit = 500 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), startupLimit)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	_, err := LaunchUnix(ctx, LaunchOptions{
+		Executable: executable,
+		Directory:  dir,
+		CloseGrace: time.Second,
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("launch = %v, want deadline exceeded", err)
+	}
+	if overrun := time.Since(deadline); overrun > 250*time.Millisecond {
+		t.Errorf("launch waited %v after its startup deadline", overrun)
+	}
+	identity, ok := nativeprocess.FailedLaunchIdentity(err)
+	if !ok {
+		t.Fatal("launch failure lost the started process identity")
+	}
+	socket, err := os.ReadFile(filepath.Join(dir, "endpoint"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimeDir := filepath.Dir(string(socket))
+	cleanupDeadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(cleanupDeadline) {
+		absent, err := nativeprocess.LocalObserver().Absent(identity)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, statErr := os.Stat(runtimeDir)
+		if absent && errors.Is(statErr, os.ErrNotExist) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("Codex failed launch left native resources behind")
 }

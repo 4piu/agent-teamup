@@ -17,6 +17,7 @@ import (
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"github.com/google/uuid"
 )
 
@@ -728,7 +729,7 @@ func (a *Adapter) disposition(ctx context.Context, s adapter.Subject, archive bo
 		if err != nil {
 			return nativeMessage(err)
 		}
-		defer adapter.CloseTemporaryServer(ctx, n.Close)
+		defer nativeprocess.WaitForCleanup(ctx, func() { _ = n.Close(ctx) })
 	}
 	if archive {
 		return nativeMessage(n.ArchiveThread(ctx, s.Value))

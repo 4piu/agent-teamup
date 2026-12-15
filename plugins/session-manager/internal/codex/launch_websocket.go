@@ -93,20 +93,22 @@ func LaunchUnix(ctx context.Context, options LaunchOptions) (_ *Controller, laun
 		close(controller.done)
 	}()
 	retained = true
+	defer func() {
+		if launchErr != nil {
+			nativeprocess.WaitForCleanup(ctx, func() { _ = controller.Close(ctx) })
+		}
+	}()
 
 	if err = waitForPrivateUnixSocket(ctx, socketPath, controller.Done()); err != nil {
-		_ = controller.Close(context.Background())
 		return nil, fmt.Errorf("wait for App Server Unix socket: %w", err)
 	}
 	transport, err := dialUnixWebSocket(ctx, socketPath, options.ConnectTimeout)
 	if err != nil {
-		_ = controller.Close(context.Background())
 		return nil, err
 	}
 	controller.transport = transport
 	go controller.readLoop()
 	if err = controller.initialize(ctx); err != nil {
-		_ = controller.Close(context.Background())
 		return nil, err
 	}
 	return controller, nil

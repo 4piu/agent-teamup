@@ -213,14 +213,17 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		close(controller.done)
 	}()
 
+	defer func() {
+		if launchErr != nil {
+			nativeprocess.WaitForCleanup(ctx, controller.stopFailedLaunch)
+		}
+	}()
 	select {
 	case result := <-startup:
 		if result.err != nil {
-			controller.stopFailedLaunch()
 			return nil, result.err
 		}
 	case <-ctx.Done():
-		controller.stopFailedLaunch()
 		return nil, ctx.Err()
 	}
 	return controller, nil
