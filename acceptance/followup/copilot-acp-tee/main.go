@@ -47,6 +47,17 @@ func main() {
 		fmt.Fprintln(os.Stderr, "copilot-acp-tee: tee.real and tee.log are required beside the wrapper")
 		os.Exit(2)
 	}
+	for _, arg := range os.Args[1:] {
+		// The delete helper speaks Content-Length frames with no line ends, which
+		// a line copier would hold back. It is not the ACP stream, so run the
+		// real program in its place and copy nothing.
+		if arg == "--headless" {
+			if err := syscall.Exec(real, append([]string{real}, os.Args[1:]...), os.Environ()); err != nil {
+				fmt.Fprintln(os.Stderr, "copilot-acp-tee:", err)
+				os.Exit(2)
+			}
+		}
+	}
 	logFile, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "copilot-acp-tee:", err)
