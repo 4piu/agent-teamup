@@ -6,19 +6,22 @@ import {openChannelDetails} from "./message-actions";
 import {newestAttachments} from "./attachment-sort";
 import {boundsFindings} from "./bounds";
 import {attachmentRowAction} from "./attachment-row-actions";
+import {pdfFile} from "./file-preview-fixture";
 
 // Real room, real upload/file/list routes and committed shipping assets.
 // Each worker owns its room; every case gets a fresh browser storage context.
+// Use the full Chromium executable for inline PDF navigation.
+test.use({channel: "chromium"});
 let room: PolishRoom;
 const formats = [
   {ext:"png", mime:"image/png", kind:"image"},
   {ext:"text", mime:"text/plain", kind:"text"},
   {ext:"log", mime:"application/octet-stream", kind:"text"},
   {ext:"txt", mime:"application/octet-stream", kind:"text"},
-  {ext:"pdf", mime:"application/pdf", kind:"inert"},
-  {ext:"zip", mime:"application/zip", kind:"inert"},
-  {ext:"mp3", mime:"audio/mpeg", kind:"inert"},
-  {ext:"mp4", mime:"video/mp4", kind:"inert"}
+  {ext:"pdf", mime:"application/pdf", kind:"pdf"},
+  {ext:"zip", mime:"application/zip", kind:"download"},
+  {ext:"mp3", mime:"audio/mpeg", kind:"media"},
+  {ext:"mp4", mime:"video/mp4", kind:"media"}
 ] as const;
 const file = (i:number) => {
   const format = formats[(i-1)%formats.length];
@@ -27,7 +30,8 @@ const file = (i:number) => {
   const content = format.kind === "image"
     ? Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64")
     : Buffer.from(`ATTACHMENT_INVENTORY_INLINE_${i}\n`);
-  content.copy(buffer);
+  if (format.kind === "pdf") pdfFile(name).buffer.copy(buffer);
+  else content.copy(buffer);
   return {name, mimeType:format.mime, buffer};
 };
 
@@ -65,45 +69,46 @@ async function range(list:Locator,text:string) {
 }
 
 for(const input of ["pointer","Enter"] as const) {
-  test(`${input}: inline rows activate; PDF archive audio video stay inert; Download is explicit`,async({page})=>{
+  test(`${input}: row titles open by file kind and every row has an explicit Download`,async({page,context})=>{
     await room.pair(page);const list=await listFor(page);
     const popups:Page[]=[];const downloads:string[]=[];
-    page.on("popup",popup=>popups.push(popup));page.on("download",d=>downloads.push(d.suggestedFilename()));
+    context.on("page",popup=>popups.push(popup));page.on("download",d=>downloads.push(d.suggestedFilename()));
     for(let i=1;i<=formats.length;i++) {
       const data=file(i),format=formats[i-1];
       await list.getByRole("searchbox",{name:"Search files",exact:true}).fill(data.name);
       await expect(rows(list)).toHaveCount(1);
-      const row=rows(list).first(),primary=row.locator(".ui-list-primary");
+      const row=rows(list).first(),primary=row.getByRole("button",{name:data.name,exact:true});
       // A debounced search may keep one old row while the query changes.
-      await expect(primary).toHaveAccessibleName(data.name);
+      await expect(primary).toBeVisible();
       const activate=async()=>{if(input==="pointer")await primary.click();else await primary.press("Enter");};
-      const before=downloads.length;
-      if(format.kind==="image") {
-        await activate();const viewer=page.getByRole("dialog",{name:data.name,exact:true});
-        await expect(viewer).toBeVisible();await expect(viewer.locator("img")).toBeVisible();
-        await page.keyboard.press("Escape");await expect(viewer).toHaveCount(0);
-      } else if(format.kind==="text") {
-        const opened=page.waitForEvent("popup");await activate();const popup=await opened;
-        try {await expect(popup.locator("body")).toContainText(`ATTACHMENT_INVENTORY_INLINE_${i}`);expect(popup.url()).toContain("/attachments/");}
+      const beforeDownloads=downloads.length,beforePopups=popups.length;
+      if(format.kind==="pdf") {
+        const opened=context.waitForEvent("page");await activate();const popup=await opened;
+        try {await popup.waitForURL(/\/api\/v1\/attachments\//);}
         finally {await popup.close();}
+      } else if(format.kind==="download") {
+        const pending=page.waitForEvent("download");await activate();
+        expect((await pending).suggestedFilename()).toBe(data.name);
+        await expect(page.getByRole("dialog",{name:data.name,exact:true})).toHaveCount(0);
       } else {
-        await expect(primary.locator("a,button")).toHaveCount(0);
-        expect(await primary.evaluate(el=>({tag:el.tagName,tab:(el as HTMLElement).tabIndex,role:el.getAttribute("role"),cursor:getComputedStyle(el).cursor})))
-          .toMatchObject({tag:"SPAN",tab:-1,role:null});
-        expect(await primary.evaluate(el=>getComputedStyle(el).cursor)).not.toBe("pointer");
-        const count=popups.length,url=page.url();
-        await primary.click();
-        // An inert title has no keyboard stop. Enter after clicking it must also do nothing.
-        await page.keyboard.press("Enter");
-        await page.waitForTimeout(300);
-        expect(popups.length).toBe(count);expect(page.url()).toBe(url);
-        await expect(page.locator(".image-viewer")).toHaveCount(0);
+        await activate();const viewer=page.getByRole("dialog",{name:data.name,exact:true});
+        await expect(viewer).toBeVisible();
+        if(format.kind==="image") await expect(viewer.locator("img")).toBeVisible();
+        if(format.kind==="text") await expect(viewer.locator("pre code")).toContainText(`ATTACHMENT_INVENTORY_INLINE_${i}`);
+        if(format.kind==="media") {
+          // Inventory bytes for these rows are deliberately unplayable. Real playback is covered separately.
+          await expect(viewer.getByRole("alert")).toHaveText("This file can't be played here.");
+        }
+        await page.keyboard.press("Escape");await expect(viewer).toHaveCount(0);
+        await expect(primary).toBeFocused();
       }
-      expect(downloads.length,"row activation must never download").toBe(before);
+      expect(popups.length).toBe(beforePopups+(format.kind==="pdf"?1:0));
+      const expectedDownloads=beforeDownloads+(format.kind==="download"?1:0);
+      expect(downloads.length,"only download-only titles download on activation").toBe(expectedDownloads);
       const download=page.waitForEvent("download");
       await (await attachmentRowAction(row,data.name,"Download")).click();
       expect((await download).suggestedFilename()).toBe(data.name);
-      expect(downloads.length).toBe(before+1);
+      expect(downloads.length).toBe(expectedDownloads+1);
     }
   });
 }

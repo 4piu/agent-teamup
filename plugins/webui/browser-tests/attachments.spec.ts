@@ -27,7 +27,7 @@ async function send(page: Page) { await page.getByRole("button", {name: "Send me
 test.beforeEach(async ({request}) => { await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`); });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-test("picker sends an attachment-only message and text logs open separately with download names", async ({page, request}) => {
+test("picker sends an attachment-only message and text logs open in the viewer with download names", async ({page, request}) => {
   await load(page);
   await picker(page).setInputFiles(file("build.log"));
   await expect(page.locator(".attachment-chips")).toContainText("build.log");
@@ -35,12 +35,12 @@ test("picker sends an attachment-only message and text logs open separately with
   const item = page.locator('[data-message-id="msg_upload_1"] .attachment-item');
   await expect(item).toContainText("build.log");
   await expect(page.locator(".attachment-chips")).toHaveCount(0);
-  await expect(item.getByRole("link", {name: "build.log", exact: true})).toHaveAttribute("target", "_blank");
-  const opened = page.waitForEvent("popup");
-  await item.getByRole("link", {name: "build.log", exact: true}).click();
-  const log = await opened;
-  await expect(log.locator("body")).toHaveText("log contents");
-  await log.close();
+  const opener = item.getByRole("button", {name: "build.log", exact: true});
+  await opener.click();
+  const log = page.getByRole("dialog", {name: "build.log", exact: true});
+  await expect(log.locator("pre code")).toHaveText("log contents");
+  await log.getByRole("button", {name: "Close", exact: true}).click();
+  await expect(opener).toBeFocused();
   await expect(item.getByRole("link", {name: "Download build.log", exact: true})).toHaveAttribute("download", "build.log");
   const downloading = page.waitForEvent("download");
   await item.getByRole("link", {name: "Download build.log", exact: true}).click();

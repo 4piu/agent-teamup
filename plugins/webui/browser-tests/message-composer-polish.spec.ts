@@ -277,7 +277,7 @@ test("fold continuation is before attachments and receipts and preserves the rea
   await expect(message.locator("article")).toBeFocused();
   await expect(message.locator(".message-content")).toHaveText(text);
   expect(Math.abs((await message.locator("header").boundingBox())!.y-top)).toBeLessThan(2);
-  await expect(message.getByRole("link",{name:"fold.log",exact:true})).toBeVisible();
+  await expect(message.getByRole("button",{name:"fold.log",exact:true})).toBeVisible();
   const less=message.getByRole("button",{name:"Show less",exact:true});await less.focus();await page.keyboard.press("Enter");
   await expect(message.getByRole("button",{name:"Show more",exact:true})).toBeFocused();
 });

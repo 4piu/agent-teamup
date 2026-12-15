@@ -114,7 +114,7 @@ test("real two-touch owns pinch, pan, hand-over, double tap and page zoom", asyn
       })).toBe(true);
     }
 
-    await viewer.getByRole("button", {name: "Close image", exact: true}).click();
+    await viewer.getByRole("button", {name: "Close", exact: true}).click();
     await expect(viewer).toHaveCount(0);
     if (browserName === "webkit") {
       expect(await page.evaluate(() => {

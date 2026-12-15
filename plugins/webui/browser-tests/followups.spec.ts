@@ -96,8 +96,8 @@ for (const theme of ["light", "dark"] as const) for (const source of ["message",
     await expect(viewer.locator("img")).toBeVisible();
     await expect(viewer).toHaveCSS("touch-action", "none");
     expect(await viewer.evaluate((element) => element.parentElement?.closest("[role=dialog], #roster-panel, #channel-panel, .details-panel") === null)).toBe(true);
-    await expect(viewer.getByRole("button", {name: "Close image", exact: true})).toBeFocused();
-    for (const name of ["Zoom out", "Zoom in", "Fit to screen", "Close image"]) {
+    await expect(viewer.getByRole("button", {name: "Close", exact: true})).toBeFocused();
+    for (const name of ["Zoom out", "Zoom in", "Fit to screen", "Close"]) {
       const control = viewer.getByRole("button", {name, exact: true});
       await expect(control).toBeVisible();
       expect(await control.evaluate((element) => ({opacity: getComputedStyle(element).opacity, color: getComputedStyle(element).color})))
@@ -120,7 +120,8 @@ test("composer previews images and plain text locally, retaining files and draft
   await composer(page).fill("Unsent text");
   const buffer = await page.screenshot();
   await picker(page).setInputFiles([{name: "draft.png", mimeType: "image/png", buffer},
-    {name: "unsafe.txt", mimeType: "text/html", buffer: Buffer.from("<script>window.draftScriptRan=true</script>draft log")},
+    {name: "log.txt", mimeType: "text/plain", buffer: Buffer.from("<script>window.draftScriptRan=true</script>draft log")},
+    {name: "unsafe.txt", mimeType: "text/html", buffer: Buffer.from("<script>window.draftScriptRan=true</script>")},
     {name: "opaque.bin", mimeType: "application/octet-stream", buffer: Buffer.from("binary data")}]);
   await page.getByRole("button", {name: "Preview draft.png", exact: true}).click();
   const viewer = page.getByRole("dialog", {name: "draft.png", exact: true});
@@ -129,16 +130,21 @@ test("composer previews images and plain text locally, retaining files and draft
   await viewer.getByRole("button", {name: "Zoom in", exact: true}).click();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", {name: "Preview draft.png", exact: true})).toBeFocused();
-  const opened = page.waitForEvent("popup");
-  await page.getByRole("link", {name: "Preview unsafe.txt", exact: true}).click();
-  const text = await opened;
-  await expect(text.locator("body")).toContainText("<script>window.draftScriptRan=true</script>draft log");
-  expect(await text.evaluate(() => (window as Window & {draftScriptRan?: boolean}).draftScriptRan)).toBeUndefined();
-  await text.close();
+  await page.getByRole("button", {name: "Preview log.txt", exact: true}).click();
+  const text = page.getByRole("dialog", {name: "log.txt", exact: true});
+  await expect(text.locator("pre code")).toHaveText("<script>window.draftScriptRan=true</script>draft log");
+  expect(await page.evaluate(() => (window as Window & {draftScriptRan?: boolean}).draftScriptRan)).toBeUndefined();
+  await page.keyboard.press("Escape");
+  const html = page.getByRole("link", {name: "Download unsafe.txt", exact: true});
+  await expect(html).toHaveAttribute("download", "unsafe.txt");
+  const htmlDownload = page.waitForEvent("download");
+  await html.click();
+  expect((await htmlDownload).suggestedFilename()).toBe("unsafe.txt");
+  expect(await page.evaluate(() => (window as Window & {draftScriptRan?: boolean}).draftScriptRan)).toBeUndefined();
   const downloaded = page.waitForEvent("download");
   await page.getByRole("link", {name: "Download opaque.bin", exact: true}).click();
   expect((await downloaded).suggestedFilename()).toBe("opaque.bin");
-  await expect(composer(page)).toHaveValue("Unsent text"); await expect(page.locator(".attachment-chips li")).toHaveCount(3);
+  await expect(composer(page)).toHaveValue("Unsent text"); await expect(page.locator(".attachment-chips li")).toHaveCount(4);
   expect((await (await request.get(`${mock}/test/message-attempts`)).json()).admissions).toBe(0);
 });
 
@@ -180,14 +186,20 @@ test("draft URLs stay stable on additions and release on removal or admitted sen
     URL.revokeObjectURL = (url) => { released.push(url); revoke(url); };
   });
   await picker(page).setInputFiles({name: "first.txt", mimeType: "text/plain", buffer: Buffer.from("first")});
-  const first = page.getByRole("link", {name: "Preview first.txt", exact: true});
-  await expect(first).toHaveAttribute("href", /^blob:/);
-  const firstURL = await first.getAttribute("href");
+  async function previewURL(name: string) {
+    await page.getByRole("button", {name: `Preview ${name}`, exact: true}).click();
+    const dialog = page.getByRole("dialog", {name, exact: true});
+    const link = dialog.getByRole("link", {name: `Download ${name}`, exact: true});
+    await expect(link).toHaveAttribute("href", /^blob:/);
+    const url = await link.getAttribute("href");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    return url;
+  }
+  const firstURL = await previewURL("first.txt");
   await picker(page).setInputFiles({name: "second.txt", mimeType: "text/plain", buffer: Buffer.from("second")});
-  const second = page.getByRole("link", {name: "Preview second.txt", exact: true});
-  await expect(second).toHaveAttribute("href", /^blob:/);
-  const secondURL = await second.getAttribute("href");
-  await expect(first).toHaveAttribute("href", firstURL!);
+  const secondURL = await previewURL("second.txt");
+  expect(await previewURL("first.txt")).toBe(firstURL);
   await page.getByRole("button", {name: "Remove draft attachment first.txt", exact: true}).click();
   await expect.poll(() => page.evaluate(() => (window as Window & {released?: string[]}).released)).toEqual([firstURL]);
   await page.getByRole("button", {name: "Send message", exact: true}).click();

@@ -46,7 +46,7 @@ for (const width of [1440, 390]) test.describe(`attachment name at ${width}px`, 
     await reachMessage(page, messageID);
 
     const attachment = page.locator(`[data-message-id="${messageID}"] [data-attachment-id="att_ATTACHMENT_NAME_attachment_name"]`);
-    const name = attachment.getByRole("link", {name: fileName, exact: true});
+    const name = attachment.getByRole("button", {name: fileName, exact: true});
     await expect(name).toBeVisible();
     await expect(name).toHaveAccessibleName(fileName);
     const fitted = name.locator(".ui-truncated-fitted");
