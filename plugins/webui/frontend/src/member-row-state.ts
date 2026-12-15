@@ -21,14 +21,15 @@ export const ownerLimitHold = (member: Member) => member.kind === "agent" && mem
     member.membership === "active" && member.presence === "online" && !member.activity?.historical ? member.activity?.limit_hold : undefined;
 export const hostOffline = (member: Member, hosts: WorkerHost[]) => isManaged(member) && Boolean(member.worker) && !hosts.some(host => host.host_id === member.worker!.host_id);
 export interface AdapterOffer {compact: boolean; stop_task: boolean; change_model: boolean; autocompact: boolean}
+export function reportedAdapter(member: Member, hosts: WorkerHost[]) {
+    const worker = member.worker;
+    return hosts.find(host => host.host_id === worker?.host_id)?.report?.adapters.find(adapter => adapter.adapter === worker?.adapter);
+}
 /** Capabilities are static even when the adapter is temporarily unavailable. */
 export function adapterOffer(member: Member, hosts: WorkerHost[]): AdapterOffer {
-    const worker = member.worker;
-    const adapter = hosts.find(host => host.host_id === worker?.host_id)?.report?.adapters.find(adapter => adapter.adapter === worker?.adapter);
+    const adapter = reportedAdapter(member, hosts);
     return {compact: adapter?.capabilities.compact ?? false, stop_task: adapter?.capabilities.stop_task ?? false, change_model: adapter?.capabilities.change_model ?? false, autocompact: Boolean(adapter?.autocompact)};
 }
-/** Whether Clear archives the old conversation in the worker's app: the adapter offer lists `archive`. */
-export const archivesOnClear = (member: Member, hosts: WorkerHost[]): boolean => hosts.find(host => host.host_id === member.worker?.host_id)?.report?.adapters.find(adapter => adapter.adapter === member.worker?.adapter)?.remove_options.includes("archive") ?? false;
 /** lifecycle cells gated by the matching adapter's offer. */
 export function workerActions(member: Member, hostOffline: boolean, offer: AdapterOffer): Array<"start" | "stop" | "stop_task" | "clear" | "compact"> {
     if (!isManaged(member) || !member.worker || hostOffline) return [];

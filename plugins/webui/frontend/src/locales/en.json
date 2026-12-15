@@ -563,6 +563,7 @@
   "member.clear": "Clear",
   "member.clearConversation": "Clear conversation",
   "member.clearNoteArchived": "{{name}} starts a new conversation. The old conversation is archived in {{adapter}}.",
+  "member.clearNoteDeleted": "{{name}} starts a new conversation. The old conversation is deleted from {{adapter}}.",
   "member.clearNoteKept": "{{name}} starts a new conversation. The old conversation is kept by {{adapter}}.",
   "member.clearTitle": "Clear {{name}}?",
   "member.compact": "Compact",

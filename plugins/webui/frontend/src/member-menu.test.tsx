@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { MemberMenu, managedActions, orderActions, profileChangeExplanation } from "./member-menu";
-import type { Member, WorkerHost } from "./types";
+import type { HostAdapter, Member, WorkerHost } from "./types";
 const member = { id: "mem_a", kind: "agent", control_mode: "managed", worker: { host_id: "svc_a", adapter: "claude-stream-json", state: "running", sub_state: "busy" } } as Member;
 it("lifecycle controls require a connected host and room-declared managed ownership", () => { const choose = vi.fn(), hosts = [{ host_id: "svc_a" } as WorkerHost]; expect(managedActions(member, [], choose)).toEqual([]); expect(managedActions({ ...member, control_mode: "byoc" }, hosts, choose)).toEqual([]); const actions = managedActions(member, hosts, choose); expect(actions.map(action => action.label)).toEqual(["Stop"]); actions[0].run(); expect(choose).toHaveBeenCalledWith("stop", "Stop"); });
 it("keeps sidebar movement reasons and profile explanations", () => { const up = vi.fn(), down = vi.fn(); const actions = orderActions({ up, down, upUnavailable: "Already first" }); expect(actions[0].unavailable).toBe("Already first"); actions[1].run(); expect(down).toHaveBeenCalledOnce(); expect(profileChangeExplanation(false)).toBe("It can then manage channels, members and agents."); });
@@ -44,6 +44,34 @@ it("a limited worker's Start is shown as Try now and still sends start", () => {
   actions[0].run();
   expect(choose).toHaveBeenCalledWith("start", "Try now");
 });
+
+it.each<{
+  adapter: HostAdapter["adapter"];
+  removeOptions: HostAdapter["remove_options"];
+  expected: string;
+}>([
+  {adapter: "codex-app-server", removeOptions: ["keep", "delete", "archive"], expected: "Ada starts a new conversation. The old conversation is archived in Codex."},
+  {adapter: "claude-stream-json", removeOptions: ["keep", "delete"], expected: "Ada starts a new conversation. The old conversation is deleted from Claude Code."},
+  {adapter: "claude-stream-json", removeOptions: ["keep"], expected: "Ada starts a new conversation. The old conversation is kept by Claude Code."},
+])("explains Clear for $adapter with $removeOptions", async ({adapter, removeOptions, expected}) => {
+  const hosts = [{host_id: "svc_a", report: {adapters: [{adapter, capabilities: {}, remove_options: removeOptions}]}}] as unknown as WorkerHost[];
+  const controller = new RoomController({fetchJSON: async () => ({hosts}), cancelLater: () => {}} as unknown as RoomTransport);
+  await controller.workers.refreshHosts();
+  const snapshot = {members: [], caller: {role: "operator", member_id: "human"}} as unknown as RoomSnapshot;
+  const element = document.createElement("div");
+  const root = createRoot(element);
+  document.body.append(element);
+  cleanup = () => { act(() => root.unmount()); controller.stop(); element.remove(); };
+
+  const idle = {...member, display_name: "Ada", membership: "active", worker: {...member.worker!, adapter, sub_state: "idle"}} as Member;
+  await act(async () => root.render(<MemberMenu member={idle} room={{...controller.current(), snapshot}} controller={controller} onMessage={() => {}} onRemove={() => {}}/>));
+  await act(async () => element.querySelector("button")!.click());
+  const clear = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === "Clear conversation");
+  expect(clear).toBeDefined();
+  await act(async () => clear!.click());
+  expect(document.querySelector('[role="dialog"] p')?.textContent).toBe(expected);
+});
+
 it.each(['operator','member'].flatMap(role=>[false,true].map(touch=>({role,touch}))))("groups for $role touch=$touch; unavailable moves remain selectable",async ({role,touch})=>{
  vi.stubGlobal('matchMedia',vi.fn((query:string)=>({matches:query==='(hover: none)'&&touch,addEventListener:()=>{},removeEventListener:()=>{}})));
  const hosts=[{host_id:'svc_a',report:{adapters:[{adapter:'claude-stream-json',capabilities:{stop_task:true,compact:true}}]}}] as unknown as WorkerHost[];
