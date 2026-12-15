@@ -45,8 +45,8 @@ for(const fault of ["refused","timeout"] as const)test(`${fault} refresh preserv
   await expect(dialog.getByRole("button",{name:"Add",exact:true})).toBeEnabled();
 });
 
-for(const [adapter,app,options,effect] of [["claude-stream-json","Claude Code",["keep","delete"],"deleted from"],["copilot-acp","Copilot",["keep","delete"],"deleted from"],["opencode-service","OpenCode",["keep","delete"],"deleted from"],["codex-app-server","Codex",["keep","archive","delete"],"archived in"],["claude-stream-json","an app with neither",["keep"],"kept by"]] as const)
- test(`Clear confirmation for ${app}`,async({page})=>{
+for(const [adapter,app,options,effect] of [["claude-stream-json","Claude Code",["keep","delete"],"deleted from"],["copilot-acp","Copilot",["keep","delete"],"deleted from"],["opencode-service","OpenCode",["keep","delete"],"deleted from"],["codex-app-server","Codex",["keep","archive","delete"],"archived in"],["claude-stream-json","Claude Code",["keep"],"kept by"]] as const)
+ test(`Clear confirmation for ${app}: ${effect}`,async({page})=>{
   const f=await workerFixture(page);f.hosts[0].report.adapters[0].adapter=adapter;
   f.hosts[0].report.adapters[0].remove_options=[...options];
   const s=await(await page.request.get(`${mock}/test/snapshot`)).json();

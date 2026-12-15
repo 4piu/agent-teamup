@@ -131,8 +131,8 @@ func TestClearRemovesOldConversations(t *testing.T) {
 			}
 			return res.Status == http.StatusOK && json.Unmarshal(res.Body, &m) == nil && m.Worker.Sub != nil && *m.Worker.Sub == "idle"
 		}, "the worker idle after its turn")
-		if c := r.run(member, "clear", nil, 200*time.Second); c.State != "done" || c.text() != "" {
-			t.Fatalf("clear is done with no result text: %+v", c)
+		if c := r.run(member, "clear", nil, 200*time.Second); c.State != "done" || c.ResultText == nil || *c.ResultText != "" {
+			t.Fatalf("a Clear that removed the old conversation is done with result_text \"\": %+v", c)
 		}
 		r.waitIdle(member, 120*time.Second)
 		fresh := subject(member)
@@ -148,8 +148,13 @@ func TestClearRemovesOldConversations(t *testing.T) {
 	t.Run("Copilot", func(t *testing.T) {
 		r := newManagedCopilotRoom(t)
 		m, old := r.createCP("scale-keep-copilot")
-		if c := r.run(m, "clear", nil, 200*time.Second); c.State != "done" || c.text() != "" {
-			t.Fatalf("clear is done with no result text: %+v", c)
+		before := r.acpStart(r.work)
+		if !before.has(r.work, old) {
+			t.Fatalf("fixture precondition: the new Copilot conversation %s is listed for %s before Clear", old, r.work)
+		}
+		before.close()
+		if c := r.run(m, "clear", nil, 200*time.Second); c.State != "done" || c.ResultText == nil || *c.ResultText != "" {
+			t.Fatalf("a Clear that removed the old conversation is done with result_text \"\": %+v", c)
 		}
 		r.waitIdle(m, 120*time.Second)
 		fresh := r.conversation(m)
@@ -159,8 +164,12 @@ func TestClearRemovesOldConversations(t *testing.T) {
 		}
 		native := r.acpStart(r.work)
 		defer native.close()
-		if _, e := native.call("session/load", map[string]any{"cwd": r.work, "sessionId": old, "mcpServers": []any{}}, 60*time.Second); e == "" {
-			t.Fatal("the old Copilot conversation must be gone after clear, but it still opens")
+		// list fails the test on a read error, so absence here is an answer.
+		if native.has(r.work, old) {
+			t.Fatalf("the old Copilot conversation %s must be gone from the list after clear", old)
+		}
+		if !native.has(r.work, fresh) {
+			t.Fatalf("the new Copilot conversation %s must be listed after clear", fresh)
 		}
 	})
 	t.Run("OpenCode", func(t *testing.T) {
