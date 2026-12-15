@@ -65,3 +65,33 @@ describe("video load errors", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 });
+
+describe("Markdown attachments", () => {
+  it.each(["notes.md", "notes.bin", "notes.ts"])("highlights Source as Markdown for %s", async name => {
+    const source = "# Heading\n\n**Bold text**";
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(source, {headers: {"Content-Type": "text/markdown"}})));
+    try {
+      await act(async () => root.render(<FileViewer name={name} kind="markdown" size={source.length}
+        url="/api/v1/attachments/example" close={() => undefined}/>));
+      expect(document.querySelector(".file-viewer-scroll h1")?.textContent).toBe("Heading");
+
+      const sourceButton = [...document.querySelectorAll<HTMLButtonElement>(".file-viewer-switch button")]
+        .find(button => button.textContent === "Source");
+      await act(async () => sourceButton!.click());
+      await act(async () => vi.runOnlyPendingTimersAsync());
+
+      const code = document.querySelector(".file-viewer-scroll pre code");
+      expect(code?.textContent).toBe(source);
+      expect(code?.querySelector(".hljs-section")?.textContent).toBe("# Heading");
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+});

@@ -23,6 +23,7 @@ export function attachmentLanguage(name: string): string | undefined {
 const kinds: ReadonlyArray<[AttachmentKind, readonly string[], RegExp?]> = [
   ["download", ["text/html", "application/xhtml+xml", "image/svg+xml"], /\.(html?|xhtml|svg)$/i],
   ["image", ["image/png", "image/jpeg", "image/gif", "image/webp"]],
+  ["text", ["text/plain"], /\.(txt|log)$/i],
   ["pdf", ["application/pdf"], /\.pdf$/i],
   ["markdown", ["text/markdown", "text/x-markdown"], /\.(md|markdown)$/i],
   ["audio", ["audio/mpeg", "audio/mp4", "audio/x-m4a", "audio/aac", "audio/wav", "audio/x-wav", "audio/ogg", "audio/webm", "audio/flac"],
@@ -30,7 +31,7 @@ const kinds: ReadonlyArray<[AttachmentKind, readonly string[], RegExp?]> = [
   ["video", ["video/mp4", "video/webm", "video/quicktime", "video/ogg"], /\.(mp4|m4v|webm|mov|ogv)$/i],
   ["text", ["application/json", "application/x-ndjson", "application/yaml", "application/x-yaml", "application/toml",
     "application/xml", "application/javascript", "application/typescript", "application/x-sh", "application/sql"],
-    /\.(txt|log|csv|tsv|env)$/i],
+    /\.(csv|tsv|env)$/i],
 ];
 
 export function attachmentKind({media_type, file_name}: AttachmentName): AttachmentKind {

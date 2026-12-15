@@ -32,7 +32,7 @@ export function FileViewer({name, kind, url, size, file, close, returnTo}: {
   const mediaProbe = useRef<AbortController>(undefined);
   const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const copyAttempt = useRef(0);
-  const language = attachmentLanguage(name);
+  const language = markdown ? "markdown" : attachmentLanguage(name);
 
   useEffect(() => {
     if (!textFile || closing) return;
