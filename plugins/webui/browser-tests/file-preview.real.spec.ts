@@ -76,7 +76,12 @@ test("sent video plays and seeks with a range through the page server; sent audi
     const contentRange = await response.headerValue("content-range");
     await info.attach("media seek response", {body: JSON.stringify({range, status: response.status(), contentRange}), contentType: "application/json"});
     expect(response.status()).toBe(206);
-    expect(contentRange).toMatch(new RegExp(`^bytes ${/^bytes=(\\d+)/.exec(range!)![1]}-\\d+/${videoFile.buffer.length}$`));
+    const start = /^bytes=([1-9]\d*)-/.exec(range ?? "")?.[1];
+    expect(start).toBeDefined();
+    expect(contentRange).toMatch(/^bytes \d+-\d+\/\d+$/);
+    const [actualStart, , total] = contentRange!.slice("bytes ".length).split(/[-/]/);
+    expect(actualStart).toBe(start);
+    expect(Number(total)).toBe(videoFile.buffer.length);
     await expect.poll(() => video.evaluate((node: HTMLVideoElement) => ({seeking: node.seeking, advanced: node.currentTime > node.duration / 2 + 0.1})))
       .toEqual({seeking: false, advanced: true});
     await session.send("Network.emulateNetworkConditions", {
@@ -135,6 +140,7 @@ test("PDF bytes stored as plain text open in the viewer and download intact", as
   const link = item.getByRole("link", {name: `Download ${file.name}`, exact: true});
   const url = await link.evaluate((element: HTMLAnchorElement) => element.href);
   const pagesBefore = context.pages().length;
+  await expect(opener).toBeVisible();
   const read = page.waitForResponse(response => response.url() === url);
   await opener.click();
   const response = await read;
@@ -153,6 +159,16 @@ test("PDF bytes stored as plain text open in the viewer and download intact", as
 });
 
 test("drafts render Markdown, play blob audio and open PDF without sending", async ({page, context}) => {
+  await page.addInitScript(() => {
+    const types: Record<string, string> = {};
+    (window as Window & {attachmentBlobTypes?: Record<string, string>}).attachmentBlobTypes = types;
+    const create = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = (object: Blob | MediaSource) => {
+      const url = create(object);
+      if (object instanceof Blob) types[url] = object.type;
+      return url;
+    };
+  });
   await room.pair(page);
   const pdf = pdfFile("draft.pdf");
   const audioFile = mediaFile("tone.mp3");
@@ -183,10 +199,9 @@ test("drafts render Markdown, play blob audio and open PDF without sending", asy
   await expect(link).toHaveAttribute("target", "_blank");
   await expect(link).toHaveAttribute("href", /^blob:/);
   const url = await link.getAttribute("href");
-  expect(await link.evaluate(async (element: HTMLAnchorElement) => {
-    const response = await fetch(element.href);
-    return (await response.blob()).type;
-  })).toBe("application/pdf");
+  expect(await page.evaluate(href =>
+    (window as Window & {attachmentBlobTypes?: Record<string, string>}).attachmentBlobTypes?.[href!], url))
+    .toBe("application/pdf");
   const pagesBefore = context.pages().length;
   const opened = context.waitForEvent("page");
   await link.click();

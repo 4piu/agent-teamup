@@ -211,7 +211,7 @@ test("removed payloads show File unavailable from a stale list and a sent video"
 });
 
 for (const locale of ["en", "es", "fr", "ru", "zh", "ar"]) {
-  test(`the four Markdown toolbar controls fit at phone width in ${locale}`, async ({page}, info) => {
+  test(`the five Markdown toolbar controls fit at phone width in ${locale}`, async ({page}, info) => {
     test.skip(info.project.name !== "phone", "The 390 px toolbar is the constrained layout.");
     await page.addInitScript(([key, value]) => localStorage.setItem(key, JSON.stringify(value)), [languageStorageKey, locale]);
     await load(page);
@@ -225,7 +225,7 @@ for (const locale of ["en", "es", "fr", "ru", "zh", "ar"]) {
     const viewer = viewerFor(page, name);
     await expect(viewer.getByRole("heading", {name: "Build notes", exact: true})).toBeVisible();
     const toolbar = viewer.locator(".image-viewer-toolbar");
-    await expect(toolbar.locator("button, a[href]")).toHaveCount(4);
+    await expect(toolbar.locator("button, a[href]")).toHaveCount(5);
     const dimensions = await toolbar.evaluate(element => {
       const toolbarBox = element.getBoundingClientRect();
       return {
