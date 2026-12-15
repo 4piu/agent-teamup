@@ -176,7 +176,7 @@ test("drafts render Markdown, play blob audio and open PDF without sending", asy
       messagePosts.push(request.url());
     }
   });
-  const pdf = pdfFile("draft.pdf");
+  const pdf = {...pdfFile("draft.pdf"), mimeType: "application/octet-stream"};
   const audioFile = {...mediaFile("tone.mp3"), name: "draft-tone.mp3"};
   const notesFile = {name: "draft.md", mimeType: "text/markdown", buffer: Buffer.from("# Draft notes\n")};
   await page.getByRole("textbox", {name: "Message", exact: true}).fill("Unsent message");

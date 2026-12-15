@@ -91,8 +91,8 @@ test("large plain log previews exactly one MiB and downloads the original", asyn
 test("syntax highlighting stops above 256 KiB without a long task over one second", async ({page, context, browserName}, info) => {
   test.skip(browserName !== "chromium" || info.project.name === "phone", "This case measures the desktop with Chromium CPU throttling.");
   await load(page);
+  const line = "const result: number = 123;\n";
   function source(size: number) {
-    const line = "const result: number = 123;\n";
     return line.repeat(Math.floor(size / line.length)) + " ".repeat(size % line.length);
   }
   const code256 = source(256 * 1024), code257 = source(257 * 1024);
@@ -114,13 +114,13 @@ test("syntax highlighting stops above 256 KiB without a long task over one secon
   try {
     const atLimit = await preview(page, "boundary.ts");
     const code = atLimit.locator("pre code");
-    await expect(code.locator(".hljs-keyword").first()).toBeAttached({timeout: 15_000});
+    const keywords = code.locator("span.hljs-keyword").filter({hasText: /^const$/});
+    await expect(keywords).toHaveCount(Math.floor(code256.length / line.length), {timeout: 15_000});
     expect(await code.evaluate((element, expected) => element.textContent === expected, code256)).toBe(true);
     await expect(atLimit.locator(".file-viewer-note")).toHaveCount(0);
     await page.keyboard.press("Escape");
     const overLimit = await preview(page, "above.ts");
     expect(await overLimit.locator("pre code").evaluate((element, expected) => element.textContent === expected, code257)).toBe(true);
-    await expect(overLimit.locator("pre code span")).toHaveCount(0);
     await expect(overLimit.locator(".file-viewer-note")).toHaveCount(0);
     const timings = await timing.evaluate(async ({start, entries, observer}) => {
       await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
@@ -128,6 +128,7 @@ test("syntax highlighting stops above 256 KiB without a long task over one secon
       observer.disconnect();
       return entries.filter(entry => entry.startTime >= start).map(({entryType, duration}) => ({entryType, duration}));
     });
+    await expect(overLimit.locator("pre code span")).toHaveCount(0);
     await info.attach("preview timing at 4x CPU slowdown", {body: JSON.stringify(timings), contentType: "application/json"});
     expect(timings.filter(entry => entry.duration > 1000)).toEqual([]);
   } finally {
