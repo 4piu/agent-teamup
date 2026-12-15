@@ -933,7 +933,7 @@ func TestManagedOpenCodeCompact(t *testing.T) {
 	}, "session.compaction.started then session.compaction.ended, each with reason manual, for this session")
 }
 
-// Clear starts a new session through Create; the old one stays.
+// Clear starts a new session through Create and deletes the old one.
 func TestManagedOpenCodeClear(t *testing.T) {
 	r := newManagedOpenCodeRoom(t)
 	m, old := r.createOC("clear-worker")
@@ -949,8 +949,8 @@ func TestManagedOpenCodeClear(t *testing.T) {
 	r.sessions[old], r.sessions[fresh] = true, true
 	s := r.mustWorkerServer(fresh)
 	code, body := s.do(http.MethodGet, "/api/session/"+old, nil)
-	if code != http.StatusOK {
-		t.Errorf("the old session is still there after clear: %d %.200s", code, body)
+	if code != http.StatusNotFound {
+		t.Errorf("the old session is deleted by clear: %d %.200s", code, body)
 	}
 }
 

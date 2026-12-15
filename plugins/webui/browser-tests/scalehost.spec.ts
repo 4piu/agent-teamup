@@ -45,10 +45,10 @@ for(const fault of ["refused","timeout"] as const)test(`${fault} refresh preserv
   await expect(dialog.getByRole("button",{name:"Add",exact:true})).toBeEnabled();
 });
 
-for(const [adapter,app,archives] of [["claude-stream-json","Claude Code",false],["copilot-acp","Copilot",false],["opencode-service","OpenCode",false],["codex-app-server","Codex",true]] as const)
+for(const [adapter,app,options,effect] of [["claude-stream-json","Claude Code",["keep","delete"],"deleted from"],["copilot-acp","Copilot",["keep","delete"],"deleted from"],["opencode-service","OpenCode",["keep","delete"],"deleted from"],["codex-app-server","Codex",["keep","archive","delete"],"archived in"],["claude-stream-json","an app with neither",["keep"],"kept by"]] as const)
  test(`Clear confirmation for ${app}`,async({page})=>{
   const f=await workerFixture(page);f.hosts[0].report.adapters[0].adapter=adapter;
-  f.hosts[0].report.adapters[0].remove_options=archives?["keep","archive","delete"]:["keep"];
+  f.hosts[0].report.adapters[0].remove_options=[...options];
   const s=await(await page.request.get(`${mock}/test/snapshot`)).json();
   for(const list of [s.members,s.live.members]){const m=list.find((m:any)=>m.id==="mem_worker1");m.worker={...fixtureWorker("running","idle"),adapter};m.control_mode="managed";}
   await page.request.post(`${mock}/test/snapshot`,{data:s});await openPaired(page);
@@ -56,5 +56,5 @@ for(const [adapter,app,archives] of [["claude-stream-json","Claude Code",false],
   const name=s.members.find((m:any)=>m.id==="mem_worker1").display_name;
   const row=personRow(page,name);await row.hover();await row.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
   await page.getByRole("menuitem",{name:"Clear conversation",exact:true}).click();
-  await expect(page.getByRole("dialog",{name:`Clear ${name}?`,exact:true}).getByText(`${name} starts a new conversation. The old conversation is ${archives?"archived in":"kept by"} ${app}.`,{exact:true})).toBeVisible();
+  await expect(page.getByRole("dialog",{name:`Clear ${name}?`,exact:true}).getByText(`${name} starts a new conversation. The old conversation is ${effect} ${app}.`,{exact:true})).toBeVisible();
 });

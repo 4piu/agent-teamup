@@ -13,10 +13,11 @@ import (
 	"time"
 )
 
-// native half; the four exact confirmation strings are independently
+// native half; the exact confirmation strings are independently
 // exercised in browser-tests/scalehost.spec.ts. Existing native stores are
 // Used only through owned conversations in scratch project directories.
-func TestClearKeepsOtherAppsConversations(t *testing.T) {
+// After a Clear, the app no longer lists the conversation it replaced.
+func TestClearRemovesOldConversations(t *testing.T) {
 	t.Run("Claude Code", func(t *testing.T) {
 		binary, e := exec.LookPath("claude")
 		if e != nil {
@@ -138,16 +139,10 @@ func TestClearKeepsOtherAppsConversations(t *testing.T) {
 		if fresh == old {
 			t.Fatal("clear did not create a new conversation")
 		}
-		helper := filepath.Join(r.f.root, "claude-open")
-		r.f.goBuildTagged("plugins/session-manager", helper, "./acceptance/scalehost-claude-open", "acceptance")
-		cmd := exec.Command(helper, binary, r.work, old)
-		cmd.Dir = r.work
-		cmd.Env = r.f.env
-		output, e := cmd.CombinedOutput()
-		if e != nil {
-			t.Fatalf("old owned Claude conversation must still open natively: %v %s", e, output)
+		matches, _ := filepath.Glob(filepath.Join(configDir, "projects", "*", old+".jsonl"))
+		if len(matches) != 0 {
+			t.Fatalf("the old Claude transcript must be gone after clear: %v", matches)
 		}
-		t.Logf("old native Claude opens without a model turn: %s", output)
 	})
 	t.Run("Copilot", func(t *testing.T) {
 		r := newManagedCopilotRoom(t)
@@ -162,8 +157,8 @@ func TestClearKeepsOtherAppsConversations(t *testing.T) {
 		}
 		native := r.acpStart(r.work)
 		defer native.close()
-		if _, e := native.call("session/load", map[string]any{"cwd": r.work, "sessionId": old, "mcpServers": []any{}}, 60*time.Second); e != "" {
-			t.Fatalf("old Copilot conversation must still open: %s", e)
+		if _, e := native.call("session/load", map[string]any{"cwd": r.work, "sessionId": old, "mcpServers": []any{}}, 60*time.Second); e == "" {
+			t.Fatal("the old Copilot conversation must be gone after clear, but it still opens")
 		}
 	})
 	t.Run("OpenCode", func(t *testing.T) {
@@ -180,8 +175,8 @@ func TestClearKeepsOtherAppsConversations(t *testing.T) {
 		}
 		server := r.mustWorkerServer(fresh)
 		code, body := server.do(http.MethodGet, "/api/session/"+old, nil)
-		if code != 200 {
-			t.Fatalf("old OpenCode conversation must still open: %d %s", code, body)
+		if code != http.StatusNotFound {
+			t.Fatalf("the old OpenCode conversation must be gone after clear: %d %s", code, body)
 		}
 	})
 }

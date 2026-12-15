@@ -661,14 +661,6 @@ func (r *copilotRoom) post(member, text string) string {
 	return r.f.post(r.person, r.channel, member, text, nil).ID
 }
 
-func killPIDs(pids ...int) {
-	for _, pid := range pids {
-		if pid > 0 {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
-		}
-	}
-}
-
 // procDescendants lists the processes below pid, deepest first.
 func procDescendants(pid int) []int {
 	children := map[int][]int{}

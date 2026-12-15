@@ -82,7 +82,10 @@ func TestWorkerRecoversFromArchiveFailureAndInterruptedPendingReplay(t *testing.
 		if len(app.archived) != 1 || app.archived[0].Value != "old" {
 			t.Errorf("archive must target old snapshot once: %+v", app.archived)
 		}
-		want := "Couldn't archive Codex's old conversation old: fixture archive denied."
+		if got, want := room.results["clear"].Text, "Codex couldn't remove the old conversation; it was kept."; got != want {
+			t.Errorf("clear result text = %q, want %q", got, want)
+		}
+		want := "Couldn't remove Codex's old conversation old: fixture archive denied."
 		found := false
 		for _, line := range logs {
 			if line == want {
@@ -117,7 +120,7 @@ func TestWorkerRecoversFromArchiveFailureAndInterruptedPendingReplay(t *testing.
 		}
 		pending := false
 		for _, step := range op.Steps {
-			if step.Step == "archive_old" && step.Status == "pending" {
+			if step.Step == "remove_old" && step.Status == "pending" {
 				pending = true
 			}
 		}

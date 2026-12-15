@@ -16,7 +16,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -595,14 +594,6 @@ func TestAutoresumeReplyDeadlineNames(t *testing.T) {
 	at, _ := time.Parse(time.RFC3339Nano, match[1])
 	if d := at.Sub(w.resumes()); d < -time.Second || d > time.Second {
 		t.Errorf("AUTORESUME_PRODUCT_FAILURE: the notice names %s, the worker's resumes_at is %v", match[1], w.ResumesAt)
-	}
-}
-
-func killPIDs(pids ...int) {
-	for _, pid := range pids {
-		if pid > 0 {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
-		}
 	}
 }
 

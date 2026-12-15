@@ -178,7 +178,7 @@ test("clear confirmation exact text, Cancel sends nothing, Clear sends clear",as
  const name="Clear",created=await reported(page,name);const commands:string[]=[];
  page.on("request",r=>{if(r.method()==="POST"&&new URL(r.url()).pathname.endsWith(`/workers/${created.member_id}/commands`))commands.push(r.postDataJSON().kind);});
  async function open(){const row=personRow(page,name);await row.hover();await row.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();await page.getByRole("menuitem",{name:"Clear conversation",exact:true}).click();return page.getByRole("dialog",{name:`Clear ${name}?`,exact:true});}
- let dialog=await open();await expect(dialog.getByText(`${name} starts a new conversation. The old conversation is kept by Claude Code.`,{exact:true})).toBeVisible();
+ let dialog=await open();await expect(dialog.getByText(`${name} starts a new conversation. The old conversation is deleted from Claude Code.`,{exact:true})).toBeVisible();
  await dialog.getByRole("button",{name:"Cancel",exact:true}).click();await expect(dialog).toHaveCount(0);expect(commands).toEqual([]);
  dialog=await open();const response=page.waitForResponse(r=>r.request().method()==="POST"&&new URL(r.url()).pathname.endsWith(`/workers/${created.member_id}/commands`));
  await dialog.getByRole("button",{name:"Clear",exact:true}).click();const admitted=await response;expect(admitted.status()).toBe(201);expect(admitted.request().postDataJSON()).toMatchObject({kind:"clear",args:{}});expect(commands).toEqual(["clear"]);
