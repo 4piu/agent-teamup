@@ -3,7 +3,7 @@ import { createElement, act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { AddAgentForm } from "./add-agent";
-import { archivesOnClear } from "./member-row-state";
+import { clearRemoval } from "./member-row-state";
 import { RoomController } from "./state";
 import type { RoomTransport } from "./transport";
 import type { HostAdapter, Member, WorkerHost } from "./types";
@@ -69,10 +69,10 @@ it("shows no warning when the request is answered", async () => {
     const { element } = await mount(() => undefined);
     expect(element.querySelector(".agent-choice-status[role=status]")!.textContent).toBe("");
 });
-it("Clear archives only where the adapter offers archive", () => {
+it("Clear uses the worker's offer and keeps the conversation when no offer is reported", () => {
     const member = { worker: { host_id: "svc_h", adapter: "codex-app-server" } } as unknown as Member;
     const archiving: WorkerHost = { ...hostWith(), report: { default_folder: "/p", adapters: [adapter([], ["keep", "archive"])] } };
-    expect(archivesOnClear(member, [archiving])).toBe(true);
-    expect(archivesOnClear(member, [hostWith()])).toBe(false);
-    expect(archivesOnClear(member, [])).toBe(false);
+    expect(clearRemoval(member, [archiving])).toBe("archive");
+    expect(clearRemoval(member, [hostWith()])).toBe("keep");
+    expect(clearRemoval(member, [])).toBe("keep");
 });
