@@ -126,6 +126,32 @@ test("sent PDF opens one separate tab at the inline attachment response", async 
   }
 });
 
+test("PDF bytes stored as plain text open in the viewer and download intact", async ({page, context}) => {
+  await room.pair(page);
+  const file = pdfFile("report.pdf", "text/plain");
+  await sendWithFiles(page, AGENT, "Plain-text PDF fixture", [file]);
+  const item = sentItem(page, file.name);
+  const opener = item.getByRole("button", {name: file.name, exact: true});
+  const link = item.getByRole("link", {name: `Download ${file.name}`, exact: true});
+  const url = await link.evaluate((element: HTMLAnchorElement) => element.href);
+  const pagesBefore = context.pages().length;
+  const read = page.waitForResponse(response => response.url() === url);
+  await opener.click();
+  const response = await read;
+  expect(response.status()).toBe(200);
+  expect(await response.headerValue("content-type")).toBe("text/plain; charset=utf-8");
+  const viewer = page.getByRole("dialog", {name: file.name, exact: true});
+  await expect(viewer.getByRole("alert")).toHaveText("This file can't be shown as text.");
+  expect(context.pages()).toHaveLength(pagesBefore);
+  const downloading = page.waitForEvent("download");
+  await viewer.locator(".file-viewer-state").getByRole("link", {name: `Download ${file.name}`, exact: true}).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe(file.name);
+  const chunks: Buffer[] = [];
+  for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+  expect(Buffer.concat(chunks).equals(file.buffer)).toBe(true);
+});
+
 test("drafts render Markdown, play blob audio and open PDF without sending", async ({page, context}) => {
   await room.pair(page);
   const pdf = pdfFile("draft.pdf");

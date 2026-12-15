@@ -11,14 +11,14 @@ export function mediaFile(name: "pattern.mp4" | "tone.mp3") {
   return {name, mimeType: video ? "video/mp4" : "audio/mpeg", buffer: video ? gunzipSync(bytes) : bytes};
 }
 
-// Small, valid one-page PDF. Its byte offsets are calculated from the ASCII source.
+// Small, valid one-page PDF. Its byte offsets are calculated from the single-byte source.
 export function pdfFile(name: string, mimeType = "application/pdf") {
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Children [3 0 R] /Count 1 >>",
     "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
   ];
-  let source = "%PDF-1.4\n";
+  let source = "%PDF-1.4\n%\x80\x81\x82\x83\x00\n";
   const offsets = objects.map((object, index) => {
     const offset = source.length;
     source += `${index + 1} 0 obj\n${object}\nendobj\n`;
@@ -27,7 +27,7 @@ export function pdfFile(name: string, mimeType = "application/pdf") {
   const xref = source.length;
   source += `xref\n0 4\n0000000000 65535 f \n${offsets.map(offset => `${offset} 00000 n \n`).join("")}`;
   source += `trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return {name, mimeType, buffer: Buffer.from(source)};
+  return {name, mimeType, buffer: Buffer.from(source, "latin1")};
 }
 
 export async function scanAttachmentLayout(page: Page, scope: string, state: string) {
