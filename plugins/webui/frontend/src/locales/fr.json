@@ -587,6 +587,7 @@
   "member.clear": "Effacer",
   "member.clearConversation": "Effacer la conversation",
   "member.clearNoteArchived": "{{name}} démarre une nouvelle conversation. L'ancienne conversation est archivée dans {{adapter}}.",
+  "member.clearNoteDeleted": "{{name}} démarre une nouvelle conversation. L'ancienne conversation est supprimée de {{adapter}}.",
   "member.clearNoteKept": "{{name}} démarre une nouvelle conversation. L'ancienne conversation est conservée par {{adapter}}.",
   "member.clearTitle": "Effacer {{name}} ?",
   "member.compact": "Compacter",

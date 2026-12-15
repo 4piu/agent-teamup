@@ -545,6 +545,7 @@
   "member.clear": "清空",
   "member.clearConversation": "清空对话",
   "member.clearNoteArchived": "{{name}} 将开始新对话。旧对话归档在 {{adapter}} 中。",
+  "member.clearNoteDeleted": "{{name}} 将开始新对话。旧对话会从 {{adapter}} 中删除。",
   "member.clearNoteKept": "{{name}} 将开始新对话。旧对话由 {{adapter}} 保留。",
   "member.clearTitle": "清空 {{name}}？",
   "member.compact": "压缩",

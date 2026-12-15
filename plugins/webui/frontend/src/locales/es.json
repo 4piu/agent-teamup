@@ -587,6 +587,7 @@
   "member.clear": "Limpiar",
   "member.clearConversation": "Limpiar conversación",
   "member.clearNoteArchived": "{{name}} inicia una nueva conversación. La conversación anterior se archiva en {{adapter}}.",
+  "member.clearNoteDeleted": "{{name}} inicia una nueva conversación. La conversación anterior se elimina de {{adapter}}.",
   "member.clearNoteKept": "{{name}} inicia una nueva conversación. {{adapter}} conserva la conversación anterior.",
   "member.clearTitle": "¿Limpiar {{name}}?",
   "member.compact": "Compactar",

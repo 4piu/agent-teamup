@@ -608,6 +608,7 @@
   "member.clear": "Очистить",
   "member.clearConversation": "Очистить беседу",
   "member.clearNoteArchived": "{{name}} начнёт новую беседу. Старая беседа будет архивирована в {{adapter}}.",
+  "member.clearNoteDeleted": "{{name}} начнёт новую беседу. Старая беседа будет удалена из {{adapter}}.",
   "member.clearNoteKept": "{{name}} начнёт новую беседу. Старая беседа будет сохранена в {{adapter}}.",
   "member.clearTitle": "Очистить {{name}}?",
   "member.compact": "Сжать",

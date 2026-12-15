@@ -650,6 +650,7 @@
   "member.clear": "مسح",
   "member.clearConversation": "مسح المحادثة",
   "member.clearNoteArchived": "يبدأ {{name}} محادثة جديدة. وتؤرشف المحادثة القديمة في {{adapter}}.",
+  "member.clearNoteDeleted": "يبدأ {{name}} محادثة جديدة. وتحذف المحادثة القديمة من {{adapter}}.",
   "member.clearNoteKept": "يبدأ {{name}} محادثة جديدة. ويحتفظ {{adapter}} بالمحادثة القديمة.",
   "member.clearTitle": "مسح {{name}}؟",
   "member.compact": "ضغط",
