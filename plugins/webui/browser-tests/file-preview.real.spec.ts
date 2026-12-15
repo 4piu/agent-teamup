@@ -170,13 +170,17 @@ test("drafts render Markdown, play blob audio and open PDF without sending", asy
     };
   });
   await room.pair(page);
+  const messagePosts: string[] = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/api/v1/messages")) {
+      messagePosts.push(request.url());
+    }
+  });
   const pdf = pdfFile("draft.pdf");
-  const audioFile = mediaFile("tone.mp3");
+  const audioFile = {...mediaFile("tone.mp3"), name: "draft-tone.mp3"};
+  const notesFile = {name: "draft.md", mimeType: "text/markdown", buffer: Buffer.from("# Draft notes\n")};
   await page.getByRole("textbox", {name: "Message", exact: true}).fill("Unsent message");
-  await page.getByLabel("Choose attachments", {exact: true}).setInputFiles([
-    {name: "draft.md", mimeType: "text/markdown", buffer: Buffer.from("# Draft notes\n")},
-    audioFile, pdf,
-  ]);
+  await page.getByLabel("Choose attachments", {exact: true}).setInputFiles([notesFile, audioFile, pdf]);
 
   const markdownOpener = page.getByRole("button", {name: "Preview draft.md", exact: true});
   await expect(markdownOpener).toBeVisible();
@@ -186,9 +190,9 @@ test("drafts render Markdown, play blob audio and open PDF without sending", asy
   await expect(markdown.getByRole("heading", {name: "Draft notes", exact: true})).toBeVisible();
   await page.keyboard.press("Escape");
 
-  const audioOpener = page.getByRole("button", {name: "Preview tone.mp3", exact: true});
+  const audioOpener = page.getByRole("button", {name: "Preview draft-tone.mp3", exact: true});
   await audioOpener.click();
-  const audioViewer = page.getByRole("dialog", {name: "tone.mp3", exact: true});
+  const audioViewer = page.getByRole("dialog", {name: "draft-tone.mp3", exact: true});
   const audio = audioViewer.locator("audio");
   await expect(audio).toHaveAttribute("src", /^blob:/);
   await play(audio);
@@ -214,5 +218,8 @@ test("drafts render Markdown, play blob audio and open PDF without sending", asy
   }
   await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveValue("Unsent message");
   await expect(page.locator(".attachment-chips li")).toHaveCount(3);
-  await expect(page.locator(".message-attachments .attachment-item")).toHaveCount(0);
+  for (const file of [notesFile, audioFile, pdf]) {
+    await expect(sentItem(page, file.name)).toHaveCount(0);
+  }
+  expect(messagePosts, "previewing drafts sends no message").toEqual([]);
 });
