@@ -46,8 +46,6 @@ const (
 	copilotCompactText     = "Copilot can't compact a conversation from Teamup."
 	copilotChangeModelText = "Copilot doesn't let Teamup change its model."
 	copilotAutocompactText = "Copilot doesn't let Teamup set when it compacts."
-	copilotArchiveText     = "Copilot can't archive a conversation from Teamup."
-	copilotDeleteText      = "Copilot can't delete a conversation from Teamup."
 	copilotGoneText        = "The conversation can't be opened. Clear it to start a new one, or remove the worker."
 	copilotSignInText      = "Sign in to Copilot on this machine, then press Start."
 )
@@ -899,7 +897,7 @@ func TestManagedCopilotRefusals(t *testing.T) {
 	}
 }
 
-// ---- remove keeps only -----------------------------------------------
+// ---- remove: keep and delete are offered; archive is carried out as keep --
 
 func TestManagedCopilotRemove(t *testing.T) {
 	r := newManagedCopilotRoom(t)
@@ -917,11 +915,32 @@ func TestManagedCopilotRemove(t *testing.T) {
 		t.Errorf("the kept conversation %s is still in session/list for %s", id, r.work)
 	}
 	probe.close()
-	for option, want := range map[string]string{"archive": copilotArchiveText, "delete": copilotDeleteText} {
-		other, _ := r.createCP("preserve-" + option)
-		if c := r.run(other, "remove", map[string]any{"conversation": option}, 60*time.Second); c.State != "refused" || c.text() != want {
-			t.Errorf("remove %s is refused with %q: %+v", option, want, c)
-		}
+	// Copilot offers keep and delete: an archive request is carried out as
+	// keep, says so, and leaves the conversation listed.
+	archived, kept := r.createCP("preserve-archive")
+	if c := r.run(archived, "remove", map[string]any{"conversation": "archive"}, 60*time.Second); c.State != "done" || c.text() != "Copilot can't archive a conversation from Teamup; it was kept." {
+		t.Errorf("remove archive is done as keep with the can't-archive text: %+v", c)
+	}
+	listed := r.acpStart(r.work)
+	if !listed.has(r.work, kept) {
+		t.Errorf("the conversation %s stays listed after an archive request", kept)
+	}
+	listed.close()
+	// Delete removes the conversation: it is listed before and absent from a
+	// successful list read after.
+	deleted, gone := r.createCP("preserve-delete")
+	before := r.acpStart(r.work)
+	if !before.has(r.work, gone) {
+		t.Fatalf("fixture precondition: conversation %s is listed for %s before remove", gone, r.work)
+	}
+	before.close()
+	if c := r.run(deleted, "remove", map[string]any{"conversation": "delete"}, 120*time.Second); c.State != "done" {
+		t.Fatalf("remove delete: %+v", c)
+	}
+	after := r.acpStart(r.work)
+	defer after.close()
+	if after.has(r.work, gone) {
+		t.Errorf("the deleted conversation %s is gone from session/list for %s", gone, r.work)
 	}
 }
 
