@@ -75,14 +75,14 @@ func TestClearKeepsTheOldConversationWhereTheAppHasNoArchive(t *testing.T) {
 func TestClearCarriesOnWhenArchivingFails(t *testing.T) {
 	app := &archiveApp{actorApp: &actorApp{}, offer: []string{"keep", "archive"}, err: errors.New("thread already archived")}
 	view, logs := clearOnce(t, app)
-	want := "Couldn't archive Codex's old conversation old: thread already archived."
+	want := "Couldn't remove Codex's old conversation old: thread already archived."
 	if view.OperationID != "" || value(view.Worker.SubjectValue) != "new" || len(logs) != 2 || !strings.Contains(logs[1], want) {
 		t.Fatal(view, logs)
 	}
 }
 
-func TestPendingArchiveOldRunsAgainAfterARestart(t *testing.T) {
-	in := pendingEffectInput{Step: journalStep{Step: "archive_old", Status: "pending"}}
+func TestPendingRemoveOldCanRunAgainAfterRestart(t *testing.T) {
+	in := pendingEffectInput{Step: journalStep{Step: "remove_old", Status: "pending"}}
 	got, err := resolvePendingEffect(context.Background(), in, nil)
 	if err != nil || got.Action != pendingNotDone {
 		t.Fatal(got, err)

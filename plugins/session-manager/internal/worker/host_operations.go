@@ -39,6 +39,14 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 		if len(op.Steps) == len(steps) {
 			var result json.RawMessage
 			var text string
+			if op.Kind == "clear" {
+				for _, step := range op.Steps {
+					if step.Step == "remove_old" {
+						text = value(step.Detail)
+						break
+					}
+				}
+			}
 			if op.Kind == "remove" {
 				text = a.removeResultText()
 				conversation := map[string]string{"keep": "kept", "archive": "archived", "delete": "deleted"}[a.removeOption()]
@@ -132,10 +140,12 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 				w.RecoveringSinceUS = nil
 			}
 		}
-	case "archive_old":
-		if err := a.archiveOld(ctx, op); err != nil {
+	case "remove_old":
+		warning, err := a.removeOldConversation(ctx, op, w.Folder)
+		if err != nil {
 			return true, err
 		}
+		op.Steps[index].Detail = warning
 	case "start_app":
 		nonce, err := a.startApp(ctx, w)
 		effectErr = err
@@ -524,7 +534,7 @@ func (a *Actor) undo(ctx context.Context) error {
 func (a *Actor) undoEffect(ctx context.Context, step string) error {
 	op := a.operation
 	switch step {
-	case "reserve", "rebind", "adopt", "await_join", "report_running", "snapshot", "read_back", "archive_old":
+	case "reserve", "rebind", "adopt", "await_join", "report_running", "snapshot", "read_back", "remove_old":
 		return nil
 	case "create_conversation":
 		err := deleteSession(ctx, a.app, a.subject(), a.worker.Folder)
@@ -576,33 +586,42 @@ func (a *Actor) undoEffect(ctx context.Context, step string) error {
 	}
 }
 
-// archiveOld is Clear's step after the rebind : where the app
-// archives, it archives the conversation the clear left behind. A failure or
-// timeout is logged and the clear carries on; only the host stopping returns an
-// error, which leaves the step pending to run again.
-func (a *Actor) archiveOld(ctx context.Context, op operationRecord) error {
-	if !slices.Contains(a.app.Static().RemoveOptions, "archive") {
-		return nil
+// removeOldConversation runs after the rebind. A native failure is recorded
+// with the completed step so it can be reported even if the host restarts.
+func (a *Actor) removeOldConversation(ctx context.Context, op operationRecord, folder string) (*string, error) {
+	options := a.app.Static().RemoveOptions
+	archive := slices.Contains(options, "archive")
+	if !archive && !slices.Contains(options, "delete") {
+		return nil, nil
 	}
 	var snapshot struct {
 		Subject teamup.WorkerSubject `json:"subject"`
 	}
 	if err := json.Unmarshal(op.Snapshot, &snapshot); err != nil {
-		return err
+		return nil, err
 	}
-	probe, cancel := context.WithTimeout(ctx, 15*time.Second)
+	subject := adapter.Subject{Namespace: snapshot.Subject.Namespace, Value: snapshot.Subject.Value}
+	bounded, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	err := a.app.ArchiveSession(probe, adapter.Subject{Namespace: snapshot.Subject.Namespace, Value: snapshot.Subject.Value})
-	if err == nil {
-		err = probe.Err()
+	var err error
+	if archive {
+		err = a.app.ArchiveSession(bounded, subject)
+	} else {
+		err = deleteSession(bounded, a.app, subject, folder)
 	}
 	if parent := ctx.Err(); parent != nil {
-		return parent
+		return nil, parent
 	}
-	if err != nil && a.options.Log != nil {
-		a.options.Log(fmt.Sprintf("Couldn't archive %s's old conversation %s: %v.", a.options.AppName, snapshot.Subject.Value, err))
+	if err == nil {
+		err = bounded.Err()
 	}
-	return nil
+	if err == nil {
+		return nil, nil
+	}
+	if a.options.Log != nil {
+		a.options.Log(fmt.Sprintf("Couldn't remove %s's old conversation %s: %v.", a.options.AppName, subject.Value, err))
+	}
+	return stringPtr(fmt.Sprintf("%s couldn't remove the old conversation; it was kept.", a.options.AppName)), nil
 }
 
 // oneLine keeps a logged name on its line: a folder name may hold line breaks.
