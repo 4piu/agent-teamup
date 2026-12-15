@@ -463,7 +463,12 @@ func (controller *Controller) DeleteSession(ctx context.Context, sessionID strin
 	if !sessionIDPattern.MatchString(sessionID) {
 		return errors.New("exact OpenCode session ID is required")
 	}
-	return controller.request(ctx, http.MethodDelete, "/api/session/"+url.PathEscape(sessionID), controller.locationQuery(), nil, nil)
+	err := controller.request(ctx, http.MethodDelete, "/api/session/"+url.PathEscape(sessionID), controller.locationQuery(), nil, nil)
+	var status *httpStatusError
+	if errors.As(err, &status) && status.status == http.StatusNotFound {
+		return nil // The exact session is already absent.
+	}
+	return err
 }
 
 func (controller *Controller) Close(ctx context.Context) error {

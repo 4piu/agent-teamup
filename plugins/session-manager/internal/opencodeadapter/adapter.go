@@ -559,7 +559,7 @@ func (a *Adapter) DeleteSession(ctx context.Context, s adapter.Subject) error {
 		if err != nil {
 			return err
 		}
-		defer n.Close(context.Background())
+		defer adapter.CloseTemporaryServer(ctx, n.Close)
 	}
 	return n.DeleteSession(ctx, s.Value)
 }

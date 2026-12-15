@@ -613,13 +613,10 @@ func (a *Actor) removeOldConversation(ctx context.Context, op operationRecord, f
 		return nil, parent
 	}
 	if err == nil {
-		err = bounded.Err()
-	}
-	if err == nil {
 		return nil, nil
 	}
 	if a.options.Log != nil {
-		a.options.Log(fmt.Sprintf("Couldn't remove %s's old conversation %s: %v.", a.options.AppName, subject.Value, err))
+		a.options.Log(oneLine(fmt.Sprintf("Couldn't remove %s's old conversation %s: %v.", a.options.AppName, subject.Value, err)))
 	}
 	return stringPtr(fmt.Sprintf("%s couldn't remove the old conversation; it was kept.", a.options.AppName)), nil
 }

@@ -382,3 +382,42 @@ func TestListModelsWaitsForTheCatalogToLoad(t *testing.T) {
 }
 
 // The plugin reports a definite attach failure as a typed reply; OpenCode turns anything it throws into an opaque 500.
+
+func TestDeleteSessionAcceptsOnlyAlreadyAbsentRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+	}{
+		{"already absent", http.StatusNotFound},
+		{"forbidden", http.StatusForbidden},
+		{"in use", http.StatusConflict},
+		{"server failed", http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const id = "ses_0123456789abcdefghijklmnop"
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodDelete || r.URL.Path != "/api/session/"+id {
+					t.Errorf("request = %s %s", r.Method, r.URL.Path)
+				}
+				w.WriteHeader(tc.status)
+			}))
+			defer server.Close()
+			base, err := parseStartup([]byte(`{"url":"` + server.URL + `"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			controller := &Controller{workspace: t.TempDir(), baseURL: base, client: server.Client()}
+			err = controller.DeleteSession(context.Background(), id)
+			if tc.status == http.StatusNotFound {
+				if err != nil {
+					t.Fatalf("already absent: %v", err)
+				}
+				return
+			}
+			var status *httpStatusError
+			if !errors.As(err, &status) || status.status != tc.status {
+				t.Fatalf("delete error = %v, want HTTP %d", err, tc.status)
+			}
+		})
+	}
+}

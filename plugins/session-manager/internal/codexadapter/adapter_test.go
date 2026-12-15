@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
@@ -371,4 +372,39 @@ func TestActiveWriterRemainsRecoverable(t *testing.T) {
 	if !errors.Is(err, cause) {
 		t.Fatal("native cause lost")
 	}
+}
+
+type slowDispositionClose struct {
+	*fakeNative
+	closeDeadline time.Time
+}
+
+func (n *slowDispositionClose) ArchiveThread(context.Context, string) error { return nil }
+
+func (n *slowDispositionClose) Close(ctx context.Context) error {
+	n.closeDeadline, _ = ctx.Deadline()
+	// Reaping may outlast the context even when Close requests termination on time.
+	time.Sleep(2 * time.Second)
+	return n.fakeNative.Close(ctx)
+}
+
+func TestTemporaryDispositionReturnsByDeadlineWhileReaping(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		native := &slowDispositionClose{fakeNative: fake()}
+		app := testAdapter(t, native.fakeNative)
+		app.Launch = func(context.Context, codex.LaunchOptions) (Native, error) { return native, nil }
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		deadline, _ := ctx.Deadline()
+		if err := app.ArchiveSession(ctx, adapter.Subject{Namespace: "codex", Value: threadID}); err != nil {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			t.Error("disposition waited past its deadline for the temporary server to reap")
+		}
+		<-native.Done()
+		if !native.closeDeadline.Equal(deadline) {
+			t.Errorf("temporary server close deadline = %v, want %v", native.closeDeadline, deadline)
+		}
+	})
 }

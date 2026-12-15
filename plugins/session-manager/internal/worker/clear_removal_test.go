@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
@@ -137,7 +138,7 @@ func TestClearCompletesWhenOldConversationRemovalFails(t *testing.T) {
 		remove func(context.Context) error
 		detail string
 	}{
-		{"error", func(context.Context) error { return errors.New("delete refused") }, "delete refused"},
+		{"error", func(context.Context) error { return errors.New("delete refused\nadditional detail\rretry failed") }, `delete refused\nadditional detail\rretry failed`},
 		{"timeout", func(ctx context.Context) error {
 			<-ctx.Done()
 			return ctx.Err()
@@ -220,4 +221,20 @@ func TestClearLeavesOldConversationWhenCreateFails(t *testing.T) {
 	if len(app.calls) != 0 || room.rebinds != 0 || value(view.Worker.SubjectValue) != "old" || room.results["clear"].Outcome != "failed" {
 		t.Fatalf("removals = %+v, rebinds = %d, worker = %+v, result = %+v", app.calls, room.rebinds, view.Worker, room.results["clear"])
 	}
+}
+
+func TestClearKeepsConfirmedRemovalWhenItsDeadlineExpires(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		app := &clearRemovalApp{actorApp: &actorApp{}, offer: []string{"delete"}, remove: func(ctx context.Context) error {
+			// The native removal succeeded, but the adapter returned after teardown.
+			<-ctx.Done()
+			return nil
+		}}
+		a := &Actor{app: app, options: ActorOptions{AppName: "Test App"}}
+		op := operationRecord{Snapshot: json.RawMessage(`{"subject":{"namespace":"claude","value":"old"}}`)}
+		warning, err := a.removeOldConversation(context.Background(), op, ".")
+		if warning != nil || err != nil {
+			t.Fatalf("confirmed removal produced a warning %q or error %v", value(warning), err)
+		}
+	})
 }

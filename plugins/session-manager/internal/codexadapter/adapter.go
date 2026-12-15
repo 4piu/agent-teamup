@@ -728,7 +728,7 @@ func (a *Adapter) disposition(ctx context.Context, s adapter.Subject, archive bo
 		if err != nil {
 			return nativeMessage(err)
 		}
-		defer n.Close(context.Background())
+		defer adapter.CloseTemporaryServer(ctx, n.Close)
 	}
 	if archive {
 		return nativeMessage(n.ArchiveThread(ctx, s.Value))
