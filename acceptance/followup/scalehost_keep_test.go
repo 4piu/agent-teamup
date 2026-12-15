@@ -131,9 +131,10 @@ func TestClearRemovesOldConversations(t *testing.T) {
 			}
 			return res.Status == http.StatusOK && json.Unmarshal(res.Body, &m) == nil && m.Worker.Sub != nil && *m.Worker.Sub == "idle"
 		}, "the worker idle after its turn")
-		if c := r.run(member, "clear", nil, 200*time.Second); c.State != "done" {
-			t.Fatal(c)
+		if c := r.run(member, "clear", nil, 200*time.Second); c.State != "done" || c.text() != "" {
+			t.Fatalf("clear is done with no result text: %+v", c)
 		}
+		r.waitIdle(member, 120*time.Second)
 		fresh := subject(member)
 		owned[fresh] = true
 		if fresh == old {
@@ -147,9 +148,10 @@ func TestClearRemovesOldConversations(t *testing.T) {
 	t.Run("Copilot", func(t *testing.T) {
 		r := newManagedCopilotRoom(t)
 		m, old := r.createCP("scale-keep-copilot")
-		if c := r.run(m, "clear", nil, 200*time.Second); c.State != "done" {
-			t.Fatal(c)
+		if c := r.run(m, "clear", nil, 200*time.Second); c.State != "done" || c.text() != "" {
+			t.Fatalf("clear is done with no result text: %+v", c)
 		}
+		r.waitIdle(m, 120*time.Second)
 		fresh := r.conversation(m)
 		r.owned[fresh] = true
 		if fresh == old {
