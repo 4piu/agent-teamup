@@ -13,3 +13,12 @@ export function trackComposerText(sizing: ComposerSizing, text: string): boolean
   sizing.text.current = text;
   return text !== before;
 }
+
+/**
+ * Whether the hidden copy's height reported by its observer means the box must be measured. The first report is a baseline, not a
+ * change, unless the text was replaced after the box last measured (a kept draft restored once the box was already shown): the box was
+ * sized for the old text, so that report is the first sight of the new lines. Later reports count when the height differs.
+ */
+export function copyHeightNeedsMeasure(seen: number | undefined, next: number, text: string, sizedFor: string): boolean {
+  return seen === undefined ? text !== sizedFor : seen !== next;
+}

@@ -45,7 +45,7 @@ import {ForYou} from "./for-you";
 import {MentionsView} from "./mentions-view";
 import {MentionPopup, mentionBox} from "./mention-popup";
 import {MentionState, type MentionToken} from "./mention-state";
-import {trackComposerText, type ComposerSizing} from "./composer-sizing";
+import {copyHeightNeedsMeasure, trackComposerText, type ComposerSizing} from "./composer-sizing";
 import {filterMentions, insertMention, mentionIndexAfterSelect, mentionSelect, mentionTrigger, reconcileMentions, sortedMentions} from "./mentions";
 import {QuestionForm} from "./question-form";
 import {QuestionStore} from "./question-batch";
@@ -1560,12 +1560,14 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
       observer?.observe(element);
       // The box is as tall as its lines: it is measured when the hidden copy's height, which follows the text, changes.
       let mirrorHeight: number | undefined;
+      let sizedFor = element.value;
       const mirrorObserver = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(entries => {
         const entry = entries[entries.length - 1];
         const next = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
         const seen = mirrorHeight;
         mirrorHeight = next;
-        if (seen === undefined || seen === next) return;
+        if (!copyHeightNeedsMeasure(seen, next, element.value, sizedFor)) return;
+        sizedFor = element.value;
         if (manualHeight.current === undefined) measure(); else updateOverflow();
       });
       mirror.sync();
