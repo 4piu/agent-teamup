@@ -76,6 +76,8 @@ describe("failure sentences", () => {
     {reason: "message content is empty or invalid", expected: "Write a message first."},
     {reason: 'mention 1 ("@ada" at code point 0) names no existing member', expected: "A mentioned person or channel left. Remove the mention."},
     {reason: 'mention 1 ("@design" at code point 0) names no existing channel', expected: "A mentioned person or channel left. Remove the mention."},
+    {reason: "mention 2: overlaps mention 1", expected: "A mentioned person or channel left. Remove the mention."},
+    {reason: "mention 3: start is out of range", expected: "A mentioned person or channel left. Remove the mention."},
     {reason: "attachment file name must not contain '/' or control characters", expected: "This file's name or type isn't accepted. Rename it and try again."},
     {reason: 'attachment media type "invalid" is not a type/subtype of restricted-name characters', expected: "This file's name or type isn't accepted. Rename it and try again."},
     {reason: "message is 16385 bytes, over max_message_bytes (16384); shorten it or split it into several messages", details: {setting: "max_message_bytes", limit: 16384, size: 16385}, expected: "This is over the 16 KB limit."},

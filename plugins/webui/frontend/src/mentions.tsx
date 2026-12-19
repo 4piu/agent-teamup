@@ -40,6 +40,15 @@ export function insertMention(text:string, trigger:{start:number;kind:"member"|"
   const end=trigger.start+1+pointLength(trigger.query), next=[...points.slice(0,trigger.start),...Array.from(inserted+" "),...points.slice(end)].join("");
   return {text:next,caret:pointToUTF16(next,trigger.start+pointLength(inserted)+1),mention:{start:trigger.start,length:pointLength(inserted),kind:trigger.kind,id:item.id}};
 }
+/**
+ * The draft's mentions after a suggestion replaces the sign and query at `trigger` with `chosen`: a recorded mention that overlaps the
+ * replaced text is dropped, ones after it move by the change in length, and the new one is recorded.
+ */
+export function mentionsAfterInsert(mentions:DraftMention[], trigger:{start:number;query:string}, chosen:DraftMention):DraftMention[]{
+  const start=trigger.start, end=start+1+pointLength(trigger.query), delta=chosen.length+1-(end-start);
+  const kept=mentions.flatMap(m=>m.start>=end?[{...m,start:m.start+delta}]:m.start+m.length<=start?[m]:[]);
+  return [...kept,chosen];
+}
 export function mentionsAfterEdit(oldText:string,nextText:string,oldStartUTF16:number,oldEndUTF16:number,inserted:string,mentions:DraftMention[]):DraftMention[]{
   const start=utf16ToPoint(oldText,oldStartUTF16), end=utf16ToPoint(oldText,oldEndUTF16), delta=pointLength(inserted)-(end-start);
   return mentions.flatMap(m=>{const mEnd=m.start+m.length;if(end<=m.start)return [{...m,start:m.start+delta}];if(start>=mEnd)return [m];return [];});

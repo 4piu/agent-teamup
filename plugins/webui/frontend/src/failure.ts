@@ -47,7 +47,7 @@ function errorBody(error: HTTPError): ErrorBody {
 const reviewedReasons: ReadonlyArray<readonly [RegExp, string]> = [
   [/^message content is empty or invalid/, "failure.writeFirst"],
   [/^attachment file name |^attachment media type/, "failure.fileNotAccepted"],
-  [/^mention \d+ /, "failure.mentionLeft"],
+  [/^mention \d+[ :]/, "failure.mentionLeft"],
   [/^(non-global )?channel name is required/, "failure.channelName"],
   [/^instruction text is blank, invalid, or too large/, "failure.channelInstruction"],
   [/^invalid (room )?instruction revision or text/, "failure.roomInstruction"],

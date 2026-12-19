@@ -1,6 +1,6 @@
 import {describe,expect,it} from "vitest";
 import {renderToStaticMarkup} from "react-dom/server";
-import {filterMentions,insertMention,MentionMemberLoader,MentionText,mentionMarkdownPlan,mentionSearchProjection,mentionSelect,mentionTrigger,mentionsAfterEdit,pointToUTF16,reconcileMentions,sortedMentions,utf16ToPoint} from "./mentions";
+import {filterMentions,insertMention,MentionMemberLoader,MentionText,mentionMarkdownPlan,mentionSearchProjection,mentionSelect,mentionTrigger,mentionsAfterEdit,mentionsAfterInsert,pointToUTF16,reconcileMentions,sortedMentions,utf16ToPoint} from "./mentions";
 import {mergeMessages} from "./state";
 import type {Message} from "./types";
 describe("mention draft logic",()=>{
@@ -36,4 +36,15 @@ describe("Escape closes the mention list", () => {
     expect(step).toEqual({reopen: true, closedAt: null});
     expect(mentionSelect(null, 7).reopen).toBe(true);
   });
+ it("choosing a suggestion again over a recorded mention keeps one span, and moves the ones after it",()=>{
+  const first=insertMention("Hi @PM",{start:3,kind:"member",query:"PM"},{id:"pm",name:"PM Dave"});
+  expect(first.text).toBe("Hi @PM Dave ");
+  const typed="Hi @PM Dave more";
+  const again=insertMention(typed.replace("@PM Dave","@PM"),{start:3,kind:"member",query:"PM"},{id:"pm",name:"PM Dave"});
+  expect(mentionsAfterInsert([first.mention],{start:3,query:"PM"},again.mention)).toEqual([again.mention]);
+  const later={start:10,length:4,kind:"channel" as const,id:"c"};
+  expect(mentionsAfterInsert([first.mention,later],{start:3,query:"PM"},again.mention)).toEqual([{...later,start:10+(again.mention.length+1-3)},again.mention]);
+  const before={start:0,length:2,kind:"member" as const,id:"b"};
+  expect(mentionsAfterInsert([before],{start:3,query:"PM"},again.mention)).toEqual([before,again.mention]);
+ });
 });

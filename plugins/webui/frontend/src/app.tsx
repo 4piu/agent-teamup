@@ -46,7 +46,7 @@ import {MentionsView} from "./mentions-view";
 import {MentionPopup, mentionBox} from "./mention-popup";
 import {MentionState, type MentionToken} from "./mention-state";
 import {copyHeightNeedsMeasure, trackComposerText, type ComposerSizing} from "./composer-sizing";
-import {filterMentions, insertMention, mentionIndexAfterSelect, mentionSelect, mentionTrigger, reconcileMentions, sortedMentions} from "./mentions";
+import {filterMentions, insertMention, mentionIndexAfterSelect, mentionsAfterInsert, mentionSelect, mentionTrigger, reconcileMentions, sortedMentions} from "./mentions";
 import {QuestionForm} from "./question-form";
 import {QuestionStore} from "./question-batch";
 import {QuestionsView, useQuestionCount} from "./questions-view";
@@ -685,7 +685,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
     if (composeLocked || !mentionToken) return;
     const current = draftChannelID ? drafts.get(draftChannelID) : undefined;
     const next = insertMention(current?.text ?? "", mentionToken, item);
-    editDraft({text: next.text, mentions: [...(current?.mentions ?? []), next.mention]});
+    editDraft({text: next.text, mentions: mentionsAfterInsert(current?.mentions ?? [], mentionToken, next.mention)});
     composerSelection.current = next.caret;
     mention.set({open: false, token: undefined});
   };
