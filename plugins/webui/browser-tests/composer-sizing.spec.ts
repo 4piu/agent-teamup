@@ -203,6 +203,31 @@ test("remount sizes the retained draft immediately", async ({page}) => {
   await expect.poll(() => height(page)).toBeGreaterThanOrEqual(before - 2);
 });
 
+test("reloading sizes the restored draft without another keystroke", async ({page}, testInfo) => {
+  const channel = page.locator("#messages-heading");
+  await expect(channel).toHaveText("# global");
+  const emptyHeight = await height(page);
+  const draft = Array(8).fill("Saved draft line").join("\n");
+  await input(page).fill(draft);
+  await expect.poll(() => height(page)).toBeGreaterThan(emptyHeight + 40);
+  const before = await height(page);
+
+  // Let the one-second draft save debounce finish before reloading.
+  await page.waitForTimeout(1500);
+  await page.reload();
+  await expect(channel).toHaveText("# global");
+  await expect(input(page)).toHaveValue(draft);
+  await paint(page);
+
+  const restored = await height(page);
+  await testInfo.attach("draft-heights", {
+    body: JSON.stringify({emptyHeight, before, restored}),
+    contentType: "application/json",
+  });
+  expect(Math.abs(restored - before), `restored height ${restored}px should match the pre-reload height ${before}px`)
+    .toBeLessThanOrEqual(2);
+});
+
 test("manual target survives viewport, width and retained-draft remount until clear", async ({page}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "native resize handle is unavailable on touch");
   await input(page).fill("Manual draft");
