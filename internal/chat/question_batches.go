@@ -527,14 +527,14 @@ func (r *Repository) admitQuestionBatchReplyTx(ctx context.Context, tx *sql.Tx, 
 	if err := r.checkMessageSize(admittedContentBytes(text)); err != nil {
 		return "", err
 	}
-	prepared, err := prepareMessageRequest(SendMessageRequest{
+	prepared, err := r.prepareSendMessage(SendMessageRequest{
 		// One reply per batch ever, so a key derived from the source is unique.
 		IdempotencyKey: "teamup.question-batch-reply." + strings.ReplaceAll(sourceID, "_", "-"),
 		ChannelID:      channelID, RecipientIDs: []string{askerID},
 		ContentFormat: "text/markdown", ContentText: text, Priority: "normal", ReplyToMessageID: sourceID,
 	})
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrInvalidRequest, err)
+		return "", err
 	}
 	admitted, err := r.admitMessageTx(ctx, tx, prepared, messageAdmission{
 		actor: actor, sender: answerer, digest: prepared.digest,

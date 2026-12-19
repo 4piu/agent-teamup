@@ -42,6 +42,20 @@ func TestSendSizeLimitsNameTheSettingAndSpareReplays(t *testing.T) {
 	}
 }
 
+func TestSendOverContentCeilingReportsConfiguredLimit(t *testing.T) {
+	room := newRoomFixture(t)
+	room.repo.settings.UpdateForTest(func(s *settings.Settings) { s.MaxMessageBytes = 2048 })
+	request := basicMessageRequest(room, "over-ceiling", []string{room.boot.Human.ID})
+	request.ContentText = strings.Repeat("a", settings.MaxMessageBytesCeiling+1)
+
+	_, err := room.repo.SendMessage(room.ctx, room.actor, request)
+	want := ErrMessageTooLarge{Setting: "max_message_bytes", Limit: 2048, Size: settings.MaxMessageBytesCeiling + 1}
+	var limit *ErrMessageTooLarge
+	if !errors.As(err, &limit) || *limit != want || !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("over-ceiling refusal = %v, want %+v", err, want)
+	}
+}
+
 func TestSendReceiptSizeRefusalRollsBackMail(t *testing.T) {
 	for _, text := range []string{strings.Repeat("\"", 16384), strings.Repeat("<&>", 4000), strings.Repeat("\x01", 9500)} {
 		t.Run(fmt.Sprintf("byte-%x", text[0]), func(t *testing.T) {

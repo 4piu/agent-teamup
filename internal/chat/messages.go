@@ -99,9 +99,9 @@ func (r *Repository) SendMessage(ctx context.Context, actor Actor, request SendM
 			}
 		}
 	}()
-	prepared, err := prepareMessageRequest(request)
+	prepared, err := r.prepareSendMessage(request)
 	if err != nil {
-		return SendMessageResult{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
+		return SendMessageResult{}, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -158,9 +158,9 @@ func (r *Repository) SendBridgeMessage(ctx context.Context, bridge BridgeMessage
 		DiscardStaged(request.Attachments)
 		return SendMessageResult{}, fmt.Errorf("%w: bridge messages do not carry attachments", ErrInvalidRequest)
 	}
-	prepared, err := prepareMessageRequest(request)
+	prepared, err := r.prepareSendMessage(request)
 	if err != nil {
-		return SendMessageResult{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
+		return SendMessageResult{}, err
 	}
 	prepared.digest = bridgeMessageDigest(prepared.digest, source)
 	r.mu.Lock()
@@ -445,6 +445,20 @@ event_sequence, service_id, represented_member_id) VALUES(?, ?, ?)`,
 	return nil
 }
 
+func (r *Repository) prepareSendMessage(request SendMessageRequest) (preparedMessageRequest, error) {
+	prepared, err := prepareMessageRequest(request)
+	if ceiling, ok := err.(*ErrMessageTooLarge); ok {
+		// Preparation stops at the fixed ceiling. Report the configured
+		// limit a sender must meet, just as admission does for smaller sends.
+		ceiling.Limit = r.settings.Get().MaxMessageBytes
+		return preparedMessageRequest{}, ceiling
+	}
+	if err != nil {
+		return preparedMessageRequest{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
+	}
+	return prepared, nil
+}
+
 func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, error) {
 	if err := identity.Validate(request.ChannelID, "chn"); err != nil {
 		return preparedMessageRequest{}, errors.New("invalid channel ID")
@@ -502,8 +516,8 @@ func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, 
 	if err != nil {
 		return preparedMessageRequest{}, err
 	}
-	if admittedContentBytes(request.ContentText, questionBatch, mentions) > maxMessageContentBytes {
-		return preparedMessageRequest{}, errors.New("message content is too large")
+	if size := admittedContentBytes(request.ContentText, questionBatch, mentions); size > maxMessageContentBytes {
+		return preparedMessageRequest{}, &ErrMessageTooLarge{Setting: "max_message_bytes", Limit: maxMessageContentBytes, Size: size}
 	}
 	var attachments []canonicalAttachment
 	for _, item := range request.Attachments {
@@ -927,8 +941,8 @@ func admittedContentBytes(text string, structured ...json.RawMessage) int64 {
 // content. The full encoded receipt is checked inside admission, after its
 // document is built.
 func (r *Repository) checkMessageSize(size int64) error {
-	if size > r.settings.Get().MaxMessageBytes {
-		return &ErrMessageTooLarge{Setting: "max_message_bytes", Limit: r.settings.Get().MaxMessageBytes, Size: size}
+	if limit := r.settings.Get().MaxMessageBytes; size > limit {
+		return &ErrMessageTooLarge{Setting: "max_message_bytes", Limit: limit, Size: size}
 	}
 	return nil
 }

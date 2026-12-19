@@ -89,7 +89,7 @@ function badRequestText(body: ErrorBody): Words {
   if (body.details?.setting && typeof body.details.limit === "number") return limitText(body);
   const known = codeWords(body.code);
   if (known) return known;
-  const reason = typeof body.message === "string" ? body.message.trim() : "";
+  const reason = typeof body.message === "string" ? body.message.trim().replace(/^invalid chat request: /, "") : "";
   if (longSearch.test(reason)) return words("failure.searchTooLong");
   for (const [pattern, key] of reviewedReasons) if (pattern.test(reason)) return words(key);
   return words("failure.rejected");

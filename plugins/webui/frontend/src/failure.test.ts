@@ -1,5 +1,7 @@
 import {describe, expect, it, vi} from "vitest";
 import {conflictTextFn, describeFailure, roomTooOldTextFn, pageTextFn, failureKind, failureText, rejectedTextFn, serverTextFn, sessionTextFn, tooLargeTextFn, unreachableTextFn} from "./failure";
+import {attachmentFailure} from "./attachments";
+import {say} from "./words";
 import {HTTPError, TransportResponseLostError} from "./transport";
 
 const failure = (status: number, error?: {code?: string; message?: string; details?: Record<string, unknown>}) => new HTTPError(status, error ? {error} : undefined);
@@ -68,6 +70,28 @@ describe("failure sentences", () => {
     expect(describeFailure(failure(413, {code: "content_too_large", message: "live projection buffer exceeds its limit"}))).toBe(tooLargeTextFn());
     expect(describeFailure(failure(400, {code: "invalid_request", details: {setting: "max_message_attachments", limit: 4}}))).toBe("Choose at most 4 files.");
     expect(describeFailure(failure(503, {code: "internal", message: "x"}))).toBe(serverTextFn());
+  });
+
+  it.each([
+    {reason: "message content is empty or invalid", expected: "Write a message first."},
+    {reason: 'mention 1 ("@ada" at code point 0) names no existing member', expected: "A mentioned person or channel left. Remove the mention."},
+    {reason: 'mention 1 ("@design" at code point 0) names no existing channel', expected: "A mentioned person or channel left. Remove the mention."},
+    {reason: "attachment file name must not contain '/' or control characters", expected: "This file's name or type isn't accepted. Rename it and try again."},
+    {reason: 'attachment media type "invalid" is not a type/subtype of restricted-name characters', expected: "This file's name or type isn't accepted. Rename it and try again."},
+    {reason: "message is 16385 bytes, over max_message_bytes (16384); shorten it or split it into several messages", details: {setting: "max_message_bytes", limit: 16384, size: 16385}, expected: "This is over the 16 KB limit."},
+    {reason: "an attachment is larger than max_attachment_bytes (10 bytes); send a smaller file", details: {setting: "max_attachment_bytes", limit: 10, size: 11}, attachment: true, expected: "File exceeds the 10 B limit."},
+    {reason: "a message may carry at most max_message_attachments (4) files; send the rest in another message", details: {setting: "max_message_attachments", limit: 4, size: 5}, attachment: true, expected: "Choose at most 4 files."},
+    {reason: "history cursors are mutually exclusive", expected: rejectedTextFn()},
+  ])("words a send refusal with or without the prefix: $reason", ({reason, details, attachment, expected}) => {
+    for (const message of [reason, `  invalid chat request: ${reason}  `]) {
+      const error = failure(400, {code: "invalid_request", message, details});
+      expect(attachment ? say(attachmentFailure(error)) : describeFailure(error)).toBe(expected);
+    }
+  });
+
+  it("removes only one leading chat request prefix", () => {
+    const error = failure(400, {code: "invalid_request", message: "invalid chat request: invalid chat request: message content is empty or invalid"});
+    expect(describeFailure(error)).toBe(rejectedTextFn());
   });
 
   it("gives each remaining refusal its own sentence", () => {
