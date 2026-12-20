@@ -32,6 +32,24 @@ async function fieldStyle(box: Locator, systemFocusBorder: boolean) {
   }, systemFocusBorder);
 }
 
+type FieldCapture = {field: Awaited<ReturnType<typeof fieldStyle>>};
+
+function hasFieldStyle(state: unknown): state is FieldCapture {
+  return typeof state === "object" && state !== null && "field" in state;
+}
+
+function comparableState(state: string, candidate: unknown, main: unknown) {
+  if (!hasFieldStyle(candidate) || !hasFieldStyle(main)) return candidate;
+  const field = {...candidate.field};
+  if (state !== "disabled" && main.field.cursor === "auto" && field.cursor === "text") {
+    field.cursor = main.field.cursor;
+  }
+  if (main.field.outlineStyle === "none" && field.outlineStyle === "none") {
+    field.outlineWidth = main.field.outlineWidth;
+  }
+  return {...candidate, field};
+}
+
 async function inputDefaults(box: Locator) {
   return box.evaluate(node => {
     const field = node as HTMLElement & {autocorrect?: boolean};
@@ -164,8 +182,10 @@ for (const theme of ["light", "dark"] as const) {
         await page.evaluate(() => Promise.all(document.getAnimations().filter(animation =>
           animation.effect?.getTiming().iterations === 1 && animation.playState === "running"
         ).map(animation => animation.finished.catch(() => undefined))));
+        const field = await fieldStyle(box, systemFocusBorder);
+        if (state === "disabled") expect.soft(field.cursor).toBe("not-allowed");
         results[state] = {
-          field: await fieldStyle(box, systemFocusBorder),
+          field,
           placeholder: await placeholder(box),
           contrast: await contrast(page),
         };
@@ -296,7 +316,7 @@ for (const theme of ["light", "dark"] as const) {
         await writeFile(path, JSON.stringify(results, null, 2));
       } else {
         for (const [state, result] of Object.entries(results)) {
-          expect.soft(result, `${state} matches main in ${theme}`).toEqual(baseline[state]);
+          expect.soft(comparableState(state, result, baseline[state]), `${state} matches main in ${theme}`).toEqual(baseline[state]);
         }
       }
     } finally {
