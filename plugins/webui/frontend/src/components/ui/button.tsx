@@ -2,6 +2,8 @@ import { Button as ButtonPrimitive } from "@base-ui/react/button"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 
+const disabledSolid = "disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100 aria-disabled:bg-muted aria-disabled:text-muted-foreground aria-disabled:hover:bg-muted"
+
 /**
  * a variant with a resting cue is a fill (`default`, `secondary`, `destructive`) or a border (`outline`); `ghost` and `link`
  * have none and are for icon buttons, header actions and text under a message. Sizes: `default` follows the surface (regular or
@@ -12,8 +14,7 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        // A disabled solid button is the same button dimmed, its label still at 3:1 or more against its own fill; the shared 50% would leave under 3:1.
-        default: "bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-80",
+        default: `bg-primary text-primary-foreground hover:bg-primary/90 ${disabledSolid}`,
         outline:
           "border-border bg-background shadow-xs hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground dark:border-dark-control-fill dark:bg-dark-control-fill/30 dark:hover:bg-dark-control-fill/50",
         secondary:
@@ -21,7 +22,7 @@ const buttonVariants = cva(
         ghost:
           "hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground data-[current=true]:bg-primary-soft data-[current=true]:text-primary-ink data-[current=true]:hover:bg-primary-soft data-[current=true]:hover:text-primary-ink",
         destructive:
-          "bg-error-solid text-on-solid hover:bg-error-solid/90 disabled:opacity-80",
+          `bg-error-solid text-on-solid hover:bg-error-solid/90 ${disabledSolid}`,
         link: "text-primary-ink underline underline-offset-4 hover:no-underline",
       },
       size: {

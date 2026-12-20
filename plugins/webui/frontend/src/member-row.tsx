@@ -32,6 +32,7 @@ export const MemberRow = memo(function MemberRow({member, controller, room, chan
   const pending = offline ? undefined : newestPendingCommand(workers.openCommands, member.id);
   const {badge, fact} = rowStatus(member, pending?.command);
   const presenceOnly = badge.kind === "online" || badge.kind === "offline";
+  const busyActivity = member.kind === "agent" && (badge.kind === "busy" || badge.showsBusy);
   /** A click on the row itself, not on one of its controls, does what a click on the avatar does: it shows the member card. */
   const openCard = (event: React.MouseEvent<HTMLLIElement>) => {
     // A click inside a card or sheet the row opened (drawn in a portal) bubbles here through React; it is not a click on the row.
@@ -49,7 +50,7 @@ export const MemberRow = memo(function MemberRow({member, controller, room, chan
   const lastSeen = !online ? member.last_online_at ?? undefined : undefined;
   const badges = offline ? <Badge tone="neutral" className="person-offline-badge">{t("member.managerOffline")}</Badge>
     : presenceOnly ? null
-    : <Badge tone={badge.tone} className="person-badge" data-fixed={badge.kind === "busy" || badge.kind === "idle" || undefined}><span>{badge.label}</span></Badge>;
+    : <Badge tone={badge.tone} dot={busyActivity ? "activity" : undefined} className="person-badge" data-fixed={badge.kind === "busy" || badge.kind === "idle" || undefined}><span>{badge.label}</span></Badge>;
   const hasLine = Boolean(badges || line || lastSeen || lineTime);
   const parts: React.ReactNode[] = [];
   if (line) parts.push(<span key="fact" className="person-fact-text" title={typeof line === "string" ? line : undefined}>{line}</span>);

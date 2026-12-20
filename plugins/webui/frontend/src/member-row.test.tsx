@@ -36,9 +36,12 @@ it("presence is the dot; line 2 holds only what the dot cannot say; a busy agent
     expect(seen.querySelector(".person-line")?.textContent).toBe("Busy · Last seen Oct 29");
     const busy = render({...member, kind: "agent", control_mode: "byoc", activity: {...idle, status: "busy"}, runtime: {title: {text: "Fix the build"}} as never});
     expect(busy.querySelector(".person-badge")?.textContent).toBe("Busy");
-    expect(busy.querySelector(".ui-badge-dot, .ui-badge-spinner")).toBeNull();
+    expect(busy.querySelector(".person-badge .ui-badge-dot")?.getAttribute("aria-hidden")).toBe("true");
+    expect(busy.querySelector(".ui-badge-spinner")).toBeNull();
     expect(busy.querySelector(".person-badge")?.hasAttribute("data-fixed")).toBe(true);
-    expect(render({...member, kind: "agent", control_mode: "byoc", activity: idle}).querySelector(".person-badge")?.hasAttribute("data-fixed")).toBe(true);
+    const idleBadge = render({...member, kind: "agent", control_mode: "byoc", activity: idle}).querySelector(".person-badge");
+    expect(idleBadge?.hasAttribute("data-fixed")).toBe(true);
+    expect(idleBadge?.querySelector(".ui-badge-dot")).toBeNull();
     expect(render({...member, kind: "agent", control_mode: "byoc", activity: {...idle, status: "waiting"}}).querySelector(".person-badge")?.hasAttribute("data-fixed")).toBe(false);
     expect(busy.querySelector(".person-line")?.textContent).toBe("Busy · Fix the build");
   } finally { controller.stop(); }

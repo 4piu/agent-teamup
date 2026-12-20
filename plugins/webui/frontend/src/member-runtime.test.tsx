@@ -63,11 +63,11 @@ describe("the profile card keeps every detail that left the row", () => {
     const blocked = agent(null, {activity: {status: "unavailable", reason: {code: "quota", summary: "Quota exhausted", retry_at: at}, observed_at: at, historical: false}});
     expect(text(label(blocked)["Activity"].value)).toBe(`Observed ${at}Quota exhausted · until ${at}`);
   });
-  it("the card's agent badge reads Busy, text only, at the shared fixed width", () => {
+  it("the card's agent badge reads Busy with a decorative dot", () => {
     const header = renderToStaticMarkup(<MemberCardHeader member={agent(null, {activity: {status: "busy", reason: null, observed_at: at, historical: false}})} />);
     expect(header).toContain(">Busy<");
     expect(header).toContain("data-fixed");
-    expect(header).not.toContain("ui-badge-dot");
+    expect(header).toMatch(/class="ui-badge-dot [^"]*" aria-hidden="true"/);
   });
   it("shows a person's status beside presence and no agent-only rows", () => {
     const person = agent(null, {kind: "human", control_mode: null, activity: null, human_status: {state: "away", changed_at: at} as never});
