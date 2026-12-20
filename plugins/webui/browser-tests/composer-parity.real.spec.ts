@@ -32,13 +32,16 @@ async function fieldStyle(box: Locator, systemFocusBorder: boolean) {
   }, systemFocusBorder);
 }
 
-type FieldCapture = {field: Awaited<ReturnType<typeof fieldStyle>>};
+type FieldCapture = {
+  field: Awaited<ReturnType<typeof fieldStyle>>;
+  placeholder: Awaited<ReturnType<typeof placeholder>>;
+};
 
 function hasFieldStyle(state: unknown): state is FieldCapture {
   return typeof state === "object" && state !== null && "field" in state;
 }
 
-function comparableState(state: string, candidate: unknown, main: unknown) {
+function comparableState(state: string, candidate: unknown, main: unknown, browserName: string) {
   if (!hasFieldStyle(candidate) || !hasFieldStyle(main)) return candidate;
   const field = {...candidate.field};
   if (state !== "disabled" && main.field.cursor === "auto" && field.cursor === "text") {
@@ -46,6 +49,10 @@ function comparableState(state: string, candidate: unknown, main: unknown) {
   }
   if (main.field.outlineStyle === "none" && field.outlineStyle === "none") {
     field.outlineWidth = main.field.outlineWidth;
+  }
+  if (browserName === "webkit" && state === "forcedColorsPlaceholder") {
+    // The editor's system colour is checked separately from WebKit's emulated textarea.
+    return {...candidate, field, placeholder: {...candidate.placeholder, color: main.placeholder.color}};
   }
   return {...candidate, field};
 }
@@ -85,6 +92,22 @@ async function placeholder(box: Locator) {
     const presentation = getComputedStyle(node, native ? "::placeholder" : "::before");
     const visible = native ? node.matches(":placeholder-shown") : !["none", "normal", '""'].includes(presentation.content);
     return {text, color: visible ? presentation.color : null, visible};
+  });
+}
+
+async function grayText(box: Locator) {
+  return box.evaluate(node => {
+    const style = getComputedStyle(node, "::before");
+    const sample = document.createElement("span");
+    sample.style.color = "GrayText";
+    sample.style.colorScheme = style.colorScheme;
+    sample.style.forcedColorAdjust = style.forcedColorAdjust;
+    document.body.append(sample);
+    try {
+      return getComputedStyle(sample).color;
+    } finally {
+      sample.remove();
+    }
   });
 }
 
@@ -158,7 +181,7 @@ async function addMentionTarget(room: RealBrowserRoom, subject: string, name: st
 }
 
 for (const theme of ["light", "dark"] as const) {
-  test(`composer retains textarea behavior and styling in the ${theme} theme`, async ({page}, info) => {
+  test(`composer retains textarea behavior and styling in the ${theme} theme`, async ({page, browserName}, info) => {
     const evidence = process.env.TEAMUP_COMPOSER_PARITY_BASELINE;
     expect(evidence, "the parity run supplies a baseline directory").toBeTruthy();
     expect(["record", "compare"], "the parity run supplies a baseline mode").toContain(parityMode);
@@ -263,6 +286,10 @@ for (const theme of ["light", "dark"] as const) {
       await box.fill("");
       await expect(box).toBeFocused();
       await capture("forcedColorsPlaceholder", true);
+      if (parityMode === "compare") {
+        expect.soft(await placeholder(box), "the forced-colours placeholder uses the system GrayText colour")
+          .toMatchObject({visible: true, color: await grayText(box)});
+      }
       await page.emulateMedia({forcedColors: "none"});
 
       await clearDefaultRecipients(page);
@@ -316,7 +343,7 @@ for (const theme of ["light", "dark"] as const) {
         await writeFile(path, JSON.stringify(results, null, 2));
       } else {
         for (const [state, result] of Object.entries(results)) {
-          expect.soft(comparableState(state, result, baseline[state]), `${state} matches main in ${theme}`).toEqual(baseline[state]);
+          expect.soft(comparableState(state, result, baseline[state], browserName), `${state} matches main in ${theme}`).toEqual(baseline[state]);
         }
       }
     } finally {
