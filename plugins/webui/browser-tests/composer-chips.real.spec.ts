@@ -174,7 +174,7 @@ test("a reload restores the same two chips and outgoing draft", async ({page}, i
   expect(await send(page, info, "send-after-reload")).toEqual(draft);
 });
 
-test("rich paste and drop give plain text and undo restores typed spelling", async ({page}, info) => {
+test("rich paste and drop give plain text without creating mentions", async ({page}, info) => {
   const box = input(page);
   await box.focus();
   await box.evaluate(element => {
@@ -187,17 +187,16 @@ test("rich paste and drop give plain text and undo restores typed spelling", asy
   await expect(chips(page)).toHaveCount(0);
   await expect(box.locator("b, strong")).toHaveCount(0);
 
-  await page.evaluate(() => {
+  await box.evaluate(element => {
     const source = document.createElement("div");
     source.id = "plain-drag-source";
     source.textContent = "Drag text into the message";
     source.draggable = true;
-    source.style.cssText = "position:fixed;z-index:1000;top:10px;left:10px;background:white;color:black";
     source.addEventListener("dragstart", event => {
       event.dataTransfer!.setData("text/plain", "@Pat ");
       event.dataTransfer!.setData("text/html", "<i>@Pat </i>");
     });
-    document.body.append(source);
+    element.before(source);
   });
   const source = page.locator("#plain-drag-source");
   await source.dragTo(box);
@@ -205,15 +204,19 @@ test("rich paste and drop give plain text and undo restores typed spelling", asy
   await expectComposerText(box, "@PM @Pat ");
   await expect(chips(page)).toHaveCount(0);
   await expect(box.locator("i, em")).toHaveCount(0);
+  expect(await send(page, info)).toEqual({text: "@PM @Pat ", mentions: []});
+});
 
-  await box.pressSequentially("@pm,");
+test("undo restores the typed mention spelling and redo restores its chip", async ({page}, info) => {
+  const box = input(page);
+  await box.pressSequentially("Ask @pm,");
   await expect(chips(page)).toHaveText(["@PM"]);
   await box.press("ControlOrMeta+z");
-  await expectComposerText(box, "@PM @Pat @pm,");
+  await expectComposerText(box, "Ask @pm,");
   await expect(chips(page)).toHaveCount(0);
   await box.press("ControlOrMeta+Shift+z");
   await expect(chips(page)).toHaveText(["@PM"]);
-  expect(await send(page, info)).toEqual({text: "@PM @Pat @PM,", mentions: [span(9, "PM")]});
+  expect(await send(page, info)).toEqual({text: "Ask @PM,", mentions: [span(4, "PM")]});
 });
 
 test("cutting a chip removes its span and pasting puts back only the label", async ({page}, info) => {
