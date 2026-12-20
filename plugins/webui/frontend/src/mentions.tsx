@@ -12,13 +12,6 @@ import {valueText} from "./words";
 
 export interface DraftMention {start:number;length:number;kind:"member"|"channel";id:string}
 export const pointLength = (text:string) => Array.from(text).length;
-export function pointToUTF16(text:string, point:number):number { return Array.from(text).slice(0, point).join("").length; }
-export function utf16ToPoint(text:string, index:number):number { return Array.from(text.slice(0,index)).length; }
-export function mentionTrigger(text:string, caretUTF16:number): {start:number;kind:"member"|"channel";query:string}|undefined {
-  const before=text.slice(0,caretUTF16), match=/(^|[\s([{])([@#])([^\s@#()[\]{}]*)$/u.exec(before);
-  if(!match)return; const trigger=before.length-(match[2]+match[3]).length;
-  return {start:utf16ToPoint(text,trigger),kind:match[2]==="@"?"member":"channel",query:match[3]};
-}
 /**
  * The chosen row after a select event. A select event also follows a key press that leaves the caret where it was, so the
  * chosen row is kept while the token being typed is the same one, and starts at the first row for a different token.
@@ -33,27 +26,8 @@ export function mentionIndexAfterSelect(view:{open:boolean;token:{start:number;k
 export function mentionSelect(closedAt:number|null, caret:number): {reopen:boolean; closedAt:number|null} {
   return closedAt===caret?{reopen:false,closedAt}:{reopen:true,closedAt:null};
 }
-const fold=(value:string)=>value.normalize("NFD").replace(/\p{M}/gu,"").toLocaleLowerCase();
+export const fold=(value:string)=>value.normalize("NFD").replace(/\p{M}/gu,"").toLocaleLowerCase();
 export function filterMentions<T extends {name:string}>(items:T[], query:string):T[]{const q=fold(query);return items.filter(x=>fold(x.name).includes(q));}
-export function insertMention(text:string, trigger:{start:number;kind:"member"|"channel";query:string}, item:{id:string;name:string}):{text:string;caret:number;mention:DraftMention}{
-  const points=Array.from(text), inserted=`${trigger.kind==="member"?"@":"#"}${item.name}`;
-  const end=trigger.start+1+pointLength(trigger.query), next=[...points.slice(0,trigger.start),...Array.from(inserted+" "),...points.slice(end)].join("");
-  return {text:next,caret:pointToUTF16(next,trigger.start+pointLength(inserted)+1),mention:{start:trigger.start,length:pointLength(inserted),kind:trigger.kind,id:item.id}};
-}
-/**
- * The draft's mentions after a suggestion replaces the sign and query at `trigger` with `chosen`: a recorded mention that overlaps the
- * replaced text is dropped, ones after it move by the change in length, and the new one is recorded.
- */
-export function mentionsAfterInsert(mentions:DraftMention[], trigger:{start:number;query:string}, chosen:DraftMention):DraftMention[]{
-  const start=trigger.start, end=start+1+pointLength(trigger.query), delta=chosen.length+1-(end-start);
-  const kept=mentions.flatMap(m=>m.start>=end?[{...m,start:m.start+delta}]:m.start+m.length<=start?[m]:[]);
-  return [...kept,chosen];
-}
-export function mentionsAfterEdit(oldText:string,nextText:string,oldStartUTF16:number,oldEndUTF16:number,inserted:string,mentions:DraftMention[]):DraftMention[]{
-  const start=utf16ToPoint(oldText,oldStartUTF16), end=utf16ToPoint(oldText,oldEndUTF16), delta=pointLength(inserted)-(end-start);
-  return mentions.flatMap(m=>{const mEnd=m.start+m.length;if(end<=m.start)return [{...m,start:m.start+delta}];if(start>=mEnd)return [m];return [];});
-}
-export function reconcileMentions(oldText:string,nextText:string,mentions:DraftMention[]):DraftMention[]{let start=0;while(start<oldText.length&&start<nextText.length&&oldText[start]===nextText[start])start++;let oldEnd=oldText.length,nextEnd=nextText.length;while(oldEnd>start&&nextEnd>start&&oldText[oldEnd-1]===nextText[nextEnd-1]){oldEnd--;nextEnd--;}return mentionsAfterEdit(oldText,nextText,start,oldEnd,nextText.slice(start,nextEnd),mentions);}
 export function sortedMentions(text:string, mentions:DraftMention[]):DraftMention[]{return mentions.filter(m=>{const span=Array.from(text).slice(m.start,m.start+m.length).join("");return span.startsWith(m.kind==="member"?"@":"#");}).sort((a,b)=>a.start-b.start);}
 export function mergeMentionMessage(old:Message|undefined,next:Message):Message{return old?.mentions?.length&&!next.mentions?.length?{...next,mentions:old.mentions}:next;}
 

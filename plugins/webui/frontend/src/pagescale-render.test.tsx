@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import {composerBox, composerText, fillComposer} from "./composer-test-support";
 import {answerBatch} from "./batch-fake";
 import {act} from "react";
 import {createRoot, type Root} from "react-dom/client";
@@ -133,8 +134,8 @@ it.each([true,false])("updates only dependent rows and keeps mounted identity ac
   expect(rendered.sort()).toEqual(loaded?["m1","m2"]:["m2"]);
   expect(host.textContent).toContain("edited original");
   rendered.length=0;
-  const text=host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
-  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(text,"draft");text.dispatchEvent(new Event("input",{bubbles:true}));});
+  const text=composerBox(host)!;
+  await act(async()=>{fillComposer(text,"draft");});
   expect(rendered).toEqual([]);
   originalRead=new HTTPError(404);await emit(6,first.id,"message.read_state.updated");
   expect([...new Set(rendered)]).toEqual(["m2"]);expect(host.textContent).toContain("missing");expect(host.textContent).not.toContain("edited original");

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 const emptyRoom = {};
+import {composerBox, composerText, fillComposer} from "./composer-test-support";
 import {act} from "react";
 import {createRoot, type Root} from "react-dom/client";
 import {renderToStaticMarkup} from "react-dom/server";
@@ -56,12 +57,17 @@ describe("actual room composer presentation", () => {
   it("keeps the reconnecting textbox editable and shows the exact send explanation", () => {
     const html = render("lost");
     expect(html).toContain("Not connected. Your message will be ready to send when the connection is back.");
-    expect(html).toMatch(/<textarea[^>]*aria-label="Message"[^>]*>/);
-    expect(html).not.toMatch(/<textarea[^>]*(?:readOnly|disabled)=""/);
+    const box = /<div[^>]*id="composer-text"[^>]*>/.exec(html)?.[0] ?? "";
+    expect(box).toMatch(/role="textbox"/);
+    expect(box).toMatch(/aria-label="Message"/);
+    expect(box).toMatch(/contentEditable="true"/i);
+    expect(box).not.toMatch(/aria-readonly|aria-disabled/);
   });
   it.each(["teamup_updated", "replaced", "room_too_old"] as const)("makes the terminal %s textbox readonly", code => {
     const html = render("terminal", code);
-    expect(html).toMatch(/<textarea[^>]*readOnly=""/);
+    const box = /<div[^>]*id="composer-text"[^>]*>/.exec(html)?.[0] ?? "";
+    expect(box).toMatch(/aria-readonly="true"/);
+    expect(box).toMatch(/contentEditable="false"/i);
     expect(html).toContain("Reload");
   });
 });
@@ -191,22 +197,22 @@ describe("room composer event guards and retained draft", () => {
     root = createRoot(host);
     const preferences = new BrowserPreferenceStore({projectID: "r41-unit", publicPrefix: "/test/"});
     await act(async () => root!.render(<BrowserStorageProvider store={preferences}><App controller={controller} /></BrowserStorageProvider>));
-    const text = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
-    const fill = async (value: string) => { await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(text, value); text.dispatchEvent(new Event("input", {bubbles: true})); }); };
+    const text = composerBox(host)!;
+    const fill = async (value: string) => { await act(async () => { fillComposer(text, value); }); };
     await fill("Kept draft");
     const form = text.closest("form")!; const submit = form.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')!;
     expect(submit.disabled).toBe(false);
     await publish({connection: "lost"});
-    expect(submit.disabled).toBe(true); expect(text.readOnly).toBe(false);
+    expect(submit.disabled).toBe(true); expect(text.hasAttribute("aria-readonly")).toBe(false);
     await fill("Edited during loss");
     await act(async () => { text.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", ctrlKey: true, bubbles: true, cancelable: true})); form.dispatchEvent(new Event("submit", {bubbles: true, cancelable: true})); });
-    expect(send).not.toHaveBeenCalled(); expect(text.value).toBe("Edited during loss");
+    expect(send).not.toHaveBeenCalled(); expect(composerText(text)).toBe("Edited during loss");
     await publish({connection: "connected"});
-    expect(submit.disabled).toBe(false); expect(text.value).toBe("Edited during loss"); expect(send).not.toHaveBeenCalled();
+    expect(submit.disabled).toBe(false); expect(composerText(text)).toBe("Edited during loss"); expect(send).not.toHaveBeenCalled();
     await publish({connection: "terminal", blocked: "replaced"});
-    expect(text.readOnly).toBe(true); expect(text.disabled).toBe(false);
+    expect(text.getAttribute("aria-readonly")).toBe("true"); expect(text.hasAttribute("aria-disabled")).toBe(false);
     await act(async () => text.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", shiftKey: true, bubbles: true, cancelable: true})));
-    expect(text.value).toBe("Edited during loss");
+    expect(composerText(text)).toBe("Edited during loss");
     expect([...form.querySelectorAll("button")].filter(button => !button.disabled)).toEqual([]);
     expect(send).not.toHaveBeenCalled();
   });

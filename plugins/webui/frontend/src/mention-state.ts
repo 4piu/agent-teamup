@@ -1,6 +1,5 @@
-import type {mentionTrigger} from "./mentions";
-
-export type MentionToken = ReturnType<typeof mentionTrigger>;
+/** The sign and query being typed: where the sign stands in the draft's text, in code points. */
+export type MentionToken = {start: number; kind: "member" | "channel"; query: string} | undefined;
 export interface MentionView {open: boolean; token: MentionToken; index: number}
 
 /**

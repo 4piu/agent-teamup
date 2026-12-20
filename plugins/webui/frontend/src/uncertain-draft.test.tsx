@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import {composerBox, composerText, fillComposer} from "./composer-test-support";
 import {act} from "react";
 import {createRoot, type Root} from "react-dom/client";
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
@@ -60,8 +61,8 @@ describe("uncertain retry draft retention", () => {
     const retry=vi.spyOn(controller,"retryUncertainMessage");
     root=createRoot(host); const preferences=new BrowserPreferenceStore(entry);
     await act(async()=>root!.render(<BrowserStorageProvider store={preferences}><App controller={controller} locatorNotice={locatorNotice}/></BrowserStorageProvider>));
-    const text=host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
-    const fill=async(value:string)=>{await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(text,value);text.dispatchEvent(new Event("input",{bubbles:true}));});};
+    const text=composerBox(host)!;
+    const fill=async(value:string)=>{await act(async()=>{fillComposer(text,value);});};
     const open = async (channel: string) => {
       await act(async () => {
         [...host.querySelectorAll<HTMLButtonElement>(".channel-row .channel-button")]
@@ -79,10 +80,10 @@ describe("uncertain retry draft retention", () => {
     expect(controller.current().submission?.state).toBe("uncertain");
     if (navigate) {
       await open("second");
-      expect(text.value).toBe("");
+      expect(composerText(text)).toBe("");
       await fill("a different draft");
       await open("global");
-      expect(text.value).toBe("original message");
+      expect(composerText(text)).toBe("original message");
     }
     const button=[...host.querySelectorAll("button")].find(b=>b.textContent==="Retry")!;
     expect(button).toBeDefined();
@@ -95,11 +96,11 @@ describe("uncertain retry draft retention", () => {
     // The channel's audience is one member, so the reset field names that member.
     expect(host.textContent).not.toContain("Everyone in # global");
     expect(host.querySelector('[aria-label="Remove Other"]')).not.toBeNull();
-    expect(text.value).toBe("");
+    expect(composerText(text)).toBe("");
     expect(localStorage.getItem(draftKey("channel"))).toBeNull();
     if (navigate) {
       await open("second");
-      expect(text.value).toBe("a different draft");
+      expect(composerText(text)).toBe("a different draft");
     }
   });
 
@@ -108,15 +109,15 @@ describe("uncertain retry draft retention", () => {
     const answer = new Promise<void>(resolve => { admit = resolve; });
     const {text, fill, open} = await mount(answer);
     await fill("sending from global");
-    await act(async () => text.form!.dispatchEvent(new Event("submit", {bubbles: true, cancelable: true})));
+    await act(async () => text.closest("form")!.dispatchEvent(new Event("submit", {bubbles: true, cancelable: true})));
     expect(JSON.parse(localStorage.getItem(draftKey("channel"))!)).toMatchObject({sending: true});
     await open("second");
     await fill("keep this");
     await act(async () => admit());
-    expect(text.value).toBe("keep this");
+    expect(composerText(text)).toBe("keep this");
     expect(localStorage.getItem(draftKey("channel"))).toBeNull();
     await open("global");
-    expect(text.value).toBe("");
+    expect(composerText(text)).toBe("");
   });
 
   it.each([false, true])("replays the dragged height after a view remount only while the draft survives (admitted: %s)", async (admitted) => {
@@ -131,19 +132,19 @@ describe("uncertain retry draft retention", () => {
     });
     expect(text.style.height).toBe("160px");
     if (admitted) {
-      await act(async () => text.form!.dispatchEvent(new Event("submit", {bubbles: true, cancelable: true})));
+      await act(async () => text.closest("form")!.dispatchEvent(new Event("submit", {bubbles: true, cancelable: true})));
       expect(JSON.parse(localStorage.getItem(draftKey("channel"))!).sending).toBe(true);
     }
     await act(async () => host.querySelector<HTMLButtonElement>(".for-you-nav")!.click());
-    expect(host.querySelector('textarea[aria-label="Message"]')).toBeNull();
+    expect(composerBox(host)).toBeNull();
     if (admitted) {
       await act(async () => resolveSend());
       expect(localStorage.getItem(draftKey("channel"))).toBeNull();
     }
     await open("global");
-    const remounted = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
+    const remounted = composerBox(host)!;
     expect(remounted).not.toBe(text);
-    expect(remounted.value).toBe(admitted ? "" : "a message");
+    expect(composerText(remounted)).toBe(admitted ? "" : "a message");
     if (admitted) expect(remounted.style.height).not.toBe("160px");
     else expect(remounted.style.height).toBe("160px");
   });
@@ -154,7 +155,7 @@ describe("uncertain retry draft retention", () => {
       everyone: false, priority: "low", files: ["one.txt", "two.txt"], sending: true,
     }));
     const {text, open} = await mount();
-    expect(text.value).toBe("saved draft");
+    expect(composerText(text)).toBe("saved draft");
     expect(host.querySelector<HTMLSelectElement>('.priority-field select')?.value).toBe("low");
     const composer = text.closest("form")!;
     const status = () => [...composer.querySelectorAll('[role="status"]')];
@@ -167,9 +168,9 @@ describe("uncertain retry draft retention", () => {
     await act(async () => { window.dispatchEvent(new Event("blur")); }); // a change is stored on a pause or when the window is left
     expect(JSON.parse(localStorage.getItem(draftKey("channel"))!)).toMatchObject({files: [], sending: true});
     await open("second");
-    expect(text.value).toBe("");
+    expect(composerText(text)).toBe("");
     await open("global");
-    expect(text.value).toBe("saved draft");
+    expect(composerText(text)).toBe("saved draft");
     expect(status().some(node => node.textContent?.includes("weren't kept"))).toBe(false);
     const sendNote = status().find(node => node.textContent?.includes("may already have been sent"))!;
     await act(async () => sendNote.querySelector("button")!.click());
@@ -208,11 +209,11 @@ describe("uncertain retry draft retention", () => {
     expect(refusal()?.closest("form")).toBeNull();
     expect(refusal()?.className).toBe("draft-kept-note");
     await open("second");
-    expect(text.value).toBe("");
+    expect(composerText(text)).toBe("");
     expect(refusal()).toBeUndefined();
     await fill("other channel");
     await open("global");
-    expect(text.value).toBe("memory only");
+    expect(composerText(text)).toBe("memory only");
     expect(refusal()).toBeDefined();
   });
 
@@ -223,7 +224,7 @@ describe("uncertain retry draft retention", () => {
       await fill("a");
       renders.page = 0;
       for (const value of ["ab", "abc", "abcd", "abcde", "abcdef"]) await fill(value);
-      expect(text.value).toBe("abcdef");
+      expect(composerText(text)).toBe("abcdef");
       expect(renders.page).toBe(0);
     });
     it("typing a mention query keeps the list open and re-renders only the message box and its list", async () => {
@@ -256,7 +257,7 @@ describe("uncertain retry draft retention", () => {
     });
     it.each([
       ["a channel switch", async (t: {open: (name: string) => Promise<void>}) => { await t.open("second"); }],
-      ["the message box losing focus", async (t: {text: HTMLTextAreaElement}) => { await act(async () => { t.text.focus(); t.text.blur(); }); }],
+      ["the message box losing focus", async (t: {text: HTMLElement}) => { await act(async () => { t.text.focus(); t.text.blur(); }); }],
       ["the window losing focus", async () => { await act(async () => { window.dispatchEvent(new Event("blur")); }); }],
       ["the tab being hidden", async () => {
         const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
@@ -273,7 +274,7 @@ describe("uncertain retry draft retention", () => {
     it("sending stores the draft before the request leaves", async () => {
       const {text, fill, submit} = await mount();
       await fill("send me");
-      await act(async () => text.form!.dispatchEvent(new Event("submit", {bubbles: true, cancelable: true})));
+      await act(async () => text.closest("form")!.dispatchEvent(new Event("submit", {bubbles: true, cancelable: true})));
       expect(submit).toHaveBeenCalledTimes(1);
       expect(stored()).toBe("send me");
     });

@@ -1,0 +1,490 @@
+// The message box: an editable region on Lexical's plain-text editor with one atomic inline mention node (the chip). The draft
+// keeps its own shape ({text, mentions}); this component maps the editor to it and back, opens the mention list, turns a typed
+// name into a chip, and keeps the box's height, caret and keys as the page has always had them.
+import {forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type AriaAttributes, type MutableRefObject} from "react";
+import {LexicalComposer} from "@lexical/react/LexicalComposer";
+import {useLexicalComposerContext} from "@lexical/react/LexicalComposerContext";
+import {ContentEditableElement} from "@lexical/react/LexicalContentEditable";
+import {PlainTextPlugin} from "@lexical/react/LexicalPlainTextPlugin";
+import {HistoryPlugin} from "@lexical/react/LexicalHistoryPlugin";
+import {LexicalErrorBoundary} from "@lexical/react/LexicalErrorBoundary";
+import {
+  $createLineBreakNode, $createParagraphNode, $createTextNode, $getRoot, $getSelection, $isLineBreakNode, $isParagraphNode, $isRangeSelection, $isTextNode,
+  CLEAR_HISTORY_COMMAND, COMMAND_PRIORITY_HIGH, INSERT_LINE_BREAK_COMMAND, KEY_DOWN_COMMAND, PASTE_COMMAND, SELECTION_CHANGE_COMMAND,
+  TextNode, type EditorConfig, type EditorState, type LexicalEditor, type LexicalNode, type NodeKey, type PointType, type SerializedTextNode, type Spread,
+} from "lexical";
+import {cn} from "cn";
+import type {ChannelDraftStore} from "./composition";
+import {composerRangeInView} from "./caret-view";
+import {copyHeightNeedsMeasure, trackComposerText, type ComposerSizing} from "./composer-sizing";
+import {draftToLines, linesToDraft, nameEnders, readBackName, signOf, triggerBefore, type Line, type MentionKind, type NameTable, type Piece} from "./composer-chips";
+import {pointLength, mentionIndexAfterSelect, mentionSelect, type DraftMention} from "./mentions";
+import type {MentionState} from "./mention-state";
+import {sendKeyAction, type SendKey} from "./preferences";
+
+type SerializedMentionNode = Spread<{kind: MentionKind; id: string}, SerializedTextNode>;
+
+/** A mention in the message box: one inline unit that is edited, moved over and deleted whole, never inside. */
+export class MentionNode extends TextNode {
+  __kind: MentionKind;
+  __id: string;
+  static getType(): string { return "composer-mention"; }
+  static clone(node: MentionNode): MentionNode { return new MentionNode(node.__text, node.__kind, node.__id, node.__key); }
+  constructor(text: string, kind: MentionKind, id: string, key?: NodeKey) { super(text, key); this.__kind = kind; this.__id = id; this.__mode = 1; }
+  static importJSON(json: SerializedMentionNode): MentionNode { return $createMentionNode(json.text, json.kind, json.id); }
+  exportJSON(): SerializedMentionNode { return {...super.exportJSON(), kind: this.__kind, id: this.__id}; }
+  createDOM(config: EditorConfig, editor?: LexicalEditor): HTMLElement {
+    const dom = super.createDOM(config, editor);
+    dom.classList.add("mention-chip", "composer-chip");
+    dom.setAttribute("dir", "auto");
+    dom.setAttribute("spellcheck", "false");
+    dom.dataset.kind = this.__kind;
+    return dom;
+  }
+  updateDOM(previous: this, dom: HTMLElement, config: EditorConfig): boolean { return super.updateDOM(previous, dom, config); }
+  isTextEntity(): true { return true; }
+  canInsertTextBefore(): boolean { return false; }
+  canInsertTextAfter(): boolean { return false; }
+  getKind(): MentionKind { return this.getLatest().__kind; }
+  getMentionID(): string { return this.getLatest().__id; }
+}
+export const $createMentionNode = (label: string, kind: MentionKind, id: string): MentionNode => new MentionNode(label, kind, id).setMode("token");
+export const $isMentionNode = (node: LexicalNode | null | undefined): node is MentionNode => node instanceof MentionNode;
+
+/** The editor's content as the lines of pieces the draft is made from. */
+function $readLines(): Line[] {
+  const lines: Line[] = [[]];
+  const add = (piece: Piece) => {
+    const line = lines[lines.length - 1], last = line[line.length - 1];
+    if (piece.type === "text" && last?.type === "text") last.text += piece.text; else line.push(piece);
+  };
+  $getRoot().getChildren().forEach((block, index) => {
+    if (index > 0) lines.push([]);
+    if (!$isParagraphNode(block)) return;
+    for (const child of block.getChildren()) {
+      if ($isLineBreakNode(child)) lines.push([]);
+      else if ($isMentionNode(child)) add({type: "chip", kind: child.getKind(), id: child.getMentionID(), label: child.getTextContent()});
+      else if ($isTextNode(child)) add({type: "text", text: child.getTextContent()});
+    }
+  });
+  return lines;
+}
+export const readEditorDraft = (state: EditorState): {text: string; mentions: DraftMention[]} => state.read(() => linesToDraft($readLines()));
+
+export function $writeLines(lines: readonly Line[]): void {
+  const root = $getRoot().clear(), paragraph = $createParagraphNode();
+  lines.forEach((line, index) => {
+    if (index > 0) paragraph.append($createLineBreakNode());
+    for (const piece of line) {
+      if (piece.type === "chip") paragraph.append($createMentionNode(piece.label, piece.kind, piece.id));
+      else if (piece.text) paragraph.append($createTextNode(piece.text));
+    }
+  });
+  root.append(paragraph);
+  paragraph.selectEnd();
+}
+
+const sameMentions = (a: readonly DraftMention[], b: readonly DraftMention[]) =>
+  a.length === b.length && a.every((span, index) => span.start === b[index].start && span.length === b[index].length && span.kind === b[index].kind && span.id === b[index].id);
+
+/** The caret as an offset in code points of the draft's text, when the selection is collapsed. */
+export function $caretOffset(point: PointType): number {
+  let total = 0;
+  const blocks = $getRoot().getChildren();
+  for (let b = 0; b < blocks.length; b++) {
+    if (b > 0) total += 1;
+    const block = blocks[b];
+    if (!$isParagraphNode(block)) continue;
+    if (point.type === "element" && point.key === block.getKey()) {
+      for (const child of block.getChildren().slice(0, point.offset)) total += $isLineBreakNode(child) ? 1 : pointLength(child.getTextContent());
+      return total;
+    }
+    for (const child of block.getChildren()) {
+      if (child.getKey() === point.key) return total + (point.type === "text" ? pointLength(child.getTextContent().slice(0, point.offset)) : 0);
+      total += $isLineBreakNode(child) ? 1 : pointLength(child.getTextContent());
+    }
+  }
+  return total;
+}
+
+/** The mention being typed at the caret: the plain run before it, never one that is a chip or follows one directly on its sign. */
+export function $triggerAtCaret(): {node: TextNode; offset: number; signAt: number; kind: MentionKind; query: string; start: number} | undefined {
+  const selection = $getSelection();
+  if (!$isRangeSelection(selection) || !selection.isCollapsed() || selection.anchor.type !== "text") return undefined;
+  const node = selection.anchor.getNode();
+  if (!$isTextNode(node) || $isMentionNode(node)) return undefined;
+  const offset = selection.anchor.offset, before = node.getTextContent().slice(0, offset), previous = node.getPreviousSibling();
+  const found = triggerBefore(before, previous === null || $isLineBreakNode(previous));
+  if (!found) return undefined;
+  return {node, offset, signAt: found.signAt, kind: found.kind, query: found.query, start: $caretOffset(selection.anchor) - pointLength(before.slice(found.signAt))};
+}
+
+/** The name typed before the caret, as a chip when it names exactly one member or channel. Returns whether it did. */
+export function $chipTypedName(names: NameTable, typed = ""): boolean {
+  const selection = $getSelection();
+  if (!$isRangeSelection(selection) || !selection.isCollapsed() || selection.anchor.type !== "text") return false;
+  const node = selection.anchor.getNode();
+  if (!$isTextNode(node) || $isMentionNode(node)) return false;
+  const offset = selection.anchor.offset, previous = node.getPreviousSibling();
+  const read = readBackName(node.getTextContent().slice(0, offset), previous === null || $isLineBreakNode(previous));
+  const found = read && names.resolve(read.kind, read.name);
+  if (!read || !found) return false;
+  replaceWithChip(node, read.signAt, offset, `${signOf(read.kind)}${found.name}`, read.kind, found.id, typed);
+  return true;
+}
+
+/** Replaces the characters [from, to) of a plain run with a chip, then `after`, and puts the caret after them. */
+export function replaceWithChip(node: TextNode, from: number, to: number, label: string, kind: MentionKind, id: string, after: string): void {
+  const parts = node.splitText(...[from, to].filter(at => at > 0 && at < node.getTextContentSize()));
+  const target = parts[from > 0 ? 1 : 0];
+  const chip = $createMentionNode(label, kind, id);
+  target.replace(chip);
+  const tail = to < node.getTextContentSize() || parts.length > (from > 0 ? 2 : 1) ? parts[parts.length - 1] : undefined;
+  if (after) {
+    const text = $createTextNode(after);
+    chip.insertAfter(text);
+    text.select(after.length, after.length);
+  } else if (tail && tail !== target) tail.select(0, 0);
+  else { const parent = chip.getParentOrThrow(), next = chip.getIndexWithinParent() + 1; parent.select(next, next); }
+}
+
+const theme = {paragraph: "composer-paragraph"};
+export interface ComposerEditorHandle {
+  element(): HTMLElement | null;
+  focus(): void;
+  focusEnd(): void;
+  /** Replaces the sign and query being typed with the chosen member's or channel's chip and one space. */
+  chooseMention(kind: MentionKind, item: {id: string; name: string}): void;
+}
+export interface ComposerEditorProps extends Pick<AriaAttributes, "aria-label" | "aria-describedby"> {
+  id: string;
+  placeholder: string;
+  inputRef: MutableRefObject<HTMLElement | null>;
+  drafts: ChannelDraftStore;
+  channelID?: string;
+  sizing: ComposerSizing;
+  preserveLayout: (change: () => void) => void;
+  mention: MentionState;
+  mentionClosedAt: MutableRefObject<number | null>;
+  mentionListID: string;
+  candidatesFor: (token: {start: number; kind: MentionKind; query: string} | undefined) => {id: string}[];
+  names: NameTable;
+  /** How a chip looks for this member or channel: for the viewer, or inactive. */
+  chipLook: (kind: MentionKind, id: string) => {self: boolean; inactive: boolean};
+  /** Read-only (a send is being settled, or the room is closed to writing) and the stronger disabled state while a send is in flight. */
+  readOnly: boolean;
+  disabled: boolean;
+  sendKey: SendKey;
+  canSubmit: boolean;
+  onEdit: (text: string, mentions: DraftMention[]) => void;
+  onSubmit: () => void;
+  onFiles: (files: File[]) => void;
+  onChooseMention: (kind: MentionKind, item: {id: string; name: string}) => void;
+  className?: string;
+}
+
+export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorProps>(function ComposerEditor(props, ref) {
+  const initialDraft = useRef(props.channelID ? props.drafts.get(props.channelID) : undefined);
+  const config = useMemo(() => ({
+    namespace: "composer", theme, nodes: [MentionNode], editable: !props.readOnly && !props.disabled,
+    onError: (error: Error) => { throw error; },
+    editorState: () => $writeLines(draftToLines(initialDraft.current?.text ?? "", initialDraft.current?.mentions ?? [])),
+  // the editor is made once; later changes reach it through the plugin below.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), []);
+  return <LexicalComposer initialConfig={config}><EditorBody {...props} handleRef={ref} /></LexicalComposer>;
+});
+
+function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<ComposerEditorHandle>}) {
+  const [editor] = useLexicalComposerContext();
+  const {drafts, channelID, mention, mentionClosedAt, candidatesFor, sizing, readOnly, disabled} = props;
+  const live = useRef(props);
+  live.current = props;
+  const element = useRef<HTMLDivElement>(null);
+  useSyncExternalStore(drafts.subscribeText, drafts.textSnapshot, drafts.textSnapshot);
+  useSyncExternalStore(mention.subscribe, mention.snapshot, mention.snapshot);
+  const stored = channelID ? drafts.get(channelID) : undefined;
+  const text = stored?.text ?? "", mentions = stored?.mentions ?? [];
+  const {open: mentionOpen, token: mentionToken, index: mentionIndex} = mention.get();
+
+  const setElement = useCallback((node: HTMLDivElement | null) => { element.current = node; live.current.inputRef.current = node; }, []);
+
+  useImperativeHandle(props.handleRef, () => ({
+    element: () => editor.getRootElement(),
+    focus: () => editor.getRootElement()?.focus(),
+    focusEnd: () => { editor.update(() => { $getRoot().selectEnd(); }, {discrete: true}); editor.getRootElement()?.focus(); },
+    chooseMention: (kind, item) => editor.update(() => {
+      const found = $triggerAtCaret();
+      if (!found || found.kind !== kind) return;
+      replaceWithChip(found.node, found.signAt, found.offset, `${signOf(kind)}${item.name}`, kind, item.id, " ");
+    }, {discrete: true}),
+  }), [editor]);
+
+  useLayoutEffect(() => { editor.setEditable(!readOnly && !disabled); }, [editor, readOnly, disabled]);
+
+  // The draft is the source: a text or span change that did not come from the editor (another channel, a restored or cleared draft, a
+  // reply) is written into it, and its undo history starts over.
+  const channel = useRef(channelID);
+  useLayoutEffect(() => {
+    const current = readEditorDraft(editor.getEditorState());
+    const changedChannel = channel.current !== channelID;
+    channel.current = channelID;
+    if (current.text === text && sameMentions(current.mentions, mentions) && !changedChannel) return;
+    if (!(current.text === text && sameMentions(current.mentions, mentions))) editor.update(() => $writeLines(draftToLines(text, mentions)), {discrete: true, tag: "external-draft"});
+    editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
+  }, [editor, channelID, text, mentions]);
+
+  // An edit of the editor goes to the draft, and moves the mention list.
+  useEffect(() => {
+    let previousText = readEditorDraft(editor.getEditorState()).text;
+    return editor.registerUpdateListener(({editorState, tags}) => {
+      if (tags.has("external-draft")) { previousText = readEditorDraft(editorState).text; mention.set({open: false, token: undefined}); return; }
+      const draft = readEditorDraft(editorState);
+      const textChanged = draft.text !== previousText;
+      previousText = draft.text;
+      const now = live.current;
+      const current = now.channelID ? now.drafts.get(now.channelID) : undefined;
+      if (now.channelID && (draft.text !== (current?.text ?? "") || !sameMentions(draft.mentions, current?.mentions ?? []))) now.onEdit(draft.text, draft.mentions);
+      if (now.readOnly) return;
+      const {token, caret} = editorState.read(() => {
+        const found = $triggerAtCaret(), selection = $getSelection();
+        return {token: found && {start: found.start, kind: found.kind, query: found.query}, caret: $isRangeSelection(selection) && selection.isCollapsed() ? $caretOffset(selection.anchor) : -1};
+      });
+      if (textChanged) { now.mentionClosedAt.current = null; now.mention.set({token, open: Boolean(token), index: 0}); return; }
+      const next = mentionSelect(now.mentionClosedAt.current, caret);
+      now.mentionClosedAt.current = next.closedAt;
+      if (!next.reopen) return;
+      if (!token && !now.mention.get().open) return;
+      now.mention.set({token, open: Boolean(token), index: mentionIndexAfterSelect(now.mention.get(), token)});
+    });
+  }, [editor, mention]);
+
+  // The caret never rests inside a chip, and a selection that covers part of one covers all of it. A caret that stepped into a chip (an
+  // arrow key moves it one character) goes out the side it was heading to, a caret that was put there (a click) to the nearer edge.
+  const lastCaret = useRef(0);
+  useEffect(() => editor.registerCommand(SELECTION_CHANGE_COMMAND, () => {
+    const selection = $getSelection();
+    if (!$isRangeSelection(selection)) return false;
+    const inside = (point: PointType) => { const node = point.getNode(); return $isMentionNode(node) && point.type === "text" && point.offset > 0 && point.offset < node.getTextContentSize() ? node : undefined; };
+    const edge = (point: PointType, atEnd: boolean) => { const node = point.getNode() as MentionNode; point.set(node.getKey(), atEnd ? node.getTextContentSize() : 0, "text"); };
+    if (selection.isCollapsed()) {
+      const node = inside(selection.anchor);
+      if (node) {
+        const here = $caretOffset(selection.anchor), step = here - lastCaret.current;
+        const atEnd = Math.abs(step) === 1 ? step > 0 : selection.anchor.offset * 2 >= node.getTextContentSize();
+        edge(selection.anchor, atEnd); edge(selection.focus, atEnd);
+      }
+      lastCaret.current = $caretOffset(selection.anchor);
+      return false;
+    }
+    const forward = !selection.isBackward();
+    if (inside(selection.anchor)) edge(selection.anchor, !forward);
+    if (inside(selection.focus)) edge(selection.focus, forward);
+    return false;
+  }, COMMAND_PRIORITY_HIGH), [editor]);
+
+  // Keys, in the order the page decides them: the open mention list first, then the send key.
+  useEffect(() => editor.registerCommand(KEY_DOWN_COMMAND, (event: KeyboardEvent) => {
+    const now = live.current;
+    if (now.readOnly || now.disabled) { if (event.key === "Enter") event.preventDefault(); return event.key === "Enter"; }
+    const {open, token, index} = now.mention.get();
+    if (open && token) {
+      const candidates = now.candidatesFor(token);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        now.mentionClosedAt.current = editor.getEditorState().read(() => { const selection = $getSelection(); return $isRangeSelection(selection) && selection.isCollapsed() ? $caretOffset(selection.anchor) : -1; });
+        now.mention.set({open: false});
+        return true;
+      }
+      if ((event.key === "ArrowDown" || event.key === "ArrowUp") && candidates.length) {
+        event.preventDefault();
+        now.mention.set({index: (index + (event.key === "ArrowDown" ? 1 : -1) + candidates.length) % candidates.length});
+        return true;
+      }
+      if ((event.key === "Enter" || event.key === "Tab") && candidates.length) {
+        event.preventDefault();
+        now.onChooseMention(token.kind, (candidates[index] ?? candidates[0]) as {id: string; name: string});
+        return true;
+      }
+    }
+    const action = sendKeyAction({key: event.key, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey, altKey: event.altKey,
+      isComposing: event.isComposing || event.keyCode === 229}, now.sendKey);
+    if (action === "send") { event.preventDefault(); if (now.canSubmit) now.onSubmit(); return true; }
+    // A line break typed after a name ends it, as a space does.
+    if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) editor.update(() => { $chipTypedName(now.names); }, {discrete: true});
+    if (action === "newline") { event.preventDefault(); editor.dispatchCommand(INSERT_LINE_BREAK_COMMAND, false); return true; }
+    return false;
+  }, COMMAND_PRIORITY_HIGH), [editor]);
+
+  // Pasted files are attachments; pasted text is plain text (Lexical's plain-text paste), whatever else came with it.
+  useEffect(() => editor.registerCommand(PASTE_COMMAND, (event: ClipboardEvent | InputEvent | KeyboardEvent) => {
+    const files = "clipboardData" in event && event.clipboardData ? Array.from(event.clipboardData.files) : [];
+    if (live.current.readOnly || live.current.disabled) { event.preventDefault(); return true; }
+    if (files.length === 0) return false;
+    event.preventDefault();
+    live.current.onFiles(files);
+    return true;
+  }, COMMAND_PRIORITY_HIGH), [editor]);
+
+  // A typed space or punctuation (not pasted, not part of an IME word) ends a name: before it is inserted, an exact name becomes a chip.
+  useEffect(() => {
+    const root = editor.getRootElement();
+    if (!root) return;
+    const typed = (event: InputEvent) => {
+      if (event.inputType !== "insertText" || event.isComposing || !event.data || event.data.length !== 1 || !nameEnders.includes(event.data)) return;
+      let converted = false;
+      editor.update(() => { converted = $chipTypedName(live.current.names, event.data!); }, {discrete: true});
+      // the typed character was written after the chip with it, so the browser doesn't insert it again.
+      if (converted) { event.preventDefault(); event.stopImmediatePropagation(); }
+    };
+    root.addEventListener("beforeinput", typed, true);
+    return () => root.removeEventListener("beforeinput", typed, true);
+  }, [editor]);
+
+  // A chip's look follows the member or channel it names.
+  useEffect(() => {
+    const paint = () => editor.getEditorState().read(() => {
+      const selection = $getSelection();
+      const chosen = new Set<NodeKey>($isRangeSelection(selection) && !selection.isCollapsed() ? selection.getNodes().filter($isMentionNode).map(node => node.getKey()) : []);
+      for (const block of $getRoot().getChildren()) if ($isParagraphNode(block)) for (const child of block.getChildren()) {
+        if (!$isMentionNode(child)) continue;
+        const dom = editor.getElementByKey(child.getKey());
+        if (!dom) continue;
+        const look = live.current.chipLook(child.getKind(), child.getMentionID());
+        dom.toggleAttribute("data-self", look.self);
+        dom.toggleAttribute("data-inactive", look.inactive);
+        dom.toggleAttribute("data-selected", chosen.has(child.getKey()));
+      }
+    });
+    paint();
+    return editor.registerUpdateListener(paint);
+  });
+
+  useEditorSizing(editor, element, props.preserveLayout, sizing, text);
+
+  const readOnlyOrDisabled = readOnly || disabled;
+  return <>
+    <ContentEditableElement ref={setElement} editor={editor} id={props.id} dir="auto" role="textbox" aria-multiline="true" aria-label={props["aria-label"]} aria-describedby={props["aria-describedby"]}
+      aria-placeholder={props.placeholder} data-placeholder={props.placeholder} data-slot="textarea" data-empty={text === "" ? "" : undefined} aria-disabled={disabled || undefined}
+      aria-haspopup={mentionOpen ? "listbox" : undefined} aria-controls={mentionOpen ? props.mentionListID : undefined} aria-autocomplete={mentionOpen ? "list" : undefined}
+      aria-activedescendant={mentionOpen && candidatesFor(mentionToken).length ? `${props.mentionListID}-${mentionIndex}` : undefined}
+      tabIndex={disabled ? -1 : 0} autoCapitalize="sentences" onBlur={() => { mentionClosedAt.current = null; mention.set({open: false}); drafts.flush(); }}
+      className={cn("rounded-md border border-input bg-background text-foreground py-1 text-sm shadow-xs transition-colors duration-fast focus:border-ring dark:bg-dark-control-fill/30", readOnlyOrDisabled && "cursor-not-allowed", props.className)} />
+    <PlainTextPlugin contentEditable={<></>} ErrorBoundary={LexicalErrorBoundary} />
+    <HistoryPlugin />
+  </>;
+}
+
+/**
+ * The box is as tall as its lines up to 40% of the window, and a height dragged with its resize corner is kept until the text is emptied.
+ * The content's own height is observed, so a keystroke that keeps the line count forces no layout; the box is measured when the lines
+ * change, when its width changes and when the window does.
+ */
+function useEditorSizing(editor: LexicalEditor, ref: React.RefObject<HTMLDivElement | null>, preserveLayout: (change: () => void) => void, sizing: ComposerSizing, text: string): void {
+  const manualHeight = sizing.height;
+  const binding = useRef<{element: HTMLElement; measure: () => void; textChanged: () => void; dispose: () => void}>(undefined);
+  useEffect(() => () => binding.current?.dispose(), []);
+  useLayoutEffect(() => {
+    const hadManualHeight = manualHeight.current !== undefined;
+    const changedText = trackComposerText(sizing, text);
+    const element = ref.current;
+    if (binding.current?.element !== element) {
+      binding.current?.dispose();
+      binding.current = undefined;
+      if (!element) return;
+      let dragging = false, startInlineHeight = "", overflowing = false, sizedFor = text;
+      let followCaret = () => {};
+      const updateOverflow = () => { overflowing = element.scrollHeight > element.clientHeight + 1; if (overflowing) followCaret(); };
+      const measure = (keepConversation = true) => {
+        if (dragging) return;
+        const resize = () => {
+          if (manualHeight.current !== undefined) { element.style.height = `${manualHeight.current}px`; return; }
+          const scrolled = element.scrollTop;
+          element.style.height = "auto";
+          element.style.height = `${Math.min(element.scrollHeight + 2, Math.round(window.innerHeight * 0.4))}px`;
+          element.scrollTop = scrolled;
+        };
+        if (keepConversation) preserveLayout(resize); else resize();
+        updateOverflow();
+      };
+      const measureViewport = () => measure(false);
+      const rememberDrag = () => {
+        if (!dragging) return;
+        const height = parseFloat(element.style.height);
+        if (element.style.height !== startInlineHeight && Number.isFinite(height) && height > 0) manualHeight.current = height;
+      };
+      const start = (event: PointerEvent) => {
+        const box = element.getBoundingClientRect();
+        const rtl = getComputedStyle(element).direction === "rtl";
+        const atInlineEnd = rtl ? event.clientX <= box.left + 20 : event.clientX >= box.right - 20;
+        if (event.button === 0 && atInlineEnd && event.clientY >= box.bottom - 20) { dragging = true; startInlineHeight = element.style.height; }
+      };
+      const finish = () => { if (!dragging) return; rememberDrag(); dragging = false; measure(); };
+      // The box is measured when its content's size, which follows the lines and the box's width, changes. Only the content is observed: the
+      // box's own size changes with every measurement, and an observer on it would be told of that in the same frame.
+      let contentHeight: number | undefined, contentWidth: number | undefined, observed: Element | null = null, resizing = 0, widthPending = false;
+      const contentObserver = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(entries => {
+        const entry = entries[entries.length - 1];
+        const nextHeight = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height, nextWidth = entry.contentRect.width;
+        const seenHeight = contentHeight, seenWidth = contentWidth;
+        contentHeight = nextHeight; contentWidth = nextWidth;
+        const value = readEditorDraft(editor.getEditorState()).text;
+        const widthChanged = seenWidth !== undefined && Math.abs(nextWidth - seenWidth) > .5;
+        if (!widthChanged && !copyHeightNeedsMeasure(seenHeight, nextHeight, value, sizedFor)) return;
+        sizedFor = value;
+        widthPending ||= widthChanged;
+        // A box that changes size inside this callback would tell the page's other observers in the same frame, which the browser reports as
+        // a loop error; the box catches up one frame later.
+        if (!resizing) resizing = requestAnimationFrame(() => {
+          resizing = 0;
+          const width = widthPending; widthPending = false;
+          if (width || manualHeight.current === undefined) measure(); else updateOverflow();
+        });
+      });
+      const observeContent = () => {
+        const content = element.firstElementChild;
+        if (content === observed) return;
+        if (observed) contentObserver?.unobserve(observed);
+        observed = content;
+        contentHeight = undefined; contentWidth = undefined;
+        if (content) contentObserver?.observe(content);
+      };
+      observeContent();
+      // every caret change leaves the caret's line in view when the box scrolls; the read happens once a frame, after the keystroke.
+      let following = 0;
+      followCaret = () => {
+        if (following || element.ownerDocument.activeElement !== element) return;
+        following = requestAnimationFrame(() => {
+          following = 0;
+          if (!overflowing || dragging) return;
+          const range = element.ownerDocument.getSelection()?.rangeCount ? element.ownerDocument.getSelection()!.getRangeAt(0) : undefined;
+          if (!range || !element.contains(range.endContainer)) return;
+          const next = composerRangeInView(element, range);
+          if (next !== element.scrollTop) element.scrollTop = next;
+        });
+      };
+      const removeUpdate = editor.registerUpdateListener(() => { observeContent(); if (overflowing) followCaret(); });
+      element.ownerDocument.addEventListener("selectionchange", followCaret);
+      element.addEventListener("pointerdown", start);
+      window.addEventListener("pointerup", finish);
+      window.addEventListener("pointercancel", finish);
+      window.addEventListener("resize", measureViewport);
+      window.visualViewport?.addEventListener("resize", measureViewport);
+      binding.current = {element, measure, textChanged: () => {}, dispose: () => {
+        if (following) cancelAnimationFrame(following);
+        if (resizing) cancelAnimationFrame(resizing);
+        contentObserver?.disconnect(); removeUpdate();
+        element.ownerDocument.removeEventListener("selectionchange", followCaret);
+        element.removeEventListener("pointerdown", start);
+        window.removeEventListener("pointerup", finish);
+        window.removeEventListener("pointercancel", finish);
+        window.removeEventListener("resize", measureViewport);
+        window.visualViewport?.removeEventListener("resize", measureViewport);
+      }};
+      measure();
+    } else if (changedText) {
+      // Emptying the draft forgets a dragged height; the box returns to its lines at once, whether or not their number changed.
+      if (hadManualHeight && manualHeight.current === undefined) binding.current?.measure();
+    }
+  });
+}

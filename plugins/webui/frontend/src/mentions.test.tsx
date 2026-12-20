@@ -1,16 +1,10 @@
 import {describe,expect,it} from "vitest";
 import {renderToStaticMarkup} from "react-dom/server";
-import {filterMentions,insertMention,MentionMemberLoader,MentionText,mentionMarkdownPlan,mentionSearchProjection,mentionSelect,mentionTrigger,mentionsAfterEdit,mentionsAfterInsert,pointToUTF16,reconcileMentions,sortedMentions,utf16ToPoint} from "./mentions";
+import {filterMentions,MentionMemberLoader,MentionText,mentionMarkdownPlan,mentionSearchProjection,mentionSelect,sortedMentions} from "./mentions";
 import {mergeMessages} from "./state";
 import type {Message} from "./types";
 describe("mention draft logic",()=>{
- it("converts code-point and UTF-16 offsets around astral characters",()=>{const text="A😀𠮷Z";expect(pointToUTF16(text,3)).toBe(5);expect(utf16ToPoint(text,5)).toBe(3);});
- it("converts every boundary before, inside, and after astral text",()=>{const text="😀A𠮷";expect([0,1,2,3].map(n=>pointToUTF16(text,n))).toEqual([0,2,3,5]);expect([0,2,3,5].map(n=>utf16ToPoint(text,n))).toEqual([0,1,2,3]);});
- it("opens only at token boundaries",()=>{expect(mentionTrigger("@ho",3)?.query).toBe("ho");expect(mentionTrigger("hi (@",5)?.kind).toBe("member");expect(mentionTrigger("a@b",3)).toBeUndefined();expect(mentionTrigger("x #co",5)?.kind).toBe("channel");});
  it("filters accent-insensitively without changing order",()=>{expect(filterMentions([{name:"Zoë"},{name:"José"},{name:"Other"}],"o").map(x=>x.name)).toEqual(["Zoë","José","Other"]);});
- it("inserts a labelled span and a following space",()=>{expect(insertMention("Hi @ho!",{start:3,kind:"member",query:"ho"},{id:"h",name:"Hooman"})).toEqual({text:"Hi @Hooman !",caret:11,mention:{start:3,length:7,kind:"member",id:"h"}});});
- it("shifts edits before, keeps after, and drops touched/across spans",()=>{const m=[{start:3,length:4,kind:"member" as const,id:"h"}];expect(mentionsAfterEdit("xx @Joe yy","!xx @Joe yy",0,0,"!",m)[0].start).toBe(4);expect(mentionsAfterEdit("xx @Joe yy","xx @Joe yy!",10,10,"!",m)).toEqual(m);expect(reconcileMentions("xx @Joe yy","xx @Jae yy",m)).toEqual([]);expect(reconcileMentions("xx @Joe yy","xx yy",m)).toEqual([]);});
- it("drops edits at either span edge, inside, across, and full deletion",()=>{const old="x @Name z",m=[{start:2,length:5,kind:"member" as const,id:"m"}];expect(mentionsAfterEdit(old,"x !@Name z",2,2,"!",m)[0].start).toBe(3);expect(mentionsAfterEdit(old,"x @Name! z",7,7,"!",m)).toEqual(m);expect(mentionsAfterEdit(old,"x @Nme z",4,5,"",m)).toEqual([]);expect(mentionsAfterEdit(old,"xz",1,9,"",m)).toEqual([]);expect(mentionsAfterEdit(old,"x  z",2,7,"",m)).toEqual([]);});
  it("sorts send spans and drops stale text",()=>{expect(sortedMentions("@A #b",[{start:3,length:2,kind:"channel",id:"c"},{start:0,length:2,kind:"member",id:"m"}]).map(x=>x.id)).toEqual(["m","c"]);expect(sortedMentions("plain",[{start:0,length:2,kind:"member",id:"m"}])).toEqual([]);});
  it("does not erase cached annotations with a late empty read",()=>{const base={id:"m",accepted_sequence:1,sender_member_id:"s",channel_id:"c",recipient_member_ids:[],content:{format:"text/plain",text:"@A"},priority:"normal",reply_to_message_id:null,created_at:"2026-01-01T00:00:00Z"} as Message;const annotated={...base,mentions:[{start:0,length:2,kind:"member" as const,id:"a",name:"A",state:"active",source:"explicit"}]};expect(mergeMessages([annotated],[{...base,mentions:[]}])[0].mentions).toEqual(annotated.mentions);});
  it("keeps current non-mention facts while importing older annotations",()=>{const old={id:"m",accepted_sequence:1,sender_member_id:"s",channel_id:"c",recipient_member_ids:[],content:{format:"text/plain",text:"@A"},priority:"normal",created_at:"2026-01-01T00:00:00Z",mentions:[{start:0,length:2,kind:"member" as const,id:"a",name:"A",state:"active",source:"explicit"}],read_state:[]} as Message,current={...old,mentions:[],priority:"urgent" as const,read_state:[{member_id:"r", owes_reply: true, seen_at: "2026-01-02T00:00:00Z", reply_state: null, replied_at: null}]};const merged=mergeMessages([current],[old])[0];expect(merged.priority).toBe("urgent");expect(merged.read_state).toEqual(current.read_state);expect(merged.mentions).toEqual(old.mentions);});
@@ -36,15 +30,4 @@ describe("Escape closes the mention list", () => {
     expect(step).toEqual({reopen: true, closedAt: null});
     expect(mentionSelect(null, 7).reopen).toBe(true);
   });
- it("choosing a suggestion again over a recorded mention keeps one span, and moves the ones after it",()=>{
-  const first=insertMention("Hi @PM",{start:3,kind:"member",query:"PM"},{id:"pm",name:"PM Dave"});
-  expect(first.text).toBe("Hi @PM Dave ");
-  const typed="Hi @PM Dave more";
-  const again=insertMention(typed.replace("@PM Dave","@PM"),{start:3,kind:"member",query:"PM"},{id:"pm",name:"PM Dave"});
-  expect(mentionsAfterInsert([first.mention],{start:3,query:"PM"},again.mention)).toEqual([again.mention]);
-  const later={start:10,length:4,kind:"channel" as const,id:"c"};
-  expect(mentionsAfterInsert([first.mention,later],{start:3,query:"PM"},again.mention)).toEqual([{...later,start:10+(again.mention.length+1-3)},again.mention]);
-  const before={start:0,length:2,kind:"member" as const,id:"b"};
-  expect(mentionsAfterInsert([before],{start:3,query:"PM"},again.mention)).toEqual([before,again.mention]);
- });
 });

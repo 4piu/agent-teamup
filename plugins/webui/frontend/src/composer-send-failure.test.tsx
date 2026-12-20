@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import {composerBox, composerText, fillComposer} from "./composer-test-support";
 import {act} from "react";
 import {createRoot, type Root} from "react-dom/client";
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
@@ -45,8 +46,8 @@ describe("a failed send shows one message", () => {
     Object.assign(controller,{state:{connection:"connected",snapshot,selectedChannelID:"channel",messages:[],hasMore:false,loadingOlder:false}});
     root=createRoot(host); const preferences=new BrowserPreferenceStore({projectID:`at354-${_name}`,publicPrefix:"/test/"});
     await act(async()=>root!.render(<BrowserStorageProvider store={preferences}><App controller={controller}/></BrowserStorageProvider>));
-    const text=host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
-    await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(text,"hello");text.dispatchEvent(new Event("input",{bubbles:true}));});
+    const text=composerBox(host)!;
+    await act(async()=>{fillComposer(text,"hello");});
     await act(async()=>{text.closest("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));});
     const composer = host.querySelector("form.composer")!;
     const retry = [...composer.querySelectorAll("button")].some(b => b.textContent === "Retry");

@@ -3,7 +3,8 @@ import {flushSync} from "react-dom";
 import {composerKeyText, useComposerKeyboard} from "./composer-keys";
 import {useErrorReports} from "./error-reports-runtime";
 import {useComposerSendFocus} from "./compose-focus";
-import {createTextMirror, keepCaretInView, oneOrdinaryCharacter} from "./caret-view";
+import {ComposerEditor, type ComposerEditorHandle} from "./composer-editor";
+import {buildNameTable} from "./composer-chips";
 import {cancelReply, rememberAddressing} from "./reply-cancel";
 import {RecipientPicker} from "./recipient-picker";
 import {MessageFromCardContext} from "./message-from-card";
@@ -45,8 +46,8 @@ import {ForYou} from "./for-you";
 import {MentionsView} from "./mentions-view";
 import {MentionPopup, mentionBox} from "./mention-popup";
 import {MentionState, type MentionToken} from "./mention-state";
-import {copyHeightNeedsMeasure, trackComposerText, type ComposerSizing} from "./composer-sizing";
-import {filterMentions, insertMention, mentionIndexAfterSelect, mentionsAfterInsert, mentionSelect, mentionTrigger, reconcileMentions, sortedMentions} from "./mentions";
+import type {ComposerSizing} from "./composer-sizing";
+import {filterMentions, sortedMentions} from "./mentions";
 import {QuestionForm} from "./question-form";
 import {QuestionStore} from "./question-batch";
 import {QuestionsView, useQuestionCount} from "./questions-view";
@@ -134,9 +135,9 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   const recipientPickerRef = useRef<HTMLButtonElement>(null);
   const [recipientPickerOpen, setRecipientPickerOpen] = useState(false);
   const recipientPickerID = useId();
-  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const composerRef = useRef<HTMLElement | null>(null);
+  const composerEditor = useRef<ComposerEditorHandle>(null);
   const beginSendFocus = useComposerSendFocus(composerRef);
-  const composerSelection = useRef<number>(undefined);
   const preserveComposerLayout = useRef<(change: () => void) => void>((change) => change());
   const resizeComposer = useCallback((change: () => void) => preserveComposerLayout.current(change), []);
   const channelsButtonRef = useRef<HTMLButtonElement>(null);
@@ -268,7 +269,6 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
     setRecipientPickerOpen(false);
     mention.set({open: false, token: undefined});
     mentionClosedAt.current = null;
-    composerSelection.current = undefined;
   }, [drafts, mention, openComposerChannel]);
   // Choosing a recipient corrects the draft and removes the required-field mark.
   useEffect(() => { if (recipients.length > 0) setRecipientError(0); }, [recipients.length]);
@@ -653,6 +653,15 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   const mentionCandidatesFor = (token: MentionToken) => token?.kind === "member"
     ? filterMentions(effectiveOrder([...(self ? [self] : []), ...rosterMembers], sidebar.order.members).map(member => ({id:member.id,name:member.display_name,kind:member.kind})), token.query)
     : filterMentions(channelOrder.sorted(channels).map(channel => ({id:channel.id,name:channel.name,kind:"channel"})), token?.query??"");
+  // The names a typed mention is matched against: rebuilt when the members or channels change, never per keystroke.
+  const mentionNames = useMemo(() => buildNameTable({
+    member: mentionCandidatesFor({start: 0, kind: "member", query: ""}), channel: mentionCandidatesFor({start: 0, kind: "channel", query: ""}),
+  // mentionCandidatesFor reads exactly these.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [self, rosterMembers, sidebar.order.members, channels, channelOrder]);
+  const chipLook = (kind: "member" | "channel", id: string) => kind === "member"
+    ? {self: id === self?.id, inactive: (memberByID.get(id)?.membership ?? "gone") !== "active"}
+    : {self: false, inactive: (channels.find(channel => channel.id === id)?.status ?? "gone") !== "active"};
   const receiptDisplay = useReadReceiptDisplay();
   const sendKey = useSendKey();
   const {apple, touchOnly} = useComposerKeyboard();
@@ -675,18 +684,10 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   const editDraft = (changes: Partial<ChannelDraft>) => {
     if (draftChannelID) drafts.edit(draftChannelID, changes, freshDraft(draftChannelID));
   };
-  // The text and its mentions are read when used: a keystroke doesn't re-render this page.
-  const editText = (text: string) => {
-    const current = draftChannelID ? drafts.get(draftChannelID) : undefined;
-    editDraft({text, mentions: reconcileMentions(current?.text ?? "", text, current?.mentions ?? [])});
-  };
-  const chooseMention = (item: {id: string; name: string}) => {
-    const mentionToken = mention.get().token;
-    if (composeLocked || !mentionToken) return;
-    const current = draftChannelID ? drafts.get(draftChannelID) : undefined;
-    const next = insertMention(current?.text ?? "", mentionToken, item);
-    editDraft({text: next.text, mentions: mentionsAfterInsert(current?.mentions ?? [], mentionToken, next.mention)});
-    composerSelection.current = next.caret;
+  // Choosing a mention puts its chip in the message box, replacing the sign and query being typed.
+  const chooseMention = (kind: "member" | "channel", item: {id: string; name: string}) => {
+    if (composeLocked) return;
+    composerEditor.current?.chooseMention(kind, item);
     mention.set({open: false, token: undefined});
   };
   const changeFiles = (next: File[]) => {
@@ -743,7 +744,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
 
   const retryMessage = async (channelID: string) => {
     const submitted = submittedDrafts.current.get(channelID);
-    const finishFocus = beginSendFocus(composerRef.current?.form);
+    const finishFocus = beginSendFocus(composerRef.current?.closest("form"));
     setComposeError(undefined);
     try {
       const {message} = await controller.retryUncertainMessage(channelID);
@@ -768,7 +769,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   const messageFromCard = (target: Member) => {
     editDraft({recipients: [target.id], everyone: false});
     setRosterOpen(false);
-    const focusEnd = () => { const box = composerRef.current; if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); } };
+    const focusEnd = () => composerEditor.current?.focusEnd();
     requestAnimationFrame(() => { focusEnd(); window.setTimeout(focusEnd, 0); });
   };
   const messageFromCardNow = useRef(messageFromCard);
@@ -1011,37 +1012,19 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
         {unavailableRecipients.length > 0 && <div className="notice warning" role="alert"><p>{t("app.inactiveRecipients")}</p>
           {unavailableRecipients.map((memberID) => <label className="ui-choice" key={memberID}><Input className="ui-choice-mark" type="checkbox" disabled={composeLocked} checked onChange={() => { editDraft({everyone: false, recipients: recipients.filter(id => id !== memberID)}); }} /> {memberName(memberByID, memberID)} ({t("app.unavailable")})</label>)}
         </div>}
-        <MentionPicker state={mention} listID={mentionListID} composer={composerForm} locked={composeLocked} candidatesFor={mentionCandidatesFor} choose={chooseMention} />
+        <MentionPicker state={mention} listID={mentionListID} composer={composerForm} locked={composeLocked} candidatesFor={mentionCandidatesFor} choose={(item) => { const token = mention.get().token; if (token) chooseMention(token.kind, item); }} />
         <div className="composer-box">
-        <ComposerTextarea sizing={composerSizing} mention={mention} mentionListID={mentionListID} candidatesFor={mentionCandidatesFor} drafts={drafts} channelID={draftChannelID} inputRef={composerRef} selection={composerSelection} preserveLayout={resizeComposer} className="ui-input ui-textarea" id="composer-text" rows={1} aria-label={t("app.message")} placeholder={t("app.messageIn", {name: selected.name})} disabled={room.submission?.state === "sending"} readOnly={composeLocked}
-          onSelect={event=>{if (composeLocked) return; const caret=event.currentTarget.selectionStart;const next=mentionSelect(mentionClosedAt.current,caret);mentionClosedAt.current=next.closedAt;if(!next.reopen)return;const token=mentionTrigger(event.currentTarget.value,caret);mention.set({token,open:Boolean(token),index:mentionIndexAfterSelect(mention.get(),token)});}}
-          onBlur={()=>{mentionClosedAt.current=null;mention.set({open:false});drafts.flush();}} onChange={(event) => { if (composeLocked) return; mentionClosedAt.current=null; const next=event.target.value;editText(next);const token=mentionTrigger(next,event.target.selectionStart);mention.set({token,open:Boolean(token),index:0}); }}
-          onPaste={(event) => {
-            if (composeLocked) { event.preventDefault(); return; }
-            const pasted = Array.from(event.clipboardData.files);
-            if (pasted.length === 0) return;
-            event.preventDefault();
+        <ComposerEditor ref={composerEditor} inputRef={composerRef} sizing={composerSizing} mention={mention} mentionClosedAt={mentionClosedAt} mentionListID={mentionListID} candidatesFor={mentionCandidatesFor}
+          drafts={drafts} channelID={draftChannelID} preserveLayout={resizeComposer} className="ui-input ui-textarea composer-editor" id="composer-text"
+          aria-label={t("app.message")} placeholder={t("app.messageIn", {name: selected.name})} disabled={room.submission?.state === "sending"} readOnly={composeLocked}
+          names={mentionNames} chipLook={chipLook} sendKey={sendKey.choice} canSubmit={canSubmit} aria-describedby={composerKeys.hint ? "composer-keys" : undefined}
+          onEdit={(text, mentions) => editDraft({text, mentions})} onSubmit={() => composerRef.current?.closest("form")?.requestSubmit()}
+          onFiles={(pasted) => {
             const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15).replace("T", "-");
             changeFiles([...files, ...pasted.map((file, index) => file.type === "image/png"
               ? new File([file], `screenshot-${stamp}${index ? `-${index + 1}` : ""}.png`, {type: file.type}) : file)]);
           }}
-          onKeyDown={(event) => {
-            if (composeLocked) { if (event.key === "Enter") event.preventDefault(); return; }
-            const {open: mentionOpen, token: mentionToken, index: mentionIndex} = mention.get();
-            if(mentionOpen&&mentionToken){const mentionCandidates=mentionCandidatesFor(mentionToken);if(event.key==="Escape"){event.preventDefault();mentionClosedAt.current=event.currentTarget.selectionStart;mention.set({open:false});return;}if((event.key==="ArrowDown"||event.key==="ArrowUp")&&mentionCandidates.length){event.preventDefault();mention.set({index:(mentionIndex+(event.key==="ArrowDown"?1:-1)+mentionCandidates.length)%mentionCandidates.length});return;}if((event.key==="Enter"||event.key==="Tab")&&mentionCandidates.length){event.preventDefault();chooseMention(mentionCandidates[mentionIndex]??mentionCandidates[0]);return;}}
-            const action = sendKeyAction({key: event.key, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey, altKey: event.altKey,
-              isComposing: event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229}, sendKey.choice);
-            if (action === "send") {
-              event.preventDefault();
-              if (canSubmit) event.currentTarget.form?.requestSubmit();
-            } else if (action === "newline") {
-              event.preventDefault();
-              const {selectionStart, selectionEnd} = event.currentTarget;
-              composerSelection.current = selectionStart + 1;
-              {const value = event.currentTarget.value; editText(value.slice(0, selectionStart) + "\n" + value.slice(selectionEnd));}
-            }
-          }}
-          aria-describedby={composerKeys.hint ? "composer-keys" : undefined} required={files.length === 0} />
+          onChooseMention={chooseMention} />
         {draft.lostFiles.length > 0 && <Alert tone="info"
           title={t("app.attachAgain", {files: draft.lostFiles.join(", ")})}
           onDismiss={() => editDraft({lostFiles: []})} />}
@@ -1436,34 +1419,6 @@ function snippetOf(text: string): string {
   return plain.length > 120 ? `${plain.slice(0, 120)}…` : plain;
 }
 
-/**
- * The composer grows with its text up to 40% of the window height and can be resized by hand. A size the reader set by dragging
- * is kept until the draft is cleared.
- */
-/**
- * The message box: the only part that reads the draft's text as it changes, so a keystroke re-renders this and nothing else.
- * It follows the draft store's text notifications, not the page's.
- */
-function ComposerTextarea({drafts, channelID, inputRef, selection, preserveLayout, sizing, mention, mentionListID, candidatesFor, ...props}: {
-  mention: MentionState; mentionListID: string; candidatesFor: (token: MentionToken) => {id: string}[];
-  drafts: ChannelDraftStore; channelID?: string; inputRef: React.RefObject<HTMLTextAreaElement | null>; selection: React.RefObject<number | undefined>;
-  preserveLayout: (change: () => void) => void; sizing: ComposerSizing;
-} & Omit<React.ComponentProps<typeof Textarea>, "value" | "ref">) {
-  useSyncExternalStore(drafts.subscribeText, drafts.textSnapshot, drafts.textSnapshot);
-  useSyncExternalStore(mention.subscribe, mention.snapshot, mention.snapshot);
-  const {open: mentionOpen, token: mentionToken, index: mentionIndex} = mention.get();
-  const text = (channelID && drafts.get(channelID)?.text) || "";
-  useLayoutEffect(() => {
-    if (selection.current === undefined) return;
-    inputRef.current?.setSelectionRange(selection.current, selection.current);
-    selection.current = undefined;
-  }, [text]);
-  useAutoGrow(inputRef, text, preserveLayout, sizing);
-  return <Textarea ref={inputRef} value={text} {...props}
-    aria-haspopup={mentionOpen ? "listbox" : undefined} aria-controls={mentionOpen ? mentionListID : undefined} aria-autocomplete={mentionOpen ? "list" : undefined}
-    aria-activedescendant={mentionOpen && candidatesFor(mentionToken).length ? `${mentionListID}-${mentionIndex}` : undefined} />;
-}
-
 /** The mention list above the message box. It follows the mention state, not the page, so typing a query re-renders only it. */
 function MentionPicker({state, listID, composer, locked, candidatesFor, choose}: {
   state: MentionState; listID: string; composer: HTMLFormElement | null; locked: boolean;
@@ -1478,161 +1433,6 @@ function MentionPicker({state, listID, composer, locked, candidatesFor, choose}:
   const candidates = candidatesFor(token);
   useEffect(()=>{if(!open||candidates.length===0)return;requestAnimationFrame(()=>document.getElementById(`${listID}-${index}`)?.scrollIntoView({block:"nearest"}));},[open,index,candidates.length,listID]);
   return <Presence reuse closing={{"data-closing": "", inert: true}}>{!locked&&open&&token&&<MentionPopup composer={composer} box={mentionBox(composer)} id={listID} className="mention-picker mention-popover" role="listbox" aria-label={t("app.toMention", {kind: token.kind==="member"?t("app.members"):t("app.channels")})}>{candidates.length===0?<p>{t("app.noMatches")}</p>:candidates.map((item,i)=><Button variant="ghost" key={item.id} id={`${listID}-${i}`} type="button" role="option" aria-selected={i===index} onPointerDown={event=>event.preventDefault()} onClick={()=>choose(item)}>{token.kind==="member"&&<Avatar memberID={item.id} size={20}/>}<span dir="auto">{token.kind==="member"?"@":"#"}{item.name}</span><small>{item.kind}</small></Button>)}</MentionPopup>}</Presence>;
-}
-
-function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: string, preserveLayout: (change: () => void) => void, sizing: ComposerSizing): void {
-  const manualHeight = sizing.height;
-  const binding = useRef<{element: HTMLTextAreaElement; measure: () => void; textChanged: () => void; dispose: () => void}>(undefined);
-  useEffect(() => () => binding.current?.dispose(), []);
-  // Decision: require a resize-corner gesture and an inline-height change.
-  // Serves: preserve deliberate sizing while allowing layout-driven growth.
-  // Evidence: native dragging updates inline height; a held corner press
-  // plus a CSS cap change does not. Width changes and retained draft mounts
-  // also need measurement. Alternative: box deltas include layout changes.
-  // Cost: pointer/style tracking and reflow listeners.
-  useLayoutEffect(() => {
-    const hadManualHeight = manualHeight.current !== undefined;
-    const changedText = trackComposerText(sizing, text);
-    const element = ref.current;
-    if (binding.current?.element !== element) {
-      binding.current?.dispose();
-      binding.current = undefined;
-      if (!element) return;
-      let dragging = false;
-      let startInlineHeight = "";
-      let width = element.getBoundingClientRect().width;
-      // whether the text outgrows the box (it then scrolls and the caret has to be followed). It is read where the page has just
-      // been laid out (after a resize of the box, or when the line count changed), never per keystroke.
-      let overflowing = false;
-      const updateOverflow = () => {
-        const next = element.scrollHeight > element.clientHeight + 1;
-        const changed = next !== overflowing;
-        overflowing = next;
-        followed = "";
-        // The scrollbar of a box that has begun to scroll (or stopped) changes its text width; the copies follow.
-        if (changed) { mirror.sync(); caretMirror.sync(); }
-        if (changed && next) followCaret();
-      };
-      const mirror = createTextMirror(element);
-      const measure = (keepConversation = true) => {
-        if (dragging) return;
-        const resize = () => {
-          if (manualHeight.current !== undefined) {
-            element.style.height = `${manualHeight.current}px`;
-            return;
-          }
-          const scrolled = element.scrollTop;
-          element.style.height = "auto";
-          element.style.height = `${Math.min(element.scrollHeight + 2, Math.round(window.innerHeight * 0.4))}px`;
-          element.scrollTop = scrolled;
-        };
-        if (keepConversation) preserveLayout(resize); else resize();
-        updateOverflow();
-      };
-      const measureViewport = () => { mirror.sync(); caretMirror.sync(); measure(false); };
-      const rememberDrag = () => {
-        if (!dragging) return;
-        const height = parseFloat(element.style.height);
-        if (element.style.height !== startInlineHeight && Number.isFinite(height) && height > 0) manualHeight.current = height;
-      };
-      const start = (event: PointerEvent) => {
-        const box = element.getBoundingClientRect();
-        const rtl = getComputedStyle(element).direction === "rtl";
-        const atInlineEnd = rtl ? event.clientX <= box.left + 20 : event.clientX >= box.right - 20;
-        if (event.button === 0 && atInlineEnd && event.clientY >= box.bottom - 20) {
-          dragging = true;
-          startInlineHeight = element.style.height;
-        }
-      };
-      const finish = () => {
-        if (!dragging) return;
-        rememberDrag();
-        dragging = false;
-        // A held press may defer width/viewport measurement. Complete it
-        // on release or cancellation; measure preserves a real manual target.
-        measure();
-      };
-      const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => {
-        rememberDrag();
-        const nextWidth = element.getBoundingClientRect().width;
-        if (Math.abs(nextWidth - width) > .5) { width = nextWidth; mirror.sync(); caretMirror.sync(); measure(); }
-      });
-      observer?.observe(element);
-      // The box is as tall as its lines: it is measured when the hidden copy's height, which follows the text, changes.
-      let mirrorHeight: number | undefined;
-      let sizedFor = element.value;
-      const mirrorObserver = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(entries => {
-        const entry = entries[entries.length - 1];
-        const next = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
-        const seen = mirrorHeight;
-        mirrorHeight = next;
-        if (!copyHeightNeedsMeasure(seen, next, element.value, sizedFor)) return;
-        sizedFor = element.value;
-        if (manualHeight.current === undefined) measure(); else updateOverflow();
-      });
-      mirror.sync();
-      mirror.setText();
-      mirrorObserver?.observe(mirror.node);
-      // every caret change leaves the caret's line in view.
-      // selectionchange arrives in a later task than the key press that moved the caret, so a key's release follows the caret too; a
-      // caret already followed (same selection, same scroll height) is not measured again.
-      let followed = "";
-      // only a box that outgrows its height scrolls, and only then is the caret followed. A key that adds or removes one ordinary
-      // character leaves the caret on its line unless the line wraps, and the browser keeps that caret in view itself, so it only writes the
-      // caret copy; the copy's height changes when the caret's line does, and its observer follows the caret then, where the page is
-      // already laid out. Any other change (a caret move, Enter, a paste, a replacement) is followed in the event, with one layout.
-      const caretMirror = createTextMirror(element, true);
-      caretMirror.sync();
-      let lastValue = element.value;
-      let caretHeight: number | undefined;
-      const caretObserver = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(entries => {
-        const entry = entries[entries.length - 1];
-        const next = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
-        const seen = caretHeight;
-        caretHeight = next;
-        if (seen === undefined || seen === next || !overflowing || dragging || element.ownerDocument.activeElement !== element) return;
-        keepCaretInView(element, caretMirror, true);
-      });
-      caretObserver?.observe(caretMirror.node);
-      const followCaret = () => {
-        const before = lastValue;
-        lastValue = element.value;
-        if (element.ownerDocument.activeElement !== element || dragging || !overflowing) return;
-        const state = `${element.selectionStart}:${element.selectionEnd}:${element.selectionDirection}:${element.value.length}`;
-        if (state === followed) return;
-        followed = state;
-        if (before !== element.value && oneOrdinaryCharacter(before, element.value, element.selectionStart, element.selectionStart === element.selectionEnd)) { caretMirror.setText(); return; }
-        keepCaretInView(element, caretMirror);
-      };
-      element.ownerDocument.addEventListener("selectionchange", followCaret);
-      element.addEventListener("keyup", followCaret);
-      element.addEventListener("pointerdown", start);
-      window.addEventListener("pointerup", finish);
-      window.addEventListener("pointercancel", finish);
-      window.addEventListener("resize", measureViewport);
-      window.visualViewport?.addEventListener("resize", measureViewport);
-      binding.current = {element, measure, textChanged: () => { mirror.setText(); followCaret(); }, dispose: () => {
-        observer?.disconnect();
-        mirrorObserver?.disconnect();
-        mirror.dispose();
-        caretObserver?.disconnect();
-        caretMirror.dispose();
-        element.ownerDocument.removeEventListener("selectionchange", followCaret);
-        element.removeEventListener("keyup", followCaret);
-        element.removeEventListener("pointerdown", start);
-        window.removeEventListener("pointerup", finish);
-        window.removeEventListener("pointercancel", finish);
-        window.removeEventListener("resize", measureViewport);
-        window.visualViewport?.removeEventListener("resize", measureViewport);
-      }};
-      measure();
-    } else if (changedText) {
-      // The hidden copy is written; the box is measured if the copy's height shows the lines changed, and the caret of a box that scrolls is followed.
-      binding.current?.textChanged();
-      // Emptying the draft forgets a dragged height; the box returns to its lines at once, whether or not their number changed.
-      if (hadManualHeight && manualHeight.current === undefined) binding.current?.measure();
-    }
-  });
 }
 
 function memberName(members: Map<string, Member>, id: string): string { return members.get(id)?.display_name ?? id; }

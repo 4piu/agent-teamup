@@ -10,8 +10,8 @@ export function refocusAfterSend(form: Element, doc: Document, focusedInComposer
 }
 
 /** consume a send's focus intent on the enabled render. */
-export function useComposerSendFocus(field: RefObject<HTMLTextAreaElement | null>) {
-  const pending = useRef<{form: Element; field: HTMLTextAreaElement; answered: boolean} | undefined>(undefined);
+export function useComposerSendFocus(field: RefObject<HTMLElement | null>) {
+  const pending = useRef<{form: Element; field: HTMLElement; answered: boolean} | undefined>(undefined);
   const [, renderAnswer] = useState(0);
   useEffect(() => {
     const moved = (event: FocusEvent) => {
@@ -27,7 +27,7 @@ export function useComposerSendFocus(field: RefObject<HTMLTextAreaElement | null
     if (field.current !== intent.field || !intent.form.isConnected || !refocusAfterSend(intent.form, intent.form.ownerDocument, true)) {
       pending.current = undefined; return;
     }
-    if (!intent.answered || intent.field.disabled) return;
+    if (!intent.answered || intent.field.matches(":disabled, [aria-disabled='true']")) return;
     pending.current = undefined;
     intent.field.focus();
   });

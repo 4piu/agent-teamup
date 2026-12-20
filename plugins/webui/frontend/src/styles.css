@@ -11,7 +11,7 @@ button:not(.ui-button) { font: inherit; }
    (the root's data-input, input-mode.ts). With a pointer a text field shows its caret and a ring-coloured border. */
 :where(:root[data-input="keyboard"]) :focus-visible { outline: var(--ring-width) solid var(--ring); outline-offset: calc(var(--ring-width) * -1); }
 :where(:root:not([data-input="keyboard"])) :focus-visible { outline: 0; }
-:where(:root:not([data-input="keyboard"])) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), textarea, select):focus { border-color: var(--ring); }
+:where(:root:not([data-input="keyboard"])) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), textarea, .composer-editor, select):focus { border-color: var(--ring); }
 /* A fixed-height app shell: the document never scrolls; each region does. */
 /* --roster-min: the narrowest roster keeps 5ch of a member name (4 characters and the ellipsis) beside the widest badge ("Not reported yet") and the hovered ⋯ (measured 17.9rem); resizer.tsx bounds.roster[0] is the same width in px. */
 .app-shell { --roster-min: 18rem; --resizer-hit-top: 2.7rem; --channels-track: var(--channels-w, 16rem); --roster-track: var(--roster-w, 23.75rem); position: relative; display: grid; grid-template: auto minmax(0, 1fr) / minmax(10rem, var(--channels-track)) minmax(20rem, 1fr) minmax(var(--roster-min), var(--roster-track)); height: var(--room-viewport-height, 100dvh); min-height: 0; }
@@ -639,7 +639,15 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 /* The composer text grows automatically up to 40% of the viewport. */
 .composer { padding-block: var(--space-1_5); gap: var(--space-1); max-height: none; }
 .composer > .hint { margin-top: var(--space-1); }
-.composer textarea { padding-block: var(--space-2); width: 100%; min-height: max(2.6rem, var(--hit-height)); max-height: calc(var(--room-viewport-height, 100dvh) * .4); overflow-y: auto; font-weight: 400; line-height: var(--leading-base); }
+.composer :is(textarea, .composer-editor) { padding-block: var(--space-2); width: 100%; min-height: max(2.6rem, var(--hit-height)); max-height: calc(var(--room-viewport-height, 100dvh) * .4); overflow-y: auto; font-weight: 400; line-height: var(--leading-base); }
+/* The message box's editable region: it wraps and scrolls as the textarea did, and shows its placeholder while empty. A mention in it is a chip
+   that looks like the conversation's, never changes the line height, and is outlined while selected. */
+.composer-editor { white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; position: relative; outline: none; display: block; cursor: text; }
+.composer-editor[aria-disabled="true"] { opacity: .5; }
+.composer-editor .composer-paragraph { margin: 0; }
+.composer-editor[data-empty]::before { content: attr(data-placeholder); position: absolute; inset: 0; box-sizing: border-box; padding: inherit; border: inherit; border-color: transparent; color: var(--muted-foreground); pointer-events: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.composer-chip.mention-chip { cursor: inherit; font-weight: 600; }
+.composer-chip[data-selected] { outline: 2px solid var(--primary); outline-offset: 0; }
 .recipients-field {
   --recipient-height: max(var(--control-height), var(--hit-height));
   position: relative;

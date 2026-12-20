@@ -9,7 +9,7 @@ import {t, useT} from "./i18n";
 export type PickerClose = "escape" | "selection" | "outside" | "tab" | "obsolete";
 type Props = {open: boolean; channelID: string; channelName: string; locked: boolean;
  members: Member[]; recipients: string[]; audience: string[];
- trigger: RefObject<HTMLButtonElement | null>; composer: RefObject<HTMLTextAreaElement | null>; heading: RefObject<HTMLHeadingElement | null>;
+ trigger: RefObject<HTMLButtonElement | null>; composer: RefObject<HTMLElement | null>; heading: RefObject<HTMLHeadingElement | null>;
  onClose: () => void; onSelect: (ids: string[], everyone: boolean) => void; id: string};
 export function recipientChoices(members: Member[], selected: string[], audience: string[], channel: string, query: string) {
  const selectedIDs = new Set(selected), filter = query.trim().toLowerCase();
@@ -48,7 +48,7 @@ export function RecipientPicker(props: Props) {
    queueMicrotask(() => {
     if (document.activeElement && document.activeElement !== document.body && document.activeElement.isConnected) return;
     const current = committed.current;
-    const target = [current.trigger.current, current.composer.current, current.heading.current].find(node => node?.isConnected && !node.matches(":disabled"));
+    const target = [current.trigger.current, current.composer.current, current.heading.current].find(node => node?.isConnected && !node.matches(":disabled, [aria-disabled='true']"));
     target?.focus({preventScroll: true});
    });
   };
@@ -68,7 +68,7 @@ export function RecipientPicker(props: Props) {
   if (!props.open && returnFocus.current) {
    returnFocus.current = false;
    const current = committed.current;
-   const target = [current.trigger.current, current.composer.current, current.heading.current].find(node => node?.isConnected && !node.matches(":disabled"));
+   const target = [current.trigger.current, current.composer.current, current.heading.current].find(node => node?.isConnected && !node.matches(":disabled, [aria-disabled='true']"));
    target?.focus({preventScroll: true});
   }
  });

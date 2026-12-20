@@ -132,7 +132,7 @@
    so the page's own elements keep their current look. Tailwind's full preflight changed all 198 elements of the primitives gallery. */
 @layer base {
   [data-slot] { box-sizing: border-box; border: 0 solid; border-color: var(--border); }
-  button[data-slot], input[data-slot], select[data-slot], textarea[data-slot], [role="tab"][data-slot], [role="checkbox"][data-slot], [role="radio"][data-slot], [role="switch"][data-slot] {
+  button[data-slot], input[data-slot], select[data-slot], textarea[data-slot], .composer-editor[data-slot], [role="tab"][data-slot], [role="checkbox"][data-slot], [role="radio"][data-slot], [role="switch"][data-slot] {
     margin: 0; padding: 0; background-color: transparent; font: inherit; letter-spacing: inherit; color: inherit; border-radius: 0; }
   [data-slot] svg { display: block; vertical-align: middle; }
   a[data-slot] { color: inherit; text-decoration: inherit; }
@@ -226,7 +226,7 @@
   [data-slot="button"][data-size="icon-sm"] { width: var(--space-7); height: var(--space-7); min-width: var(--hit-height); min-height: var(--hit-height); padding: 0; }
   [data-slot="badge"] { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: var(--space-1); width: fit-content; height: var(--space-5); padding-inline: var(--space-1_5); white-space: nowrap; }
   input[data-slot="input"] { width: 100%; min-width: 0; height: max(var(--control-height), var(--hit-height)); padding-inline: var(--control-padding); }
-  textarea[data-slot="textarea"] { display: flex; width: 100%; padding-block: var(--space-1); padding-inline: var(--control-padding); resize: vertical; max-height: 40dvh; }
+  textarea[data-slot="textarea"], .composer-editor[data-slot="textarea"] { display: flex; width: 100%; padding-block: var(--space-1); padding-inline: var(--control-padding); resize: vertical; max-height: 40dvh; }
   select[data-slot="native-select"] { width: 100%; min-width: 0; height: max(var(--control-height), var(--hit-height)); padding-inline: var(--control-padding) var(--space-8); }
   /* the composer's priority choice keeps a clear gap between its longest choice and the chevron, at every width and font size. */
   .composer .priority-field select[data-slot="native-select"] { padding-inline-end: var(--space-10); }
