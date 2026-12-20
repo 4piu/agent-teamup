@@ -34,7 +34,8 @@ function mention() {
 async function pickPM(page: Page, info: TestInfo) {
   await input(page).pressSequentially(prefix);
   const option = picker(page).getByRole("option", {name: /\bPM\b/});
-  if (info.project.name.endsWith("phone") && info.project.name.startsWith("webkit")) {
+  await expect(option).toBeVisible();
+  if (info.project.name.endsWith("phone") && info.project.use.browserName === "webkit") {
     await input(page).press("Tab");
   } else if (info.project.name.endsWith("phone")) {
     await option.tap();
