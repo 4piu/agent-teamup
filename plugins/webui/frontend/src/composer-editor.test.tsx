@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {describe, expect, it} from "vitest";
 import {$getRoot, $getSelection, $isRangeSelection, createEditor, type LexicalEditor} from "lexical";
-import {firstLetterDirection, $caretOffset, $chipNameBeforeEnder, $chipNameBeforeLineBreak, $chipTypedName, $createMentionNode, $isMentionNode, $triggerAtCaret, $writeLines, MentionNode, readEditorDraft, replaceWithChip} from "./composer-editor";
+import {$caretOffset, $chipNameBeforeEnder, $chipNameBeforeLineBreak, $chipTypedName, $createMentionNode, $isMentionNode, $triggerAtCaret, $writeLines, MentionNode, readEditorDraft, replaceWithChip} from "./composer-editor";
 import {buildNameTable, draftToLines} from "./composer-chips";
 import type {DraftMention} from "./mentions";
 
@@ -132,20 +132,5 @@ describe("a chip is one unit", () => {
   it("is made from a label, a kind and an id", () => {
     const editor = editorWith("");
     editor.update(() => { expect($createMentionNode("@PM", "member", "pm").getMentionID()).toBe("pm"); }, {discrete: true});
-  });
-});
-
-describe("the direction of the box", () => {
-  it("follows the first letter: right to left for Arabic and Hebrew, left to right for any other letter, nothing for no letter", () => {
-    expect(firstLetterDirection("مرحبا English")).toBe("rtl");
-    expect(firstLetterDirection("123 שלום")).toBe("rtl");
-    expect(firstLetterDirection("English مرحبا")).toBe("ltr");
-    expect(firstLetterDirection("\u{1E900} English")).toBe("rtl");
-    expect(firstLetterDirection("\u061CEnglish")).toBe("rtl");
-    expect(firstLetterDirection("\u200Fabc")).toBe("rtl");
-    expect(firstLetterDirection("\u200E\u05D0")).toBe("ltr");
-    expect(firstLetterDirection("\u0661\u0662 abc")).toBe("ltr");
-    expect(firstLetterDirection("@ 12 ,")).toBeUndefined();
-    expect(firstLetterDirection("")).toBeUndefined();
   });
 });

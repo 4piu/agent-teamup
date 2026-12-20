@@ -39,7 +39,6 @@ export class MentionNode extends TextNode {
   createDOM(config: EditorConfig, editor?: LexicalEditor): HTMLElement {
     const dom = super.createDOM(config, editor);
     dom.classList.add("mention-chip", "composer-chip");
-    dom.setAttribute("dir", "auto");
     dom.setAttribute("spellcheck", "false");
     dom.dataset.kind = this.__kind;
     return dom;
@@ -355,23 +354,6 @@ export const ComposerEditor = memo(forwardRef<ComposerEditorHandle, ComposerEdit
   return <LexicalComposer initialConfig={config}><EditorBody {...props} handleRef={ref} /></LexicalComposer>;
 }));
 
-const rtlRanges: Array<[number, number]> = [[0x0590, 0x08FF], [0xFB1D, 0xFDFF], [0xFE70, 0xFEFF], [0x10800, 0x10FFF], [0x1E800, 0x1EFFF]];
-/**
- * The direction of the first strong character of a text, as the browser decides it for a text box that sets its own direction: right to
- * left for a letter of a script written that way and for the right-to-left marks, left to right for any other letter and the
- * left-to-right mark; digits, punctuation, spaces and combining marks decide nothing.
- */
-export function firstLetterDirection(text: string): "ltr" | "rtl" | undefined {
-  for (const char of text) {
-    const code = char.codePointAt(0)!;
-    if (code === 0x200E) return "ltr";
-    if (code === 0x200F || code === 0x061C) return "rtl";
-    if (!/\p{L}/u.test(char)) continue;
-    return rtlRanges.some(([from, to]) => code >= from && code <= to) ? "rtl" : "ltr";
-  }
-  return undefined;
-}
-
 const noMentions: readonly DraftMention[] = [];
 
 function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<ComposerEditorHandle>}) {
@@ -604,29 +586,21 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
     });
   }, [editor, chipLook]);
 
-  // The box's direction follows its first letter, as a text box does: the lines inside keep the direction they were given.
+  // The box's direction is the browser's own automatic one over the whole text, as the textarea's was. Nothing inside the box carries a
+  // direction (one on a line or a chip would be skipped by the browser's rule), so the editor's per-line direction is removed after each edit.
   useEffect(() => {
     const root = editor.getRootElement();
     if (!root) return;
-    const apply = (state: EditorState) => {
-      const direction = state.read(() => {
-        const first = $getRoot().getFirstChild();
-        if (!$isElementNode(first)) return undefined;
-        for (const child of first.getChildren()) { const found = firstLetterDirection(child.getTextContent()); if (found) return found; }
-        return undefined;
-      }) ?? "auto";
-      if (root.dir !== direction) root.dir = direction;
-      // the editor pins a direction on each line from its own reading; the lines inherit the box's, as the lines of a text box do.
-      for (const line of Array.from(root.children)) if (line.hasAttribute("dir")) line.removeAttribute("dir");
-    };
-    apply(editor.getEditorState());
-    return editor.registerUpdateListener(({editorState}) => apply(editorState));
+    root.dir = "auto";
+    const clear = () => { for (const line of Array.from(root.children)) if (line.hasAttribute("dir")) line.removeAttribute("dir"); };
+    clear();
+    return editor.registerUpdateListener(clear);
   }, [editor]);
 
   useEditorSizing(editor, element, props.preserveLayout, sizing, text);
 
   return <>
-    <ContentEditableElement ref={setElement} editor={editor} id={props.id} dir="auto" role="textbox" aria-multiline="true" aria-label={props["aria-label"]} aria-describedby={props["aria-describedby"]} aria-invalid={props["aria-invalid"]}
+    <ContentEditableElement ref={setElement} editor={editor} id={props.id} role="textbox" aria-multiline="true" aria-label={props["aria-label"]} aria-describedby={props["aria-describedby"]} aria-invalid={props["aria-invalid"]}
       aria-placeholder={props.placeholder} data-placeholder={props.placeholder} data-slot="textarea" data-empty={text === "" ? "" : undefined} aria-disabled={disabled || undefined}
       aria-haspopup={mentionOpen ? "listbox" : undefined} aria-controls={mentionOpen ? props.mentionListID : undefined} aria-autocomplete={mentionOpen ? "list" : undefined}
       aria-activedescendant={mentionOpen && candidatesFor(mentionToken).length ? `${props.mentionListID}-${mentionIndex}` : undefined}
