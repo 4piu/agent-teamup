@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {describe, expect, it} from "vitest";
 import {$getRoot, $getSelection, $isRangeSelection, createEditor, type LexicalEditor} from "lexical";
-import {$caretOffset, $chipNameBeforeEnder, $chipTypedName, $createMentionNode, $isMentionNode, $triggerAtCaret, $writeLines, MentionNode, readEditorDraft, replaceWithChip} from "./composer-editor";
+import {$caretOffset, $chipNameBeforeEnder, $chipNameBeforeLineBreak, $chipTypedName, $createMentionNode, $isMentionNode, $triggerAtCaret, $writeLines, MentionNode, readEditorDraft, replaceWithChip} from "./composer-editor";
 import {buildNameTable, draftToLines} from "./composer-chips";
 import type {DraftMention} from "./mentions";
 
@@ -51,6 +51,16 @@ describe("a typed name becomes a chip", () => {
     editor.update(() => { converted = $chipNameBeforeEnder(names); }, {discrete: true});
     expect(converted).toBe(true);
     expect(draft(editor)).toEqual({text: "Ask @PM,", mentions: [{start: 4, length: 3, kind: "member", id: "pm"}]});
+    editor.read(() => { const selection = $getSelection(); expect($isRangeSelection(selection) && $caretOffset(selection.anchor)).toBe(8); });
+  });
+  it("converts a name before a typed line break, keeping the line break and the caret after it", () => {
+    const editor = typeAtEnd("Ask @pm");
+    editor.update(() => { const selection = $getSelection(); if ($isRangeSelection(selection)) selection.insertLineBreak(); }, {discrete: true});
+    expect(draft(editor)).toEqual({text: "Ask @pm\n", mentions: []});
+    let converted = false;
+    editor.update(() => { converted = $chipNameBeforeLineBreak(names); }, {discrete: true});
+    expect(converted).toBe(true);
+    expect(draft(editor)).toEqual({text: "Ask @PM\n", mentions: [{start: 4, length: 3, kind: "member", id: "pm"}]});
     editor.read(() => { const selection = $getSelection(); expect($isRangeSelection(selection) && $caretOffset(selection.anchor)).toBe(8); });
   });
   it("places no caret in the page when a draft is written without one", () => {

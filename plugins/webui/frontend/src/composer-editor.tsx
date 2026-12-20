@@ -161,6 +161,26 @@ export function $chipNameBeforeEnder(names: NameTable): boolean {
   return true;
 }
 
+/** After a line break was typed: the name before it, as a chip, with the line break kept after it and the caret after that. */
+export function $chipNameBeforeLineBreak(names: NameTable): boolean {
+  const selection = $getSelection();
+  if (!$isRangeSelection(selection) || !selection.isCollapsed()) return false;
+  const anchor = selection.anchor;
+  let lineBreak: LexicalNode | null = null;
+  if (anchor.type === "text") { const node = anchor.getNode(); lineBreak = anchor.offset === 0 ? node.getPreviousSibling() : null; }
+  else { const parent = anchor.getNode(); lineBreak = $isElementNode(parent) && anchor.offset > 0 ? parent.getChildAtIndex(anchor.offset - 1) : null; }
+  if (!lineBreak || !$isLineBreakNode(lineBreak)) return false;
+  const node = lineBreak.getPreviousSibling();
+  if (!node || !$isTextNode(node) || $isMentionNode(node)) return false;
+  const previous = node.getPreviousSibling();
+  const read = readBackName(node.getTextContent(), previous === null || $isLineBreakNode(previous));
+  const found = read && names.resolve(read.kind, read.name);
+  if (!read || !found) return false;
+  replaceWithChip(node, read.signAt, node.getTextContentSize(), `${signOf(read.kind)}${found.name}`, read.kind, found.id, "");
+  lineBreak.selectNext(0, 0);
+  return true;
+}
+
 /** Replaces the characters [from, to) of a plain run with a chip, then `after`, and puts the caret after them (or `tailCaret` characters into the text that follows). */
 export function replaceWithChip(node: TextNode, from: number, to: number, label: string, kind: MentionKind, id: string, after: string, tailCaret = 0): void {
   const parts = node.splitText(...[from, to].filter(at => at > 0 && at < node.getTextContentSize()));
@@ -340,9 +360,15 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
     const action = sendKeyAction({key: event.key, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey, altKey: event.altKey,
       isComposing: event.isComposing || event.keyCode === 229}, now.sendKey);
     if (action === "send") { event.preventDefault(); if (now.canSubmit) now.onSubmit(); return true; }
-    // A line break typed after a name ends it, as a space does.
-    if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) editor.update(() => { $chipTypedName(now.names); }, {discrete: true, tag: HISTORY_PUSH_TAG});
-    if (action === "newline") { event.preventDefault(); editor.dispatchCommand(INSERT_LINE_BREAK_COMMAND, false); return true; }
+    if (action === "newline") {
+      // A line break typed after a name ends it, as a space does: typed as usual, then the chip as a step of its own.
+      event.preventDefault();
+      editor.dispatchCommand(INSERT_LINE_BREAK_COMMAND, false);
+      editor.update(() => { $chipNameBeforeLineBreak(now.names); }, {discrete: true, tag: HISTORY_PUSH_TAG});
+      return true;
+    }
+    // Other Enter keys (Alt+Enter) have no action in the box.
+    if (event.key === "Enter") { event.preventDefault(); return true; }
     return false;
   }, COMMAND_PRIORITY_HIGH), [editor]);
 
@@ -409,7 +435,8 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
       editor.update(() => {
         const node = $getNearestNodeFromDOMNode(at.container);
         if (!node || !($isTextNode(node) || $isElementNode(node))) return;
-        node.select(at.offset, at.offset);
+        // The insertion never goes inside a chip: it goes to the nearer edge.
+        if ($isMentionNode(node)) { if (at.offset * 2 < node.getTextContentSize()) node.selectPrevious(); else node.selectNext(0, 0); } else node.select(at.offset, at.offset);
         const selection = $getSelection();
         if ($isRangeSelection(selection)) selection.insertRawText(text);
       }, {discrete: true, tag: PASTE_TAG});
