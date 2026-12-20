@@ -39,6 +39,14 @@ async function inputDefaults(box: Locator) {
   });
 }
 
+async function boxDirection(box: Locator) {
+  return box.evaluate(node => ({
+    attribute: node.getAttribute("dir"),
+    direction: getComputedStyle(node).direction,
+    descendantDirections: Array.from(node.querySelectorAll("[dir]"), child => child.getAttribute("dir")),
+  }));
+}
+
 async function contrast(page: Page) {
   const result = await new AxeBuilder({page}).include(".composer")
     .withTags(contrastTags).withRules(["color-contrast"]).analyze();
@@ -130,6 +138,8 @@ for (const theme of ["light", "dark"] as const) {
       await page.emulateMedia({colorScheme: theme});
       await room.start();
       await room.agent("Parity recipient");
+      const rtlName = "مرحبا RTL";
+      await room.agent(rtlName);
       await room.pair(page);
       await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
       const box = page.getByRole("textbox", {name: "Message", exact: true});
@@ -162,13 +172,23 @@ for (const theme of ["light", "dark"] as const) {
       for (const [text, direction] of directionCases) {
         await box.fill(text);
         await expectComposerText(box, text);
-        const value = await box.evaluate(node => ({
-          direction: getComputedStyle(node).direction,
-          pinnedDescendant: node.querySelector('[dir="ltr"], [dir="rtl"]')?.getAttribute("dir") ?? null,
-        }));
-        expect.soft(value, JSON.stringify(text)).toEqual({direction, pinnedDescendant: null});
+        const value = await boxDirection(box);
+        expect.soft(value, JSON.stringify(text)).toEqual({attribute: "auto", direction, descendantDirections: []});
         results[`direction: ${text}`] = value;
       }
+
+      await box.fill("");
+      await box.pressSequentially("@");
+      const picker = page.getByRole("listbox", {name: "Members to mention", exact: true});
+      await picker.getByRole("option", {name: new RegExp(rtlName)}).click();
+      await box.pressSequentially("English");
+      await expectComposerText(box, `@${rtlName} English`);
+      if (parityMode === "compare") await expect(box.locator(".mention-chip")).toHaveText([`@${rtlName}`]);
+      const chipFirstDirection = await boxDirection(box);
+      expect.soft(chipFirstDirection, "the first strong character is in the mention").toEqual({
+        attribute: "auto", direction: "rtl", descendantDirections: [],
+      });
+      results["direction: mention before English"] = chipFirstDirection;
 
       await box.fill("Plain text selected for comparison");
       await page.keyboard.press("Control+a");
