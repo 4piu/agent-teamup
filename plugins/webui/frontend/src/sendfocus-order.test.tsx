@@ -45,7 +45,7 @@ it.each(["stay", "outside", "outside-and-back"])("Send answer waits for enabled 
     await act(async()=>form.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
     expect(send).toHaveBeenCalledOnce();
     await publish({submission:{state:"sending"} as RoomView["submission"]});
-    expect(text.getAttribute("aria-disabled")).toBe("true");form.tabIndex=-1;form.focus();frames.length=0;
+    expect(text.getAttribute("aria-disabled")).toBe("true");expect(text.getAttribute("contenteditable")).toBe("false");form.tabIndex=-1;form.focus();frames.length=0;
     await act(async()=>finish());
     await act(async()=>{const batch=frames.splice(0);for(const frame of batch)frame(0);});
     expect(document.activeElement).toBe(form);
