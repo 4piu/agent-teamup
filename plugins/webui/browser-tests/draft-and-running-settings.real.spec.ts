@@ -94,7 +94,7 @@ for(const code of ["teamup_updated","replaced","room_too_old"] as const){
    await expect(viewer.getByText("kept",{exact:true})).toBeVisible();
    await page.keyboard.press("Escape");
    await expect(viewer).toHaveCount(0);
-   await expect(text).toHaveValue("Kept draft before loss");
+   await expectComposerText(text, "Kept draft before loss");
    await expect(text).not.toBeEditable();
    await retained(form);
    await expect(page.getByRole("button",{name:"Reload",exact:true})).toBeVisible();
