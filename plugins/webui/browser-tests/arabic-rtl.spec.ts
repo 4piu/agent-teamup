@@ -328,12 +328,14 @@ test.describe("RTL behavior", () => {
   test("message paragraphs, code and composer keep their own direction", async ({page}, info) => {
     test.skip(info.project.name !== "desktop", "content direction is viewport independent");
     await openArabic(page);
-    await expect(page.locator(".message-content p").first()).toHaveAttribute("dir", "auto");
     // Rows leave and re-enter the virtual window, and a node outside it has no layout box and an empty computed
-    // direction. So read inside one evaluation, from a paragraph that is attached and laid out, and put the probes
-    // in their own attached container rather than inside a message paragraph.
-    const directions = await page.evaluate(() => {
-      const message = [...document.querySelectorAll<HTMLElement>(".message-content p")].find(item => item.isConnected && item.getClientRects().length);
+    // direction. So wait for a seeded English message (msg_NNN) to be attached and laid out (readiness is the only
+    // thing retried), then read that same node's dir and computed direction in one synchronous step. The probes
+    // live in their own attached container, not inside a message paragraph.
+    const handle = await page.waitForFunction(() => {
+      const laidOut = [...document.querySelectorAll<HTMLElement>('li[data-message-id^="msg_"] .message-content p')]
+        .filter(item => item.isConnected && item.getClientRects().length && /^msg_\d{3}$/.test(item.closest("li")?.getAttribute("data-message-id") ?? ""));
+      const message = laidOut.at(-1);
       if (!message) return null;
       const probes = document.createElement("div");
       document.body.append(probes);
@@ -341,13 +343,16 @@ test.describe("RTL behavior", () => {
       const english = document.createElement("p"); english.dir = "auto"; english.textContent = "English مرحبا";
       const code = document.createElement("code"); code.dir = "ltr"; code.textContent = "teamup status";
       probes.append(arabic, english, code);
-      const found = {message: getComputedStyle(message).direction, mixed: [getComputedStyle(arabic).direction, getComputedStyle(english).direction, getComputedStyle(code).direction]};
+      const found = {id: message.closest("li")!.getAttribute("data-message-id"), text: message.textContent, dir: message.getAttribute("dir"), message: getComputedStyle(message).direction,
+        mixed: [getComputedStyle(arabic).direction, getComputedStyle(english).direction, getComputedStyle(code).direction]};
       probes.remove();
       return found;
     });
-    expect(directions, "a laid-out message paragraph").not.toBeNull();
-    expect(directions!.message, "English message in Arabic page").toBe("ltr");
-    expect(directions!.mixed).toEqual(["rtl", "ltr", "ltr"]);
+    const read = await handle.jsonValue();
+    expect(read.text, `seeded English message ${read.id}`).toMatch(/^[\x20-\x7e]+$/);
+    expect(read.dir).toBe("auto");
+    expect(read.message, "English message in Arabic page").toBe("ltr");
+    expect(read.mixed).toEqual(["rtl", "ltr", "ltr"]);
     const composer = page.locator("#composer-text");
     await composer.fill("مرحبا English");
     expect(await composer.evaluate(element => getComputedStyle(element).direction)).toBe("rtl");
