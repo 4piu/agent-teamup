@@ -47,7 +47,7 @@ import {MentionsView} from "./mentions-view";
 import {MentionPopup, mentionBox} from "./mention-popup";
 import {MentionState, type MentionToken} from "./mention-state";
 import type {ComposerSizing} from "./composer-sizing";
-import {filterMentions, sortedMentions} from "./mentions";
+import {filterMentions, sortedMentions, type DraftMention} from "./mentions";
 import {QuestionForm} from "./question-form";
 import {QuestionStore} from "./question-batch";
 import {QuestionsView, useQuestionCount} from "./questions-view";
@@ -222,8 +222,9 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   // derive pictures from the current canonical member projection.
   const sidebar = useSidebarOrder(controller.sidebarOrder, Boolean(snapshot?.caller.member_id));
   // Today's order is the fallback; the owner's saved order puts its channels first, new ones last.
-  const channels = effectiveOrder((snapshot?.channels ?? []).filter((channel) => channel.status !== "archived" && !channel.archived_at)
-    .sort((left, right) => Number(right.global) - Number(left.global) || left.name.localeCompare(right.name)), sidebar.order.channels);
+  const channels = useMemo(() => effectiveOrder((snapshot?.channels ?? []).filter((channel) => channel.status !== "archived" && !channel.archived_at)
+    .sort((left, right) => Number(right.global) - Number(left.global) || left.name.localeCompare(right.name)), sidebar.order.channels),
+  [snapshot?.channels, sidebar.order.channels]);
   // Stable between renders that change neither the members nor their order, so a keystroke in the composer rebuilds neither the
   // roster list nor the usage summary built from it.
   const members = useMemo(() => [...memberByID.values()].filter((member) => member.membership !== "dismissed" && !member.dismissed_at), [memberByID]);
@@ -658,7 +659,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
     member: mentionCandidatesFor({start: 0, kind: "member", query: ""}), channel: mentionCandidatesFor({start: 0, kind: "channel", query: ""}),
   // mentionCandidatesFor reads exactly these.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [self, rosterMembers, sidebar.order.members, channels, channelOrder]);
+  }), [self, rosterMembers, sidebar.order.members, channels]);
   const chipLook = useCallback((kind: "member" | "channel", id: string) => kind === "member"
     ? {self: id === self?.id, inactive: (memberByID.get(id)?.membership ?? "gone") !== "active"}
     : {self: false, inactive: (channels.find(channel => channel.id === id)?.status ?? "gone") !== "active"}, [self, memberByID, channels]);
@@ -693,6 +694,22 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   const changeFiles = (next: File[]) => {
     if (!composeLocked) editDraft({files: next});
   };
+  // The message box gets handlers that never change, so a render of the page that changes nothing it shows doesn't render the box;
+  // each one calls the page's latest.
+  const pasteFiles = (pasted: File[]) => {
+    const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15).replace("T", "-");
+    changeFiles([...files, ...pasted.map((file, index) => file.type === "image/png"
+      ? new File([file], `screenshot-${stamp}${index ? `-${index + 1}` : ""}.png`, {type: file.type}) : file)]);
+  };
+  const composerLatest = useRef({candidatesFor: mentionCandidatesFor, onEdit: (text: string, mentions: DraftMention[]) => editDraft({text, mentions}), onFiles: pasteFiles, onChooseMention: chooseMention});
+  composerLatest.current = {candidatesFor: mentionCandidatesFor, onEdit: (text, mentions) => editDraft({text, mentions}), onFiles: pasteFiles, onChooseMention: chooseMention};
+  const composerHandlers = useMemo(() => ({
+    candidatesFor: (token: MentionToken) => composerLatest.current.candidatesFor(token),
+    onEdit: (text: string, mentions: DraftMention[]) => composerLatest.current.onEdit(text, mentions),
+    onSubmit: () => composerRef.current?.closest("form")?.requestSubmit(),
+    onFiles: (pasted: File[]) => composerLatest.current.onFiles(pasted),
+    onChooseMention: (kind: "member" | "channel", item: {id: string; name: string}) => composerLatest.current.onChooseMention(kind, item),
+  }), []);
 
   const prepareReply = (message: Message, all: boolean) => {
     if (!snapshot || !draftChannelID || composeLocked) return;
@@ -1014,17 +1031,11 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
         </div>}
         <MentionPicker state={mention} listID={mentionListID} composer={composerForm} locked={composeLocked} candidatesFor={mentionCandidatesFor} choose={(item) => { const token = mention.get().token; if (token) chooseMention(token.kind, item); }} />
         <div className="composer-box">
-        <ComposerEditor ref={composerEditor} inputRef={composerRef} sizing={composerSizing} mention={mention} mentionClosedAt={mentionClosedAt} mentionListID={mentionListID} candidatesFor={mentionCandidatesFor}
+        <ComposerEditor ref={composerEditor} inputRef={composerRef} sizing={composerSizing} mention={mention} mentionClosedAt={mentionClosedAt} mentionListID={mentionListID} candidatesFor={composerHandlers.candidatesFor}
           drafts={drafts} channelID={draftChannelID} preserveLayout={resizeComposer} className="ui-input ui-textarea composer-editor" id="composer-text"
           aria-label={t("app.message")} placeholder={t("app.messageIn", {name: selected.name})} disabled={room.submission?.state === "sending"} readOnly={composeLocked}
           names={mentionNames} chipLook={chipLook} sendKey={sendKey.choice} canSubmit={canSubmit} aria-describedby={composerKeys.hint ? "composer-keys" : undefined}
-          onEdit={(text, mentions) => editDraft({text, mentions})} onSubmit={() => composerRef.current?.closest("form")?.requestSubmit()}
-          onFiles={(pasted) => {
-            const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15).replace("T", "-");
-            changeFiles([...files, ...pasted.map((file, index) => file.type === "image/png"
-              ? new File([file], `screenshot-${stamp}${index ? `-${index + 1}` : ""}.png`, {type: file.type}) : file)]);
-          }}
-          onChooseMention={chooseMention} />
+          onEdit={composerHandlers.onEdit} onSubmit={composerHandlers.onSubmit} onFiles={composerHandlers.onFiles} onChooseMention={composerHandlers.onChooseMention} />
         {draft.lostFiles.length > 0 && <Alert tone="info"
           title={t("app.attachAgain", {files: draft.lostFiles.join(", ")})}
           onDismiss={() => editDraft({lostFiles: []})} />}

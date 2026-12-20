@@ -140,6 +140,11 @@ describe("the direction of the box", () => {
     expect(firstLetterDirection("مرحبا English")).toBe("rtl");
     expect(firstLetterDirection("123 שלום")).toBe("rtl");
     expect(firstLetterDirection("English مرحبا")).toBe("ltr");
+    expect(firstLetterDirection("\u{1E900} English")).toBe("rtl");
+    expect(firstLetterDirection("\u061CEnglish")).toBe("rtl");
+    expect(firstLetterDirection("\u200Fabc")).toBe("rtl");
+    expect(firstLetterDirection("\u200E\u05D0")).toBe("ltr");
+    expect(firstLetterDirection("\u0661\u0662 abc")).toBe("ltr");
     expect(firstLetterDirection("@ 12 ,")).toBeUndefined();
     expect(firstLetterDirection("")).toBeUndefined();
   });

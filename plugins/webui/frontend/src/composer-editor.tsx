@@ -1,7 +1,7 @@
 // The message box: an editable region on Lexical's plain-text editor with one atomic inline mention node (the chip). The draft
 // keeps its own shape ({text, mentions}); this component maps the editor to it and back, opens the mention list, turns a typed
 // name into a chip, and keeps the box's height, caret and keys as the page has always had them.
-import {forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type AriaAttributes, type MutableRefObject} from "react";
+import {forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type AriaAttributes, type MutableRefObject} from "react";
 import {LexicalComposer} from "@lexical/react/LexicalComposer";
 import {useLexicalComposerContext} from "@lexical/react/LexicalComposerContext";
 import {ContentEditableElement} from "@lexical/react/LexicalContentEditable";
@@ -10,7 +10,7 @@ import {HistoryPlugin} from "@lexical/react/LexicalHistoryPlugin";
 import {LexicalErrorBoundary} from "@lexical/react/LexicalErrorBoundary";
 import {
   $createLineBreakNode, $createParagraphNode, $createTextNode, $createPoint, $getNearestNodeFromDOMNode, $getNodeByKey, $getRoot, $onUpdate, $getSelection, $isElementNode, $isLineBreakNode, $isParagraphNode, $isRangeSelection, $isTextNode,
-  CLEAR_HISTORY_COMMAND, COMMAND_PRIORITY_HIGH, CONTROLLED_TEXT_INSERTION_COMMAND, COPY_COMMAND, CUT_COMMAND, HISTORY_PUSH_TAG, INSERT_LINE_BREAK_COMMAND, INSERT_PARAGRAPH_COMMAND, KEY_DOWN_COMMAND, PASTE_COMMAND, PASTE_TAG, SELECTION_CHANGE_COMMAND,
+  CLEAR_HISTORY_COMMAND, COMMAND_PRIORITY_HIGH, CONTROLLED_TEXT_INSERTION_COMMAND, COPY_COMMAND, CUT_COMMAND, HISTORIC_TAG, HISTORY_PUSH_TAG, INSERT_LINE_BREAK_COMMAND, INSERT_PARAGRAPH_COMMAND, KEY_DOWN_COMMAND, PASTE_COMMAND, PASTE_TAG, SELECTION_CHANGE_COMMAND,
   TextNode, type EditorConfig, type EditorState, type LexicalEditor, type LexicalNode, type NodeKey, type PointType, type SerializedTextNode, type Spread,
 } from "lexical";
 import {cn} from "cn";
@@ -315,7 +315,7 @@ export interface ComposerEditorHandle {
   /** Replaces the sign and query being typed with the chosen member's or channel's chip and one space. */
   chooseMention(kind: MentionKind, item: {id: string; name: string}): void;
 }
-export interface ComposerEditorProps extends Pick<AriaAttributes, "aria-label" | "aria-describedby"> {
+export interface ComposerEditorProps extends Pick<AriaAttributes, "aria-label" | "aria-describedby" | "aria-invalid"> {
   id: string;
   placeholder: string;
   inputRef: MutableRefObject<HTMLElement | null>;
@@ -342,7 +342,8 @@ export interface ComposerEditorProps extends Pick<AriaAttributes, "aria-label" |
   className?: string;
 }
 
-export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorProps>(function ComposerEditor(props, ref) {
+/** Renders again only when something it shows or reads has changed; the page passes stable handlers (see the page's composer handlers). */
+export const ComposerEditor = memo(forwardRef<ComposerEditorHandle, ComposerEditorProps>(function ComposerEditor(props, ref) {
   const initialDraft = useRef(props.channelID ? props.drafts.get(props.channelID) : undefined);
   const config = useMemo(() => ({
     namespace: "composer", theme, nodes: [MentionNode], editable: !props.readOnly && !props.disabled,
@@ -352,13 +353,23 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
   return <LexicalComposer initialConfig={config}><EditorBody {...props} handleRef={ref} /></LexicalComposer>;
-});
+}));
 
-/** The direction of the first letter of a text: right to left for the scripts written that way, left to right for any other letter. */
+const rtlRanges: Array<[number, number]> = [[0x0590, 0x08FF], [0xFB1D, 0xFDFF], [0xFE70, 0xFEFF], [0x10800, 0x10FFF], [0x1E800, 0x1EFFF]];
+/**
+ * The direction of the first strong character of a text, as the browser decides it for a text box that sets its own direction: right to
+ * left for a letter of a script written that way and for the right-to-left marks, left to right for any other letter and the
+ * left-to-right mark; digits, punctuation, spaces and combining marks decide nothing.
+ */
 export function firstLetterDirection(text: string): "ltr" | "rtl" | undefined {
-  const letter = /\p{L}/u.exec(text)?.[0];
-  if (!letter) return undefined;
-  return /\p{Script=Arabic}|\p{Script=Hebrew}|\p{Script=Syriac}|\p{Script=Thaana}|\p{Script=Nko}/u.test(letter) ? "rtl" : "ltr";
+  for (const char of text) {
+    const code = char.codePointAt(0)!;
+    if (code === 0x200E) return "ltr";
+    if (code === 0x200F || code === 0x061C) return "rtl";
+    if (!/\p{L}/u.test(char)) continue;
+    return rtlRanges.some(([from, to]) => code >= from && code <= to) ? "rtl" : "ltr";
+  }
+  return undefined;
 }
 
 const noMentions: readonly DraftMention[] = [];
@@ -581,8 +592,9 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
       }
     });
     paint();
-    return editor.registerUpdateListener(({editorState, dirtyLeaves}) => {
-      const touched = editorState.read(() => {
+    return editor.registerUpdateListener(({editorState, dirtyLeaves, tags}) => {
+      // Undo and Redo bring back whole states, with chips made anew: they repaint too.
+      const touched = tags.has(HISTORIC_TAG) || editorState.read(() => {
         const selection = $getSelection();
         if (covered || ($isRangeSelection(selection) && !selection.isCollapsed())) return true;
         for (const key of dirtyLeaves) if ($isMentionNode($getNodeByKey(key))) return true;
@@ -604,6 +616,8 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
         return undefined;
       }) ?? "auto";
       if (root.dir !== direction) root.dir = direction;
+      // the editor pins a direction on each line from its own reading; the lines inherit the box's, as the lines of a text box do.
+      for (const line of Array.from(root.children)) if (line.hasAttribute("dir")) line.removeAttribute("dir");
     };
     apply(editor.getEditorState());
     return editor.registerUpdateListener(({editorState}) => apply(editorState));
@@ -612,12 +626,12 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
   useEditorSizing(editor, element, props.preserveLayout, sizing, text);
 
   return <>
-    <ContentEditableElement ref={setElement} editor={editor} id={props.id} dir="auto" role="textbox" aria-multiline="true" aria-label={props["aria-label"]} aria-describedby={props["aria-describedby"]}
+    <ContentEditableElement ref={setElement} editor={editor} id={props.id} dir="auto" role="textbox" aria-multiline="true" aria-label={props["aria-label"]} aria-describedby={props["aria-describedby"]} aria-invalid={props["aria-invalid"]}
       aria-placeholder={props.placeholder} data-placeholder={props.placeholder} data-slot="textarea" data-empty={text === "" ? "" : undefined} aria-disabled={disabled || undefined}
       aria-haspopup={mentionOpen ? "listbox" : undefined} aria-controls={mentionOpen ? props.mentionListID : undefined} aria-autocomplete={mentionOpen ? "list" : undefined}
       aria-activedescendant={mentionOpen && candidatesFor(mentionToken).length ? `${props.mentionListID}-${mentionIndex}` : undefined}
       tabIndex={disabled ? -1 : 0} onBlur={() => { mentionClosedAt.current = null; mention.set({open: false}); drafts.flush(); }}
-      className={cn("rounded-md border border-input bg-background text-foreground py-1 text-sm shadow-xs transition-colors duration-fast focus:border-ring dark:bg-dark-control-fill/30", disabled && "cursor-not-allowed", props.className)} />
+      className={cn("rounded-md border border-input bg-background text-foreground py-1 text-sm shadow-xs transition-colors duration-fast focus:border-ring aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:bg-dark-control-fill/30 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40", disabled && "cursor-not-allowed", props.className)} />
     <PlainTextPlugin contentEditable={<></>} ErrorBoundary={LexicalErrorBoundary} />
     <HistoryPlugin />
   </>;
