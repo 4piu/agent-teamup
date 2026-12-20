@@ -184,6 +184,13 @@ export function $chipNameBeforeLineBreak(names: NameTable): boolean {
   return true;
 }
 
+/** Replaces the sign and query being typed with the chosen member's or channel's chip and one space. */
+export function $chooseMention(kind: MentionKind, item: {id: string; name: string}): void {
+  const found = $triggerAtCaret();
+  if (!found || found.kind !== kind) return;
+  replaceWithChip(found.node, found.signAt, found.offset, `${signOf(kind)}${item.name}`, kind, item.id, " ");
+}
+
 /** Replaces the characters [from, to) of a plain run with a chip, then `after`, and puts the caret after them (or `tailCaret` characters into the text that follows). */
 export function replaceWithChip(node: TextNode, from: number, to: number, label: string, kind: MentionKind, id: string, after: string, tailCaret = 0): void {
   const parts = node.splitText(...[from, to].filter(at => at > 0 && at < node.getTextContentSize()));
@@ -338,11 +345,7 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
     element: () => editor.getRootElement(),
     focus: () => editor.getRootElement()?.focus(),
     focusEnd: () => { editor.update(() => { $getRoot().selectEnd(); }, {discrete: true}); editor.getRootElement()?.focus(); },
-    chooseMention: (kind, item) => editor.update(() => {
-      const found = $triggerAtCaret();
-      if (!found || found.kind !== kind) return;
-      replaceWithChip(found.node, found.signAt, found.offset, `${signOf(kind)}${item.name}`, kind, item.id, " ");
-    }, {discrete: true}),
+    chooseMention: (kind, item) => editor.update(() => { $chooseMention(kind, item); }, {discrete: true}),
   }), [editor]);
 
   useLayoutEffect(() => { editor.setEditable(!readOnly && !disabled); }, [editor, readOnly, disabled]);
