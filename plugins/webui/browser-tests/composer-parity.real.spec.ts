@@ -1,31 +1,35 @@
 import {readFile, writeFile} from "node:fs/promises";
-import {join} from "node:path";
+import {dirname, join, resolve} from "node:path";
+import {fileURLToPath} from "node:url";
 import AxeBuilder from "./axe";
+import {pairFromTerminal} from "./auth-helpers";
 import {expectComposerText} from "./composer-editor-helpers";
 import {chooseRecipient, clearDefaultRecipients} from "./composer-helpers";
 import {expect, test, type Locator, type Page} from "./csp-test";
-import {PolishRoom} from "./pagepolish-fixture";
+import {RealBrowserRoom} from "./room-connection-real-fixture";
 
 const parityMode = process.env.TEAMUP_COMPOSER_PARITY_MODE;
 test.skip(parityMode === undefined, "Requires a paired main and candidate run");
 
 const contrastTags = ["wcag2a", "wcag2aa", "wcag21a", "wcag22aa"];
+const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-async function fieldStyle(box: Locator) {
-  return box.evaluate(node => {
+async function fieldStyle(box: Locator, systemFocusBorder: boolean) {
+  return box.evaluate((node, systemFocusBorder) => {
     const style = getComputedStyle(node);
     return {
       color: style.color,
       background: style.backgroundColor,
-      border: style.borderTopColor,
+      border: systemFocusBorder ? null : style.borderTopColor,
       borderWidth: style.borderTopWidth,
       outline: style.outlineColor,
       outlineWidth: style.outlineWidth,
       outlineStyle: style.outlineStyle,
       shadow: style.boxShadow,
       opacity: style.opacity,
+      cursor: style.cursor,
     };
-  });
+  }, systemFocusBorder);
 }
 
 async function inputDefaults(box: Locator) {
@@ -126,6 +130,15 @@ function messagePost(url: URL) {
   return url.pathname.endsWith("/api/v1/messages");
 }
 
+async function addMentionTarget(room: RealBrowserRoom, subject: string, name: string) {
+  const identity = {connector_protocol: 1, adapter_id: "fixture.local", adapter_version: "1",
+    subject_namespace: "composer-parity", subject_value: subject, display_name: name};
+  const joined = await room.coreCall("POST", "/v1/sessions/agent:join", {...identity, idempotency_key: `join-${subject}`});
+  expect(joined.status, `enroll ${name}`).toBe(200);
+  const opened = await room.coreCall("POST", "/v1/sessions/agent", identity);
+  expect(opened.status, `open a session for ${name}`).toBe(201);
+}
+
 for (const theme of ["light", "dark"] as const) {
   test(`composer retains textarea behavior and styling in the ${theme} theme`, async ({page}, info) => {
     const evidence = process.env.TEAMUP_COMPOSER_PARITY_BASELINE;
@@ -133,29 +146,38 @@ for (const theme of ["light", "dark"] as const) {
     expect(["record", "compare"], "the parity run supplies a baseline mode").toContain(parityMode);
     const path = join(evidence!, `${info.project.name}-${theme}.json`);
     const baseline = parityMode === "compare" ? JSON.parse(await readFile(path, "utf8")) : null;
-    const room = new PolishRoom();
+    const room = new RealBrowserRoom(`parity-${info.project.name}-${theme}`, pluginRoot);
+    let fault: Awaited<ReturnType<RealBrowserRoom["protocolMismatchLauncher"]>> | undefined;
     try {
       await page.emulateMedia({colorScheme: theme});
-      await room.start();
-      await room.agent("Parity recipient");
+      await room.start(pluginRoot);
+      await addMentionTarget(room, "recipient", "Parity recipient");
       const rtlName = "مرحبا RTL";
-      await room.agent(rtlName);
-      await room.pair(page);
+      await addMentionTarget(room, "rtl", rtlName);
+      fault = await room.protocolMismatchLauncher(false);
+      await pairFromTerminal(page, fault.launchURL, fault.output);
+      await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
       await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
       const box = page.getByRole("textbox", {name: "Message", exact: true});
       const results: Record<string, unknown> = {};
-      const capture = async (state: string) => {
+      const capture = async (state: string, systemFocusBorder = false) => {
         await page.evaluate(() => Promise.all(document.getAnimations().filter(animation =>
           animation.effect?.getTiming().iterations === 1 && animation.playState === "running"
         ).map(animation => animation.finished.catch(() => undefined))));
         results[state] = {
-          field: await fieldStyle(box),
+          field: await fieldStyle(box, systemFocusBorder),
           placeholder: await placeholder(box),
           contrast: await contrast(page),
         };
       };
 
       await expect(box).toBeEditable();
+      if (parityMode === "record") {
+        await expect(box).toHaveJSProperty("tagName", "TEXTAREA");
+      } else {
+        await expect(box).not.toHaveJSProperty("tagName", "TEXTAREA");
+        await expect(box).toHaveJSProperty("isContentEditable", true);
+      }
       results.placeholder = await placeholder(box);
       expect.soft(results.placeholder).toMatchObject({text: expect.stringMatching(/^Message/), visible: true});
       results.inputDefaults = await inputDefaults(box);
@@ -214,11 +236,13 @@ for (const theme of ["light", "dark"] as const) {
 
       await page.emulateMedia({forcedColors: "active"});
       await expect.poll(() => page.evaluate(() => matchMedia("(forced-colors: active)").matches)).toBe(true);
-      await capture("forcedColors");
+      await expect(box).toBeFocused();
+      await capture("forcedColors", true);
       await expect(box).toBeVisible();
       await expectComposerText(box, "Plain text selected for comparison");
       await box.fill("");
-      await capture("forcedColorsPlaceholder");
+      await expect(box).toBeFocused();
+      await capture("forcedColorsPlaceholder", true);
       await page.emulateMedia({forcedColors: "none"});
 
       await clearDefaultRecipients(page);
@@ -252,6 +276,21 @@ for (const theme of ["light", "dark"] as const) {
       await expectComposerText(box, "Retain this draft after losing the answer");
       await capture("readOnly");
 
+      await page.unroute(messagePost);
+      await page.getByRole("button", {name: "Retry", exact: true}).click();
+      await expect(box).toBeEditable();
+      await expectComposerText(box, "");
+      const terminalDraft = "Retain this draft after a terminal connection fault";
+      await box.fill(terminalDraft);
+      fault.refuseProtocol();
+      room.stopRoom();
+      room.startRoom();
+      await expect(page.getByText("Teamup was updated. Reload this page.", {exact: true})).toBeVisible({timeout: 15_000});
+      await expect(box).toBeEnabled();
+      await expect(box).not.toBeEditable();
+      await expectComposerText(box, terminalDraft);
+      await capture("terminalReadOnly");
+
       await info.attach("composer-parity", {body: JSON.stringify(results, null, 2), contentType: "application/json"});
       if (parityMode === "record") {
         await writeFile(path, JSON.stringify(results, null, 2));
@@ -261,7 +300,11 @@ for (const theme of ["light", "dark"] as const) {
         }
       }
     } finally {
-      await room.stop();
+      try {
+        await fault?.close();
+      } finally {
+        await room.cleanup();
+      }
     }
   });
 }
