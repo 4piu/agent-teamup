@@ -18,7 +18,7 @@ export function draftToLines(text: string, mentions: readonly DraftMention[]): L
   let end = 0;
   for (const span of [...mentions].sort((a, b) => a.start - b.start)) {
     if (!Number.isInteger(span.start) || !Number.isInteger(span.length) || span.start < end || span.length < 1 || span.start + span.length > points.length) continue;
-    if (points[span.start] !== signOf(span.kind) || points.slice(span.start, span.start + span.length).includes("\n")) continue;
+    if (points[span.start] !== signOf(span.kind)) continue;
     chips.push(span);
     end = span.start + span.length;
   }
@@ -55,7 +55,7 @@ export function linesToDraft(lines: readonly Line[]): {text: string; mentions: D
   return {text, mentions};
 }
 
-/** The characters that, typed, may turn the name before them into a chip (CH-5). */
+/** The characters that, typed, may turn the name before them into a chip */
 export const nameEnders = " \n,.;:!?)]}";
 /** Longest name read back, in bytes: display names and channel names are at most this long. */
 export const nameReadBackBytes = 128;
@@ -107,10 +107,12 @@ export function readBackName(before: string, runStartsText: boolean): {kind: Men
     const step = low >= 0xDC00 && low <= 0xDFFF && high >= 0xD800 && high <= 0xDBFF ? 2 : 1;
     const char = before.slice(at - step, at);
     if (char === "@" || char === "#") {
-      const signAt = at - step, prior = signAt === 0 ? undefined : before[signAt - 1];
-      const standsAlone = signAt === 0 ? runStartsText : /[\s([{]/u.test(prior ?? "");
-      const name = before.slice(at);
-      return standsAlone && name !== "" ? {kind: char === "@" ? "member" : "channel", signAt, name} : undefined;
+      const signAt = at - step;
+      // A sign inside a word is part of the name; the nearest sign that stands alone starts it.
+      if (signAt === 0 ? runStartsText : " \n([{".includes(before[signAt - 1])) {
+        const name = before.slice(at);
+        return name === "" ? undefined : {kind: char === "@" ? "member" : "channel", signAt, name};
+      }
     }
     bytes += utf8Length(char);
     if (bytes > nameReadBackBytes) return undefined;
@@ -120,7 +122,7 @@ export function readBackName(before: string, runStartsText: boolean): {kind: Men
 }
 
 /**
- * The sign and query being typed at the end of `before`, the text of one plain run up to the caret, for the mention list (CO-9). A sign at
+ * The sign and query being typed at the end of `before`, the text of one plain run up to the caret, for the mention list. A sign at
  * the start of the run counts only when the run starts the text or a line (`runStartsText`); a run after a chip never starts one.
  */
 export function triggerBefore(before: string, runStartsText: boolean): {signAt: number; kind: MentionKind; query: string} | undefined {

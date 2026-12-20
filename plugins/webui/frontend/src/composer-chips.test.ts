@@ -10,11 +10,11 @@ describe("the draft and the message box's pieces", () => {
       [{type: "text", text: "Hi "}, {type: "chip", kind: "member", id: "pm", label: "@PM"}, {type: "text", text: " , see "}, {type: "chip", kind: "channel", id: "d", label: "#design"}],
       [{type: "text", text: "bye"}]]);
   });
-  it("drops a span that doesn't start with its sign, runs outside the text or crosses a line, and keeps the first of overlapping spans", () => {
+  it("drops a span that doesn't start with its sign or runs outside the text, keeps one that crosses a line, and keeps the first of overlapping spans", () => {
     const text = "ab @PM cd";
     expect(draftToLines(text, [member(0, 2)])).toEqual([[{type: "text", text}]]);
     expect(draftToLines(text, [member(3, 30)])).toEqual([[{type: "text", text}]]);
-    expect(draftToLines("@a\nb", [member(0, 4)])).toEqual([[{type: "text", text: "@a"}], [{type: "text", text: "b"}]]);
+    expect(draftToLines("@a\nb", [member(0, 4)])).toEqual([[{type: "chip", kind: "member", id: "pm", label: "@a\nb"}]]);
     expect(draftToLines("@PM x", [member(0, 3, "one"), member(0, 3, "two"), member(1, 2, "three")])).toEqual([[{type: "chip", kind: "member", id: "one", label: "@PM"}, {type: "text", text: " x"}]]);
   });
   it("counts spans in code points", () => {
@@ -65,6 +65,12 @@ describe("reading the name back from a typed character", () => {
     expect(readBackName("@PM", false)).toBeUndefined();
     expect(readBackName("Hi @", true)).toBeUndefined();
     expect(readBackName("no sign here", true)).toBeUndefined();
+    expect(readBackName("a\t@PM", false)).toBeUndefined();
+    expect(readBackName("a\u00a0@PM", false)).toBeUndefined();
+  });
+  it("reads past a sign inside a word to the nearest sign that stands alone", () => {
+    expect(readBackName("Hi @Git@Hub", true)).toEqual({kind: "member", signAt: 3, name: "Git@Hub"});
+    expect(readBackName("see #C#", true)).toEqual({kind: "channel", signAt: 4, name: "C#"});
   });
   it(`reads at most ${nameReadBackBytes} bytes`, () => {
     const name = "a".repeat(nameReadBackBytes);

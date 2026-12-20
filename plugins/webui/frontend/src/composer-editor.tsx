@@ -10,7 +10,7 @@ import {HistoryPlugin} from "@lexical/react/LexicalHistoryPlugin";
 import {LexicalErrorBoundary} from "@lexical/react/LexicalErrorBoundary";
 import {
   $createLineBreakNode, $createParagraphNode, $createTextNode, $getNearestNodeFromDOMNode, $getRoot, $getSelection, $isElementNode, $isLineBreakNode, $isParagraphNode, $isRangeSelection, $isTextNode,
-  CLEAR_HISTORY_COMMAND, COMMAND_PRIORITY_HIGH, HISTORY_PUSH_TAG, INSERT_LINE_BREAK_COMMAND, KEY_DOWN_COMMAND, PASTE_COMMAND, PASTE_TAG, SELECTION_CHANGE_COMMAND,
+  CLEAR_HISTORY_COMMAND, COMMAND_PRIORITY_HIGH, COPY_COMMAND, CUT_COMMAND, HISTORY_PUSH_TAG, INSERT_LINE_BREAK_COMMAND, KEY_DOWN_COMMAND, PASTE_COMMAND, PASTE_TAG, SELECTION_CHANGE_COMMAND,
   TextNode, type EditorConfig, type EditorState, type LexicalEditor, type LexicalNode, type NodeKey, type PointType, type SerializedTextNode, type Spread,
 } from "lexical";
 import {cn} from "cn";
@@ -331,7 +331,7 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
         now.mention.set({index: (index + (event.key === "ArrowDown" ? 1 : -1) + candidates.length) % candidates.length});
         return true;
       }
-      if ((event.key === "Enter" || event.key === "Tab") && candidates.length) {
+      if ((event.key === "Enter" || event.key === "Tab") && candidates.length && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
         event.preventDefault();
         now.onChooseMention(token.kind, (candidates[index] ?? candidates[0]) as {id: string; name: string});
         return true;
@@ -345,6 +345,21 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
     if (action === "newline") { event.preventDefault(); editor.dispatchCommand(INSERT_LINE_BREAK_COMMAND, false); return true; }
     return false;
   }, COMMAND_PRIORITY_HIGH), [editor]);
+
+  // Copy and cut put plain text on the clipboard, chips as their labels, and nothing richer.
+  useEffect(() => {
+    const plain = (cut: boolean) => (event: ClipboardEvent | KeyboardEvent | null) => {
+      const selection = $getSelection();
+      if (!event || !("clipboardData" in event) || !event.clipboardData || !$isRangeSelection(selection) || selection.isCollapsed()) return false;
+      event.preventDefault();
+      event.clipboardData.setData("text/plain", selection.getTextContent());
+      if (cut && !live.current.readOnly && !live.current.disabled) selection.removeText();
+      return true;
+    };
+    const copy = editor.registerCommand(COPY_COMMAND, plain(false), COMMAND_PRIORITY_HIGH);
+    const cutIt = editor.registerCommand(CUT_COMMAND, plain(true), COMMAND_PRIORITY_HIGH);
+    return () => { copy(); cutIt(); };
+  }, [editor]);
 
   // Pasted files are attachments; pasted text is plain text (Lexical's plain-text paste), whatever else came with it.
   useEffect(() => editor.registerCommand(PASTE_COMMAND, (event: ClipboardEvent | InputEvent | KeyboardEvent) => {
@@ -446,7 +461,7 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
  */
 function useEditorSizing(editor: LexicalEditor, ref: React.RefObject<HTMLDivElement | null>, preserveLayout: (change: () => void) => void, sizing: ComposerSizing, text: string): void {
   const manualHeight = sizing.height;
-  const binding = useRef<{element: HTMLElement; measure: () => void; textChanged: () => void; dispose: () => void}>(undefined);
+  const binding = useRef<{element: HTMLElement; measure: () => void; dispose: () => void}>(undefined);
   useEffect(() => () => binding.current?.dispose(), []);
   useLayoutEffect(() => {
     const hadManualHeight = manualHeight.current !== undefined;
@@ -534,7 +549,7 @@ function useEditorSizing(editor: LexicalEditor, ref: React.RefObject<HTMLDivElem
       window.addEventListener("pointercancel", finish);
       window.addEventListener("resize", measureViewport);
       window.visualViewport?.addEventListener("resize", measureViewport);
-      binding.current = {element, measure, textChanged: () => {}, dispose: () => {
+      binding.current = {element, measure, dispose: () => {
         if (following) cancelAnimationFrame(following);
         if (resizing) cancelAnimationFrame(resizing);
         contentObserver?.disconnect(); removeUpdate();
