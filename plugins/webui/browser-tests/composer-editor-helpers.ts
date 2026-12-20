@@ -32,15 +32,15 @@ export function composerSelection(box: Locator): Promise<number[]> {
       const prefix = document.createRange();
       prefix.selectNodeContents(element);
       prefix.setEnd(node, end);
-      // Read the rendered prefix so lengths include breaks between blocks.
-      const copy = element.cloneNode(false) as HTMLElement;
-      copy.append(prefix.cloneContents());
-      copy.removeAttribute("id");
-      copy.style.cssText = "position:fixed;visibility:hidden;pointer-events:none";
-      element.after(copy);
-      const length = copy.innerText.length;
-      copy.remove();
-      return length;
+      const lines = [...prefix.cloneContents().childNodes];
+      if (!lines.every(line => line instanceof HTMLParagraphElement || line instanceof HTMLDivElement)) {
+        return lines.reduce((length, line) => length + (line.textContent?.length ?? 0), 0);
+      }
+      // The editor represents newlines as paragraph boundaries. A final BR
+      // in a paragraph is a placeholder and contributes no text.
+      return lines.reduce((length, line, index) => length + Number(index > 0) +
+        [...line.childNodes].reduce((lineLength, child, childIndex, children) => lineLength +
+          (child instanceof HTMLBRElement ? Number(childIndex < children.length - 1) : child.textContent?.length ?? 0), 0), 0);
     }
     return [offset(selected.startContainer, selected.startOffset), offset(selected.endContainer, selected.endOffset)];
   });
