@@ -72,7 +72,7 @@ test("typing into a long draft keeps every key, the caret and all mention chips"
       }
       if (session) {
         const observations = await page.evaluate(() => {
-          const trace = (window as Window & {composerTiming: {
+          const trace = (window as unknown as Window & {composerTiming: {
             longTasks: number[]; outside: string[]; observer: PerformanceObserver; mutations: MutationObserver;
           }}).composerTiming;
           return {longTasks: trace.longTasks.concat(trace.observer.takeRecords().map(entry => entry.duration)),

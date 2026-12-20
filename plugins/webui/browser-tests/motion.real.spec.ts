@@ -186,7 +186,7 @@ for(const width of [1440,390]) {
   await box.pressSequentially(mention);const suggestions=page.locator(".mention-picker");
   await expect(suggestions).toBeVisible();
   await suggestions.evaluate(el=>{(window as any).__popoverMotionSuggestion=el;return Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{})));});
-  await box.evaluate((el,prefix)=>{(window as any).__popoverMotionMentionContinuity=new Promise<{before:number;after:number}>((resolve,reject)=>{
+  await box.evaluate(el=>{(window as any).__popoverMotionMentionContinuity=new Promise<{before:number;after:number}>((resolve,reject)=>{
    const old=(window as any).__popoverMotionSuggestion as HTMLElement;
    const timer=setTimeout(()=>reject(new Error("no painted mention mid-close frame")),1000);
    const sample=()=>{
@@ -195,19 +195,21 @@ for(const width of [1440,390]) {
      clearTimeout(timer);
      // Same input path as a Backspace, delivered in the sampled frame so
      // automation transport cannot consume the short close interval.
-     const setter=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!;
-     setter.call(el,prefix);el.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"deleteContentBackward"}));
+     if (document.activeElement !== el || !document.execCommand("delete")) {
+       reject(new Error("Backspace could not edit the focused message box"));
+       return;
+     }
      queueMicrotask(()=>resolve({before:opacity,after:Number(getComputedStyle(old).opacity)}));
     }else requestAnimationFrame(sample);
    };requestAnimationFrame(sample);
-  });},mention.slice(0,-1));
+  });});
   await box.press("Escape");
   const continuity=await page.evaluate(()=> (window as any).__popoverMotionMentionContinuity as Promise<{before:number;after:number}>);
   await expect(suggestions).toBeVisible();await expect(suggestions).not.toHaveAttribute("data-closing","");
   expect(await suggestions.evaluate(el=>el===(window as any).__popoverMotionSuggestion)).toBe(true);
   await expect(suggestions).toHaveCount(1);
   expect(Math.abs(continuity.after-continuity.before)).toBeLessThan(.25);
-  // Record the setter-driven selection through a real typed key before the final single Escape.
+  // Restore the last character through a real typed key before the final single Escape.
   await box.pressSequentially(mention.slice(-1));await expectComposerText(box, mention);
   await box.press("Escape");await expect(suggestions).toHaveCount(0);await box.fill("");
  });

@@ -140,9 +140,9 @@ test("styled plus supports real keyboard selection, dismissal and stable compose
     await page.setViewportSize({width, height: 900});
     rowGaps.push({width, ...await page.locator(".composer").evaluate((composer) => {
       // Measure the visible outlines: the divider's inner edge to the Priority
-      // select, then the Priority select to the textarea's border.
+      // select, then the Priority select to the message box's border.
       const priority = composer.querySelector<HTMLElement>(".priority-field select")!.getBoundingClientRect();
-      const box = composer.querySelector<HTMLElement>(".composer-box textarea")!.getBoundingClientRect();
+      const box = composer.querySelector<HTMLElement>(".composer-box #composer-text")!.getBoundingClientRect();
       const outer = composer.getBoundingClientRect();
       const borderTop = parseFloat(getComputedStyle(composer).borderTopWidth);
       return {above: priority.top - outer.top - borderTop, below: box.top - priority.bottom};

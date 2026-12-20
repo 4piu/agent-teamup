@@ -120,9 +120,13 @@ test("copying a chip gives plain text and paste adds no new span", async ({page}
   await box.press("ArrowLeft");
   await box.press("Shift+ArrowLeft");
   await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe("@PM");
+  await box.evaluate(element => element.addEventListener("paste", event => {
+    element.setAttribute("data-test-clipboard", (event as ClipboardEvent).clipboardData?.getData("text/plain") ?? "");
+  }, {capture: true, once: true}));
   await box.press("ControlOrMeta+c");
   await box.press("End");
   await box.press("ControlOrMeta+v");
+  await expect(box).toHaveAttribute("data-test-clipboard", "@PM");
   await expectComposerText(box, "Hi @PM @PM");
   await expect(chips(page)).toHaveText(["@PM"]);
   expect(await send(page, info)).toEqual({text: "Hi @PM @PM", mentions: [span(3, "PM")]});
@@ -183,14 +187,21 @@ test("rich paste and drop give plain text and undo restores typed spelling", asy
   await expect(chips(page)).toHaveCount(0);
   await expect(box.locator("b, strong")).toHaveCount(0);
 
-  await box.evaluate(element => {
-    const dataTransfer = new DataTransfer();
-    dataTransfer.setData("text/plain", "@Pat ");
-    dataTransfer.setData("text/html", "<i>@Pat </i>");
-    const rect = element.getBoundingClientRect();
-    element.dispatchEvent(new DragEvent("drop", {dataTransfer, bubbles: true, cancelable: true,
-      clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2}));
+  await page.evaluate(() => {
+    const source = document.createElement("div");
+    source.id = "plain-drag-source";
+    source.textContent = "Drag text into the message";
+    source.draggable = true;
+    source.style.cssText = "position:fixed;z-index:1000;top:10px;left:10px;background:white;color:black";
+    source.addEventListener("dragstart", event => {
+      event.dataTransfer!.setData("text/plain", "@Pat ");
+      event.dataTransfer!.setData("text/html", "<i>@Pat </i>");
+    });
+    document.body.append(source);
   });
+  const source = page.locator("#plain-drag-source");
+  await source.dragTo(box);
+  await source.evaluate(element => element.remove());
   await expectComposerText(box, "@PM @Pat ");
   await expect(chips(page)).toHaveCount(0);
   await expect(box.locator("i, em")).toHaveCount(0);
@@ -203,4 +214,18 @@ test("rich paste and drop give plain text and undo restores typed spelling", asy
   await box.press("ControlOrMeta+Shift+z");
   await expect(chips(page)).toHaveText(["@PM"]);
   expect(await send(page, info)).toEqual({text: "@PM @Pat @PM,", mentions: [span(9, "PM")]});
+});
+
+test("cutting a chip removes its span and pasting puts back only the label", async ({page}, info) => {
+  const box = input(page);
+  await pickPM(page, info);
+  await box.press("ArrowLeft");
+  await box.press("Shift+ArrowLeft");
+  await box.press("ControlOrMeta+x");
+  await expectComposerText(box, "Hi  ");
+  await expect(chips(page)).toHaveCount(0);
+  await box.press("ControlOrMeta+v");
+  await expectComposerText(box, "Hi @PM ");
+  await expect(chips(page)).toHaveCount(0);
+  expect(await send(page, info)).toEqual({text: "Hi @PM ", mentions: []});
 });

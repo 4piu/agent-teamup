@@ -101,7 +101,7 @@ test.describe("compact phone", () => {
       await button(page,"Search").tap(); await expect(field(page)).toBeFocused();
       await height(page.locator("header.topbar"),48); await paintedHeight(field(page),36);
       await field(page).fill("Status"); await button(page,"Clear search").tap();
-      await expectComposerText(field(page), ""); await expect(field(page)).toBeFocused();
+      await expect(field(page)).toHaveValue(""); await expect(field(page)).toBeFocused();
       if (close === "Back") await button(page,"Close search").tap(); else await field(page).press("Escape");
       await expect(field(page)).not.toBeVisible(); await expect(button(page,"Search")).toBeFocused();
     }
@@ -159,7 +159,7 @@ for (const width of [320,390,640]) for (const theme of ["light","dark"] as const
       const box=(await page.locator(".composer-box").boundingBox());
       expect(box,"text box region exists").not.toBeNull(); expect.soft(box!.height).toBeGreaterThanOrEqual(39);
       await page.getByRole("textbox",{name:"Message",exact:true}).fill("One line");
-      await tapAreas(page,'header.topbar button, .conversation-heading button, .composer-meta button, .composer-meta select, .composer-box .attachment-picker button, .composer-box .send-button, .composer-box textarea');
+      await tapAreas(page,'header.topbar button, .conversation-heading button, .composer-meta button, .composer-meta select, .composer-box .attachment-picker button, .composer-box .send-button, .composer-box #composer-text');
       for(const label of ["Attach files","Send message"]) {
         const drawn=await button(page,label).evaluate(el=>{const b=el.getBoundingClientRect(),s=getComputedStyle(el);return {w:b.width-parseFloat(s.borderLeftWidth)-parseFloat(s.borderRightWidth),h:b.height-parseFloat(s.borderTopWidth)-parseFloat(s.borderBottomWidth)};});
         expect.soft(Math.abs(drawn.w-32)).toBeLessThanOrEqual(1);expect.soft(Math.abs(drawn.h-32)).toBeLessThanOrEqual(1);

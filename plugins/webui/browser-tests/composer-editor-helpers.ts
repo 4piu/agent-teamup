@@ -3,6 +3,7 @@ import {expect, type Locator} from "./csp-test";
 export function composerText(box: Locator): Promise<string> {
   return box.evaluate(element => {
     if (element instanceof HTMLTextAreaElement) return element.value;
+    if (!(element instanceof HTMLElement)) throw new Error("The message box must be HTML");
     const lines = [...element.childNodes];
     if (!lines.every(line => line instanceof HTMLParagraphElement || line instanceof HTMLDivElement)) {
       return element.innerText;

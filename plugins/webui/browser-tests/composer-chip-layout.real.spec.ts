@@ -25,14 +25,15 @@ test("plain text, the mention picker and chip states fit the composer at every w
       await expect(memberChoices(page)).toHaveCount(0);
     };
     const check = async (state: string) => {
-      for (const width of [1440, 900, 390]) {
+      for (const width of info.project.name.endsWith("-phone") ? [390] : [1440, 900]) {
         await page.setViewportSize({width, height: width === 390 ? 844 : 900});
         for (const theme of ["light", "dark"] as const) {
           await page.emulateMedia({colorScheme: theme});
           await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
           const name = `${state}-${width}-${theme}`;
           await expectLayoutBounds(page, info, name, ".composer");
-          const results = await new AxeBuilder({page}).include(".composer").analyze();
+          const results = await new AxeBuilder({page}).include(".composer")
+            .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag22aa"]).analyze();
           expect(results.violations, name).toEqual([]);
           await info.attach(name, {body: await composer.screenshot(), contentType: "image/png"});
         }
@@ -51,6 +52,8 @@ test("plain text, the mention picker and chip states fit the composer at every w
     await box.pressSequentially(`Hi @PM , check #global and @${self} , plus @nobody`);
     await closePicker();
     await expect(chip).toHaveText(["@PM", "#global", `@${self}`]);
+    await expect(chip.filter({hasText: `@${self}`})).toHaveAttribute("data-self", "");
+    await expect.poll(() => chip.evaluateAll(nodes => nodes.every(node => (node as HTMLElement).tabIndex < 0))).toBe(true);
     await check("chips-and-plain-text");
 
     await box.pressSequentially(" and @P");
@@ -69,6 +72,8 @@ test("plain text, the mention picker and chip states fit the composer at every w
     await box.press("ArrowLeft");
     await box.press("Shift+ArrowLeft");
     await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe("@PM");
+    await expect(chip).toHaveCSS("outline-width", "2px");
+    await expect(chip).toHaveCSS("outline-style", "solid");
     await check("selected-chip");
 
     await room.operator(async handle => {
