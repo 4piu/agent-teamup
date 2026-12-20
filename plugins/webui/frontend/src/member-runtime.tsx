@@ -204,7 +204,7 @@ export function MemberCardHeader({member, hosts, titleID, onClose, pending, limi
     <div className="member-card-identity">
       <div className="member-card-name-line"><strong id={titleID} className="member-card-name" dir="auto" data-detect-ignore title={isManaged(member) ? member.display_name : undefined}>{member.display_name}</strong></div>
       <div className="member-card-chips">
-        {!managerOffline && (member.kind !== "human" || !presenceOnly) && <Badge tone={badge.tone} dot={busyActivity ? "activity" : presenceOnly} data-fixed={!presenceOnly && !resumes && (badge.kind === "busy" || badge.kind === "idle") || undefined} className={presenceOnly ? "person-presence-dot" : undefined} aria-hidden={presenceOnly || undefined}>{presenceOnly ? null : <span>{activityText}</span>}</Badge>}
+        {!managerOffline && (member.kind !== "human" || !presenceOnly) && <Badge tone={badge.tone} dot={busyActivity ? "activity" : presenceOnly} data-agent-activity={member.kind === "agent" || undefined} data-fixed={!presenceOnly && !resumes && (badge.kind === "busy" || badge.kind === "idle") || undefined} className={presenceOnly ? "person-presence-dot" : undefined} aria-hidden={presenceOnly || undefined}>{presenceOnly ? null : <span>{activityText}</span>}</Badge>}
         {managerOffline && <Badge tone="neutral">{t("memberCard.managerOfflineReported")} <Time value={member.worker!.reported_at}/></Badge>}
         {managerOffline && member.mail_paused && <Badge tone="neutral">{t("memberRow.messagesPaused")}</Badge>}
         {!isManaged(member) && <MemberPresence member={member}/>}

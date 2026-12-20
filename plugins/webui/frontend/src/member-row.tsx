@@ -50,7 +50,7 @@ export const MemberRow = memo(function MemberRow({member, controller, room, chan
   const lastSeen = !online ? member.last_online_at ?? undefined : undefined;
   const badges = offline ? <Badge tone="neutral" className="person-offline-badge">{t("member.managerOffline")}</Badge>
     : presenceOnly ? null
-    : <Badge tone={badge.tone} dot={busyActivity ? "activity" : undefined} className="person-badge" data-fixed={badge.kind === "busy" || badge.kind === "idle" || undefined}><span>{badge.label}</span></Badge>;
+    : <Badge tone={badge.tone} dot={busyActivity ? "activity" : undefined} className="person-badge" data-agent-activity={member.kind === "agent" || undefined} data-fixed={badge.kind === "busy" || badge.kind === "idle" || undefined}><span>{badge.label}</span></Badge>;
   const hasLine = Boolean(badges || line || lastSeen || lineTime);
   const parts: React.ReactNode[] = [];
   if (line) parts.push(<span key="fact" className="person-fact-text" title={typeof line === "string" ? line : undefined}>{line}</span>);
