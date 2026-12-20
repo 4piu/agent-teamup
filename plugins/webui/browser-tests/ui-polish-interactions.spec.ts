@@ -211,17 +211,18 @@ test("replying to your own message (Reply and Reply all) addresses its original 
 });
 
 // replaces manager pause states with reported app state. hover-card keeps
-// every agent badge text-only, including transitional states.
+// transitional badges text-only and gives Busy a decorative dot.
 const pausing = "opencode-worker a1b2c3";
 for (const [state, sub_state, word] of [["starting", null, "Starting"], ["recovering", null, "Recovering"], ["running", "busy", "Busy"], ["stopped", null, "Stopped"], ["needs_you", null, "Needs you"]] as const) {
-  test(`report ${state}/${sub_state} shows text-only "${word}"`, async ({page, request}) => {
+  test(`report ${state}/${sub_state} shows "${word}"${word === "Busy" ? " with a dot" : " without a dot"}`, async ({page, request}) => {
     const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
     const worker = snapshot.members.find((member: {id:string}) => member.id === "mem_worker1").worker;
     expect((await request.post(`${mock}/test/worker`, {data:{member_id:"mem_worker1", worker:{...worker, state, sub_state}}})).ok()).toBe(true);
     await load(page);
     const badge = personRow(page, pausing).locator(".person-badge");
     await expect(badge).toHaveText(word);
-    await expect(badge.locator(".ui-badge-dot, .ui-badge-spinner")).toHaveCount(0);
+    await expect(badge.locator(".ui-badge-dot")).toHaveCount(word === "Busy" ? 1 : 0);
+    await expect(badge.locator(".ui-badge-spinner")).toHaveCount(0);
   });
 }
 

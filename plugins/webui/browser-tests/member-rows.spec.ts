@@ -242,9 +242,14 @@ test("dots, badge-first line 2, fixed Busy/Idle width and hover-stable boxes", a
       await expect(busy.locator(".person-line")).not.toContainText(/Online|Offline/);
       await expect(offline.locator(".person-line")).toHaveText(/^Last seen /);
       await expect(offline.locator(".person-line")).not.toContainText("Offline");
-      for (const badge of [busy.locator(".person-badge"), idle.locator(".person-badge")]) {
-        await expect(badge.locator(".ui-badge-dot, .ui-badge-spinner")).toHaveCount(0);
-      }
+      const busyBadge = busy.locator(".person-badge");
+      const busyDot = busyBadge.locator(".ui-badge-dot");
+      await expect(busyDot).toHaveCount(1);
+      await expect(busyDot).toHaveAttribute("aria-hidden", "true");
+      await expect(busyDot).toHaveCSS("width", "6px");
+      await expect(busyDot).toHaveCSS("height", "6px");
+      await expect(busyBadge.locator(".ui-badge-spinner")).toHaveCount(0);
+      await expect(idle.locator(".person-badge").locator(".ui-badge-dot, .ui-badge-spinner")).toHaveCount(0);
       const badgeWidths = await Promise.all([busy, idle].map(async item => (await item.locator(".person-badge").boundingBox())!.width));
       expect(Math.abs(badgeWidths[0] - badgeWidths[1]), `${colorScheme} ${width}: Busy and Idle widths ${badgeWidths.join("/")}`).toBeLessThanOrEqual(.5);
 
@@ -267,7 +272,9 @@ test("dots, badge-first line 2, fixed Busy/Idle width and hover-stable boxes", a
       const cardBadge = card.locator(".member-card-chips .ui-badge").filter({hasText: /^Busy$/}).first();
       await expect(cardBadge).toHaveText("Busy");
       await expect(cardBadge).toHaveAttribute("data-fixed", "true");
-      await expect(cardBadge.locator(".ui-badge-dot, .ui-badge-spinner")).toHaveCount(0);
+      await expect(cardBadge.locator(".ui-badge-dot")).toHaveCount(1);
+      await expect(cardBadge.locator(".ui-badge-dot")).toHaveAttribute("aria-hidden", "true");
+      await expect(cardBadge.locator(".ui-badge-spinner")).toHaveCount(0);
       await closeMemberCard(page);
     }
   }
