@@ -12,7 +12,7 @@ const ids = new Map<string, string>();
 test.beforeAll(async () => {
   room = new PolishRoom();
   await room.start();
-  for (const name of ["PM", "Pat", "Bob", "Bob the Go Dev"]) ids.set(name, (await room.agent(name)).id);
+  for (const name of ["PM", "Pat", "Bob", "Bob the Go Dev", "Remote Boss"]) ids.set(name, (await room.agent(name)).id);
 });
 
 test.afterAll(async () => { await room?.stop(); });
@@ -187,6 +187,24 @@ test("a reload restores the same two chips and outgoing draft", async ({page}, i
   expect(await send(page, info, "send-after-reload")).toEqual(draft);
 });
 
+async function dragPlainText(target: ReturnType<typeof input>, plain: string, targetPosition?: {x: number; y: number}) {
+  await target.evaluate((element, text) => {
+    const source = document.createElement("div");
+    source.id = "plain-drag-source";
+    source.textContent = "Drag text into the message";
+    source.draggable = true;
+    source.addEventListener("dragstart", event => {
+      event.dataTransfer!.setData("text/plain", text);
+      event.dataTransfer!.setData("text/html", `<i>${text}</i>`);
+    });
+    const composer = element.closest("#composer-text")!;
+    composer.before(source);
+  }, plain);
+  const source = target.page().locator("#plain-drag-source");
+  await source.dragTo(target, {targetPosition});
+  await source.evaluate(element => element.remove());
+}
+
 test("rich paste and drop give plain text without creating mentions", async ({page}, info) => {
   const box = input(page);
   await box.focus();
@@ -200,20 +218,7 @@ test("rich paste and drop give plain text without creating mentions", async ({pa
   await expect(chips(page)).toHaveCount(0);
   await expect(box.locator("b, strong")).toHaveCount(0);
 
-  await box.evaluate(element => {
-    const source = document.createElement("div");
-    source.id = "plain-drag-source";
-    source.textContent = "Drag text into the message";
-    source.draggable = true;
-    source.addEventListener("dragstart", event => {
-      event.dataTransfer!.setData("text/plain", "@Pat ");
-      event.dataTransfer!.setData("text/html", "<i>@Pat </i>");
-    });
-    element.before(source);
-  });
-  const source = page.locator("#plain-drag-source");
-  await source.dragTo(box);
-  await source.evaluate(element => element.remove());
+  await dragPlainText(box, "@Pat ");
   await expectComposerText(box, "@PM @Pat ");
   await expect(chips(page)).toHaveCount(0);
   await expect(box.locator("i, em")).toHaveCount(0);
@@ -261,6 +266,46 @@ test("undo restores the typed mention spelling and redo restores its chip", asyn
   await box.press("ControlOrMeta+Shift+z");
   await expect(chips(page)).toHaveText(["@PM"]);
   expect(await send(page, info)).toEqual({text: "Ask @PM,", mentions: [span(4, "PM")]});
+});
+
+test("dropping onto a chip inserts at its nearer edge and preserves the whole mention", async ({page}, info) => {
+  const box = input(page);
+  await box.pressSequentially("Ask @remote boss, ok");
+  const chip = chips(page);
+  await expect(chip).toHaveText(["@Remote Boss"]);
+  const bounds = await chip.boundingBox();
+  if (!bounds) throw new Error("The chip must have a visible drop target");
+  await dragPlainText(chip, "X ", {x: bounds.width * 0.35, y: bounds.height / 2});
+  await expectComposerText(box, "Ask X @Remote Boss, ok");
+  await expect(chip).toHaveText(["@Remote Boss"]);
+  expect(await send(page, info)).toEqual({text: "Ask X @Remote Boss, ok", mentions: [span(6, "Remote Boss")]});
+});
+
+test("a newline completes a typed name and undo restores its plain spelling with the newline", async ({page}, info) => {
+  const box = input(page);
+  await box.pressSequentially("Ask @remote boss");
+  await box.press("Shift+Enter");
+  await expect(chips(page)).toHaveText(["@Remote Boss"]);
+  await expectComposerText(box, "Ask @Remote Boss\n");
+  await box.press("ControlOrMeta+z");
+  await expectComposerText(box, "Ask @remote boss\n");
+  await expect(chips(page)).toHaveCount(0);
+  await box.press("ControlOrMeta+Shift+z");
+  await expect(chips(page)).toHaveText(["@Remote Boss"]);
+  await box.pressSequentially("next");
+  expect(await send(page, info)).toEqual({text: "Ask @Remote Boss\nnext", mentions: [span(4, "Remote Boss")]});
+});
+
+test("Alt+Enter leaves an exact typed name and its draft unchanged", async ({page}, info) => {
+  const box = input(page);
+  await box.pressSequentially("Ask @remote boss");
+  await expectComposerText(box, "Ask @remote boss");
+  const before = await composerSelection(box);
+  await box.press("Alt+Enter");
+  await expectComposerText(box, "Ask @remote boss");
+  await expect(chips(page)).toHaveCount(0);
+  expect(await composerSelection(box)).toEqual(before);
+  expect(await send(page, info)).toEqual({text: "Ask @remote boss", mentions: []});
 });
 
 test("cutting a chip removes its span and pasting puts back only the label", async ({page}, info) => {
