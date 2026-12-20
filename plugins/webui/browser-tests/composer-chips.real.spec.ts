@@ -114,22 +114,35 @@ test("navigation, deletion and selection treat a chip as one unit", async ({page
   expect(await send(page, info)).toEqual({text: "Hx after", mentions: []});
 });
 
+async function observeClipboardPaste(box: ReturnType<typeof input>) {
+  await box.evaluate(element => element.addEventListener("paste", event => {
+    const {clipboardData} = event as ClipboardEvent;
+    element.setAttribute("data-test-clipboard", clipboardData?.getData("text/plain") ?? "");
+    element.setAttribute("data-test-clipboard-types", JSON.stringify(clipboardData?.types ?? []));
+  }, {capture: true, once: true}));
+}
+
+async function expectPlainClipboard(box: ReturnType<typeof input>) {
+  await expect(box).toHaveAttribute("data-test-clipboard", "@PM");
+  const types = JSON.parse((await box.getAttribute("data-test-clipboard-types"))!);
+  expect(types).toContain("text/plain");
+  expect(types).not.toContain("text/html");
+}
+
 test("copying a chip gives plain text and paste adds no new span", async ({page}, info) => {
   const box = input(page);
   await pickPM(page, info);
   await box.press("ArrowLeft");
   await box.press("Shift+ArrowLeft");
   await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe("@PM");
-  await box.evaluate(element => element.addEventListener("paste", event => {
-    element.setAttribute("data-test-clipboard", (event as ClipboardEvent).clipboardData?.getData("text/plain") ?? "");
-  }, {capture: true, once: true}));
+  await observeClipboardPaste(box);
   await box.press("ControlOrMeta+c");
   await box.press("End");
   await box.press("ControlOrMeta+v");
-  await expect(box).toHaveAttribute("data-test-clipboard", "@PM");
   await expectComposerText(box, "Hi @PM @PM");
   await expect(chips(page)).toHaveText(["@PM"]);
   expect(await send(page, info)).toEqual({text: "Hi @PM @PM", mentions: [span(3, "PM")]});
+  await expectPlainClipboard(box);
 });
 
 test("typed exact names resolve on delimiters while partial names stay plain", async ({page}, info) => {
@@ -207,6 +220,32 @@ test("rich paste and drop give plain text without creating mentions", async ({pa
   expect(await send(page, info)).toEqual({text: "@PM @Pat ", mentions: []});
 });
 
+test("typing a delimiter after pasting an exact channel name makes a chip", async ({page}, info) => {
+  const global = await room.operator(async handle => {
+    const response = await room.coreCall<{channels: {id: string; name: string}[]}>("GET", "/v1/channels", undefined, handle);
+    expect(response.status).toBe(200);
+    const channel = response.body.channels.find(candidate => candidate.name === "global");
+    if (!channel) throw new Error("The scratch room must contain its global channel");
+    return channel;
+  });
+
+  const box = input(page);
+  await box.focus();
+  await box.evaluate(element => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "#global");
+    element.dispatchEvent(new ClipboardEvent("paste", {clipboardData, bubbles: true, cancelable: true}));
+  });
+  await expectComposerText(box, "#global");
+  await expect(chips(page)).toHaveCount(0);
+  await box.press(",");
+  await expect(chips(page)).toHaveText(["#global"]);
+  expect(await send(page, info)).toEqual({
+    text: "#global,",
+    mentions: [{start: 0, length: 7, kind: "channel", id: global.id}],
+  });
+});
+
 test("undo restores the typed mention spelling and redo restores its chip", async ({page}, info) => {
   const box = input(page);
   await box.pressSequentially("Ask @pm,");
@@ -224,6 +263,8 @@ test("cutting a chip removes its span and pasting puts back only the label", asy
   await pickPM(page, info);
   await box.press("ArrowLeft");
   await box.press("Shift+ArrowLeft");
+  await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe("@PM");
+  await observeClipboardPaste(box);
   await box.press("ControlOrMeta+x");
   await expectComposerText(box, "Hi  ");
   await expect(chips(page)).toHaveCount(0);
@@ -231,4 +272,5 @@ test("cutting a chip removes its span and pasting puts back only the label", asy
   await expectComposerText(box, "Hi @PM ");
   await expect(chips(page)).toHaveCount(0);
   expect(await send(page, info)).toEqual({text: "Hi @PM ", mentions: []});
+  await expectPlainClipboard(box);
 });

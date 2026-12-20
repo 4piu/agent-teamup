@@ -35,13 +35,8 @@ async function pickPM(page: Page, info: TestInfo) {
   await input(page).pressSequentially(prefix);
   const option = picker(page).getByRole("option", {name: /\bPM\b/});
   await expect(option).toBeVisible();
-  if (info.project.name.endsWith("phone") && info.project.use.browserName === "webkit") {
-    await input(page).press("Tab");
-  } else if (info.project.name.endsWith("phone")) {
-    await option.tap();
-  } else {
-    await option.click();
-  }
+  if (info.project.name.endsWith("phone")) await option.tap();
+  else await option.click();
   await expectComposerText(input(page), prefix + " ");
 }
 
