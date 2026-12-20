@@ -9,8 +9,8 @@ import {PlainTextPlugin} from "@lexical/react/LexicalPlainTextPlugin";
 import {HistoryPlugin} from "@lexical/react/LexicalHistoryPlugin";
 import {LexicalErrorBoundary} from "@lexical/react/LexicalErrorBoundary";
 import {
-  $createLineBreakNode, $createParagraphNode, $createTextNode, $getNearestNodeFromDOMNode, $getRoot, $getSelection, $isElementNode, $isLineBreakNode, $isParagraphNode, $isRangeSelection, $isTextNode,
-  CLEAR_HISTORY_COMMAND, COMMAND_PRIORITY_HIGH, COPY_COMMAND, CUT_COMMAND, HISTORY_PUSH_TAG, INSERT_LINE_BREAK_COMMAND, KEY_DOWN_COMMAND, PASTE_COMMAND, PASTE_TAG, SELECTION_CHANGE_COMMAND,
+  $createLineBreakNode, $createParagraphNode, $createTextNode, $getNearestNodeFromDOMNode, $getRoot, $onUpdate, $getSelection, $isElementNode, $isLineBreakNode, $isParagraphNode, $isRangeSelection, $isTextNode,
+  CLEAR_HISTORY_COMMAND, COMMAND_PRIORITY_HIGH, CONTROLLED_TEXT_INSERTION_COMMAND, COPY_COMMAND, CUT_COMMAND, HISTORY_PUSH_TAG, INSERT_LINE_BREAK_COMMAND, INSERT_PARAGRAPH_COMMAND, KEY_DOWN_COMMAND, PASTE_COMMAND, PASTE_TAG, SELECTION_CHANGE_COMMAND,
   TextNode, type EditorConfig, type EditorState, type LexicalEditor, type LexicalNode, type NodeKey, type PointType, type SerializedTextNode, type Spread,
 } from "lexical";
 import {cn} from "cn";
@@ -28,9 +28,12 @@ type SerializedMentionNode = Spread<{kind: MentionKind; id: string}, SerializedT
 export class MentionNode extends TextNode {
   __kind: MentionKind;
   __id: string;
+  /** What the chip says: its text is always this, whatever an input method or the browser does to it. */
+  __label: string;
   static getType(): string { return "composer-mention"; }
-  static clone(node: MentionNode): MentionNode { return new MentionNode(node.__text, node.__kind, node.__id, node.__key); }
-  constructor(text: string, kind: MentionKind, id: string, key?: NodeKey) { super(text, key); this.__kind = kind; this.__id = id; this.__mode = 1; }
+  static clone(node: MentionNode): MentionNode { return new MentionNode(node.__label, node.__kind, node.__id, node.__key); }
+  constructor(text: string, kind: MentionKind, id: string, key?: NodeKey) { super(text, key); this.__kind = kind; this.__id = id; this.__label = text; this.__mode = 1; }
+  getLabel(): string { return this.getLatest().__label; }
   static importJSON(json: SerializedMentionNode): MentionNode { return $createMentionNode(json.text, json.kind, json.id); }
   exportJSON(): SerializedMentionNode { return {...super.exportJSON(), kind: this.__kind, id: this.__id}; }
   createDOM(config: EditorConfig, editor?: LexicalEditor): HTMLElement {
@@ -196,6 +199,80 @@ export function replaceWithChip(node: TextNode, from: number, to: number, label:
   else { const parent = chip.getParentOrThrow(), next = chip.getIndexWithinParent() + 1; parent.select(next, next); }
 }
 
+/** Moves a selection that starts or ends inside a chip to the chip's edges: a caret to the nearer one, a range outward over the whole chip. */
+export function $ensureOutsideChip(): void {
+  const selection = $getSelection();
+  if (!$isRangeSelection(selection)) return;
+  const inside = (point: PointType) => { const node = point.getNode(); return $isMentionNode(node) && point.type === "text" && point.offset > 0 && point.offset < node.getTextContentSize() ? node : undefined; };
+  const edge = (point: PointType, atEnd: boolean) => { const node = point.getNode() as MentionNode; point.set(node.getKey(), atEnd ? node.getTextContentSize() : 0, "text"); };
+  if (selection.isCollapsed()) {
+    const node = inside(selection.anchor);
+    if (node) { const atEnd = selection.anchor.offset * 2 >= node.getTextContentSize(); edge(selection.anchor, atEnd); edge(selection.focus, atEnd); }
+    return;
+  }
+  const forward = !selection.isBackward();
+  if (inside(selection.anchor)) edge(selection.anchor, !forward);
+  if (inside(selection.focus)) edge(selection.focus, forward);
+}
+
+/** Inserts plain text at an offset of a node, as a drop does: aimed inside a chip, it goes to the chip's nearer edge. */
+export function $insertPlainAt(node: LexicalNode, offset: number, text: string): void {
+  if ($isMentionNode(node)) { if (offset * 2 < node.getTextContentSize()) node.selectPrevious(); else node.selectNext(0, 0); }
+  else if ($isTextNode(node) || $isElementNode(node)) node.select(offset, offset);
+  else return;
+  const selection = $getSelection();
+  if ($isRangeSelection(selection)) selection.insertRawText(text);
+}
+
+/**
+ * The rules every edit obeys, wherever it comes from. After any update each chip says its label and nothing inside it; an insertion aimed
+ * at a chip goes to its nearer edge first; and a typed name ender or line break (never a paste, a drop, a replacement or a composition)
+ * turns the name before it into a chip, as a step of its own after the typed character, so Undo returns the name as typed.
+ */
+export function registerChipRules(editor: LexicalEditor, names: () => NameTable): () => void {
+  const complete = (convert: (table: NameTable) => unknown) => $onUpdate(() => { editor.update(() => { convert(names()); }, {discrete: true, tag: HISTORY_PUSH_TAG}); });
+  const lineBreak = () => {
+    $ensureOutsideChip();
+    const selection = $getSelection();
+    if (editor.isComposing() || !$isRangeSelection(selection)) return false;
+    const collapsed = selection.isCollapsed();
+    selection.insertLineBreak();
+    if (collapsed) complete($chipNameBeforeLineBreak);
+    return true;
+  };
+  const mergeRegister = (...undo: Array<() => void>) => () => undo.forEach(fn => fn());
+  return mergeRegister(
+    editor.registerNodeTransform(MentionNode, node => {
+      const label = node.getLabel();
+      if (node.getTextContent() !== label) node.setTextContent(label);
+      if (node.getMode() !== "token") node.setMode("token");
+    }),
+    editor.registerCommand(CONTROLLED_TEXT_INSERTION_COMMAND, (payload: string | InputEvent) => {
+      $ensureOutsideChip();
+      const selection = $getSelection(), table = names();
+      if (typeof payload !== "string" || payload.length !== 1 || !nameEnders.includes(payload) || editor.isComposing() || !$isRangeSelection(selection) || !selection.isCollapsed() || !$typedNameBeforeCaret(table)) return false;
+      selection.insertText(payload);
+      complete($chipNameBeforeEnder);
+      return true;
+    }, COMMAND_PRIORITY_HIGH),
+    editor.registerCommand(INSERT_LINE_BREAK_COMMAND, lineBreak, COMMAND_PRIORITY_HIGH),
+    editor.registerCommand(INSERT_PARAGRAPH_COMMAND, lineBreak, COMMAND_PRIORITY_HIGH),
+  );
+}
+
+/**
+ * What the Enter key does in the box: the send key sends, a line break key adds a line break, and any other Enter (Alt+Enter, a modifier
+ * the send setting doesn't name) does nothing. Returns whether the key was handled.
+ */
+export function handleEnterKey(editor: LexicalEditor, event: KeyboardEvent, sendKey: SendKey, send: () => void): boolean {
+  if (event.key !== "Enter") return false;
+  const action = sendKeyAction({key: event.key, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey, altKey: event.altKey, isComposing: event.isComposing || event.keyCode === 229}, sendKey);
+  event.preventDefault();
+  if (action === "send") send();
+  else if (action === "newline") editor.dispatchCommand(INSERT_LINE_BREAK_COMMAND, false);
+  return true;
+}
+
 const theme = {paragraph: "composer-paragraph"};
 export interface ComposerEditorHandle {
   element(): HTMLElement | null;
@@ -331,6 +408,9 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
     return false;
   }, COMMAND_PRIORITY_HIGH), [editor]);
 
+  // The rules every edit obeys, from any source.
+  useEffect(() => registerChipRules(editor, () => live.current.names), [editor]);
+
   // Keys, in the order the page decides them: the open mention list first, then the send key.
   useEffect(() => editor.registerCommand(KEY_DOWN_COMMAND, (event: KeyboardEvent) => {
     const now = live.current;
@@ -357,19 +437,7 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
         return true;
       }
     }
-    const action = sendKeyAction({key: event.key, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey, altKey: event.altKey,
-      isComposing: event.isComposing || event.keyCode === 229}, now.sendKey);
-    if (action === "send") { event.preventDefault(); if (now.canSubmit) now.onSubmit(); return true; }
-    if (action === "newline") {
-      // A line break typed after a name ends it, as a space does: typed as usual, then the chip as a step of its own.
-      event.preventDefault();
-      editor.dispatchCommand(INSERT_LINE_BREAK_COMMAND, false);
-      editor.update(() => { $chipNameBeforeLineBreak(now.names); }, {discrete: true, tag: HISTORY_PUSH_TAG});
-      return true;
-    }
-    // Other Enter keys (Alt+Enter) have no action in the box.
-    if (event.key === "Enter") { event.preventDefault(); return true; }
-    return false;
+    return handleEnterKey(editor, event, now.sendKey, () => { if (now.canSubmit) now.onSubmit(); });
   }, COMMAND_PRIORITY_HIGH), [editor]);
 
   // Copy and cut put plain text on the clipboard, chips as their labels, and nothing richer.
@@ -391,6 +459,7 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
   useEffect(() => editor.registerCommand(PASTE_COMMAND, (event: ClipboardEvent | InputEvent | KeyboardEvent) => {
     const files = "clipboardData" in event && event.clipboardData ? Array.from(event.clipboardData.files) : [];
     if (live.current.readOnly || live.current.disabled) { event.preventDefault(); return true; }
+    $ensureOutsideChip();
     if (files.length === 0) return false;
     event.preventDefault();
     live.current.onFiles(files);
@@ -403,12 +472,10 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
     if (!root) return;
     const typed = (event: InputEvent) => {
       if (event.inputType !== "insertText" || event.isComposing || !event.data || event.data.length !== 1 || !nameEnders.includes(event.data)) return;
-      const names = live.current.names;
-      // The character is typed as usual, so Undo returns the name exactly as typed, with it; the chip is a step of its own.
-      if (!editor.getEditorState().read(() => $typedNameBeforeCaret(names))) return;
+      // A typed name ender goes through the editor's own text insertion, which completes the name when the rules say so.
+      if (!editor.getEditorState().read(() => $typedNameBeforeCaret(live.current.names))) return;
       event.preventDefault(); event.stopImmediatePropagation();
-      editor.update(() => { const selection = $getSelection(); if ($isRangeSelection(selection)) selection.insertText(event.data!); }, {discrete: true});
-      editor.update(() => { $chipNameBeforeEnder(names); }, {discrete: true, tag: HISTORY_PUSH_TAG});
+      editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, event.data);
     };
     root.addEventListener("beforeinput", typed, true);
     return () => root.removeEventListener("beforeinput", typed, true);
@@ -434,11 +501,7 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
       if (live.current.readOnly || live.current.disabled || !text) return;
       editor.update(() => {
         const node = $getNearestNodeFromDOMNode(at.container);
-        if (!node || !($isTextNode(node) || $isElementNode(node))) return;
-        // The insertion never goes inside a chip: it goes to the nearer edge.
-        if ($isMentionNode(node)) { if (at.offset * 2 < node.getTextContentSize()) node.selectPrevious(); else node.selectNext(0, 0); } else node.select(at.offset, at.offset);
-        const selection = $getSelection();
-        if ($isRangeSelection(selection)) selection.insertRawText(text);
+        if (node) $insertPlainAt(node, at.offset, text);
       }, {discrete: true, tag: PASTE_TAG});
     };
     root.addEventListener("dragstart", started, true);
