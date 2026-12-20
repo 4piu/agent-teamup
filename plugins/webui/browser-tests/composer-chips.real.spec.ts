@@ -281,6 +281,45 @@ test("dropping onto a chip inserts at its nearer edge and preserves the whole me
   expect(await send(page, info)).toEqual({text: "Ask X @Remote Boss, ok", mentions: [span(6, "Remote Boss")]});
 });
 
+test("moving selected text onto a chip preserves the mention and undoes as one edit", async ({page}, info) => {
+  const box = input(page);
+  const original = "Ask @Remote Boss, trailing";
+  const moved = "Ask trailing@Remote Boss, ";
+  await box.pressSequentially("Ask @remote boss, trailing");
+  const chip = chips(page);
+  await expect(chip).toHaveText(["@Remote Boss"]);
+  await expectComposerText(box, original);
+
+  for (let index = 0; index < "trailing".length; index++) await box.press("Shift+ArrowLeft");
+  await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe("trailing");
+  const from = await box.evaluate(element => {
+    const selection = getSelection();
+    if (!selection?.rangeCount) throw new Error("The text to move must be selected");
+    const bounds = selection.getRangeAt(0).getBoundingClientRect();
+    element.addEventListener("drop", () => element.setAttribute("data-test-drop", "received"), {capture: true, once: true});
+    return {x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2};
+  });
+  const bounds = await chip.boundingBox();
+  if (!bounds) throw new Error("The chip must have a visible drop target");
+  const to = {x: bounds.x + bounds.width * 0.35, y: bounds.y + bounds.height / 2};
+
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, {steps: 12});
+  await page.mouse.move(to.x, to.y);
+  await page.mouse.up();
+  await expect(box).toHaveAttribute("data-test-drop", "received");
+  await expectComposerText(box, moved);
+  await expect(chip).toHaveText(["@Remote Boss"]);
+
+  await box.press("ControlOrMeta+z");
+  await expectComposerText(box, original);
+  await expect(chip).toHaveText(["@Remote Boss"]);
+  await box.press("ControlOrMeta+Shift+z");
+  await expectComposerText(box, moved);
+  expect(await send(page, info)).toEqual({text: moved, mentions: [span(12, "Remote Boss")]});
+});
+
 test("a newline completes a typed name and undo restores its plain spelling with the newline", async ({page}, info) => {
   const box = input(page);
   await box.pressSequentially("Ask @remote boss");
