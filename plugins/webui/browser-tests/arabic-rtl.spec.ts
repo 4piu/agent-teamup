@@ -328,17 +328,26 @@ test.describe("RTL behavior", () => {
   test("message paragraphs, code and composer keep their own direction", async ({page}, info) => {
     test.skip(info.project.name !== "desktop", "content direction is viewport independent");
     await openArabic(page);
-    const message = page.locator(".message-content p").first();
-    await expect(message).toHaveAttribute("dir", "auto");
-    expect(await message.evaluate(element => getComputedStyle(element).direction), "English message in Arabic page").toBe("ltr");
-    const mixed = await message.evaluate(element => {
+    await expect(page.locator(".message-content p").first()).toHaveAttribute("dir", "auto");
+    // Rows leave and re-enter the virtual window, and a node outside it has no layout box and an empty computed
+    // direction. So read inside one evaluation, from a paragraph that is attached and laid out, and put the probes
+    // in their own attached container rather than inside a message paragraph.
+    const directions = await page.evaluate(() => {
+      const message = [...document.querySelectorAll<HTMLElement>(".message-content p")].find(item => item.isConnected && item.getClientRects().length);
+      if (!message) return null;
+      const probes = document.createElement("div");
+      document.body.append(probes);
       const arabic = document.createElement("p"); arabic.dir = "auto"; arabic.textContent = "مرحبا English";
       const english = document.createElement("p"); english.dir = "auto"; english.textContent = "English مرحبا";
       const code = document.createElement("code"); code.dir = "ltr"; code.textContent = "teamup status";
-      element.append(arabic, english, code);
-      return [getComputedStyle(arabic).direction, getComputedStyle(english).direction, getComputedStyle(code).direction];
+      probes.append(arabic, english, code);
+      const found = {message: getComputedStyle(message).direction, mixed: [getComputedStyle(arabic).direction, getComputedStyle(english).direction, getComputedStyle(code).direction]};
+      probes.remove();
+      return found;
     });
-    expect(mixed).toEqual(["rtl", "ltr", "ltr"]);
+    expect(directions, "a laid-out message paragraph").not.toBeNull();
+    expect(directions!.message, "English message in Arabic page").toBe("ltr");
+    expect(directions!.mixed).toEqual(["rtl", "ltr", "ltr"]);
     const composer = page.locator("#composer-text");
     await composer.fill("مرحبا English");
     expect(await composer.evaluate(element => getComputedStyle(element).direction)).toBe("rtl");
