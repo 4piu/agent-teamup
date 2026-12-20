@@ -83,7 +83,7 @@
   max-height: 100%;
   object-fit: contain;
   border-radius: var(--radius-md);
-  background: black;
+  background: var(--viewer-video-background);
 }
 .file-viewer-switch { display: flex; }
 .file-viewer-copy-status:not(:empty) {
