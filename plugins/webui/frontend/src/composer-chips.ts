@@ -132,3 +132,33 @@ export function triggerBefore(before: string, runStartsText: boolean): {signAt: 
   if (signAt === 0 && !runStartsText) return undefined;
   return {signAt, kind: match[2] === "@" ? "member" : "channel", query: match[3]};
 }
+
+/**
+ * The draft after dragging the characters [from, to) to `at` (offsets in code points), or copying them when `copy`. A range that cuts a
+ * chip covers all of it, and a target inside a chip is moved to the chip's nearer edge, so chips stay whole and every span still points
+ * at its label. Dropping a range onto itself changes nothing. `caret` is the offset after the dropped text.
+ */
+export function moveRange(draft: {text: string; mentions: readonly DraftMention[]}, from: number, to: number, at: number, copy: boolean): {text: string; mentions: DraftMention[]; caret: number} {
+  const points = Array.from(draft.text), spans = [...draft.mentions].sort((a, b) => a.start - b.start);
+  const clamp = (offset: number) => Math.max(0, Math.min(points.length, offset));
+  let start = clamp(Math.min(from, to)), end = clamp(Math.max(from, to)), target = clamp(at);
+  for (const span of spans) {
+    const stop = span.start + span.length;
+    if (span.start < start && start < stop) start = span.start;
+    if (span.start < end && end < stop) end = stop;
+    if (span.start < target && target < stop) target = target - span.start < stop - target ? span.start : stop;
+  }
+  const length = end - start;
+  if (length === 0 || (!copy && target >= start && target <= end)) return {text: draft.text, mentions: [...spans], caret: target};
+  const moved = spans.filter(span => span.start >= start && span.start + span.length <= end);
+  const kept = copy ? spans : spans.filter(span => !moved.includes(span));
+  const shift = (offset: number) => !copy && offset >= end ? offset - length : offset;
+  const rest = copy ? points : [...points.slice(0, start), ...points.slice(end)];
+  const place = shift(target);
+  const text = [...rest.slice(0, place), ...points.slice(start, end), ...rest.slice(place)].join("");
+  const mentions = [
+    ...kept.map(span => ({...span, start: shift(span.start) >= place ? shift(span.start) + length : shift(span.start)})),
+    ...moved.map(span => ({...span, start: place + span.start - start})),
+  ].sort((a, b) => a.start - b.start);
+  return {text, mentions, caret: place + length};
+}

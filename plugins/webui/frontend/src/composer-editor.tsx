@@ -9,7 +9,7 @@ import {PlainTextPlugin} from "@lexical/react/LexicalPlainTextPlugin";
 import {HistoryPlugin} from "@lexical/react/LexicalHistoryPlugin";
 import {LexicalErrorBoundary} from "@lexical/react/LexicalErrorBoundary";
 import {
-  $createLineBreakNode, $createParagraphNode, $createTextNode, $getNearestNodeFromDOMNode, $getRoot, $onUpdate, $getSelection, $isElementNode, $isLineBreakNode, $isParagraphNode, $isRangeSelection, $isTextNode,
+  $createLineBreakNode, $createParagraphNode, $createTextNode, $createPoint, $getNearestNodeFromDOMNode, $getRoot, $onUpdate, $getSelection, $isElementNode, $isLineBreakNode, $isParagraphNode, $isRangeSelection, $isTextNode,
   CLEAR_HISTORY_COMMAND, COMMAND_PRIORITY_HIGH, CONTROLLED_TEXT_INSERTION_COMMAND, COPY_COMMAND, CUT_COMMAND, HISTORY_PUSH_TAG, INSERT_LINE_BREAK_COMMAND, INSERT_PARAGRAPH_COMMAND, KEY_DOWN_COMMAND, PASTE_COMMAND, PASTE_TAG, SELECTION_CHANGE_COMMAND,
   TextNode, type EditorConfig, type EditorState, type LexicalEditor, type LexicalNode, type NodeKey, type PointType, type SerializedTextNode, type Spread,
 } from "lexical";
@@ -17,7 +17,7 @@ import {cn} from "cn";
 import type {ChannelDraftStore} from "./composition";
 import {composerRangeInView} from "./caret-view";
 import {copyHeightNeedsMeasure, trackComposerText, type ComposerSizing} from "./composer-sizing";
-import {draftToLines, linesToDraft, nameEnders, readBackName, signOf, triggerBefore, type Line, type MentionKind, type NameTable, type Piece} from "./composer-chips";
+import {draftToLines, linesToDraft, moveRange, nameEnders, readBackName, signOf, triggerBefore, type Line, type MentionKind, type NameTable, type Piece} from "./composer-chips";
 import {pointLength, mentionIndexAfterSelect, mentionSelect, type DraftMention} from "./mentions";
 import type {MentionState} from "./mention-state";
 import {sendKeyAction, type SendKey} from "./preferences";
@@ -220,6 +220,33 @@ export function $ensureOutsideChip(): void {
   const forward = !selection.isBackward();
   if (inside(selection.anchor)) edge(selection.anchor, !forward);
   if (inside(selection.focus)) edge(selection.focus, forward);
+}
+
+/** Puts the caret at an offset (in code points) of the draft's text. */
+export function $selectDraftOffset(offset: number): void {
+  const block = $getRoot().getFirstChild();
+  if (!$isElementNode(block)) return;
+  let at = 0;
+  for (const child of block.getChildren()) {
+    const size = $isLineBreakNode(child) ? 1 : pointLength(child.getTextContent());
+    if (offset <= at + size && !($isLineBreakNode(child) && offset === at + size)) {
+      if ($isLineBreakNode(child)) { const index = child.getIndexWithinParent(); block.select(index, index); }
+      else if ($isMentionNode(child)) { if (offset === at) child.selectPrevious(); else child.selectNext(0, 0); }
+      else { const units = Array.from(child.getTextContent()).slice(0, offset - at).join("").length; (child as TextNode).select(units, units); }
+      return;
+    }
+    at += size;
+  }
+  block.selectEnd();
+}
+
+/** Moves (or copies) the characters [from, to) of the draft to `at`, chips whole, and puts the caret after them. */
+export function $moveRange(from: number, to: number, at: number, copy: boolean): void {
+  const {text, mentions} = linesToDraft($readLines());
+  const moved = moveRange({text, mentions}, from, to, at, copy);
+  if (moved.text === text && JSON.stringify(moved.mentions) === JSON.stringify(mentions)) return;
+  $writeLines(draftToLines(moved.text, moved.mentions), false);
+  $selectDraftOffset(moved.caret);
 }
 
 /** Inserts plain text at an offset of a node, as a drop does: aimed inside a chip, it goes to the chip's nearer edge. */
@@ -485,16 +512,23 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
   }, [editor]);
 
   // Text dropped from outside the box is plain text, exactly as dragged: WebKit would otherwise turn a trailing space into a
-  // no-break space. A drag within the box, and dropped files, are left to the browser and the page.
+  // no-break space. Text dragged within the box moves (or, with the copy key, copies) whole, never into a chip. Dropped files are the page's.
   useEffect(() => {
     const root = editor.getRootElement();
     if (!root) return;
-    let inside = false;
-    const started = () => { inside = true; };
-    const ended = () => { inside = false; };
+    let source: {from: number; to: number} | undefined;
+    const started = () => {
+      source = editor.getEditorState().read(() => {
+        const selection = $getSelection();
+        if (!$isRangeSelection(selection) || selection.isCollapsed()) return undefined;
+        const a = $caretOffset(selection.anchor), b = $caretOffset(selection.focus);
+        return {from: Math.min(a, b), to: Math.max(a, b)};
+      });
+    };
+    const ended = () => { source = undefined; };
     const dropped = (event: DragEvent) => {
       const transfer = event.dataTransfer;
-      if (inside || !transfer || transfer.files.length > 0 || !transfer.types.includes("text/plain")) return;
+      if (!transfer || transfer.files.length > 0 || !transfer.types.includes("text/plain")) return;
       const text = transfer.getData("text/plain");
       const doc = root.ownerDocument as Document & {caretPositionFromPoint?: (x: number, y: number) => {offsetNode: Node; offset: number} | null};
       const position = doc.caretPositionFromPoint?.(event.clientX, event.clientY);
@@ -502,9 +536,14 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
       if (!at || !root.contains(at.container)) return;
       event.preventDefault(); event.stopImmediatePropagation();
       if (live.current.readOnly || live.current.disabled || !text) return;
+      const dragged = source;
       editor.update(() => {
         const node = $getNearestNodeFromDOMNode(at.container);
-        if (node) $insertPlainAt(node, at.offset, text);
+        if (!node) return;
+        if (dragged) {
+          const point = $createPoint(node.getKey(), at.offset, $isTextNode(node) ? "text" : "element");
+          $moveRange(dragged.from, dragged.to, $caretOffset(point), transfer.dropEffect === "copy");
+        } else $insertPlainAt(node, at.offset, text);
       }, {discrete: true, tag: PASTE_TAG});
     };
     root.addEventListener("dragstart", started, true);

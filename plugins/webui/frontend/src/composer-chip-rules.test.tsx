@@ -7,7 +7,7 @@ import {
   $getRoot, $getSelection, $isElementNode, $isLineBreakNode, $isRangeSelection, $isTextNode, CONTROLLED_TEXT_INSERTION_COMMAND, DELETE_CHARACTER_COMMAND,
   INSERT_LINE_BREAK_COMMAND, REDO_COMMAND, UNDO_COMMAND, createEditor, type LexicalEditor, type LexicalNode,
 } from "lexical";
-import {$caretOffset, $chooseMention, $ensureOutsideChip, $insertPlainAt, $isMentionNode, $writeLines, MentionNode, handleEnterKey, readEditorDraft, registerChipRules} from "./composer-editor";
+import {$caretOffset, $chooseMention, $ensureOutsideChip, $insertPlainAt, $isMentionNode, $moveRange, $triggerAtCaret, $writeLines, MentionNode, handleEnterKey, readEditorDraft, registerChipRules} from "./composer-editor";
 import {buildNameTable, draftToLines, linesToDraft, type MentionKind} from "./composer-chips";
 import {pointLength, type DraftMention} from "./mentions";
 
@@ -24,7 +24,8 @@ type Step =
   | {kind: "caret"; at: number; inside: number}
   | {kind: "select"; from: number; to: number}
   | {kind: "insert"; text: string}
-  | {kind: "drop"; chip: number; inside: number}
+  | {kind: "drop"; at: number; inside: number}
+  | {kind: "move"; from: number; to: number; at: number; copy: boolean}
   | {kind: "pick"; channel: boolean; item: number}
   | {kind: "undo"}
   | {kind: "redo"};
@@ -69,9 +70,12 @@ async function apply(editor: LexicalEditor, step: Step): Promise<void> {
     case "caret": run(() => place(step, step)); break;
     case "select": run(() => place({at: step.from, inside: step.to}, {at: step.to, inside: step.from})); break;
     case "drop": run(() => {
-      const chips = $getRoot().getAllTextNodes().filter($isMentionNode);
-      if (chips.length) { const chip = chips[Math.min(chips.length - 1, Math.floor(step.chip * chips.length))]; $insertPlainAt(chip, Math.floor(step.inside * (chip.getTextContentSize() + 1)), "X"); }
+      const children = leaves();
+      if (!children.length) { $insertPlainAt($getRoot(), 0, "X"); return; }
+      const node = children[Math.min(children.length - 1, Math.floor(step.at * children.length))];
+      $insertPlainAt(node, $isTextNode(node) ? Math.floor(step.inside * (node.getTextContentSize() + 1)) : node.getIndexWithinParent(), "X");
     }); break;
+    case "move": run(() => { const size = Array.from(readEditorDraft(editor.getEditorState()).text).length; $moveRange(Math.round(step.from * size), Math.round(step.to * size), Math.round(step.at * size), step.copy); }); break;
     case "insert": run(() => { $ensureOutsideChip(); const selection = $getSelection(); if ($isRangeSelection(selection)) selection.insertRawText(step.text); }); break;
     case "pick": run(() => { const list: Array<{id: string; name: string}> = step.channel ? channels : members; const kind: MentionKind = step.channel ? "channel" : "member"; $chooseMention(kind, list[step.item % list.length]); }); break;
     case "undo": run(() => { editor.dispatchCommand(UNDO_COMMAND, undefined); }); break;
@@ -108,15 +112,34 @@ function violation(editor: LexicalEditor): string | undefined {
 
 const readText = (editor: LexicalEditor) => readEditorDraft(editor.getEditorState()).text;
 /** The text a drop of "X" aimed inside a chip must give: "X" before the chip when aimed at its first half, after it otherwise. */
-function expectedAfterDrop(editor: LexicalEditor, step: {chip: number; inside: number}): string | undefined {
+function expectedAfterDrop(editor: LexicalEditor, step: {at: number; inside: number}): string | undefined {
   return editor.read(() => {
-    const chips = $getRoot().getAllTextNodes().filter($isMentionNode);
-    if (!chips.length) return undefined;
-    const chip = chips[Math.min(chips.length - 1, Math.floor(step.chip * chips.length))], offset = Math.floor(step.inside * (chip.getTextContentSize() + 1));
-    const draft = readEditorDraft(editor.getEditorState()), span = draft.mentions[chips.indexOf(chip)], points = Array.from(draft.text);
+    const children = leaves();
+    if (!children.length) return undefined;
+    const chip = children[Math.min(children.length - 1, Math.floor(step.at * children.length))];
+    if (!$isMentionNode(chip)) return undefined;
+    const offset = Math.floor(step.inside * (chip.getTextContentSize() + 1));
+    const draft = readEditorDraft(editor.getEditorState()), span = draft.mentions[$getRoot().getAllTextNodes().filter($isMentionNode).indexOf(chip)], points = Array.from(draft.text);
     const at = offset * 2 < chip.getTextContentSize() ? span.start : span.start + span.length;
     return [...points.slice(0, at), "X", ...points.slice(at)].join("");
   });
+}
+
+/** What a move of text within the box must leave, worked out from the text alone: the same characters, a chip whole, nothing inside a chip. */
+function expectedAfterMove(editor: LexicalEditor, step: {from: number; to: number; at: number; copy: boolean}): {text: string; chips: number} {
+  const draft = readEditorDraft(editor.getEditorState()), points = Array.from(draft.text), size = points.length;
+  let from = Math.min(Math.round(step.from * size), Math.round(step.to * size)), to = Math.max(Math.round(step.from * size), Math.round(step.to * size)), at = Math.round(step.at * size);
+  for (const span of draft.mentions) {
+    const end = span.start + span.length;
+    if (span.start < from && from < end) from = span.start;
+    if (span.start < to && to < end) to = end;
+    if (span.start < at && at < end) at = at - span.start < end - at ? span.start : end;
+  }
+  const chipsIn = draft.mentions.filter(span => span.start >= from && span.start + span.length <= to).length;
+  if (from === to || (!step.copy && at >= from && at <= to)) return {text: draft.text, chips: draft.mentions.length};
+  const moved = points.slice(from, to), rest = step.copy ? points : [...points.slice(0, from), ...points.slice(to)];
+  const place = !step.copy && at > to ? at - (to - from) : at;
+  return {text: [...rest.slice(0, place), ...moved, ...rest.slice(place)].join(""), chips: draft.mentions.length + (step.copy ? chipsIn : 0)};
 }
 
 const snapshot = (editor: LexicalEditor) => editor.read(() => {
@@ -132,11 +155,19 @@ async function run(start: Start, steps: readonly Step[]): Promise<string | undef
   for (let index = 0; index < steps.length; index++) {
     const step = steps[index], before = snapshot(editor);
     const expected = step.kind === "drop" ? expectedAfterDrop(editor, step) : undefined;
+    const expectedMove = step.kind === "move" ? expectedAfterMove(editor, step) : undefined;
+    const pickable = step.kind === "pick" ? editor.read(() => { const found = $triggerAtCaret(); return !!found && found.kind === (step.channel ? "channel" : "member"); }) : false;
+    const chipsBefore = editor.read(() => $getRoot().getAllTextNodes().filter($isMentionNode).length);
     await apply(editor, step);
     const where = `after step ${index + 1} ${JSON.stringify(step)}`;
     const broken = violation(editor);
     if (broken) return `${where}: ${broken}`;
     if (expected !== undefined && readText(editor) !== expected) return `${where}: a drop aimed inside a chip didn't go to its edge: ${JSON.stringify(readText(editor))} instead of ${JSON.stringify(expected)}`;
+    if (expectedMove) {
+      const draft = readEditorDraft(editor.getEditorState());
+      if (draft.text !== expectedMove.text || draft.mentions.length !== expectedMove.chips) return `${where}: a move of text gave ${JSON.stringify(draft.text)} with ${draft.mentions.length} chips instead of ${JSON.stringify(expectedMove.text)} with ${expectedMove.chips}`;
+    }
+    if (pickable && editor.read(() => $getRoot().getAllTextNodes().filter($isMentionNode).length) !== chipsBefore + 1) return `${where}: picking from the list didn't make a chip`;
     if (step.kind === "enter" && step.alt && snapshot(editor) !== before) return `${where}: Alt+Enter changed the box`;
   }
   return undefined;
@@ -156,7 +187,7 @@ const startArb: fc.Arbitrary<Start> = fc.array(fc.tuple(plainBit, chipBit), {min
   return {text: text + tail, mentions};
 }));
 
-const unit = fc.double({min: 0, max: 1, noNaN: true});
+const unit = fc.integer({min: 0, max: 1000}).map(value => value / 1000);
 const typedChar = fc.constantFrom("p", "m", "P", "M", " ", ",", ".", "@", "#", "a", "(", "B", "o", "b", "d", "e", "s", "i", "g", "n", "t", "h", "\u00e9");
 const typedWord = fc.constantFrom("@pm", "@PM", "@Bob", "@bob the go dev", "@Pat", "#design", "#Design", "@nobody");
 const stepArb: fc.Arbitrary<Step> = fc.oneof(
@@ -168,7 +199,8 @@ const stepArb: fc.Arbitrary<Step> = fc.oneof(
   {arbitrary: fc.tuple(unit, unit).map(([at, inside]): Step => ({kind: "caret", at, inside})), weight: 3},
   {arbitrary: fc.tuple(unit, unit).map(([from, to]): Step => ({kind: "select", from, to})), weight: 2},
   {arbitrary: fc.constantFrom("@pm ", "x\ny", "#design, ", "@Bob the Go Dev", "plain").map((text): Step => ({kind: "insert", text})), weight: 2},
-  {arbitrary: fc.tuple(unit, unit).map(([chip, inside]): Step => ({kind: "drop", chip, inside})), weight: 2},
+  {arbitrary: fc.tuple(unit, unit).map(([at, inside]): Step => ({kind: "drop", at, inside})), weight: 3},
+  {arbitrary: fc.tuple(unit, unit, unit, fc.boolean()).map(([from, to, at, copy]): Step => ({kind: "move", from, to, at, copy})), weight: 3},
   {arbitrary: fc.tuple(fc.boolean(), fc.nat(5)).map(([channel, item]): Step => ({kind: "pick", channel, item})), weight: 2},
   {arbitrary: fc.constant<Step>({kind: "undo"}), weight: 3},
   {arbitrary: fc.constant<Step>({kind: "redo"}), weight: 2},
@@ -177,7 +209,8 @@ const sequenceArb = fc.array(stepArb, {minLength: 1, maxLength: 30});
 
 /** Failures the model found, shrunk, kept as fixed cases, and the shapes reviewers found by hand. */
 const fixedCases: Array<{name: string; start: Start; steps: Step[]}> = [
-  {name: "a drop aimed inside a chip goes to its edge", start: {text: "Ask @PM, ok", mentions: [{start: 4, length: 3, kind: "member", id: "pm"}]}, steps: [{kind: "drop", chip: 0, inside: 0.5}]},
+  {name: "a drop aimed inside a chip goes to its edge", start: {text: "Ask @PM, ok", mentions: [{start: 4, length: 3, kind: "member", id: "pm"}]}, steps: [{kind: "drop", at: 0.5, inside: 0.5}]},
+  {name: "text dragged within the box onto a chip lands at its edge, whole", start: {text: "Ask @PM, trailing", mentions: [{start: 4, length: 3, kind: "member", id: "pm"}]}, steps: [{kind: "move", from: 9 / 17, to: 17 / 17, at: 5 / 17, copy: false}]},
   {name: "a name before a typed line break becomes a chip, and Undo returns it as typed", start: {text: "", mentions: []}, steps: [{kind: "type", text: "@pm"}, {kind: "lineBreak"}, {kind: "undo"}, {kind: "redo"}]},
   {name: "Alt+Enter changes nothing, even after an exact name", start: {text: "", mentions: []}, steps: [{kind: "type", text: "@pm"}, {kind: "enter", shift: false, ctrl: false, alt: true}]},
   {name: "undo after a conversion and redo over a chip", start: {text: "", mentions: []}, steps: [{kind: "type", text: "@pm"}, {kind: "type", text: ","}, {kind: "undo"}, {kind: "redo"}, {kind: "undo"}, {kind: "undo"}, {kind: "redo"}]},
@@ -197,6 +230,24 @@ describe("a model of editing the message box (every step keeps the chips whole)"
       expect(readText(editor).startsWith("@pm"), JSON.stringify(finish)).toBe(true);
       expect(readText(editor).length, JSON.stringify(finish)).toBe(4);
     }
+  });
+
+  it("restores a chip whose text or mode an update altered", async () => {
+    const editor = headlessEditor({text: "Hi @PM", mentions: [{start: 3, length: 3, kind: "member", id: "pm"}]});
+    editor.update(() => { const chip = $getRoot().getAllTextNodes().filter($isMentionNode)[0]; chip.setTextContent("@PMxx").setMode("normal"); }, {discrete: true});
+    await Promise.resolve();
+    editor.read(() => { const chip = $getRoot().getAllTextNodes().filter($isMentionNode)[0]; expect(chip.getTextContent()).toBe("@PM"); expect(chip.getMode()).toBe("token"); });
+  });
+
+  it("picks from the list, then Undo and Redo move the chip away and back", async () => {
+    const editor = headlessEditor({text: "", mentions: []});
+    const chips = () => editor.read(() => $getRoot().getAllTextNodes().filter($isMentionNode).map(node => node.getTextContent()));
+    for (const step of [{kind: "type", text: "@Pa"}, {kind: "pick", channel: false, item: 1}] as Step[]) await apply(editor, step);
+    expect(chips()).toEqual(["@Pat"]);
+    await apply(editor, {kind: "undo"});
+    expect(chips()).toEqual([]);
+    await apply(editor, {kind: "redo"});
+    expect(chips()).toEqual(["@Pat"]);
   });
 
   it("holds after every step of 2,000 random sequences of 1 to 30 steps from 0 to 3 chips, with a failure shrunk to its smallest sequence", async () => {

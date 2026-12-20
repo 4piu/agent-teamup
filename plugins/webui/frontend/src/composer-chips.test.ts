@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {buildNameTable, draftToLines, linesToDraft, nameReadBackBytes, readBackName, triggerBefore} from "./composer-chips";
+import {buildNameTable, moveRange, draftToLines, linesToDraft, nameReadBackBytes, readBackName, triggerBefore} from "./composer-chips";
 import type {DraftMention} from "./mentions";
 
 const member = (start: number, length: number, id = "pm"): DraftMention => ({start, length, kind: "member", id});
@@ -93,5 +93,29 @@ describe("where the mention list opens", () => {
   it("doesn't open for a run that follows a chip, where its first character is the sign", () => {
     expect(triggerBefore("@P", false)).toBeUndefined();
     expect(triggerBefore(" @P", false)).toEqual({signAt: 1, kind: "member", query: "P"});
+  });
+});
+
+describe("moving or copying a range of the draft", () => {
+  const draft = {text: "Ask @PM, then #design ok", mentions: [member(4, 3), {start: 14, length: 7, kind: "channel" as const, id: "d"}]};
+  it("moves plain text to a place before or after a chip and shifts the spans", () => {
+    expect(moveRange(draft, 22, 24, 0, false)).toEqual({text: "okAsk @PM, then #design ", mentions: [member(6, 3), {start: 16, length: 7, kind: "channel", id: "d"}], caret: 2});
+    expect(moveRange(draft, 0, 4, 24, false).text).toBe("@PM, then #design okAsk ");
+  });
+  it("moves a chip with its span, and covers the whole chip when the range cuts one", () => {
+    const moved = moveRange(draft, 5, 9, 24, false);
+    expect(moved.text).toBe("Ask then #design ok@PM, ");
+    expect(moved.mentions).toEqual([{start: 9, length: 7, kind: "channel", id: "d"}, member(19, 3)]);
+  });
+  it("puts a target inside a chip at the chip's nearer edge, never inside", () => {
+    expect(moveRange(draft, 22, 24, 5, false).text).toBe("Ask ok@PM, then #design ");
+    expect(moveRange(draft, 22, 24, 6, false).text).toBe("Ask @PMok, then #design ");
+    expect(moveRange(draft, 22, 24, 6, false).mentions[0]).toEqual(member(4, 3));
+  });
+  it("leaves a range dropped onto itself, and copies without removing", () => {
+    expect(moveRange(draft, 4, 7, 5, false)).toMatchObject({text: draft.text, mentions: draft.mentions});
+    const copied = moveRange(draft, 4, 7, 24, true);
+    expect(copied.text).toBe("Ask @PM, then #design ok@PM");
+    expect(copied.mentions).toEqual([member(4, 3), {start: 14, length: 7, kind: "channel", id: "d"}, member(24, 3)]);
   });
 });
