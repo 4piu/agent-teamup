@@ -151,14 +151,22 @@ for (const theme of ["light", "dark"] as const) {
       results.inputDefaults = await inputDefaults(box);
       await capture("idle");
 
-      for (const [text, direction] of [["مرحبا English", "rtl"], ["English مرحبا", "ltr"], ["مرحبا again", "rtl"], ["123\nمرحبا English", "rtl"]]) {
+      const directionCases = [
+        ["مرحبا English", "rtl"],
+        ["English مرحبا", "ltr"],
+        ["مرحبا again", "rtl"],
+        ["123\nمرحبا English", "rtl"],
+        ["𞤀 English", "rtl"],
+        ["\u061CEnglish", "rtl"],
+      ];
+      for (const [text, direction] of directionCases) {
         await box.fill(text);
         await expectComposerText(box, text);
         const value = await box.evaluate(node => ({
           direction: getComputedStyle(node).direction,
           pinnedDescendant: node.querySelector('[dir="ltr"], [dir="rtl"]')?.getAttribute("dir") ?? null,
         }));
-        expect.soft(value, text).toEqual({direction, pinnedDescendant: null});
+        expect.soft(value, JSON.stringify(text)).toEqual({direction, pinnedDescendant: null});
         results[`direction: ${text}`] = value;
       }
 
