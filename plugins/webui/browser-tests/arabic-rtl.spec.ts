@@ -329,14 +329,12 @@ test.describe("RTL behavior", () => {
     test.skip(info.project.name !== "desktop", "content direction is viewport independent");
     await openArabic(page);
     // Rows leave and re-enter the virtual window, and a node outside it has no layout box and an empty computed
-    // direction. So wait for a seeded English message (msg_NNN) to be attached and laid out (readiness is the only
-    // thing retried), then read that same node's dir and computed direction in one synchronous step. The probes
-    // live in their own attached container, not inside a message paragraph.
+    // direction. So wait for the seeded English message msg_079 (the newest, shown at the bottom) to be attached and
+    // laid out (readiness is the only thing retried), then read that same node's dir and computed direction in one
+    // synchronous step. The probes live in their own attached container, not inside a message paragraph.
     const handle = await page.waitForFunction(() => {
-      const laidOut = [...document.querySelectorAll<HTMLElement>('li[data-message-id^="msg_"] .message-content p')]
-        .filter(item => item.isConnected && item.getClientRects().length && /^msg_\d{3}$/.test(item.closest("li")?.getAttribute("data-message-id") ?? ""));
-      const message = laidOut.at(-1);
-      if (!message) return null;
+      const message = document.querySelector<HTMLElement>('li[data-message-id="msg_079"] .message-content p');
+      if (!message || !message.isConnected || !message.getClientRects().length) return null;
       const probes = document.createElement("div");
       document.body.append(probes);
       const arabic = document.createElement("p"); arabic.dir = "auto"; arabic.textContent = "مرحبا English";
