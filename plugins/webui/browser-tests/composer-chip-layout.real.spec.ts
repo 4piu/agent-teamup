@@ -17,9 +17,14 @@ test("plain text, the mention picker and chip states fit the composer at every w
     const chip = box.locator(".mention-chip");
     await expect(box).toHaveAttribute("id", "composer-text");
     await expect(box).toHaveAttribute("aria-multiline", "true");
-    const hint = await box.getAttribute("aria-describedby");
-    expect(hint).toBeTruthy();
-    for (const id of hint!.split(/\s+/)) await expect(page.locator(`[id="${id}"]`)).not.toBeEmpty();
+    const touchOnly = await page.evaluate(() => matchMedia("(not (any-pointer: fine)) and (any-hover: none)").matches);
+    if (touchOnly) {
+      await expect(box).not.toHaveAttribute("aria-describedby", /.+/);
+      await expect(page.locator("#composer-keys")).toHaveCount(0);
+    } else {
+      await expect(box).toHaveAttribute("aria-describedby", "composer-keys");
+      await expect(page.locator("#composer-keys")).not.toBeEmpty();
+    }
     const closePicker = async () => {
       await box.press("Escape");
       await expect(memberChoices(page)).toHaveCount(0);
