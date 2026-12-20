@@ -13,7 +13,6 @@ test("plain text, the mention picker and chip states fit the composer at every w
     const {id: roomMemberID} = await room.agent("PM");
     await room.pair(page);
     const box = editor(page);
-    const composer = page.locator(".composer");
     const chip = box.locator(".mention-chip");
     await expect(box).toHaveAttribute("id", "composer-text");
     await expect(box).toHaveAttribute("aria-multiline", "true");
@@ -40,7 +39,9 @@ test("plain text, the mention picker and chip states fit the composer at every w
           const results = await new AxeBuilder({page}).include(".composer")
             .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag22aa"]).analyze();
           expect(results.violations, name).toEqual([]);
-          await info.attach(name, {body: await composer.screenshot(), contentType: "image/png"});
+          // The visual review uses the shipping capture set. Keep the
+          // scan result here without injecting screenshot styles.
+          await info.attach(name, {body: JSON.stringify(results.violations), contentType: "application/json"});
         }
       }
     };
