@@ -645,9 +645,8 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 .composer-editor { white-space: pre-wrap; overflow-wrap: break-word; /* the editor sets word-break inline; a text box breaks only at spaces and overlong words */ word-break: normal !important; overflow-y: auto; position: relative; display: block; cursor: text; }
 .composer-editor[aria-disabled="true"] { opacity: .5; }
 .composer-editor .composer-paragraph { margin: 0; }
-.composer-editor[data-empty]::before { content: attr(data-placeholder); position: absolute; inset: 0; box-sizing: border-box; padding: inherit; border: inherit; border-color: transparent; color: var(--muted-foreground); pointer-events: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-/* In forced colours Chromium draws a text box's placeholder in GrayText; WebKit leaves it in the kit's muted colour. */
-@media (forced-colors: active) { @supports (-webkit-app-region: drag) { .composer-editor[data-empty]::before { color: GrayText; } } }
+.composer-editor[data-empty]::before { content: attr(data-placeholder); position: absolute; inset: 0; box-sizing: border-box; padding: inherit; border-width: inherit; border-style: inherit; border-color: transparent; color: var(--muted-foreground); pointer-events: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@media (forced-colors: active) { .composer-editor[data-empty]::before { color: GrayText; } }
 .composer-chip.mention-chip { cursor: inherit; font-weight: 600; }
 .composer-chip[data-selected] { outline: 2px solid var(--primary); outline-offset: 0; }
 .recipients-field {
