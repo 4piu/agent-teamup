@@ -9,7 +9,7 @@ const seed = "x".repeat(4095 - mentions.length) + " " + mentions;
 const keys = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwx";
 const timingPath = process.env.TEAMUP_COMPOSER_TIMING_BASELINE;
 const pairNumber = Number(process.env.TEAMUP_COMPOSER_TIMING_PAIR);
-const pairCount = 5;
+const pairCount = 10;
 const timingTolerance = 1.10;
 const recordMain = process.env.TEAMUP_COMPOSER_TIMING_MODE === "record";
 const editor = (page: Page) => page.getByRole("textbox", {name: "Message", exact: true});
@@ -18,7 +18,7 @@ type TimingSample = {head: "main" | "candidate"; total: number};
 
 async function recordTimingSample(path: string, total: number) {
   expect(Number.isInteger(pairNumber) && pairNumber >= 1 && pairNumber <= pairCount,
-    "the timing session specifies a pair from 1 to 5").toBe(true);
+    `the timing session specifies a pair from 1 to ${pairCount}`).toBe(true);
   const previousRuns = (pairNumber - 1) * 2 + (recordMain ? 0 : 1);
   const samples: TimingSample[] = previousRuns === 0 ? [] : JSON.parse(await readFile(path, "utf8"));
   expect(samples.map(sample => sample.head), "main and candidate alternate within the same timing session")
@@ -27,10 +27,13 @@ async function recordTimingSample(path: string, total: number) {
   await writeFile(path, JSON.stringify(samples));
 
   if (samples.length === pairCount * 2) {
-    const median = (head: TimingSample["head"]) =>
-      samples.filter(sample => sample.head === head).map(sample => sample.total).sort((a, b) => a - b)[Math.floor(pairCount / 2)]!;
+    const median = (head: TimingSample["head"]) => {
+      const sorted = samples.filter(sample => sample.head === head).map(sample => sample.total).sort((a, b) => a - b);
+      const middle = sorted.length / 2;
+      return (sorted[middle - 1]! + sorted[middle]!) / 2;
+    };
     const main = median("main"), candidate = median("candidate");
-    expect.soft(candidate, `median of five candidate timings (${candidate} ms) is within 10% of main (${main} ms)`)
+    expect.soft(candidate, `median of ${pairCount} candidate timings (${candidate} ms) is within 10% of main (${main} ms)`)
       .toBeLessThanOrEqual(timingTolerance * main);
   }
 }
