@@ -124,7 +124,8 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   const [mention]=useState(()=>new MentionState());
   // The height the person dragged and the text it was dragged for: kept while the message box unmounts and returns, so a draft
   // cleared meanwhile also clears the height.
-  const composerSizing: ComposerSizing={height:useRef<number>(undefined),text:useRef<string>(undefined)};
+  const composerSizingRefs: ComposerSizing = useMemo(() => ({height: {current: undefined}, text: {current: undefined}}), []);
+  const composerSizing = composerSizingRefs;
   const mentionListID=useId();
   const mentionClosedAt=useRef<number|null>(null);
   const [composerForm,setComposerForm]=useState<HTMLFormElement|null>(null);
@@ -660,9 +661,16 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   // mentionCandidatesFor reads exactly these.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [self, rosterMembers, sidebar.order.members, channels]);
-  const chipLook = useCallback((kind: "member" | "channel", id: string) => kind === "member"
-    ? {self: id === self?.id, inactive: (memberByID.get(id)?.membership ?? "gone") !== "active"}
-    : {self: false, inactive: (channels.find(channel => channel.id === id)?.status ?? "gone") !== "active"}, [self, memberByID, channels]);
+  // Only what a chip shows decides its look: which members and channels are active. A status-only roster update changes neither.
+  const activeKey = useMemo(() => JSON.stringify([[...memberByID].filter(([, m]) => m.membership === "active").map(([id]) => id).sort(), channels.filter(c => c.status === "active").map(c => c.id).sort()]), [memberByID, channels]);
+  const selfID = self?.id;
+  const chipLook = useMemo(() => {
+    const [members, chans] = JSON.parse(activeKey) as [string[], string[]];
+    const activeMembers = new Set(members), activeChannels = new Set(chans);
+    return (kind: "member" | "channel", id: string) => kind === "member"
+      ? {self: id === selfID, inactive: !activeMembers.has(id)}
+      : {self: false, inactive: !activeChannels.has(id)};
+  }, [activeKey, selfID]);
   const receiptDisplay = useReadReceiptDisplay();
   const sendKey = useSendKey();
   const {apple, touchOnly} = useComposerKeyboard();
