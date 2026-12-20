@@ -1,5 +1,10 @@
 import {$getRoot, $getSelection, $isRangeSelection, type LexicalEditor} from "lexical";
 
+// jsdom has no layout: give ranges empty rectangles so the editor's scroll-into-view has something to read.
+const rangeProto = typeof Range === "undefined" ? undefined : Range.prototype as Partial<Range>;
+if (rangeProto && !rangeProto.getBoundingClientRect) rangeProto.getBoundingClientRect = () => new DOMRect();
+if (rangeProto && !rangeProto.getClientRects) rangeProto.getClientRects = () => [] as unknown as DOMRectList;
+
 /** The message box in a rendered page: the editable region, found by its role and name. */
 export const composerBox = (scope: ParentNode): HTMLElement | null => scope.querySelector<HTMLElement>('[role="textbox"][aria-label="Message"]');
 

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {describe, expect, it} from "vitest";
 import {$getRoot, $getSelection, $isRangeSelection, createEditor, type LexicalEditor} from "lexical";
-import {$caretOffset, $chipTypedName, $createMentionNode, $isMentionNode, $triggerAtCaret, $writeLines, MentionNode, readEditorDraft, replaceWithChip} from "./composer-editor";
+import {$caretOffset, $chipNameBeforeEnder, $chipTypedName, $createMentionNode, $isMentionNode, $triggerAtCaret, $writeLines, MentionNode, readEditorDraft, replaceWithChip} from "./composer-editor";
 import {buildNameTable, draftToLines} from "./composer-chips";
 import type {DraftMention} from "./mentions";
 
@@ -42,6 +42,22 @@ describe("a typed name becomes a chip", () => {
     expect(converted).toBe(true);
     expect(draft(editor)).toEqual({text: "Hi @PM,", mentions: [{start: 3, length: 3, kind: "member", id: "pm"}]});
     editor.read(() => { const selection = $getSelection(); expect($isRangeSelection(selection) && $caretOffset(selection.anchor)).toBe(7); });
+  });
+  it("converts after the ender was typed, with the listed name, keeping the ender and the caret after it", () => {
+    const editor = typeAtEnd("Ask @pm");
+    editor.update(() => { const selection = $getSelection(); if ($isRangeSelection(selection)) selection.insertText(","); }, {discrete: true});
+    expect(draft(editor)).toEqual({text: "Ask @pm,", mentions: []});
+    let converted = false;
+    editor.update(() => { converted = $chipNameBeforeEnder(names); }, {discrete: true});
+    expect(converted).toBe(true);
+    expect(draft(editor)).toEqual({text: "Ask @PM,", mentions: [{start: 4, length: 3, kind: "member", id: "pm"}]});
+    editor.read(() => { const selection = $getSelection(); expect($isRangeSelection(selection) && $caretOffset(selection.anchor)).toBe(8); });
+  });
+  it("places no caret in the page when a draft is written without one", () => {
+    const editor = createEditor({namespace: "test", nodes: [MentionNode], onError: error => { throw error; }});
+    editor.setRootElement(document.createElement("div"));
+    editor.update(() => $writeLines(draftToLines("Hi", []), false), {discrete: true});
+    editor.read(() => expect($getSelection()).toBeNull());
   });
   it("does nothing for a name that is only the start of another, or of nobody", () => {
     for (const text of ["Hi @Bob", "Hi @Pa", "Hi @nobody", "mail me@PM"]) {

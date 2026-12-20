@@ -9,8 +9,8 @@ import {PlainTextPlugin} from "@lexical/react/LexicalPlainTextPlugin";
 import {HistoryPlugin} from "@lexical/react/LexicalHistoryPlugin";
 import {LexicalErrorBoundary} from "@lexical/react/LexicalErrorBoundary";
 import {
-  $createLineBreakNode, $createParagraphNode, $createTextNode, $getRoot, $getSelection, $isLineBreakNode, $isParagraphNode, $isRangeSelection, $isTextNode,
-  CLEAR_HISTORY_COMMAND, COMMAND_PRIORITY_HIGH, INSERT_LINE_BREAK_COMMAND, KEY_DOWN_COMMAND, PASTE_COMMAND, SELECTION_CHANGE_COMMAND,
+  $createLineBreakNode, $createParagraphNode, $createTextNode, $getNearestNodeFromDOMNode, $getRoot, $getSelection, $isElementNode, $isLineBreakNode, $isParagraphNode, $isRangeSelection, $isTextNode,
+  CLEAR_HISTORY_COMMAND, COMMAND_PRIORITY_HIGH, HISTORY_PUSH_TAG, INSERT_LINE_BREAK_COMMAND, KEY_DOWN_COMMAND, PASTE_COMMAND, PASTE_TAG, SELECTION_CHANGE_COMMAND,
   TextNode, type EditorConfig, type EditorState, type LexicalEditor, type LexicalNode, type NodeKey, type PointType, type SerializedTextNode, type Spread,
 } from "lexical";
 import {cn} from "cn";
@@ -71,7 +71,8 @@ function $readLines(): Line[] {
 }
 export const readEditorDraft = (state: EditorState): {text: string; mentions: DraftMention[]} => state.read(() => linesToDraft($readLines()));
 
-export function $writeLines(lines: readonly Line[]): void {
+/** Replaces the content; the caret goes to its end only when asked, since placing a caret in the page moves focus into the box. */
+export function $writeLines(lines: readonly Line[], select = true): void {
   const root = $getRoot().clear(), paragraph = $createParagraphNode();
   lines.forEach((line, index) => {
     if (index > 0) paragraph.append($createLineBreakNode());
@@ -81,7 +82,7 @@ export function $writeLines(lines: readonly Line[]): void {
     }
   });
   root.append(paragraph);
-  paragraph.selectEnd();
+  if (select) paragraph.selectEnd();
 }
 
 const sameMentions = (a: readonly DraftMention[], b: readonly DraftMention[]) =>
@@ -133,8 +134,35 @@ export function $chipTypedName(names: NameTable, typed = ""): boolean {
   return true;
 }
 
-/** Replaces the characters [from, to) of a plain run with a chip, then `after`, and puts the caret after them. */
-export function replaceWithChip(node: TextNode, from: number, to: number, label: string, kind: MentionKind, id: string, after: string): void {
+/** Whether the plain text before the caret ends in a name that names exactly one member or channel. */
+export function $typedNameBeforeCaret(names: NameTable): boolean {
+  const selection = $getSelection();
+  if (!$isRangeSelection(selection) || !selection.isCollapsed() || selection.anchor.type !== "text") return false;
+  const node = selection.anchor.getNode();
+  if (!$isTextNode(node) || $isMentionNode(node)) return false;
+  const previous = node.getPreviousSibling();
+  const read = readBackName(node.getTextContent().slice(0, selection.anchor.offset), previous === null || $isLineBreakNode(previous));
+  return !!read && !!names.resolve(read.kind, read.name);
+}
+
+/** After a name ender was typed: the name before it, as a chip, with the ender kept after it and the caret after that. Returns whether it did. */
+export function $chipNameBeforeEnder(names: NameTable): boolean {
+  const selection = $getSelection();
+  if (!$isRangeSelection(selection) || !selection.isCollapsed() || selection.anchor.type !== "text") return false;
+  const node = selection.anchor.getNode();
+  if (!$isTextNode(node) || $isMentionNode(node)) return false;
+  const offset = selection.anchor.offset, text = node.getTextContent();
+  if (offset < 1 || !nameEnders.includes(text[offset - 1])) return false;
+  const previous = node.getPreviousSibling();
+  const read = readBackName(text.slice(0, offset - 1), previous === null || $isLineBreakNode(previous));
+  const found = read && names.resolve(read.kind, read.name);
+  if (!read || !found) return false;
+  replaceWithChip(node, read.signAt, offset - 1, `${signOf(read.kind)}${found.name}`, read.kind, found.id, "", 1);
+  return true;
+}
+
+/** Replaces the characters [from, to) of a plain run with a chip, then `after`, and puts the caret after them (or `tailCaret` characters into the text that follows). */
+export function replaceWithChip(node: TextNode, from: number, to: number, label: string, kind: MentionKind, id: string, after: string, tailCaret = 0): void {
   const parts = node.splitText(...[from, to].filter(at => at > 0 && at < node.getTextContentSize()));
   const target = parts[from > 0 ? 1 : 0];
   const chip = $createMentionNode(label, kind, id);
@@ -144,7 +172,7 @@ export function replaceWithChip(node: TextNode, from: number, to: number, label:
     const text = $createTextNode(after);
     chip.insertAfter(text);
     text.select(after.length, after.length);
-  } else if (tail && tail !== target) tail.select(0, 0);
+  } else if (tail && tail !== target) tail.select(tailCaret, tailCaret);
   else { const parent = chip.getParentOrThrow(), next = chip.getIndexWithinParent() + 1; parent.select(next, next); }
 }
 
@@ -188,7 +216,7 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
   const config = useMemo(() => ({
     namespace: "composer", theme, nodes: [MentionNode], editable: !props.readOnly && !props.disabled,
     onError: (error: Error) => { throw error; },
-    editorState: () => $writeLines(draftToLines(initialDraft.current?.text ?? "", initialDraft.current?.mentions ?? [])),
+    editorState: () => $writeLines(draftToLines(initialDraft.current?.text ?? "", initialDraft.current?.mentions ?? []), false),
   // the editor is made once; later changes reach it through the plugin below.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
@@ -230,7 +258,7 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
     const changedChannel = channel.current !== channelID;
     channel.current = channelID;
     if (current.text === text && sameMentions(current.mentions, mentions) && !changedChannel) return;
-    if (!(current.text === text && sameMentions(current.mentions, mentions))) editor.update(() => $writeLines(draftToLines(text, mentions)), {discrete: true, tag: "external-draft"});
+    if (!(current.text === text && sameMentions(current.mentions, mentions))) editor.update(() => $writeLines(draftToLines(text, mentions), editor.getRootElement() === document.activeElement), {discrete: true, tag: "external-draft"});
     editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
   }, [editor, channelID, text, mentions]);
 
@@ -287,6 +315,8 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
   useEffect(() => editor.registerCommand(KEY_DOWN_COMMAND, (event: KeyboardEvent) => {
     const now = live.current;
     if (now.readOnly || now.disabled) { if (event.key === "Enter") event.preventDefault(); return event.key === "Enter"; }
+    // Keys that belong to an input method's composition are its own: nothing here acts on them.
+    if (event.isComposing || event.keyCode === 229) return true;
     const {open, token, index} = now.mention.get();
     if (open && token) {
       const candidates = now.candidatesFor(token);
@@ -311,7 +341,7 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
       isComposing: event.isComposing || event.keyCode === 229}, now.sendKey);
     if (action === "send") { event.preventDefault(); if (now.canSubmit) now.onSubmit(); return true; }
     // A line break typed after a name ends it, as a space does.
-    if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) editor.update(() => { $chipTypedName(now.names); }, {discrete: true});
+    if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) editor.update(() => { $chipTypedName(now.names); }, {discrete: true, tag: HISTORY_PUSH_TAG});
     if (action === "newline") { event.preventDefault(); editor.dispatchCommand(INSERT_LINE_BREAK_COMMAND, false); return true; }
     return false;
   }, COMMAND_PRIORITY_HIGH), [editor]);
@@ -332,13 +362,47 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
     if (!root) return;
     const typed = (event: InputEvent) => {
       if (event.inputType !== "insertText" || event.isComposing || !event.data || event.data.length !== 1 || !nameEnders.includes(event.data)) return;
-      let converted = false;
-      editor.update(() => { converted = $chipTypedName(live.current.names, event.data!); }, {discrete: true});
-      // the typed character was written after the chip with it, so the browser doesn't insert it again.
-      if (converted) { event.preventDefault(); event.stopImmediatePropagation(); }
+      const names = live.current.names;
+      // The character is typed as usual, so Undo returns the name exactly as typed, with it; the chip is a step of its own.
+      if (!editor.getEditorState().read(() => $typedNameBeforeCaret(names))) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      editor.update(() => { const selection = $getSelection(); if ($isRangeSelection(selection)) selection.insertText(event.data!); }, {discrete: true});
+      editor.update(() => { $chipNameBeforeEnder(names); }, {discrete: true, tag: HISTORY_PUSH_TAG});
     };
     root.addEventListener("beforeinput", typed, true);
     return () => root.removeEventListener("beforeinput", typed, true);
+  }, [editor]);
+
+  // Text dropped from outside the box is plain text, exactly as dragged: WebKit would otherwise turn a trailing space into a
+  // no-break space. A drag within the box, and dropped files, are left to the browser and the page.
+  useEffect(() => {
+    const root = editor.getRootElement();
+    if (!root) return;
+    let inside = false;
+    const started = () => { inside = true; };
+    const ended = () => { inside = false; };
+    const dropped = (event: DragEvent) => {
+      const transfer = event.dataTransfer;
+      if (inside || !transfer || transfer.files.length > 0 || !transfer.types.includes("text/plain")) return;
+      const text = transfer.getData("text/plain");
+      const doc = root.ownerDocument as Document & {caretPositionFromPoint?: (x: number, y: number) => {offsetNode: Node; offset: number} | null};
+      const position = doc.caretPositionFromPoint?.(event.clientX, event.clientY);
+      const at = position ? {container: position.offsetNode, offset: position.offset} : (() => { const range = doc.caretRangeFromPoint?.(event.clientX, event.clientY); return range ? {container: range.startContainer, offset: range.startOffset} : null; })();
+      if (!at || !root.contains(at.container)) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      if (live.current.readOnly || live.current.disabled || !text) return;
+      editor.update(() => {
+        const node = $getNearestNodeFromDOMNode(at.container);
+        if (!node || !($isTextNode(node) || $isElementNode(node))) return;
+        node.select(at.offset, at.offset);
+        const selection = $getSelection();
+        if ($isRangeSelection(selection)) selection.insertRawText(text);
+      }, {discrete: true, tag: PASTE_TAG});
+    };
+    root.addEventListener("dragstart", started, true);
+    root.ownerDocument.addEventListener("dragend", ended, true);
+    root.addEventListener("drop", dropped, true);
+    return () => { root.removeEventListener("dragstart", started, true); root.ownerDocument.removeEventListener("dragend", ended, true); root.removeEventListener("drop", dropped, true); };
   }, [editor]);
 
   // A chip's look follows the member or channel it names.
