@@ -655,12 +655,18 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   const mentionCandidatesFor = (token: MentionToken) => token?.kind === "member"
     ? filterMentions(effectiveOrder([...(self ? [self] : []), ...rosterMembers], sidebar.order.members).map(member => ({id:member.id,name:member.display_name,kind:member.kind})), token.query)
     : filterMentions(channelOrder.sorted(channels).map(channel => ({id:channel.id,name:channel.name,kind:"channel"})), token?.query??"");
-  // The names a typed mention is matched against: rebuilt when the members or channels change, never per keystroke.
-  const mentionNames = useMemo(() => buildNameTable({
+  // The names a typed mention is matched against: rebuilt when the members or channels change, never per keystroke, and kept as the same
+  // object while the candidates themselves are equal (a status-only roster update replaces the members but not one name).
+  const mentionCandidates = useMemo(() => ({
     member: mentionCandidatesFor({start: 0, kind: "member", query: ""}), channel: mentionCandidatesFor({start: 0, kind: "channel", query: ""}),
   // mentionCandidatesFor reads exactly these.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [self, rosterMembers, sidebar.order.members, channels]);
+  const mentionKey = useMemo(() => JSON.stringify(mentionCandidates), [mentionCandidates]);
+  const mentionNames = useMemo(() => buildNameTable(mentionCandidates),
+  // The key stands for the candidates' content.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [mentionKey]);
   // Only what a chip shows decides its look: which members and channels are active. A status-only roster update changes neither.
   const activeKey = useMemo(() => JSON.stringify([[...memberByID].filter(([, m]) => m.membership === "active").map(([id]) => id).sort(), channels.filter(c => c.status === "active").map(c => c.id).sort()]), [memberByID, channels]);
   const selfID = self?.id;
