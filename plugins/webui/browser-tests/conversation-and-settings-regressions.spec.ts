@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {openSettings as openRoomSettings} from "./phone-controls";
 import AxeBuilder from "./axe";
 import {expect, test, type APIRequestContext, type Page} from "./csp-test";
@@ -195,7 +196,7 @@ test("after a lost send's Retry is admitted the recipients return to the channel
   await retry.click();
   await expect(retry).toHaveCount(0);
   await expect(chips).toHaveText(["Everyone in # global"]);
-  await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveValue("");
+  await expectComposerText(page.getByRole("textbox", {name: "Message", exact: true}), "");
 });
 
 test("a channel-dialog save error, a plugin action error and a plugin-list read error can each be dismissed", async ({page}) => {

@@ -1,3 +1,4 @@
+import {composerSelection, expectComposerText} from "./composer-editor-helpers";
 import {createHash} from "node:crypto";
 import {fileURLToPath} from "node:url";
 import {openPaired, expectPageConnected} from "./auth-helpers";
@@ -121,10 +122,10 @@ for (const width of [1440, 900, 390]) {
             await message.click();
             await expect(memberCard(page)).toHaveCount(0);
             await expect(chips).toHaveText([target.name]);
-            await expect(composer).toHaveValue(draftText);
+            await expectComposerText(composer, draftText);
             await expect(attachment).toBeVisible();
             await expect(composer).toBeFocused();
-            await expect.poll(() => composer.evaluate((box: HTMLTextAreaElement) => [box.selectionStart, box.selectionEnd])).toEqual([draftText.length, draftText.length]);
+            await expect.poll(() => composerSelection(composer)).toEqual([draftText.length, draftText.length]);
 
             const attempts = async () => (await request.get(`${mock}/test/message-attempts`)).json();
             expect(await attempts()).toMatchObject({admissions: 0, attempts: []});
@@ -199,7 +200,7 @@ test("the scratch room admits the addressed draft with its file", async ({page},
     const card = await openMemberCard(page, personRow(page, target.name));
     await card.getByRole("button", {name: `Message ${target.name}`, exact: true}).click();
     await expect(chips).toHaveText([target.name]);
-    await expect(composer).toHaveValue(draftText);
+    await expectComposerText(composer, draftText);
     await expect(page.getByRole("button", {name: "Remove draft attachment notes.txt", exact: true})).toBeVisible();
     await expect(composer).toBeFocused();
     expect(posts).toHaveLength(0);

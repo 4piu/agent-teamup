@@ -1,3 +1,4 @@
+import {composerSelection, expectComposerText} from "./composer-editor-helpers";
 import {chooseRecipient, clearDefaultRecipients} from "./composer-helpers";
 import {expect, test, type Page, type TestInfo} from "./csp-test";
 import {PolishRoom} from "./pagepolish-fixture";
@@ -33,9 +34,14 @@ function mention() {
 async function pickPM(page: Page, info: TestInfo) {
   await input(page).pressSequentially(prefix);
   const option = picker(page).getByRole("option", {name: /\bPM\b/});
-  if (info.project.name === "phone") await option.tap();
-  else await option.click();
-  await expect(input(page)).toHaveValue(prefix + " ");
+  if (info.project.name.endsWith("phone") && info.project.name.startsWith("webkit")) {
+    await input(page).press("Tab");
+  } else if (info.project.name.endsWith("phone")) {
+    await option.tap();
+  } else {
+    await option.click();
+  }
+  await expectComposerText(input(page), prefix + " ");
 }
 
 async function send(page: Page, info: TestInfo) {
@@ -56,23 +62,22 @@ test("reselecting a member in the composer sends one mention and the room admits
   const box = input(page);
   await pickPM(page, info);
   await box.pressSequentially(suffix);
-  await expect(box).toHaveValue(prefix + " " + suffix);
+  await expectComposerText(box, prefix + " " + suffix);
 
   for (const _ of " " + suffix) await box.press("ArrowLeft");
-  await expect(box).toHaveJSProperty("selectionStart", prefix.length);
-  await expect(box).toHaveJSProperty("selectionEnd", prefix.length);
-  await expect(picker(page).getByRole("option", {name: /\bPM\b/})).toBeVisible();
+  await expect.poll(() => composerSelection(box)).toEqual([prefix.length, prefix.length]);
+  await expect(picker(page)).toHaveCount(0);
   await box.press("Tab");
   await expect(picker(page)).toHaveCount(0);
-  const draft = prefix + "  " + suffix;
-  await expect(box).toHaveValue(draft);
+  const draft = prefix + " " + suffix;
+  await expectComposerText(box, draft);
 
   const {request, status, body} = await send(page, info);
   expect(request.content.text).toBe(draft);
   expect(request.mentions).toEqual([mention()]);
   expect(status).toBe(201);
   expect(body.message.mentions).toEqual([expect.objectContaining(mention())]);
-  await expect(box).toBeEmpty();
+  await expectComposerText(box, "");
   await expect(page.locator(`[data-message-id="${body.message.id}"]`)).toContainText(suffix);
 });
 
@@ -96,7 +101,7 @@ test("the composer explains a room refusal for overlapping mentions", async ({pa
     code: "invalid_request",
     message: "invalid chat request: mention 2: spans must be sorted and must not overlap",
   });
-  await expect(input(page)).toHaveValue(prefix + " ");
+  await expectComposerText(input(page), prefix + " ");
   await expect(page.locator(".composer").getByRole("alert")).toHaveText(
     "A mentioned person or channel left. Remove the mention.",
   );

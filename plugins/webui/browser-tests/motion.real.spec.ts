@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {test,expect,type Page} from "./csp-test";
 import {dirname,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -181,7 +182,7 @@ for(const width of [1440,390]) {
   const box=page.getByRole("textbox",{name:"Message",exact:true});
   // Type the seeded worker mention to exercise the keyboard input path.
   const mention="@popover-motion";
-  await expect(box).toHaveValue("");
+  await expectComposerText(box, "");
   await box.pressSequentially(mention);const suggestions=page.locator(".mention-picker");
   await expect(suggestions).toBeVisible();
   await suggestions.evaluate(el=>{(window as any).__popoverMotionSuggestion=el;return Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{})));});
@@ -207,7 +208,7 @@ for(const width of [1440,390]) {
   await expect(suggestions).toHaveCount(1);
   expect(Math.abs(continuity.after-continuity.before)).toBeLessThan(.25);
   // Record the setter-driven selection through a real typed key before the final single Escape.
-  await box.pressSequentially(mention.slice(-1));await expect(box).toHaveValue(mention);
+  await box.pressSequentially(mention.slice(-1));await expectComposerText(box, mention);
   await box.press("Escape");await expect(suggestions).toHaveCount(0);await box.fill("");
  });
  test(`live settings Fast Off System and persistence ${width}`,async({page},info)=>{

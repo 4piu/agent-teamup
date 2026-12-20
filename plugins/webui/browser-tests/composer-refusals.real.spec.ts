@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {chooseRecipient, clearDefaultRecipients} from "./composer-helpers";
 import {expect, test, type Page, type TestInfo} from "./csp-test";
 import {AGENT, PolishRoom} from "./pagepolish-fixture";
@@ -51,7 +52,7 @@ test("a restored draft names a deleted channel and explains how to fix the menti
   await page.getByRole("listbox", {name: "Channels to mention", exact: true})
     .getByRole("option", {name: /#mention-target/}).click();
   const draft = "Please review #mention-target";
-  await expect(input(page)).toHaveValue(draft + " ");
+  await expectComposerText(input(page), draft + " ");
   await expect.poll(() => page.evaluate(id => Object.entries(localStorage).some(([key, raw]) =>
     key.includes('"draft"') && JSON.parse(raw).mentions.some(
       (mention: {kind: string; id: string}) => mention.kind === "channel" && mention.id === id,
@@ -64,11 +65,11 @@ test("a restored draft names a deleted channel and explains how to fix the menti
     expect(deleted.status).toBe(200);
   });
   await page.reload();
-  await expect(input(page)).toHaveValue(draft + " ");
+  await expectComposerText(input(page), draft + " ");
   const {request, error} = await sendRefusal(page, info);
   expect(request.postDataJSON().mentions).toEqual([{start: 14, length: 15, kind: "channel", id: target.id}]);
   expect(error.message).toMatch(/^invalid chat request: mention 1 .* names no existing channel$/);
-  await expect(input(page)).toHaveValue(draft + " ");
+  await expectComposerText(input(page), draft + " ");
   await expect(refusal(page)).toHaveText("A mentioned person or channel left. Remove the mention.");
 });
 

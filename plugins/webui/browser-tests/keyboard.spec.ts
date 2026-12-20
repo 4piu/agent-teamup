@@ -38,7 +38,7 @@ async function focusedStop(page: Page): Promise<Stop | null> {
     let indicator = (style.outlineStyle !== "none" && Number.parseFloat(style.outlineWidth) > 0) || style.boxShadow !== "none";
     // / Alice's ruling: the phone textarea's visible ring is drawn
     // on its composer wrapper, rather than on the textarea itself.
-    if (!indicator && innerWidth <= 640 && element.matches("textarea#composer-text:focus-visible") && element.parentElement?.matches(".composer-box")) {
+    if (!indicator && innerWidth <= 640 && element.matches("#composer-text:focus-visible") && element.parentElement?.matches(".composer-box")) {
       const ring = getComputedStyle(element.parentElement, "::before");
       indicator = ring.content !== "none" && ring.visibility === "visible" && Number(ring.opacity) > 0
         && ring.outlineStyle !== "none" && Number.parseFloat(ring.outlineWidth) > 0

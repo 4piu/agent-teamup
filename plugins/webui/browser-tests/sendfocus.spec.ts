@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {expect, test, type Page} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 
@@ -24,7 +25,7 @@ test("refused Send returns focus to Message and keeps the draft", async ({page})
   await box.fill("Refused draft stays here");
   await page.getByRole("button", {name: "Send message", exact: true}).click();
   await expect(page.locator(".composer [role=alert]")).toBeVisible();
-  await expect(box).toHaveValue("Refused draft stays here");
+  await expectComposerText(box, "Refused draft stays here");
   await expect(box).toBeFocused();
 });
 
@@ -35,12 +36,12 @@ test("lost Send and its exact Retry each return focus to Message", async ({page,
   await page.getByRole("button", {name: "Send message", exact: true}).click();
   const retry = page.locator(".composer").getByRole("button", {name: "Retry", exact: true});
   await expect(retry).toBeVisible();
-  await expect(box).toHaveValue("Lost response exact draft");
+  await expectComposerText(box, "Lost response exact draft");
   // Keep both answer oracles observable on the failing base.
   await expect.soft(box, "focus after the lost answer").toBeFocused();
   await retry.click();
   await expect(retry).toHaveCount(0);
-  await expect(box).toHaveValue("");
+  await expectComposerText(box, "");
   await expect.soft(box, "focus after the admitted Retry").toBeFocused();
   const ledger = await (await request.get(`${mock}/test/message-attempts`)).json();
   expect(ledger.attempts).toHaveLength(2);
@@ -71,7 +72,7 @@ for (const answer of ["admitted", "refused", "lost"] as const) {
       await article.click();
       await expect(article).toBeFocused();
     } finally { release(); }
-    if (answer === "admitted") await expect(box).toHaveValue("");
+    if (answer === "admitted") await expectComposerText(box, "");
     else if (answer === "refused") await expect(page.locator(".composer [role=alert]")).toBeVisible();
     else await expect(page.locator(".composer").getByRole("button", {name: "Retry", exact: true})).toBeVisible();
     await paint(page);

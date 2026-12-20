@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {expect, test, type Page} from "./csp-test";
 import {firstVisibleArticle, useDemoHistory} from "./conversation-window";
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`, prefix = "/test-launch/";
@@ -71,7 +72,7 @@ for (const failure of ["getter","setItem"] as const) test(`explicit trusted entr
   for (const control of [page.locator(".composer"), page.getByRole("button", {name:"Send message",exact:true})]) {
     await expect(control).toBeVisible();const box = (await control.boundingBox())!;expect(box.y).toBeGreaterThanOrEqual(0);expect(box.y+box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
   }
-  await page.getByRole("button", {name:"Send message",exact:true}).click();await expect(text).toHaveValue("");
+  await page.getByRole("button", {name:"Send message",exact:true}).click();await expectComposerText(text, "");
 
   expect((await fixture(page.request)).view.clients).toHaveLength(1);
   await page.reload();await expect(page.getByRole("textbox", {name:"Enter code",exact:true})).toBeVisible();expect(new URL(page.url()).pathname).toBe(prefix);

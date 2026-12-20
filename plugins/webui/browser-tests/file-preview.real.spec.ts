@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {expect, test, type Locator, type Page} from "./csp-test";
 import {mediaFile, pdfFile, scanAttachmentLayout} from "./file-preview-fixture";
 import {AGENT, PolishRoom, sendWithFiles} from "./pagepolish-fixture";
@@ -216,7 +217,7 @@ test("drafts render Markdown, play blob audio and open PDF without sending", asy
   } finally {
     await popup.close();
   }
-  await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveValue("Unsent message");
+  await expectComposerText(page.getByRole("textbox", {name: "Message", exact: true}), "Unsent message");
   await expect(page.locator(".attachment-chips li")).toHaveCount(3);
   for (const file of [notesFile, audioFile, pdf]) {
     await expect(sentItem(page, file.name)).toHaveCount(0);

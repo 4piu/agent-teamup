@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {randomUUID} from "node:crypto";
 import AxeBuilder from "./axe";
 import type {Page} from "@playwright/test";
@@ -110,17 +111,17 @@ test("each channel keeps its own draft in this tab", async ({page, room, agent})
   await expect(page.getByRole("button", {name: "Cancel reply", exact: true})).toBeVisible();
   const alphaPills = await pills(page).allTextContents();
   await select(page, "beta");
-  await expect(text(page)).toHaveValue("");
+  await expectComposerText(text(page), "");
   await expect(page.getByRole("button", {name: "Cancel reply", exact: true})).toHaveCount(0);
   await text(page).fill("beta draft text");
   await priority(page).selectOption("urgent");
   await select(page, "alpha");
-  await expect(text(page)).toHaveValue("alpha draft text");
+  await expectComposerText(text(page), "alpha draft text");
   await expect(priority(page)).toHaveValue("low");
   await expect(page.getByRole("button", {name: "Cancel reply", exact: true})).toBeVisible();
   expect(await pills(page).allTextContents()).toEqual(alphaPills);
   await select(page, "beta");
-  await expect(text(page)).toHaveValue("beta draft text");
+  await expectComposerText(text(page), "beta draft text");
   await expect(priority(page)).toHaveValue("urgent");
   await expect(page.getByText(/This draft was started in #/)).toHaveCount(0);
 });
@@ -142,7 +143,7 @@ test("a draft survives a reload with its recipients, priority and reply target",
   await page.reload();
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   await select(page, "alpha");
-  await expect(text(page)).toHaveValue("kept across a reload");
+  await expectComposerText(text(page), "kept across a reload");
   await expect(priority(page)).toHaveValue("low");
   await expect(page.getByRole("button", {name: "Cancel reply", exact: true})).toBeVisible();
   expect(await pills(page).allTextContents()).toEqual(recipients);
@@ -162,7 +163,7 @@ test("attached files are not kept across a reload and a note names them", async 
   await select(page, "alpha");
   await expect(status(page, "Attach again: one.log, two.log")).toBeVisible();
   await expect(page.locator(".attachment-chips li")).toHaveCount(0);
-  await expect(text(page)).toHaveValue("with two files");
+  await expectComposerText(text(page), "with two files");
 });
 
 test("an admitted send removes the draft, and a reload shows an empty composer", async ({page, room, agent}) => {
@@ -179,7 +180,7 @@ test("an admitted send removes the draft, and a reload shows an empty composer",
   await page.reload();
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   await select(page, "alpha");
-  await expect(text(page)).toHaveValue("");
+  await expectComposerText(text(page), "");
 });
 
 test("two tabs store the last draft write without changing each other's composers", async ({page, context, room}) => {
@@ -200,12 +201,12 @@ test("two tabs store the last draft write without changing each other's composer
   await text(other).fill("second tab draft");
   await text(other).blur();
   await expect.poll(async () => JSON.stringify(Object.values(await stored(other)))).toContain('"text":"second tab draft"');
-  await expect(text(page), "another tab's write does not replace this tab's open composer").toHaveValue("first tab draft");
+  await expectComposerText(text(page), "first tab draft", "another tab's write does not replace this tab's open composer");
 
   await text(page).fill("first tab writes last");
   await text(page).blur();
   await expect.poll(async () => JSON.stringify(Object.values(await stored(page)))).toContain('"text":"first tab writes last"');
-  await expect(text(other), "the other tab keeps its own open composer until it writes again").toHaveValue("second tab draft");
+  await expectComposerText(text(other), "second tab draft", "the other tab keeps its own open composer until it writes again");
   await other.close();
 });
 

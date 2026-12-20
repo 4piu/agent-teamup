@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import AxeBuilder from "./axe";
 import {createServer, type Server} from "node:https";
 import {readFileSync, writeFileSync} from "node:fs";
@@ -335,7 +336,7 @@ test("switching regression stops and resumes once, ingest refusal stays silent",
   await quiet(page, requests);
   expect(requests).toHaveLength(count + 1);
   expect(page.context().pages()).toHaveLength(pages);
-  await expect(input).toHaveValue("keep this scratch draft");
+  await expectComposerText(input, "keep this scratch draft");
   await expect(page.getByRole("alert").filter({hasText: /error report|sentry/i})).toHaveCount(0);
 });
 

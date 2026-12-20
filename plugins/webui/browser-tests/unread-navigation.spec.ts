@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {readMessageEnd, settleSeen} from "./seen-helpers";
 import {firstUnreadPlacement} from "./readscroll-fixture";
 import {personScroll} from "./readscroll-test-setup";
@@ -252,9 +253,9 @@ test("a rapid ordinary channel switch retires an old unread jump and preserves t
   release(); await paint(page);
   await expect(row(page)).toHaveCount(0);
   await expect(page.locator(".unread-divider")).toHaveCount(0);
-  await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveValue("");
+  await expectComposerText(page.getByRole("textbox", {name: "Message", exact: true}), "");
   await channels(page); await page.locator(".channel-button").filter({hasText: "# global"}).click();
-  await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveValue("Draft survives navigation");
+  await expectComposerText(page.getByRole("textbox", {name: "Message", exact: true}), "Draft survives navigation");
 });
 
 // reads only the named arrival; held history applies once.
@@ -496,7 +497,7 @@ test("own send returns to latest and keeps the captured divider without recreati
   await text.fill("Own send while reading unread history");
   await page.getByRole("button", {name: "Send message", exact: true}).click();
   await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json())?.content?.text).toBe("Own send while reading unread history");
-  await expect(text).toHaveValue(""); await expect(text).toBeFocused();
+  await expectComposerText(text, ""); await expect(text).toBeFocused();
   await expect(page.locator("#message-scroller article").filter({hasText: "Own send while reading unread history"})).toBeInViewport();
   await expect(banner(page)).toHaveCount(0);
   // The virtual list need not keep unread_3 mounted while latest is visible.

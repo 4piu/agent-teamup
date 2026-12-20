@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {replyReceipt} from "./receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "./axe";
@@ -46,7 +47,7 @@ test("the composer quotes the sender and text and links to the exact original wi
   const original = page.locator(`[data-message-id="${target}"] article`);
   await expect(original).toBeFocused();
   await expect(original).toHaveAttribute("data-highlight", "true");
-  await expect(input).toHaveValue("Keep this draft\nand this line");
+  await expectComposerText(input, "Keep this draft\nand this line");
   await input.press("Control+Enter");
   await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json())?.reply_to_message_id).toBe(target);
   await expect(page.locator(".composer-reply")).toHaveCount(0);
@@ -59,7 +60,7 @@ test("Cancel reply removes only the target and keeps the draft text", async ({pa
   await input.fill("Send this without a reply target");
   await page.getByRole("button", {name: "Cancel reply", exact: true}).click();
   await expect(page.locator(".composer-reply")).toHaveCount(0);
-  await expect(input).toHaveValue("Send this without a reply target");
+  await expectComposerText(input, "Send this without a reply target");
   await page.getByRole("button", {name: "Send message", exact: true}).click();
   await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json())?.reply_to_message_id).toBeNull();
 });
@@ -78,14 +79,14 @@ test("the draft quote stays with its channel and returns with its text and a wor
   await input.fill("Still a global reply");
   await webui(page);
   await expect(quote(page)).toHaveCount(0);
-  await expect(input).toHaveValue("");
+  await expectComposerText(input, "");
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
   await page.locator(".channel-button").filter({hasText: "# global"}).click();
   await expect(page.locator("#messages-heading")).toHaveText("# global");
   await expect(quote(page)).toContainText("Codex 01a0b89d: Status update 77");
   await quote(page).getByRole("button").click();
   await expect(page.locator(`[data-message-id="${target}"] article`)).toBeFocused();
-  await expect(input).toHaveValue("Still a global reply");
+  await expectComposerText(input, "Still a global reply");
   await input.press("Control+Enter");
   await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json()))
     .toMatchObject({channel_id: "chn_global", reply_to_message_id: target, content: {text: "Still a global reply"}});
@@ -114,11 +115,11 @@ test("a posted reply opens an unloaded original in another channel; the global d
   await expect(page.locator(`[data-message-id="${original.id}"] article`)).toBeFocused();
   await expect(page.locator(`[data-message-id="${original.id}"] article`)).toHaveAttribute("data-highlight", "true");
   // # ops has its own (empty) draft; the global one is kept for its channel.
-  await expect(input).toHaveValue("");
+  await expectComposerText(input, "");
   await expect(quote(page)).toHaveCount(0);
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
   await page.locator(".channel-button").filter({hasText: "# global"}).click();
-  await expect(input).toHaveValue("Keep my separate global reply");
+  await expectComposerText(input, "Keep my separate global reply");
   await expect(quote(page)).toContainText("Status update 77");
   await expect(page.locator(".recipient-chips")).toHaveText(recipients);
   await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeEnabled();
@@ -136,7 +137,7 @@ test("a stored reply whose original is gone shows an honest non-link placeholder
   await expect(quote(page).getByRole("button")).toHaveCount(0);
   await expect(quote(page)).not.toContainText("msg_");
   await page.getByRole("button", {name: "Cancel reply", exact: true}).click();
-  await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveValue("Keep this even if the original is gone");
+  await expectComposerText(page.getByRole("textbox", {name: "Message", exact: true}), "Keep this even if the original is gone");
 });
 
 test("a long unbroken reply excerpt stays within the composer and leaves Cancel reachable", async ({page, request}) => {

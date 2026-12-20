@@ -3,12 +3,14 @@ import {expect, type Locator} from "./csp-test";
 export function composerText(box: Locator): Promise<string> {
   return box.evaluate(element => {
     if (element instanceof HTMLTextAreaElement) return element.value;
-    // A contenteditable's rendered text supplies line breaks between blocks.
-    // One trailing BR may be the empty line's caret placeholder.
-    const text = element.innerText;
-    return element.lastElementChild?.lastChild instanceof HTMLBRElement && text.endsWith("\n")
-      ? text.slice(0, -1)
-      : text;
+    const lines = [...element.childNodes];
+    if (!lines.every(line => line instanceof HTMLParagraphElement || line instanceof HTMLDivElement)) {
+      return element.innerText;
+    }
+    return lines.map(line => [...line.childNodes].map((node, index, children) => {
+      if (node instanceof HTMLBRElement) return index === children.length - 1 ? "" : "\n";
+      return node.textContent ?? "";
+    }).join("")).join("\n");
   });
 }
 
@@ -40,5 +42,33 @@ export function composerSelection(box: Locator): Promise<number[]> {
       return length;
     }
     return [offset(selected.startContainer, selected.startOffset), offset(selected.endContainer, selected.endOffset)];
+  });
+}
+
+export function composerCaretLine(box: Locator) {
+  return box.evaluate(element => {
+    const selection = getSelection();
+    if (!selection?.rangeCount || !element.contains(selection.focusNode)) {
+      throw new Error("The caret must be in the message box");
+    }
+    const point = selection.getRangeAt(0).cloneRange();
+    point.collapse(false);
+    let rect = point.getBoundingClientRect();
+    if (!rect.height && point.endContainer instanceof HTMLElement) {
+      const line = point.endContainer.closest("p") ?? point.endContainer;
+      rect = line.getBoundingClientRect();
+    }
+    if (!rect.height) throw new Error("The caret must have a rendered line");
+
+    const style = getComputedStyle(element);
+    const frame = element.getBoundingClientRect();
+    const lineHeight = parseFloat(style.lineHeight) || rect.height;
+    const top = rect.top - frame.top - element.clientTop - (lineHeight - rect.height) / 2;
+    return {
+      top, bottom: top + lineHeight, padTop: parseFloat(style.paddingTop) || 0,
+      padBottom: parseFloat(style.paddingBottom) || 0, client: element.clientHeight,
+      scrollable: element.scrollHeight > element.clientHeight + 1,
+      atLimit: Math.abs(frame.height - parseFloat(style.maxHeight)) <= 1,
+    };
   });
 }

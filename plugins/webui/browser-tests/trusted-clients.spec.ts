@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {openSettings as openRoomSettings} from "./phone-controls";
 import {beginBrowserRename} from "./trusted-browser-helpers";
 const trustedClientsURL = (url: URL) => url.pathname.endsWith("/trusted-clients");
@@ -58,7 +59,7 @@ test("visible return gates acknowledgments, resync and uploads behind activation
  const before=(await fixture(page)).calls.length;let release!:()=>void;const held=new Promise<void>(done=>{release=done;});let entered!:()=>void;const scheduled=new Promise<void>(done=>{entered=done;});
  await page.route("**/browser-session:activate",async route=>{entered();await held;await route.continue();});await visibility(page,"visible");await scheduled;
  const whileHeld=(await fixture(page)).calls.slice(before);expect(whileHeld.filter((call:{path:string})=>call.path.includes("/api/")||call.path.endsWith("browser-presence"))).toEqual([]);
- release();await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toHaveCount(0);await expect(page.getByRole("textbox",{name:"Message",exact:true})).toHaveValue("Kept draft");const after=(await fixture(page)).calls.slice(before);expect(after[0].path).toMatch(/browser-session:activate$/);expect(after.some((call:{path:string})=>call.path.endsWith("api/v1/snapshot"))).toBe(true);
+ release();await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toHaveCount(0);await expectComposerText(page.getByRole("textbox",{name:"Message",exact:true}), "Kept draft");const after=(await fixture(page)).calls.slice(before);expect(after[0].path).toMatch(/browser-session:activate$/);expect(after.some((call:{path:string})=>call.path.endsWith("api/v1/snapshot"))).toBe(true);
 });
 test("background use never renews activation; expired return stops foreground calls",async({page})=>{
  const state=await pair(page);const first=(await fixture(page)).view.clients[0];await visibility(page,"hidden");
@@ -98,7 +99,7 @@ test("rapid hidden returns coalesce into one activation and never remount the dr
  await visibility(page,"hidden");await visibility(page,"visible");await first;await visibility(page,"hidden");await visibility(page,"visible");await visibility(page,"hidden");await visibility(page,"visible");
  await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toHaveCount(0);expect(await identity!.evaluate(node=>node.isConnected)).toBe(true);
  const response=page.waitForResponse(response=>response.url().endsWith("browser-session:activate"));release();await response;
- await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toHaveCount(0);await expect(draft).toHaveValue("Same draft node");expect(await identity!.evaluate(node=>node===document.querySelector("#composer-text"))).toBe(true);expect(count).toBe(1);
+ await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toHaveCount(0);await expectComposerText(draft, "Same draft node");expect(await identity!.evaluate(node=>node===document.querySelector("#composer-text"))).toBe(true);expect(count).toBe(1);
 });
 
 test("policy UI retains int64 days, explicit conflicts and the existing draft",async({page})=>{
@@ -109,14 +110,14 @@ test("policy UI retains int64 days, explicit conflicts and the existing draft",a
  const automatic=page.getByRole("switch",{name:"Automatically revoke if inactive",exact:true});await automatic.click();await page.getByRole("combobox",{name:"After",exact:true}).selectOption("7");
  await expect.poll(()=>submitted).toContain('"default_expire_after_days":7');
  await expect(page.getByRole("combobox",{name:"After",exact:true}).locator("option:checked")).toHaveText("9223372036854775807 days (current)");
- await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();await expect(page.getByRole("textbox",{name:"Message",exact:true})).toHaveValue("Policy keeps this draft");
+ await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();await expectComposerText(page.getByRole("textbox",{name:"Message",exact:true}), "Policy keeps this draft");
 });
 test("network loss on return is retried once silently, then offers explicit retry without revocation or further automatic activation",async({page})=>{
  await pair(page);await page.getByRole("textbox",{name:"Message",exact:true}).fill("Network keeps this draft");await visibility(page,"hidden");let attempts=0;
  await page.route("**/browser-session:activate",async route=>{attempts++;if(attempts<=2)await route.abort("failed");else await route.continue();});
  await visibility(page,"visible");await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toContainText("Can't reach the room.");expect(attempts).toBe(2);expect((await fixture(page)).view.clients).toHaveLength(1);
  await page.waitForTimeout(2500);expect(attempts).toBe(2);
- await page.getByRole("button",{name:"Try again",exact:true}).click();await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toHaveCount(0);expect(attempts).toBe(3);await expect(page.getByRole("textbox",{name:"Message",exact:true})).toHaveValue("Network keeps this draft");
+ await page.getByRole("button",{name:"Try again",exact:true}).click();await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toHaveCount(0);expect(attempts).toBe(3);await expectComposerText(page.getByRole("textbox",{name:"Message",exact:true}), "Network keeps this draft");
 });
 
 test("retained composer multipart waits for successful return activation",async({page})=>{
@@ -132,7 +133,7 @@ test("retained composer multipart waits for successful return activation",async(
 
 test("auth repair owns keyboard focus over retained Settings and restores draft focus after retry",async({page})=>{
  await pair(page);const draft=page.getByRole("textbox",{name:"Message",exact:true});await draft.fill("Focus stays with this draft");await draft.focus();await visibility(page,"hidden");let attempts=0;
- await page.route("**/browser-session:activate",async route=>{if(++attempts<=2)await route.abort("failed");else await route.continue();});await visibility(page,"visible");const retry=page.getByRole("button",{name:"Try again",exact:true});await expect(retry).toBeFocused();await page.keyboard.press("Enter");await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toHaveCount(0);await expect(draft).toBeFocused();await expect(draft).toHaveValue("Focus stays with this draft");
+ await page.route("**/browser-session:activate",async route=>{if(++attempts<=2)await route.abort("failed");else await route.continue();});await visibility(page,"visible");const retry=page.getByRole("button",{name:"Try again",exact:true});await expect(retry).toBeFocused();await page.keyboard.press("Enter");await expect(page.getByRole("dialog",{name:"Browser connection",exact:true})).toHaveCount(0);await expect(draft).toBeFocused();await expectComposerText(draft, "Focus stays with this draft");
  await settings(page);const current=(await fixture(page)).view.clients[0];await page.request.post(`${mock}/test/auth`,{data:{restart:true,expire:current.id}});const repair=page.getByRole("link",{name:"Open project address",exact:true});await expect(repair).toBeFocused();await page.keyboard.press("Tab");await expect(repair).toBeFocused();await page.keyboard.press("Shift+Tab");await expect(repair).toBeFocused();await page.keyboard.press("Enter");
  // The refused activation was the expired client's, so the launcher removed it: the project address now asks to pair again.
  await expect(page.getByRole("textbox",{name:"Enter code",exact:true})).toBeVisible();expect(current.id).toMatch(/^wcl_/);
@@ -188,5 +189,5 @@ test("Settings errors dismiss by origin and recover without discarding edits or 
  await page.route(trustedPolicyURL,route=>route.fulfill({status:500,contentType:"application/json",body:'{"error":{"message":"Could not save the policy."}}'}));
  const automatic=region.getByRole("switch",{name:"Automatically revoke if inactive",exact:true});await automatic.click();const policyError=region.getByRole("alert").filter({hasText:roomProblem});await expect(policyError).toBeVisible();await captureErrors("policy");await policyError.getByRole("button",{name:"Dismiss error",exact:true}).click();await expect(policyError).toHaveCount(0);await expect(automatic).not.toBeChecked();
  for(const colorScheme of ["light","dark"] as const){await page.emulateMedia({colorScheme});expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);}
- await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();await expect(draft).toHaveValue("Retained Settings draft");
+ await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();await expectComposerText(draft, "Retained Settings draft");
 });

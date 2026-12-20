@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {expect,test} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 import {clearDefaultRecipients,chooseRecipient} from "./composer-helpers";
@@ -9,7 +10,7 @@ test("search choices use real keyboard controls without implicit selection or co
  const text=page.getByRole("textbox",{name:"Message",exact:true});await text.fill("Keep draft");const before=await page.locator(".composer").boundingBox();
  await trigger(page).press("Enter");const search=popup(page).getByRole("textbox",{name:"Find recipient",exact:true});await expect(search).toBeFocused();await search.fill("  Reviewer ");await search.press("Enter");await expect(page.locator(".recipient-chips li")).toHaveCount(0);expect(await(await request.get(`${mock}/test/last-message`)).json()).toBeNull();
  await search.press("Tab");await expect(popup(page).getByRole("button",{name:"Reviewer",exact:true})).toBeFocused();await page.keyboard.press("Space");await expect(trigger(page)).toBeFocused();await expect(page.locator(".recipient-chips li")).toHaveText(["Reviewer"]);expect(await page.locator(".composer").boundingBox()).toEqual(before);
- await trigger(page).click();await expect(search).toHaveValue("");await search.fill("no such person");await expect(popup(page).getByRole("status")).toHaveText("No matches");await search.press("Escape");await expect(trigger(page)).toBeFocused();await expect(popup(page)).toHaveCount(0);await expect(text).toHaveValue("Keep draft");
+ await trigger(page).click();await expect(search).toHaveValue("");await search.fill("no such person");await expect(popup(page).getByRole("status")).toHaveText("No matches");await search.press("Escape");await expect(trigger(page)).toBeFocused();await expect(popup(page)).toHaveCount(0);await expectComposerText(text, "Keep draft");
  await trigger(page).click();await text.click();await expect(text).toBeFocused();await expect(popup(page)).toHaveCount(0);
 });
 test("error remount selection and last choice restore committed focus without a second selection state",async({page,request})=>{

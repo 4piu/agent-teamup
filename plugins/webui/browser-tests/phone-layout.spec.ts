@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {expect, test, type Page, type Locator} from "./csp-test";
 import {expectPageConnected, openPaired} from "./auth-helpers";
 import {clearDefaultRecipients, chooseRecipient} from "./composer-helpers";
@@ -100,7 +101,7 @@ test.describe("compact phone", () => {
       await button(page,"Search").tap(); await expect(field(page)).toBeFocused();
       await height(page.locator("header.topbar"),48); await paintedHeight(field(page),36);
       await field(page).fill("Status"); await button(page,"Clear search").tap();
-      await expect(field(page)).toHaveValue(""); await expect(field(page)).toBeFocused();
+      await expectComposerText(field(page), ""); await expect(field(page)).toBeFocused();
       if (close === "Back") await button(page,"Close search").tap(); else await field(page).press("Escape");
       await expect(field(page)).not.toBeVisible(); await expect(button(page,"Search")).toBeFocused();
     }
@@ -149,7 +150,7 @@ for (const width of [320,390,640]) for (const theme of ["light","dark"] as const
       expect.soft(projectStyle).toEqual({wrap:"nowrap",overflow:"ellipsis"});
       const title = await page.locator(".conversation-heading h2").evaluate(el => ({size:getComputedStyle(el).fontSize,weight:getComputedStyle(el).fontWeight,wrap:getComputedStyle(el).whiteSpace}));
       expect.soft(title.size).toBe("16px"); expect.soft(title.weight).toBe("600");
-      await expect(page.getByRole("textbox",{name:"Message",exact:true})).toHaveValue("");
+      await expectComposerText(page.getByRole("textbox",{name:"Message",exact:true}), "");
       const addressing = (await page.locator(".composer-meta").boundingBox())!;
       expect.soft(addressing.height).toBeGreaterThanOrEqual(31);
       for (const pill of await page.locator(".recipient-chips li").all()) {await height(pill,28);await expect(pill).toHaveCSS("font-size","13px");await paintedHeight(pill.getByRole("button"),20);}

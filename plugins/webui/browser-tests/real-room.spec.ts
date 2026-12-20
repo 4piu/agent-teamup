@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {openSettings as openRoomSettings} from "./phone-controls";
 import {openMemberCard,closeMemberCard} from "./member-card-helpers";
 import {pairFromTerminalLaunch as pairFromTerminal} from "./settings-and-pairing-helpers";
@@ -356,7 +357,7 @@ test("real core preserves exact browser admission and shows live read state", as
   // Accepted-message local apply, rather than an obsolete full-snapshot read,
   // is the barrier before retrying the frozen request .
   await expect(page.locator("#message-scroller").getByRole("article").filter({hasText: text})).toHaveCount(1);
-  await expect(page.getByRole("textbox", {name: "Message"})).toHaveValue(text);
+  await expectComposerText(page.getByRole("textbox", {name: "Message"}), text);
   await expect(page.locator(".recipient-chips")).toContainText("Disposable Worker");
   const beforeRetry = JSON.parse(teamup("history", "--limit", "100", "--json")) as {messages: Array<{content: {text: string}}>};
   expect(beforeRetry.messages.filter((message) => message.content.text === text)).toHaveLength(1);

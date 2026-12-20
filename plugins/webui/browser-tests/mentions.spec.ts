@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {openPhoneSearch} from "./phone-controls";
 import {memberCard} from "./member-card-helpers";
 import {seedDemoRead} from "./readscroll-test-setup";
@@ -75,7 +76,7 @@ test("one Escape closes a pasted mention list until typing or a caret move reope
   const list = page.getByRole("listbox", {name: "Members to mention", exact: true});
   await box.focus();
   await box.press("Control+V");
-  await expect(box).toHaveValue("@Owner");
+  await expectComposerText(box, "@Owner");
   await expect(list).toBeVisible();
 
   await box.press("Escape");

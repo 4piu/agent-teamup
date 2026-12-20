@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {setChoiceByHit} from "./choice-hit";
 import {togglePreference} from "./preference-controls";
 import {openSettings as openRoomSettings} from "./phone-controls";
@@ -60,7 +61,7 @@ test("new global drafts address everyone with one inline To chip and send exact 
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   const expected = snapshot.members.filter((member: {id: string; membership: string}) => member.id !== snapshot.caller.member_id && member.membership === "active").map((member: {id: string}) => member.id);
   await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json())?.recipient_member_ids).toEqual(expected);
-  await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveValue("");
+  await expectComposerText(page.getByRole("textbox", {name: "Message", exact: true}), "");
   await expect(chips).toHaveText(["Everyone in # global"]);
 });
 
@@ -97,14 +98,14 @@ test("last-used recipients are per channel, remembered after reload and restored
   const input = page.getByRole("textbox", {name: "Message", exact: true});
   await input.fill("Remember Codex here");
   await page.getByRole("button", {name: "Send message", exact: true}).click();
-  await expect(input).toHaveValue("");
+  await expectComposerText(input, "");
   await expect(page.locator(".recipient-chips li")).toHaveText(["Codex 01a0b89d"]);
   await selectChannel(page, "webui");
   await clearDefaultRecipients(page);
   await chooseRecipient(page, "human_peer");
   await input.fill("Remember Reviewer there");
   await page.getByRole("button", {name: "Send message", exact: true}).click();
-  await expect(input).toHaveValue("");
+  await expectComposerText(input, "");
   await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json())?.channel_id).toBe("chn_webui");
   expect(await page.evaluate(() => localStorage.getItem('teamup.webui.v1:["prj_browser_test","/test-launch/","recipient-default"]'))).toBe('"last"');
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('teamup.webui.v1:["prj_browser_test","/test-launch/","last-recipients"]')!))).toEqual({chn_global: ["mem_codex"], chn_webui: ["human_peer"]});

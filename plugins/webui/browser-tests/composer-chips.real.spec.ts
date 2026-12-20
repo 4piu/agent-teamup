@@ -32,7 +32,9 @@ async function pickPM(page: Page, info: TestInfo, prefix = "Hi ") {
   const box = input(page);
   await box.pressSequentially(prefix + "@P");
   const option = members(page).getByRole("option", {name: /\bPM\b/});
-  if (info.project.name.endsWith("-phone")) await option.tap();
+  await expect(option).toBeVisible();
+  if (info.project.name === "webkit-phone") await box.press("Tab");
+  else if (info.project.name.endsWith("-phone")) await option.tap();
   else await option.click();
   await expectComposerText(box, prefix + "@PM ");
 }
@@ -129,11 +131,9 @@ test("copying a chip gives plain text and paste adds no new span", async ({page}
 test("typed exact names resolve on delimiters while partial names stay plain", async ({page}, info) => {
   const box = input(page);
   await box.fill("🚀 ");
-  await box.pressSequentially("@PM @pm, @Pa");
-  await expect(chips(page)).toHaveCount(2);
-  const {text, mentions} = await send(page, info);
-  expect(text).toMatch(/^🚀 @PM @p[mM], @Pa$/i);
-  expect(mentions).toEqual([span(2, "PM"), span(6, "PM")]);
+  await box.pressSequentially("@PM @pm,@Pa");
+  await expect(chips(page)).toHaveText(["@PM", "@PM"]);
+  expect(await send(page, info)).toEqual({text: "🚀 @PM @PM,@Pa", mentions: [span(2, "PM"), span(6, "PM")]});
 });
 
 test("an exact prefix stays plain until the longer name is complete", async ({page}, info) => {
@@ -160,10 +160,47 @@ test("a reload restores the same two chips and outgoing draft", async ({page}, i
   await expect.poll(() => page.evaluate(value => Object.entries(localStorage).some(([key, raw]) => {
     if (!key.includes('"draft"')) return false;
     const stored = JSON.parse(raw);
-    return stored.text === value.text && JSON.stringify(stored.mentions) === JSON.stringify(value.mentions);
+    return stored.text === value.text && JSON.stringify(stored.mentions?.map((mention: {start: number; length: number; kind: string; id: string}) =>
+      [mention.start, mention.length, mention.kind, mention.id])) ===
+      JSON.stringify(value.mentions.map(mention => [mention.start, mention.length, mention.kind, mention.id]));
   }), draft)).toBe(true);
   await page.reload();
   await expectComposerText(input(page), draft.text);
   await expect(chips(page)).toHaveText(["@PM", "@Pat"]);
   expect(await send(page, info, "send-after-reload")).toEqual(draft);
+});
+
+test("rich paste and drop give plain text and undo restores typed spelling", async ({page}, info) => {
+  const box = input(page);
+  await box.focus();
+  await box.evaluate(element => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "@PM ");
+    clipboardData.setData("text/html", "<b>@PM </b>");
+    element.dispatchEvent(new ClipboardEvent("paste", {clipboardData, bubbles: true, cancelable: true}));
+  });
+  await expectComposerText(box, "@PM ");
+  await expect(chips(page)).toHaveCount(0);
+  await expect(box.locator("b, strong")).toHaveCount(0);
+
+  await box.evaluate(element => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.setData("text/plain", "@Pat ");
+    dataTransfer.setData("text/html", "<i>@Pat </i>");
+    const rect = element.getBoundingClientRect();
+    element.dispatchEvent(new DragEvent("drop", {dataTransfer, bubbles: true, cancelable: true,
+      clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2}));
+  });
+  await expectComposerText(box, "@PM @Pat ");
+  await expect(chips(page)).toHaveCount(0);
+  await expect(box.locator("i, em")).toHaveCount(0);
+
+  await box.pressSequentially("@pm,");
+  await expect(chips(page)).toHaveText(["@PM"]);
+  await box.press("ControlOrMeta+z");
+  await expectComposerText(box, "@PM @Pat @pm,");
+  await expect(chips(page)).toHaveCount(0);
+  await box.press("ControlOrMeta+Shift+z");
+  await expect(chips(page)).toHaveText(["@PM"]);
+  expect(await send(page, info)).toEqual({text: "@PM @Pat @PM,", mentions: [span(9, "PM")]});
 });

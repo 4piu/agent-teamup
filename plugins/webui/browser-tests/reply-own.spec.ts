@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {expect, test} from "./csp-test";
 import {expectPageConnected, openPaired} from "./auth-helpers";
 import {chooseRecipient, clearDefaultRecipients} from "./composer-helpers";
@@ -54,7 +55,7 @@ test("Reply on your own message keeps the only agent's pill", async ({page, requ
     await page.locator(".channel-button").filter({hasText: new RegExp(`^# ${channel}$`)}).click();
     await expect(page.locator("#messages-heading")).toHaveText(`# ${channel}`);
   }
-  await expect(input).toHaveValue("Keep this one-member draft");
+  await expectComposerText(input, "Keep this one-member draft");
   await expect(page.locator(".recipient-chips li > span")).toHaveText([agent.display_name]);
   await clearDefaultRecipients(page);
   await page.getByRole("button", {name: "Add recipient", exact: true}).click();

@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {openSettings as openRoomSettings} from "./phone-controls";
 import {cardEdit} from "./member-card-helpers";
 import {expect,test,type Page,type Locator} from "./csp-test";
@@ -58,9 +59,9 @@ test("Connection loss keeps editable draft and blocks click, Enter and submit un
   await expect(page.getByRole("button",{name:"Send message",exact:true})).toBeDisabled();
   await expect(page.getByText("Not connected. Your message will be ready to send when the connection is back.",{exact:true})).toBeVisible({timeout:1000});
   await text.press("Control+Enter");await form.evaluate(node=>node.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
-  expect(sends).toEqual([]);await expect(text).toHaveValue("Kept draft edited during loss");await retained(form);
+  expect(sends).toEqual([]);await expectComposerText(text, "Kept draft edited during loss");await retained(form);
   fault.restoreEvents();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected",{timeout:11000});
-  await expect(text).toHaveValue("Kept draft edited during loss");await retained(form);await expect(page.getByRole("button",{name:"Send message",exact:true})).toBeEnabled();expect(sends).toEqual([]);
+  await expectComposerText(text, "Kept draft edited during loss");await retained(form);await expect(page.getByRole("button",{name:"Send message",exact:true})).toBeEnabled();expect(sends).toEqual([]);
   await info.attach("draft-retention.json",{body:JSON.stringify({stage:"room and page",before,sends}),contentType:"application/json"});
  }finally{await fault.close();}
 });
@@ -78,9 +79,9 @@ for(const code of ["teamup_updated","replaced","room_too_old"] as const){
    }else{if(code==="teamup_updated")fault.refuseProtocol();else fault.refuseRoomProtocol();room.stopRoom();room.startRoom();}
    const banner=code==="teamup_updated"?"Teamup was updated. Reload this page.":code==="replaced"?"This tab was replaced by a newer one.":"Update Teamup to continue.";
    await expect(page.getByText(banner,{exact:true}),"setup: existing terminal banner reached").toBeVisible({timeout:15000});
-   await expect(text).toHaveAttribute("readonly","");await expect(text).toHaveValue("Kept draft before loss");await retained(form);
+   await expect(text).toHaveAttribute("aria-readonly","true");await expect(text).not.toBeEditable();await expectComposerText(text, "Kept draft before loss");await retained(form);
    await text.evaluate(node=>{const e=new ClipboardEvent("paste",{bubbles:true,cancelable:true,clipboardData:new DataTransfer()});e.clipboardData?.setData("text/plain","must not insert");node.dispatchEvent(e);});
-   await text.press("Shift+Enter");await expect(text).toHaveValue("Kept draft before loss");
+   await text.press("Shift+Enter");await expectComposerText(text, "Kept draft before loss");
    const enabled=await form.getByRole("button").evaluateAll(nodes=>nodes.filter(n=>!(n as HTMLButtonElement).disabled).map(n=>n.getAttribute("aria-label")??n.textContent));
    expect(enabled.filter(name => name !== "Preview kept.txt"),
     "no room-composer draft-changing actions in a terminal state").toEqual([]);

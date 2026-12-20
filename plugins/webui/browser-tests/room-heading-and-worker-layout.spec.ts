@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type Page} from "./csp-test";
@@ -78,7 +79,7 @@ test("a corrected send leaves the next empty draft unmarked", async ({page}) => 
   await chooseRecipient(page, {label: "Codex 01a0b89d"});
   await text.focus();
   await page.keyboard.press("Control+Enter");
-  await expect(text).toHaveValue("");
+  await expectComposerText(text, "");
   await expect(page.getByText("Choose who this message is for.")).toHaveCount(0);
   await expect(page.locator(".recipients-field")).toHaveAttribute("data-invalid", "false");
 });

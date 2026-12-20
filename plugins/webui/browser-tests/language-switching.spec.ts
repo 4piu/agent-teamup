@@ -1,3 +1,4 @@
+import {composerText} from "./composer-editor-helpers";
 import {expect, test} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 import {openSettings} from "./phone-controls";
@@ -188,7 +189,7 @@ for (const refusal of [
       ? route.fulfill({status: 409, json: {error: {code: refusal.code, message: refusal.message}}}) : route.continue());
     const {row} = await openSpanishRoom(page);
     const input = row.locator("input").first();
-    await input.fill(`${await input.inputValue()} language-switch`);
+    await input.fill(`${await composerText(input)} language-switch`);
     await row.getByRole("button", {name: translated("es", "Save"), exact: true}).click();
     await expect(row.getByRole("alert").locator("p")).toHaveText([refusal.expected()]);
   });

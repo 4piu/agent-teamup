@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expectLayoutBounds} from "./bounds";
@@ -123,7 +124,7 @@ test("the answerer's inline form starts empty, and neither selecting, typing nor
   await text.fill("first line");
   await text.press("Enter");
   await text.pressSequentially("second line");
-  await expect(text).toHaveValue("first line\nsecond line");
+  await expectComposerText(text, "first line\nsecond line");
   expect((await posts(request, "submit")).length).toBe(0);
   // Clear selection empties a single choice, and typing never clears one.
   await form.getByRole("button", {name: "Clear selection"}).click();

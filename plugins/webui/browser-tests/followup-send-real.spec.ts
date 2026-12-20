@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {expect, test} from "./csp-test";
 import {spawn, execFileSync, type ChildProcess} from "node:child_process";
 import {createHash} from "node:crypto";
@@ -112,7 +113,7 @@ test("page: repeated real composer sends show no retry wording and no rate refus
       expect.soft(await page.evaluate(() => (window as unknown as {fuRetryText: string[]}).fuRetryText), "page must never display retry/rate wording").toEqual([]);
       expect(response.status(), `composer send ${index}: ${raw}`).toBe(201);
       expect(raw).not.toMatch(/retry_after|rate_limited/);
-      await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveValue("");
+      await expectComposerText(page.getByRole("textbox", {name: "Message", exact: true}), "");
     }
     expect(Date.now() - started, "60 browser sends must establish repeated-send load within 20 seconds").toBeLessThanOrEqual(20_000);
   } finally {

@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {openPhoneSearch} from "./phone-controls";
 import {openSettings as openRoomSettings} from "./phone-controls";
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
@@ -69,7 +70,7 @@ test("right drawers dismiss outside without clicking the room beneath, and Escap
     await page.mouse.click(2, page.viewportSize()!.height / 2);
     await expect(drawer).toHaveCount(0);
     await expect(trigger).toBeFocused();
-    await expect(composer(page)).toHaveValue("Keep this draft");
+    await expectComposerText(composer(page), "Keep this draft");
     await open(); await page.keyboard.press("Escape");
     await expect(drawer).toHaveCount(0); await expect(trigger).toBeFocused();
   }
@@ -144,7 +145,7 @@ test("composer previews images and plain text locally, retaining files and draft
   const downloaded = page.waitForEvent("download");
   await page.getByRole("link", {name: "Download opaque.bin", exact: true}).click();
   expect((await downloaded).suggestedFilename()).toBe("opaque.bin");
-  await expect(composer(page)).toHaveValue("Unsent text"); await expect(page.locator(".attachment-chips li")).toHaveCount(4);
+  await expectComposerText(composer(page), "Unsent text"); await expect(page.locator(".attachment-chips li")).toHaveCount(4);
   expect((await (await request.get(`${mock}/test/message-attempts`)).json()).admissions).toBe(0);
 });
 

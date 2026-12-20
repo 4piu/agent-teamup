@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {replyReceipt} from "./receipt-fixture";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "./axe";
@@ -149,7 +150,7 @@ test("Ctrl+Enter sends; plain Enter and IME composition do not", async ({page, r
   await text.fill("Line one");
   await text.press("Enter");
   await text.pressSequentially("Line two");
-  await expect(text).toHaveValue("Line one\nLine two");
+  await expectComposerText(text, "Line one\nLine two");
   await text.evaluate((element) => element.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", ctrlKey: true, isComposing: true, bubbles: true})));
   await page.waitForTimeout(200);
   expect(await (await request.get(`${mock}/test/last-message`)).json()).toBeNull();
@@ -165,7 +166,7 @@ for (const key of ["Control+Enter", "Send button"] as const) {
     if (key === "Control+Enter") await text.press("Control+Enter");
     else { await page.getByRole("button", {name: "Send message"}).focus(); await page.keyboard.press("Enter"); }
     await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json())?.content?.text).toBe("Focus stays in the composer");
-    await expect(text).toHaveValue("");
+    await expectComposerText(text, "");
     await expect(text).toBeFocused();
   });
 }

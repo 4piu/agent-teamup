@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {openSettings as openRoomSettings, toggleChoiceAtPaintedCenter} from "./phone-controls";
 import {chromium, type Page} from '@playwright/test';
 import {spawn} from 'node:child_process';
@@ -138,7 +139,7 @@ test('N follows sidebar order (no next button); composer N types; empty N status
   // the button is gone; N alone opens the next unread channel in sidebar order.
   await expect(page.getByRole('button', {name: /^Next unread channel/})).toHaveCount(0);
   await pane(page).focus(); await page.keyboard.press('n'); await expect(page.locator('#messages-heading')).toHaveText(`# ${target.name}`); await firstUnreadPlacement(page, target.unreadIDs[0], target.ids.at(-1)!);
-  const composer = page.getByRole('textbox', {name: 'Message', exact: true}); await composer.fill(''); await composer.press('n'); await expect(composer).toHaveValue('n');
+  const composer = page.getByRole('textbox', {name: 'Message', exact: true}); await composer.fill(''); await composer.press('n'); await expectComposerText(composer, 'n');
   const summary = await f.summary(); expect((await f.room.coreCall('POST', `/v1/members/${f.self}/inbox:seen-through`, {through_sequence: summary.through_sequence}, f.handle)).status).toBe(200);
   await expect.poll(async () => (await f.summary()).total).toBe(0);
   await expect(page.locator('.channel-unread-action')).toHaveCount(0); await paint(page);

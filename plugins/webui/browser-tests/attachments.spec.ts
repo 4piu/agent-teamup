@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {newestAttachments} from "./attachment-sort";
 import {openSettings as openRoomSettings} from "./phone-controls";
 import {replyReceipt} from "./receipt-fixture";
@@ -86,7 +87,7 @@ test("drop adds files, and draft removal leaves text and other files intact", as
   await page.getByRole("button", {name: "Remove draft attachment first.log", exact: true}).click();
   await expect(page.locator(".attachment-chips")).not.toContainText("first.log");
   await expect(page.locator(".attachment-chips")).toContainText("second.log");
-  await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveValue("Keep this text");
+  await expectComposerText(page.getByRole("textbox", {name: "Message", exact: true}), "Keep this text");
 });
 
 test("configured limits have brief errors and never silently truncate the file selection", async ({page, request}) => {
@@ -111,7 +112,7 @@ test("an uncertain multipart send replays the same files, order, message and key
   await expect(picker(page)).toBeDisabled();
   await request.post(`${mock}/test/attachments`, {data: {limits: {max_message_bytes: 1, max_attachment_bytes: 1, max_message_attachments: 1}}});
   await page.locator(".composer").getByRole("button", {name: "Retry", exact: true}).click();
-  await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveValue("");
+  await expectComposerText(page.getByRole("textbox", {name: "Message", exact: true}), "");
   const result = await (await request.get(`${mock}/test/message-attempts`)).json();
   expect(result.admissions).toBe(1);
   expect(result.attempts).toHaveLength(2);

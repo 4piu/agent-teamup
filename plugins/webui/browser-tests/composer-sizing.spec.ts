@@ -1,3 +1,4 @@
+import {composerSelection, expectComposerText} from "./composer-editor-helpers";
 import {readToLatest} from "./readscroll-test-setup";
 import {settleSeen} from "./seen-helpers";
 import {openPaired} from "./auth-helpers";
@@ -13,7 +14,7 @@ const paint = (page: Page) => page.evaluate(() => new Promise<void>(done => requ
 test.beforeEach(async ({page, request}, testInfo) => {
   const isolateConversationResize = testInfo.title.includes("composer growth");
   await page.addInitScript((suppressConversationRepair) => {
-    // Model the affected engine ordering inside the textarea height write:
+    // Model the affected engine ordering inside the message box height measurement:
     // layout moves the scroller before a later ResizeObserver repair. The
     // production bridge must restore the reader synchronously, so this stays
     // deterministic without a timer or a production-only test hook.
@@ -27,7 +28,7 @@ test.beforeEach(async ({page, request}, testInfo) => {
         get(this: HTMLElement) {
           const value = nativeScrollHeight.get!.call(this) as number;
           const messages = document.querySelector<HTMLElement>("#message-scroller");
-          if (this.id === "composer-text" && this.style.height === "auto" && (this as HTMLTextAreaElement).value.includes("Growing draft line") && messages) {
+          if (this.id === "composer-text" && this.style.height === "auto" && this.textContent?.includes("Growing draft line") && messages) {
             const bottom = messages.scrollHeight - messages.scrollTop - messages.clientHeight <= 48;
             messages.scrollTop = bottom ? 0 : messages.scrollTop + 71;
           }
@@ -38,12 +39,12 @@ test.beforeEach(async ({page, request}, testInfo) => {
     const events: unknown[] = [];
     (window as unknown as {sizingEvents: unknown[]}).sizingEvents = events;
     const record = (event: string) => {
-      const element = document.querySelector<HTMLTextAreaElement>("#composer-text");
+      const element = document.querySelector<HTMLElement>("#composer-text");
       if (!element) return;
       const box = element.getBoundingClientRect();
       events.push({event, at: performance.now(), viewport: [innerWidth, innerHeight],
         width: box.width, height: box.height, inlineHeight: element.style.height,
-        scrollHeight: element.scrollHeight, clientHeight: element.clientHeight, length: element.value.length});
+        scrollHeight: element.scrollHeight, clientHeight: element.clientHeight, length: element.textContent?.length ?? 0});
     };
     document.addEventListener("input", () => record("input"), true);
     document.addEventListener("pointerdown", () => record("pointerdown"), true);
@@ -199,7 +200,7 @@ test("remount sizes the retained draft immediately", async ({page}) => {
   await page.getByRole("button", {name: "For you", exact: true}).click();
   await expect(input(page)).toHaveCount(0);
   await page.locator(".channel-button").filter({hasText: "# global"}).click();
-  await expect(input(page)).toHaveValue(draft);
+  await expectComposerText(input(page), draft);
   await expect.poll(() => height(page)).toBeGreaterThanOrEqual(before - 2);
 });
 
@@ -216,7 +217,7 @@ test("reloading sizes the restored draft without another keystroke", async ({pag
   await page.waitForTimeout(1500);
   await page.reload();
   await expect(channel).toHaveText("# global");
-  await expect(input(page)).toHaveValue(draft);
+  await expectComposerText(input(page), draft);
   await paint(page);
 
   const restored = await height(page);
@@ -254,7 +255,7 @@ test("manual target survives viewport, width and retained-draft remount until cl
   expect(Math.abs(await height(page) - target)).toBeLessThanOrEqual(2);
   await page.getByRole("button", {name: "For you", exact: true}).click();
   await page.locator(".channel-button").filter({hasText: "# global"}).click();
-  await expect(input(page)).toHaveValue("Manual draft");
+  await expectComposerText(input(page), "Manual draft");
   expect(Math.abs(await height(page) - target)).toBeLessThanOrEqual(2);
   await input(page).pressSequentially(" more words");
   expect(Math.abs(await height(page) - target)).toBeLessThanOrEqual(2);
@@ -274,8 +275,8 @@ for (const theme of ["light", "dark"]) {
     await input(page).press("Home");
     await input(page).press("ArrowRight");
     await input(page).press("Shift+Enter");
-    await expect(input(page)).toHaveValue("b\neforeafter");
-    expect(await input(page).evaluate(element => (element as HTMLTextAreaElement).selectionStart)).toBe(2);
+    await expectComposerText(input(page), "b\neforeafter");
+    expect(await composerSelection(input(page))).toEqual([2, 2]);
     await input(page).fill(Array(100).fill("Long draft line").join("\n"));
     await expect.poll(() => height(page)).toBeLessThanOrEqual(Math.round(page.viewportSize()!.height * .4) + 2);
     expect(await input(page).evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);

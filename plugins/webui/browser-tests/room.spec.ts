@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {openSettings as openRoomSettings} from "./phone-controls";
 import {readMessageEnd} from "./seen-helpers";
 import {openPaired, expectPageConnected} from "./auth-helpers";
@@ -55,7 +56,7 @@ test("proxy response loss after admission keeps the exact browser send", async (
   await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/lose-next-message-response`);
   await page.getByRole("button", {name: "Send message"}).click();
   await expect(page.locator(".composer").getByRole("button", {name: "Retry", exact: true})).toBeVisible();
-  await expect(page.getByRole("textbox", {name: "Message"})).toHaveValue("Only one admission");
+  await expectComposerText(page.getByRole("textbox", {name: "Message"}), "Only one admission");
   await expect(page.getByRole("button", {name: "Send message"})).toBeDisabled();
   await page.locator(".composer").getByRole("button", {name: "Retry", exact: true}).click();
   await expect(page.getByRole("article", {name: "Message from Local Boss"}).getByText("Only one admission")).toBeVisible();
@@ -82,7 +83,7 @@ test("an archived channel drops its unsent draft and opens the global channel em
   // rule 5: the archived channel's draft is removed; the composer is the open channel's own (empty).
   await expect(page.locator("#messages-heading")).toHaveText("# global");
   await expect(page.getByText(/This draft was started in/)).toHaveCount(0);
-  await expect(page.getByRole("textbox", {name: "Message"})).toHaveValue("");
+  await expectComposerText(page.getByRole("textbox", {name: "Message"}), "");
   expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.includes('"draft"')))).toEqual([]);
   expect(await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/last-message`)).json()).toBeNull();
   await clearDefaultRecipients(page);
@@ -524,7 +525,7 @@ test("late send receipt stays in its original channel and preserves a newer draf
   await page.getByRole("textbox",{name:"Message"}).fill("Newer unsent draft");
   const originalResponse=page.waitForResponse(response=>response.request().method()==="POST" && response.request().postDataJSON().channel_id==="chn_global");
   release();await originalResponse;
-  await expect(page.getByRole("textbox",{name:"Message"})).toHaveValue("Newer unsent draft");
+  await expectComposerText(page.getByRole("textbox",{name:"Message"}), "Newer unsent draft");
   await expect(page.getByRole("article",{name:"Message from Local Boss"}).getByText("Original delayed send")).toHaveCount(0);
 });
 

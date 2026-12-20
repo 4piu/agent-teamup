@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {readMessageEnd} from "./seen-helpers";
 import {readFileSync} from "node:fs";
 import {expect, test, type APIRequestContext, type Page} from "./csp-test";
@@ -188,7 +189,7 @@ test("a refused stale send displays the exact Teamup refusal", async ({page, req
   expect(response.status()).toBe(409);
   expect(await response.json()).toEqual({error: {code: "teamup_mail", message: refusal}});
   await expect(page.getByText(refusal, {exact: true})).toBeVisible({timeout: 1000});
-  await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveValue("Retained draft");
+  await expectComposerText(page.getByRole("textbox", {name: "Message", exact: true}), "Retained draft");
 });
 
 for (const [state, deadline, overdue] of [[null, past, false], ["reminded", future, true], ["notified", future, true], ["replied", past, false]] as const) {

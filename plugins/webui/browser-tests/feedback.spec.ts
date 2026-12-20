@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {setChoiceByHit} from "./choice-hit";
 import {compactPhone, openPhoneSearch} from "./phone-controls";
 import {openSettings as openRoomSettings} from "./phone-controls";
@@ -59,13 +60,13 @@ test("send-key choice persists and the other Enter combination inserts a line", 
   await composer(page).press("Home");
   await composer(page).press("ArrowRight");
   await composer(page).press("Control+Enter");
-  await expect(composer(page)).toHaveValue("b\neforeafter");
+  await expectComposerText(composer(page), "b\neforeafter");
   await composer(page).press("Shift+Enter");
-  await expect(composer(page)).toHaveValue("b\n\neforeafter");
+  await expectComposerText(composer(page), "b\n\neforeafter");
   expect((await (await request.get(`${mock}/test/message-attempts`)).json()).admissions).toBe(0);
   await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeEnabled();
   await composer(page).press("Enter");
-  await expect(composer(page)).toHaveValue("");
+  await expectComposerText(composer(page), "");
   expect((await (await request.get(`${mock}/test/message-attempts`)).json()).admissions).toBe(1);
 });
 
@@ -77,7 +78,7 @@ test("IME Enter never sends with either preference", async ({page, request}) => 
     await composer(page).fill("composing");
     await composer(page).dispatchEvent("keydown", {key: "Enter", code: "Enter", ctrlKey: true, isComposing: true});
     await composer(page).dispatchEvent("keydown", {key: "Enter", code: "Enter", isComposing: true});
-    await expect(composer(page)).toHaveValue("composing");
+    await expectComposerText(composer(page), "composing");
   }
   expect((await (await request.get(`${mock}/test/message-attempts`)).json()).admissions).toBe(0);
 });
@@ -171,7 +172,7 @@ test("banner search is global by default, opens a dropdown and dismisses outside
   expect(await dropdown.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
   if (compactPhone(page)) await page.getByRole("button",{name:"Close search",exact:true}).click(); else await composer(page).click();
   await expect(dropdown).toHaveCount(0);
-  await expect(composer(page)).toHaveValue("keep this draft");
+  await expectComposerText(composer(page), "keep this draft");
   await openPhoneSearch(page);
   await search(page).click();
   await expect(dropdown).toBeVisible();

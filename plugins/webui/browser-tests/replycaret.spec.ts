@@ -1,3 +1,4 @@
+import {composerCaretLine, composerSelection, expectComposerText} from "./composer-editor-helpers";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test, type Page} from "./csp-test";
 import {messageAction} from "./message-actions";
@@ -66,15 +67,15 @@ test("typed text and the reply return with their channel; Cancel reply there kee
   await input(page).fill("Text typed before switching");
   const replying = await chips(page).innerText();
   await channel(page, "webui");
-  await expect(input(page)).toHaveValue("");
+  await expectComposerText(input(page), "");
   await expect(page.locator(".draft-retarget")).toHaveCount(0);
   await channel(page, "global");
-  await expect(input(page)).toHaveValue("Text typed before switching");
+  await expectComposerText(input(page), "Text typed before switching");
   await expect(page.locator(".composer-reply")).toBeVisible();
   await expect(chips(page)).toHaveText(replying);
   await cancel(page).click();
   await expect(page.locator(".composer-reply")).toHaveCount(0);
-  await expect(input(page)).toHaveValue("Text typed before switching");
+  await expectComposerText(input(page), "Text typed before switching");
   await expect(chips(page)).toHaveText(beforeReply);
   await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeEnabled();
 });
@@ -90,24 +91,8 @@ test("Reply and Cancel reply in the same channel restore the recipients from bef
   await expect(page.getByRole("button", {name: "Remove Everyone in # global", exact: true})).toBeVisible();
 });
 
-/** Where the caret's line sits relative to the text box's client rectangle (padding box), measured from selectionStart with a mirror of the box. */
 async function caretLine(page: Page) {
-  return input(page).evaluate((box) => {
-    const area = box as HTMLTextAreaElement;
-    const style = getComputedStyle(area);
-    const mirror = document.createElement("div");
-    for (const name of ["boxSizing", "fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing", "lineHeight", "textTransform", "wordSpacing", "textIndent", "whiteSpace", "overflowWrap", "wordBreak", "tabSize", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft"] as const) mirror.style[name] = style[name];
-    mirror.style.position = "absolute"; mirror.style.visibility = "hidden"; mirror.style.top = "0"; mirror.style.left = "-9999px";
-    mirror.style.width = `${area.clientWidth}px`; mirror.style.whiteSpace = "pre-wrap"; mirror.style.overflowWrap = "break-word";
-    mirror.append(document.createTextNode(area.value.slice(0, area.selectionStart)));
-    const marker = document.createElement("span"); marker.textContent = "​"; mirror.append(marker);
-    document.body.append(mirror);
-    const lineHeight = parseFloat(style.lineHeight) || marker.getBoundingClientRect().height;
-    // Line boxes stack exactly, so the line's bottom is the mirror's content bottom (the marker's own rectangle is the font's content area, half the leading off).
-    const bottom = mirror.scrollHeight - (parseFloat(style.paddingBottom) || 0) - area.scrollTop, top = bottom - lineHeight;
-    mirror.remove();
-    return {top, bottom, padTop: parseFloat(style.paddingTop) || 0, padBottom: parseFloat(style.paddingBottom) || 0, client: area.clientHeight, scrollable: area.scrollHeight > area.clientHeight + 1, maxed: area.getBoundingClientRect().height};
-  });
+  return composerCaretLine(input(page));
 }
 async function expectCaretInside(page: Page, step: string) {
   const line = await caretLine(page);
@@ -131,13 +116,13 @@ test("the caret's line stays inside the text box after typing, Enter, arrows and
   }
   for (let i = 0; i < 35; i++) { await page.keyboard.press("ArrowUp"); await expectCaretInside(page, `ArrowUp ${i + 1}`); }
   await page.keyboard.press("ArrowUp");
-  await expect.poll(() => area.evaluate(e => (e as HTMLTextAreaElement).selectionStart)).toBe(0);
+  await expect.poll(() => composerSelection(area)).toEqual([0, 0]);
   for (let i = 0; i < 35; i++) { await page.keyboard.press("ArrowDown"); await expectCaretInside(page, `ArrowDown ${i + 1}`); }
   await page.keyboard.press("Control+End");
   await expectCaretInside(page, "End of the text");
   for (let i = 0; i < 18; i++) await page.keyboard.press("ArrowUp");
   await expectCaretInside(page, "middle of the text");
   await page.keyboard.insertText(Array.from({length: 30}, (_, i) => `Pasted ${i + 1}`).join("\n"));
-  await expect(area).toHaveValue(/Pasted 30/);
+  await expectComposerText(area, /Pasted 30/);
   await expectCaretInside(page, "after pasting 30 lines in the middle");
 });

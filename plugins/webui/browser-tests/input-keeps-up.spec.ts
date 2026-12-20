@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {expect, test, type APIRequestContext, type Page, type TestInfo} from "./csp-test";
 import {expectPageConnected, openPaired} from "./auth-helpers";
 import {cdp, mock, paint, p95, rows, seedBusyRoom, taskSeconds} from "./pagescale-helpers";
@@ -280,7 +281,7 @@ async function replayLiveEvents(page: Page, typing: boolean, member: Record<stri
       await finishLiveEvent(page);
     }
   }
-  if (typing) await expect(input).toHaveValue("ba".repeat(50));
+  if (typing) await expectComposerText(input, "ba".repeat(50));
   return page.evaluate(typingValue => ({typing: typingValue,
     events: structuredClone((window as unknown as {__inputLatency: {replayEvents: LiveEventSample[]}}).__inputLatency.replayEvents)}), typing);
 }
@@ -318,7 +319,7 @@ test("typing 100 characters finishes within a frame", async ({page, request}, in
   const text = "abcdefghij".repeat(KEY_COUNT / 10);
   const samples: Sample[] = [];
   for (const key of text) samples.push({duration: await measureBusyTime(page, session, () => page.keyboard.press(key))});
-  await expect(input).toHaveValue(text);
+  await expectComposerText(input, text);
   const measured = await trace(page, samples);
   const result = await attachTrace(info, "composer-typing", measured, {viewport: "1440x900", members: 18, messages: 100, attachment_messages: 25, keys: KEY_COUNT}, KEY_COUNT);
   assertTiming("typing", result, KEY_COUNT);

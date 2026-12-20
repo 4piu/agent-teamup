@@ -1,3 +1,4 @@
+import {composerCaretLine} from "./composer-editor-helpers";
 import {openPaired} from "./auth-helpers";
 import {expect, test} from "./csp-test";
 
@@ -39,42 +40,16 @@ test.beforeEach(async ({page, request}) => {
 });
 
 async function messageBoxState(page: import("@playwright/test").Page, offsetTop: number, height: number) {
-  return page.getByRole("textbox", {name: "Message", exact: true}).evaluate((box, visible) => {
-    const area = box as HTMLTextAreaElement;
-    const style = getComputedStyle(area);
-    const mirror = document.createElement("div");
-    for (const name of ["boxSizing", "fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing", "lineHeight", "textTransform", "wordSpacing", "textIndent", "whiteSpace", "overflowWrap", "wordBreak", "tabSize", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft"] as const) mirror.style[name] = style[name];
-    mirror.style.position = "absolute";
-    mirror.style.visibility = "hidden";
-    mirror.style.left = "-9999px";
-    mirror.style.width = `${area.clientWidth}px`;
-    mirror.style.whiteSpace = "pre-wrap";
-    mirror.style.overflowWrap = "break-word";
-    mirror.append(document.createTextNode(area.value.slice(0, area.selectionStart)));
-    const marker = document.createElement("span");
-    marker.textContent = "​";
-    mirror.append(marker);
-    document.body.append(mirror);
-    const lineHeight = parseFloat(style.lineHeight) || marker.getBoundingClientRect().height;
-    const caretBottom = mirror.scrollHeight - (parseFloat(style.paddingBottom) || 0) - area.scrollTop;
-    mirror.remove();
-    const message = area.closest(".composer-box")!.getBoundingClientRect();
-    return {
-      messageTop: message.top,
-      messageBottom: message.bottom,
-      visibleTop: visible.offsetTop,
-      visibleBottom: visible.offsetTop + visible.height,
-      scrollable: area.scrollHeight > area.clientHeight + 1,
-      atLimit: Math.abs(area.getBoundingClientRect().height - parseFloat(style.maxHeight)) <= 1,
-      caretTop: caretBottom - lineHeight,
-      caretBottom,
-      paddingTop: parseFloat(style.paddingTop) || 0,
-      paddingBottom: parseFloat(style.paddingBottom) || 0,
-      clientHeight: area.clientHeight,
-      pageY: scrollY,
-      documentY: document.scrollingElement?.scrollTop ?? 0,
-    };
-  }, {offsetTop, height});
+  const box = page.getByRole("textbox", {name: "Message", exact: true});
+  const caret = await composerCaretLine(box);
+  const frame = await box.evaluate(element => {
+    const message = element.closest(".composer-box")!.getBoundingClientRect();
+    return {messageTop: message.top, messageBottom: message.bottom, pageY: scrollY,
+      documentY: document.scrollingElement?.scrollTop ?? 0};
+  });
+  return {...frame, visibleTop: offsetTop, visibleBottom: offsetTop + height, scrollable: caret.scrollable,
+    atLimit: caret.atLimit, caretTop: caret.top, caretBottom: caret.bottom,
+    paddingTop: caret.padTop, paddingBottom: caret.padBottom, clientHeight: caret.client};
 }
 
 async function expectLongMessageInside(page: import("@playwright/test").Page, offsetTop: number, height: number, step: string) {

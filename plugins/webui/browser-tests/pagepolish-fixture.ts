@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 // One scratch room and Web UI built from this checkout.
 import {execFileSync, spawn, type ChildProcess} from "node:child_process";
 import {cpSync, appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
@@ -162,7 +163,7 @@ export async function sendWithFiles(page: Page, recipient: string, text: string,
   if (files.length) await page.getByLabel("Choose attachments").setInputFiles(files);
   await page.getByRole("textbox", {name: "Message", exact: true}).fill(text);
   await page.getByRole("button", {name: "Send message", exact: true}).click();
-  await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveValue("");
+  await expectComposerText(page.getByRole("textbox", {name: "Message", exact: true}), "");
 }
 
 export const AGENT = "Pat the Peer";

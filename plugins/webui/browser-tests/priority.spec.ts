@@ -1,3 +1,4 @@
+import {expectComposerText} from "./composer-editor-helpers";
 import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "./csp-test";
 
@@ -98,7 +99,7 @@ for (const choice of ["low", "urgent"] as const) {
     await page.getByRole("textbox", {name: "Message"}).fill(`One-off ${choice}`);
     await page.getByRole("button", {name: "Send message"}).click();
     await expect.poll(async () => (await lastMessage(request))?.priority).toBe(choice);
-    await expect(page.getByRole("textbox", {name: "Message"})).toHaveValue("");
+    await expectComposerText(page.getByRole("textbox", {name: "Message"}), "");
     const after = choice === "low" ? "low" : "normal";
     await expect(priority(page)).toHaveValue(after);
     await expect(page.locator("#priority-explanation")).toHaveText(tooltip);
@@ -113,7 +114,7 @@ test("a lost response keeps the priority for the exact retry, and the success th
   await expect(page.locator(".composer").getByRole("button", {name: "Retry", exact: true})).toBeVisible();
   await expect(priority(page)).toHaveValue("low");
   await page.locator(".composer").getByRole("button", {name: "Retry", exact: true}).click();
-  await expect(page.getByRole("textbox", {name: "Message"})).toHaveValue("");
+  await expectComposerText(page.getByRole("textbox", {name: "Message"}), "");
   await expect(priority(page)).toHaveValue("low");
   const attempts = await (await request.get(`${mock}/test/message-attempts`)).json();
   expect(attempts.admissions).toBe(1);
@@ -174,7 +175,7 @@ test("an older send finishing after a channel switch leaves the newer draft's pr
   await expect.poll(async () => (await (await request.get(`${mock}/test/message-attempts`)).json()).attempts.length).toBeGreaterThan(0);
   await expect(priority(page)).toHaveValue("urgent");
   await expect(page.locator("#priority-explanation")).toHaveText(tooltip);
-  await expect(text).toHaveValue("New urgent draft");
+  await expectComposerText(text, "New urgent draft");
   const retarget = page.getByRole("button", {name: /^Retarget draft/});
   if (await retarget.count()) await retarget.click();
   await page.getByRole("button", {name: "Send message"}).click();
