@@ -296,7 +296,9 @@ test("moving selected text onto a chip preserves the mention and undoes as one e
     const selection = getSelection();
     if (!selection?.rangeCount) throw new Error("The text to move must be selected");
     const bounds = selection.getRangeAt(0).getBoundingClientRect();
-    element.addEventListener("drop", () => element.setAttribute("data-test-drop", "received"), {capture: true, once: true});
+    element.ownerDocument.addEventListener("drop", event => {
+      if (event.target instanceof Node && element.contains(event.target)) element.setAttribute("data-test-drop", "received");
+    }, {capture: true, once: true});
     return {x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2};
   });
   const bounds = await chip.boundingBox();
