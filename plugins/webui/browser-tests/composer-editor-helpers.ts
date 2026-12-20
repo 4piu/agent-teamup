@@ -56,8 +56,15 @@ export function composerCaretLine(box: Locator) {
     point.collapse(false);
     let rect = point.getBoundingClientRect();
     if (!rect.height && point.endContainer instanceof HTMLElement) {
-      const line = point.endContainer.closest("p") ?? point.endContainer;
-      rect = line.getBoundingClientRect();
+      const next = point.endContainer.childNodes[point.endOffset];
+      const adjacent = next ?? point.endContainer.childNodes[point.endOffset - 1];
+      if (adjacent) {
+        const atBoundary = document.createRange();
+        atBoundary.selectNodeContents(adjacent);
+        atBoundary.collapse(Boolean(next));
+        rect = atBoundary.getBoundingClientRect();
+        if (!rect.height && adjacent instanceof HTMLBRElement) rect = adjacent.getBoundingClientRect();
+      }
     }
     if (!rect.height) throw new Error("The caret must have a rendered line");
 

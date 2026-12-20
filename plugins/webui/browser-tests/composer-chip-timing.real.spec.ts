@@ -1,6 +1,6 @@
 import {readFile, writeFile} from "node:fs/promises";
 import {composerCaretLine, expectComposerText} from "./composer-editor-helpers";
-import {expect, test, type Page} from "./csp-test";
+import {expect, test, type CDPSession, type Page} from "./csp-test";
 import {p95, paint, taskSeconds} from "./pagescale-helpers";
 import {PolishRoom} from "./pagepolish-fixture";
 
@@ -10,6 +10,39 @@ const keys = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwx";
 const timingPath = process.env.TEAMUP_COMPOSER_TIMING_BASELINE;
 const recordMain = process.env.TEAMUP_COMPOSER_TIMING_MODE === "record";
 const editor = (page: Page) => page.getByRole("textbox", {name: "Message", exact: true});
+
+type TraceEvent = {name?: string; args?: {data?: {nodeId?: number}}};
+
+async function trackStyle(session: CDPSession) {
+  const {root} = await session.send("DOM.getDocument");
+  const {nodeIds} = await session.send("DOM.querySelectorAll", {
+    nodeId: root.nodeId, selector: ".authenticated-frame :not(#composer-text, #composer-text *)",
+  });
+  const outside = new Map<number, string>();
+  for (const nodeId of nodeIds) {
+    const {node} = await session.send("DOM.describeNode", {nodeId});
+    outside.set(node.backendNodeId, node.nodeName);
+  }
+  const events: TraceEvent[] = [];
+  session.on("Tracing.dataCollected", event => events.push(...event.value as TraceEvent[]));
+  await session.send("Tracing.start", {
+    categories: "devtools.timeline,disabled-by-default-devtools.timeline.invalidationTracking",
+  });
+  return async () => {
+    const complete = new Promise<void>(resolve => session.once("Tracing.tracingComplete", () => resolve()));
+    await session.send("Tracing.end");
+    await complete;
+    const styleEvents = events.filter(event => /Style.*InvalidationTracking$/.test(event.name ?? ""));
+    return {
+      recalculations: events.filter(event => event.name === "UpdateLayoutTree").length,
+      invalidations: styleEvents.length,
+      outsideStyle: styleEvents.flatMap(event => {
+        const node = outside.get(event.args?.data?.nodeId ?? 0);
+        return node ? [{event: event.name, node}] : [];
+      }),
+    };
+  };
+}
 
 test("typing into a long draft keeps every key, the caret and all mention chips", async ({page, browserName}, info) => {
   const room = new PolishRoom();
@@ -35,9 +68,11 @@ test("typing into a long draft keeps every key, the caret and all mention chips"
     if (chromium) expect(timingPath, "the paired main timing run supplies its evidence file").toBeTruthy();
     const session = chromium ? await page.context().newCDPSession(page) : undefined;
     const busy: number[] = [];
+    let stopStyle: (() => Promise<{recalculations: number; invalidations: number; outsideStyle: unknown[]}>) | undefined;
     try {
       if (session) {
         await session.send("Performance.enable");
+        stopStyle = await trackStyle(session);
         await session.send("Emulation.setCPUThrottlingRate", {rate: 4});
         await page.evaluate(() => {
           if (!PerformanceObserver.supportedEntryTypes.includes("longtask")) throw new Error("Long Task timeline unavailable");
@@ -78,21 +113,26 @@ test("typing into a long draft keeps every key, the caret and all mention chips"
           return {longTasks: trace.longTasks.concat(trace.observer.takeRecords().map(entry => entry.duration)),
             outside: trace.outside};
         });
+        const style = await stopStyle!();
+        stopStyle = undefined;
         const total = busy.reduce((sum, sample) => sum + sample, 0);
-        const report = {busy, total, p95: p95(busy), ...observations};
+        const report = {busy, total, p95: p95(busy), ...observations, ...style};
         await info.attach("composer-key-timing", {body: JSON.stringify(report), contentType: "application/json"});
         expect(busy).toHaveLength(50);
         expect(Math.max(0, ...observations.longTasks), "no browser main-thread task over 50 ms").toBeLessThanOrEqual(50);
-        expect(observations.outside, "typing does not change classes, styles or nodes outside the editor").toEqual([]);
+        expect(style.recalculations, "the trace captures actual style recalculation").toBeGreaterThan(0);
         if (recordMain) {
           await writeFile(timingPath!, JSON.stringify(report));
         } else {
+          expect(observations.outside, "typing does not change classes, styles or nodes outside the editor").toEqual([]);
+          expect(style.outsideStyle, "style invalidations stay within the message box").toEqual([]);
           const baseline = JSON.parse(await readFile(timingPath!, "utf8")) as typeof report;
           expect(baseline.busy).toHaveLength(50);
           expect(total, "the 50 edits cost no more busy time than on main").toBeLessThanOrEqual(baseline.total);
         }
       }
     } finally {
+      await stopStyle?.();
       await session?.send("Emulation.setCPUThrottlingRate", {rate: 1});
       await session?.detach();
     }
