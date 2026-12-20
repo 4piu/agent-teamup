@@ -82,7 +82,20 @@ for(const code of ["teamup_updated","replaced","room_too_old"] as const){
    await text.evaluate(node=>{const e=new ClipboardEvent("paste",{bubbles:true,cancelable:true,clipboardData:new DataTransfer()});e.clipboardData?.setData("text/plain","must not insert");node.dispatchEvent(e);});
    await text.press("Shift+Enter");await expect(text).toHaveValue("Kept draft before loss");
    const enabled=await form.getByRole("button").evaluateAll(nodes=>nodes.filter(n=>!(n as HTMLButtonElement).disabled).map(n=>n.getAttribute("aria-label")??n.textContent));
-   expect(enabled,"no room-composer draft-changing actions in a terminal state").toEqual([]);
+   expect(enabled.filter(name => name !== "Preview kept.txt"),
+    "no room-composer draft-changing actions in a terminal state").toEqual([]);
+   await expect(form.getByRole("combobox",{name:"Priority",exact:true})).toBeDisabled();
+   await expect(form.getByLabel("Choose attachments",{exact:true})).toBeDisabled();
+   const preview = form.getByRole("button",{name:"Preview kept.txt",exact:true});
+   await expect(preview).toBeEnabled();
+   await preview.click();
+   const viewer = page.getByRole("dialog",{name:"kept.txt",exact:true});
+   await expect(viewer.getByText("kept",{exact:true})).toBeVisible();
+   await page.keyboard.press("Escape");
+   await expect(viewer).toHaveCount(0);
+   await expect(text).toHaveValue("Kept draft before loss");
+   await expect(text).not.toBeEditable();
+   await retained(form);
    await expect(page.getByRole("button",{name:"Reload",exact:true})).toBeVisible();
   }finally{await fault.close();}
  });
