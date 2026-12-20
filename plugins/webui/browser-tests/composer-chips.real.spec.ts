@@ -230,12 +230,17 @@ test("typing a delimiter after pasting an exact channel name makes a chip", asyn
   });
 
   const box = input(page);
-  await box.focus();
   await box.evaluate(element => {
-    const clipboardData = new DataTransfer();
-    clipboardData.setData("text/plain", "#global");
-    element.dispatchEvent(new ClipboardEvent("paste", {clipboardData, bubbles: true, cancelable: true}));
+    const source = document.createElement("textarea");
+    source.id = "paste-channel-source";
+    source.value = "#global";
+    element.before(source);
+    source.select();
   });
+  const source = page.locator("#paste-channel-source");
+  await source.press("ControlOrMeta+c");
+  await source.evaluate(element => element.remove());
+  await box.press("ControlOrMeta+v");
   await expectComposerText(box, "#global");
   await expect(chips(page)).toHaveCount(0);
   await box.press(",");
