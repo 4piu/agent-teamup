@@ -11,7 +11,7 @@ const height = (page: Page) => input(page).evaluate(element => element.getBoundi
 const atBottom = (page: Page) => scroller(page).evaluate(element => element.scrollHeight - element.scrollTop - element.clientHeight <= 48);
 const paint = (page: Page) => page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 
-test.beforeEach(async ({page, request}, testInfo) => {
+test.beforeEach(async ({page, request, browserName}, testInfo) => {
   const isolateConversationResize = testInfo.title.includes("composer growth");
   await page.addInitScript((suppressConversationRepair) => {
     // Model the affected engine ordering inside the message box height measurement:
@@ -98,7 +98,9 @@ test.beforeEach(async ({page, request}, testInfo) => {
   page.on("requestfailed", request => { pending.delete(request); summaryReads.delete(request); });
   await openPaired(page);
   await expect(input(page)).toBeVisible();
-  await readToLatest(page); // the demo opens at its first unread; reading to the latest produces the initial Seen this set-up observes
+  // Mobile WebKit has no wheel input. The initial Seen still comes from
+  // reading to the latest message with a real key in that project.
+  await readToLatest(page, browserName === "webkit" && testInfo.project.use.isMobile ? "keyboard" : "wheel");
   await settleSeen(page);
   await expect.poll(async () => {
     await paint(page);

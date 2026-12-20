@@ -50,16 +50,19 @@ export async function personScroll(page: Page, delta = -60) {
   for (let step = 0; step < 3; step++) { await page.mouse.wheel(0, delta / 3); await page.waitForTimeout(60); }
 }
 
-/** Read the open window to its latest message with real wheel input, as the old open did by itself. */
-export async function readToLatest(page: Page) {
+/** Read the open window to its latest message with real input. */
+export async function readToLatest(page: Page, input: "wheel" | "keyboard" = "wheel") {
   const scroller = page.locator('#message-scroller');
   await expect(scroller).toBeVisible();
-  const box = (await scroller.boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  if (input === "wheel") {
+    const box = (await scroller.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  }
   for (let step = 0; step < 40; step++) {
     const gap = await scroller.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop);
     if (gap <= 8) return;
-    await page.mouse.wheel(0, Math.min(gap, 4000));
+    if (input === "keyboard") await scroller.press("End");
+    else await page.mouse.wheel(0, Math.min(gap, 4000));
     await page.waitForTimeout(50);
   }
 }
