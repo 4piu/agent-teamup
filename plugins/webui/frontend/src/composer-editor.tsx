@@ -617,7 +617,7 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
       aria-placeholder={props.placeholder} data-placeholder={props.placeholder} data-slot="textarea" data-empty={text === "" ? "" : undefined} aria-disabled={disabled || undefined}
       aria-haspopup={mentionOpen ? "listbox" : undefined} aria-controls={mentionOpen ? props.mentionListID : undefined} aria-autocomplete={mentionOpen ? "list" : undefined}
       aria-activedescendant={mentionOpen && candidatesFor(mentionToken).length ? `${props.mentionListID}-${mentionIndex}` : undefined}
-      tabIndex={disabled ? -1 : 0} autoCapitalize="sentences" onBlur={() => { mentionClosedAt.current = null; mention.set({open: false}); drafts.flush(); }}
+      tabIndex={disabled ? -1 : 0} onBlur={() => { mentionClosedAt.current = null; mention.set({open: false}); drafts.flush(); }}
       className={cn("rounded-md border border-input bg-background text-foreground py-1 text-sm shadow-xs transition-colors duration-fast focus:border-ring dark:bg-dark-control-fill/30", readOnlyOrDisabled && "cursor-not-allowed", props.className)} />
     <PlainTextPlugin contentEditable={<></>} ErrorBoundary={LexicalErrorBoundary} />
     <HistoryPlugin />

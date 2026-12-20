@@ -642,10 +642,11 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 .composer :is(textarea, .composer-editor) { padding-block: var(--space-2); width: 100%; min-height: max(2.6rem, var(--hit-height)); max-height: calc(var(--room-viewport-height, 100dvh) * .4); overflow-y: auto; font-weight: 400; line-height: var(--leading-base); }
 /* The message box's editable region: it wraps and scrolls as the textarea did, and shows its placeholder while empty. A mention in it is a chip
    that looks like the conversation's, never changes the line height, and is outlined while selected. */
-.composer-editor { white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; position: relative; outline: none; display: block; cursor: text; }
+.composer-editor { white-space: pre-wrap; overflow-wrap: break-word; /* the editor sets word-break inline; a text box breaks only at spaces and overlong words */ word-break: normal !important; overflow-y: auto; position: relative; display: block; cursor: text; }
 .composer-editor[aria-disabled="true"] { opacity: .5; }
 .composer-editor .composer-paragraph { margin: 0; }
 .composer-editor[data-empty]::before { content: attr(data-placeholder); position: absolute; inset: 0; box-sizing: border-box; padding: inherit; border: inherit; border-color: transparent; color: var(--muted-foreground); pointer-events: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@media (forced-colors: active) { .composer-editor[data-empty]::before { color: GrayText; } }
 .composer-chip.mention-chip { cursor: inherit; font-weight: 600; }
 .composer-chip[data-selected] { outline: 2px solid var(--primary); outline-offset: 0; }
 .recipients-field {
