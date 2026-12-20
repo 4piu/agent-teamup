@@ -5,7 +5,7 @@ const phone = {viewport: {width: 390, height: 844}, isMobile: true, hasTouch: tr
 
 export default defineConfig({
   testDir: ".",
-  testMatch: ["composer-chips.real.spec.ts", "composer-chip-layout.real.spec.ts", "composer-chip-timing.real.spec.ts"],
+  testMatch: ["composer-chips.real.spec.ts", "composer-chip-layout.real.spec.ts", "composer-chip-timing.real.spec.ts", "composer-parity.real.spec.ts"],
   timeout: 90_000,
   expect: {timeout: 5_000},
   workers: 1,
