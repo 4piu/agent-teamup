@@ -6,6 +6,9 @@ import {chooseRecipient, clearDefaultRecipients} from "./composer-helpers";
 import {expect, test, type Locator, type Page} from "./csp-test";
 import {PolishRoom} from "./pagepolish-fixture";
 
+const parityMode = process.env.TEAMUP_COMPOSER_PARITY_MODE;
+test.skip(parityMode === undefined, "Requires a paired main and candidate run");
+
 const contrastTags = ["wcag2a", "wcag2aa", "wcag21a", "wcag22aa"];
 
 async function fieldStyle(box: Locator) {
@@ -39,7 +42,10 @@ async function inputDefaults(box: Locator) {
 async function contrast(page: Page) {
   const result = await new AxeBuilder({page}).include(".composer")
     .withTags(contrastTags).withRules(["color-contrast"]).analyze();
-  return result.violations.map(violation => violation.id);
+  return result.violations.map(({id, nodes}) => ({
+    rule: id,
+    nodes: nodes.map(({target, failureSummary}) => ({target, failureSummary})),
+  }));
 }
 
 async function placeholder(box: Locator) {
@@ -47,30 +53,65 @@ async function placeholder(box: Locator) {
     const native = node instanceof HTMLTextAreaElement;
     const text = native ? node.placeholder : node.getAttribute("aria-placeholder");
     const presentation = getComputedStyle(node, native ? "::placeholder" : "::before");
-    const visible = native || !["none", "normal", '""'].includes(presentation.content);
-    return {text, color: presentation.color, visible};
+    const visible = native ? node.matches(":placeholder-shown") : !["none", "normal", '""'].includes(presentation.content);
+    return {text, color: visible ? presentation.color : null, visible};
   });
 }
 
 async function selection(box: Locator) {
   return box.evaluate(node => {
-    const view = getComputedStyle(node, "::selection");
     const probe = document.createElement("span");
     probe.style.color = "HighlightText";
     probe.style.backgroundColor = "Highlight";
     document.body.append(probe);
     const platform = getComputedStyle(probe);
-    const text = node instanceof HTMLTextAreaElement
-      ? node.value.slice(node.selectionStart, node.selectionEnd)
-      : getSelection()?.toString();
-    const result = {
-      text,
-      color: view.color || platform.color,
-      background: view.backgroundColor === "rgba(0, 0, 0, 0)" ? platform.backgroundColor : view.backgroundColor,
-    };
+    const defaultColor = platform.color;
+    const defaultBackground = platform.backgroundColor;
     probe.remove();
-    return result;
+
+    const highlight = (element: Element) => {
+      let color = "";
+      let background = "";
+      for (let owner: Element | null = element; owner && node.contains(owner); owner = owner.parentElement) {
+        const view = getComputedStyle(owner, "::selection");
+        color ||= view.color;
+        if (view.backgroundColor && view.backgroundColor !== "rgba(0, 0, 0, 0)") {
+          background ||= view.backgroundColor;
+        }
+      }
+      return {color: color || defaultColor, background: background || defaultBackground};
+    };
+    if (node instanceof HTMLTextAreaElement) {
+      return {
+        text: node.value.slice(node.selectionStart, node.selectionEnd),
+        runs: [highlight(node)],
+      };
+    }
+
+    const active = getSelection();
+    const range = active?.rangeCount ? active.getRangeAt(0) : undefined;
+    const runs: Array<ReturnType<typeof highlight>> = [];
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      if (text.parentElement && range?.intersectsNode(text)) runs.push(highlight(text.parentElement));
+    }
+    return {text: active?.toString(), runs};
   });
+}
+
+async function verifyDescendantSelection(page: Page, box: Locator) {
+  if (await box.evaluate(node => node instanceof HTMLTextAreaElement)) return;
+  await page.evaluate(() => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync("#composer-text *::selection { color: rgb(4, 5, 6); background-color: rgb(12, 34, 56); }");
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  });
+  try {
+    const result = await selection(box);
+    expect(result.runs).toEqual([{color: "rgb(4, 5, 6)", background: "rgb(12, 34, 56)"}]);
+  } finally {
+    await page.evaluate(() => { document.adoptedStyleSheets = document.adoptedStyleSheets.slice(0, -1); });
+  }
 }
 
 function messagePost(url: URL) {
@@ -80,10 +121,10 @@ function messagePost(url: URL) {
 for (const theme of ["light", "dark"] as const) {
   test(`composer retains textarea behavior and styling in the ${theme} theme`, async ({page}, info) => {
     const evidence = process.env.TEAMUP_COMPOSER_PARITY_BASELINE;
-    const mode = process.env.TEAMUP_COMPOSER_PARITY_MODE;
     expect(evidence, "the parity run supplies a baseline directory").toBeTruthy();
-    expect(["record", "compare"], "the parity run supplies a baseline mode").toContain(mode);
+    expect(["record", "compare"], "the parity run supplies a baseline mode").toContain(parityMode);
     const path = join(evidence!, `${info.project.name}-${theme}.json`);
+    const baseline = parityMode === "compare" ? JSON.parse(await readFile(path, "utf8")) : null;
     const room = new PolishRoom();
     try {
       await page.emulateMedia({colorScheme: theme});
@@ -97,7 +138,11 @@ for (const theme of ["light", "dark"] as const) {
         await page.evaluate(() => Promise.all(document.getAnimations().filter(animation =>
           animation.effect?.getTiming().iterations === 1 && animation.playState === "running"
         ).map(animation => animation.finished.catch(() => undefined))));
-        results[state] = {field: await fieldStyle(box), contrast: await contrast(page)};
+        results[state] = {
+          field: await fieldStyle(box),
+          placeholder: await placeholder(box),
+          contrast: await contrast(page),
+        };
       };
 
       await expect(box).toBeEditable();
@@ -106,7 +151,7 @@ for (const theme of ["light", "dark"] as const) {
       results.inputDefaults = await inputDefaults(box);
       await capture("idle");
 
-      for (const [text, direction] of [["مرحبا English", "rtl"], ["English مرحبا", "ltr"], ["مرحبا again", "rtl"]]) {
+      for (const [text, direction] of [["مرحبا English", "rtl"], ["English مرحبا", "ltr"], ["مرحبا again", "rtl"], ["123\nمرحبا English", "rtl"]]) {
         await box.fill(text);
         await expectComposerText(box, text);
         const value = await box.evaluate(node => ({
@@ -121,7 +166,8 @@ for (const theme of ["light", "dark"] as const) {
       await page.keyboard.press("Control+a");
       results.selection = await selection(box);
       expect.soft(results.selection).toMatchObject({text: "Plain text selected for comparison"});
-      await box.press("ArrowRight");
+      await verifyDescendantSelection(page, box);
+      await box.fill("");
       await expect(box).toBeFocused();
       await capture("focused");
       // Expose the kit's invalid styling independently of the recipient error.
@@ -129,6 +175,7 @@ for (const theme of ["light", "dark"] as const) {
       await capture("invalid");
       await box.evaluate(node => node.removeAttribute("aria-invalid"));
 
+      await box.fill("Plain text selected for comparison");
       const originalSize = await box.evaluate(node => parseFloat(getComputedStyle(node).fontSize));
       await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
       const scaledSize = await box.evaluate(node => parseFloat(getComputedStyle(node).fontSize));
@@ -142,6 +189,8 @@ for (const theme of ["light", "dark"] as const) {
       await capture("forcedColors");
       await expect(box).toBeVisible();
       await expectComposerText(box, "Plain text selected for comparison");
+      await box.fill("");
+      await capture("forcedColorsPlaceholder");
       await page.emulateMedia({forcedColors: "none"});
 
       await clearDefaultRecipients(page);
@@ -176,10 +225,9 @@ for (const theme of ["light", "dark"] as const) {
       await capture("readOnly");
 
       await info.attach("composer-parity", {body: JSON.stringify(results, null, 2), contentType: "application/json"});
-      if (mode === "record") {
+      if (parityMode === "record") {
         await writeFile(path, JSON.stringify(results, null, 2));
       } else {
-        const baseline = JSON.parse(await readFile(path, "utf8"));
         for (const [state, result] of Object.entries(results)) {
           expect.soft(result, `${state} matches main in ${theme}`).toEqual(baseline[state]);
         }
