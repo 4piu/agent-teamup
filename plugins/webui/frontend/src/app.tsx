@@ -659,9 +659,9 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   // mentionCandidatesFor reads exactly these.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [self, rosterMembers, sidebar.order.members, channels, channelOrder]);
-  const chipLook = (kind: "member" | "channel", id: string) => kind === "member"
+  const chipLook = useCallback((kind: "member" | "channel", id: string) => kind === "member"
     ? {self: id === self?.id, inactive: (memberByID.get(id)?.membership ?? "gone") !== "active"}
-    : {self: false, inactive: (channels.find(channel => channel.id === id)?.status ?? "gone") !== "active"};
+    : {self: false, inactive: (channels.find(channel => channel.id === id)?.status ?? "gone") !== "active"}, [self, memberByID, channels]);
   const receiptDisplay = useReadReceiptDisplay();
   const sendKey = useSendKey();
   const {apple, touchOnly} = useComposerKeyboard();

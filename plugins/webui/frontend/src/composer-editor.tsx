@@ -9,7 +9,7 @@ import {PlainTextPlugin} from "@lexical/react/LexicalPlainTextPlugin";
 import {HistoryPlugin} from "@lexical/react/LexicalHistoryPlugin";
 import {LexicalErrorBoundary} from "@lexical/react/LexicalErrorBoundary";
 import {
-  $createLineBreakNode, $createParagraphNode, $createTextNode, $createPoint, $getNearestNodeFromDOMNode, $getRoot, $onUpdate, $getSelection, $isElementNode, $isLineBreakNode, $isParagraphNode, $isRangeSelection, $isTextNode,
+  $createLineBreakNode, $createParagraphNode, $createTextNode, $createPoint, $getNearestNodeFromDOMNode, $getNodeByKey, $getRoot, $onUpdate, $getSelection, $isElementNode, $isLineBreakNode, $isParagraphNode, $isRangeSelection, $isTextNode,
   CLEAR_HISTORY_COMMAND, COMMAND_PRIORITY_HIGH, CONTROLLED_TEXT_INSERTION_COMMAND, COPY_COMMAND, CUT_COMMAND, HISTORY_PUSH_TAG, INSERT_LINE_BREAK_COMMAND, INSERT_PARAGRAPH_COMMAND, KEY_DOWN_COMMAND, PASTE_COMMAND, PASTE_TAG, SELECTION_CHANGE_COMMAND,
   TextNode, type EditorConfig, type EditorState, type LexicalEditor, type LexicalNode, type NodeKey, type PointType, type SerializedTextNode, type Spread,
 } from "lexical";
@@ -354,6 +354,15 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
   return <LexicalComposer initialConfig={config}><EditorBody {...props} handleRef={ref} /></LexicalComposer>;
 });
 
+/** The direction of the first letter of a text: right to left for the scripts written that way, left to right for any other letter. */
+export function firstLetterDirection(text: string): "ltr" | "rtl" | undefined {
+  const letter = /\p{L}/u.exec(text)?.[0];
+  if (!letter) return undefined;
+  return /\p{Script=Arabic}|\p{Script=Hebrew}|\p{Script=Syriac}|\p{Script=Thaana}|\p{Script=Nko}/u.test(letter) ? "rtl" : "ltr";
+}
+
+const noMentions: readonly DraftMention[] = [];
+
 function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<ComposerEditorHandle>}) {
   const [editor] = useLexicalComposerContext();
   const {drafts, channelID, mention, mentionClosedAt, candidatesFor, sizing, readOnly, disabled} = props;
@@ -363,7 +372,7 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
   useSyncExternalStore(drafts.subscribeText, drafts.textSnapshot, drafts.textSnapshot);
   useSyncExternalStore(mention.subscribe, mention.snapshot, mention.snapshot);
   const stored = channelID ? drafts.get(channelID) : undefined;
-  const text = stored?.text ?? "", mentions = stored?.mentions ?? [];
+  const text = stored?.text ?? "", mentions = stored?.mentions ?? noMentions;
   const {open: mentionOpen, token: mentionToken, index: mentionIndex} = mention.get();
 
   const setElement = useCallback((node: HTMLDivElement | null) => { element.current = node; live.current.inputRef.current = node; }, []);
@@ -552,24 +561,53 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
     return () => { root.removeEventListener("dragstart", started, true); root.ownerDocument.removeEventListener("dragend", ended, true); root.removeEventListener("drop", dropped, true); };
   }, [editor]);
 
-  // A chip's look follows the member or channel it names.
+  // A chip's look follows the member or channel it names. It is painted when the look's source changes and, after an edit, only for what the
+  // edit touched: a new or changed chip, or a selection that covers chips; a typed key repaints nothing.
+  const chipLook = props.chipLook;
   useEffect(() => {
+    let covered = false;
     const paint = () => editor.getEditorState().read(() => {
       const selection = $getSelection();
       const chosen = new Set<NodeKey>($isRangeSelection(selection) && !selection.isCollapsed() ? selection.getNodes().filter($isMentionNode).map(node => node.getKey()) : []);
+      covered = chosen.size > 0;
       for (const block of $getRoot().getChildren()) if ($isParagraphNode(block)) for (const child of block.getChildren()) {
         if (!$isMentionNode(child)) continue;
         const dom = editor.getElementByKey(child.getKey());
         if (!dom) continue;
-        const look = live.current.chipLook(child.getKind(), child.getMentionID());
+        const look = chipLook(child.getKind(), child.getMentionID());
         dom.toggleAttribute("data-self", look.self);
         dom.toggleAttribute("data-inactive", look.inactive);
         dom.toggleAttribute("data-selected", chosen.has(child.getKey()));
       }
     });
     paint();
-    return editor.registerUpdateListener(paint);
-  });
+    return editor.registerUpdateListener(({editorState, dirtyLeaves}) => {
+      const touched = editorState.read(() => {
+        const selection = $getSelection();
+        if (covered || ($isRangeSelection(selection) && !selection.isCollapsed())) return true;
+        for (const key of dirtyLeaves) if ($isMentionNode($getNodeByKey(key))) return true;
+        return false;
+      });
+      if (touched) paint();
+    });
+  }, [editor, chipLook]);
+
+  // The box's direction follows its first letter, as a text box does: the lines inside keep the direction they were given.
+  useEffect(() => {
+    const root = editor.getRootElement();
+    if (!root) return;
+    const apply = (state: EditorState) => {
+      const direction = state.read(() => {
+        const first = $getRoot().getFirstChild();
+        if (!$isElementNode(first)) return undefined;
+        for (const child of first.getChildren()) { const found = firstLetterDirection(child.getTextContent()); if (found) return found; }
+        return undefined;
+      }) ?? "auto";
+      if (root.dir !== direction) root.dir = direction;
+    };
+    apply(editor.getEditorState());
+    return editor.registerUpdateListener(({editorState}) => apply(editorState));
+  }, [editor]);
 
   useEditorSizing(editor, element, props.preserveLayout, sizing, text);
 

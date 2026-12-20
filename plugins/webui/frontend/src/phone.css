@@ -80,7 +80,10 @@
   .composer .composer-meta { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--space-1_5); min-height: 32px; margin: 0; }
   .composer .recipients-field { --recipient-height: 28px; flex: 1 1 0; min-width: 0; align-items: center; gap: var(--space-1_5); }
   /* The 44 px Add recipient tap area reaches 8 px below this 28 px field; the message sits below it. */
-  .composer .error-balloon { top: calc(100% + var(--space-2_5)); pointer-events: none; }
+  /* The balloon floats above the recipient field, pointing down at it, so it never covers the message being written. */
+  .composer .error-balloon { top: auto; bottom: calc(100% + var(--space-2_5)); pointer-events: none; }
+  .composer:has(.error-balloon) { overflow: visible; }
+  .composer .error-balloon::after { bottom: auto; top: 100%; border-bottom-color: transparent; border-top-color: var(--error-solid); }
   .composer .recipients-field .to-label { min-height: 28px; font-size: var(--text-phonesm); font-weight: 400; }
   .composer .recipient-chips { gap: var(--space-1_5); height: 44px; margin-block: calc(var(--space-2) * -1); }
   .composer .recipient-chips li { max-width: none; height: 28px; min-height: 28px; padding-block: 0; padding-inline: var(--space-2_5) var(--chip-inset); font-size: var(--text-phonesm); white-space: nowrap; }
