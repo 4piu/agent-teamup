@@ -47,3 +47,20 @@ test("the container resolves the system stack to Inter", async ({page}) => {
       `weight ${weight} resolves to ${expectedFaces[weight]}`).toBe(true);
   }
 });
+
+// The container's default sans face (what system-ui and an unnamed sans-serif ask for) has a real bold: a face with
+// no bold (WenQuanYi Zen Hei) makes headings, names and chips look as light as body text in screenshots.
+test("the container's default sans face has a real bold", async ({page}) => {
+  await page.setContent(`<body>${["system-ui", "sans-serif"].map(family =>
+    `<p data-family="${family}" style="font:700 20px ${family}">Heading Chip 123</p>`).join("")}</body>`);
+  const session = await page.context().newCDPSession(page);
+  await session.send("DOM.enable"); await session.send("CSS.enable");
+  const {root} = await session.send("DOM.getDocument", {depth: 0});
+  const bold = /^(?:Inter-Bold|LiberationSans-Bold)$/;
+  for (const family of ["system-ui", "sans-serif"]) {
+    const {nodeId} = await session.send("DOM.querySelector", {nodeId: root.nodeId, selector: `[data-family="${family}"]`});
+    const {fonts} = await session.send("CSS.getPlatformFontsForNode", {nodeId});
+    expect.soft(fonts.length > 0 && fonts.every(font => bold.test(font.postScriptName)),
+      `${family} at weight 700 renders a real bold face, got ${fonts.map(font => `${font.familyName}/${font.postScriptName}`).join(", ")}`).toBe(true);
+  }
+});

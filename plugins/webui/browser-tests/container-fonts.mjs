@@ -43,7 +43,7 @@ export function installFonts(destination, source = defaultSource, arabicSource =
   return verified;
 }
 
-/** Maps the system stack to the pinned container font within a shard's config home. */
+/** Maps the system stack and the default sans face to the pinned container fonts within a shard's config home. */
 export function installSystemFontAlias(configHome) {
   const directory = join(configHome, 'fontconfig/conf.d');
   mkdirSync(directory, {recursive: true, mode: 0o700});
@@ -60,6 +60,18 @@ export function installSystemFontAlias(configHome) {
     <edit name="family" mode="prepend_first" binding="strong"><string>Inter</string></edit>
     <edit name="family" mode="append" binding="strong"><string>Noto Sans Arabic</string></edit>
   </match>
+  <!-- The default sans face (what system-ui and an unnamed sans-serif ask for)
+       is Inter, then Liberation Sans: both have a real bold. Without this the
+       container's default is WenQuanYi Zen Hei, which has no bold. CJK text
+       still falls back to it, as no other installed face has those glyphs. -->
+  <alias binding="strong">
+    <family>sans-serif</family>
+    <prefer><family>Inter</family><family>Liberation Sans</family></prefer>
+  </alias>
+  <alias binding="strong">
+    <family>sans</family>
+    <prefer><family>Inter</family><family>Liberation Sans</family></prefer>
+  </alias>
   <match target="pattern">
     <test name="lang" compare="contains"><string>ar</string></test>
     <edit name="family" mode="prepend_first" binding="strong"><string>Noto Sans Arabic</string></edit>
