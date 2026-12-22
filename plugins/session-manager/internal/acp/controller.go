@@ -50,26 +50,28 @@ type envelope struct {
 }
 
 type Controller struct {
-	cmd                   *nativeprocess.Command
-	stdin                 io.WriteCloser
-	writeMu               sync.Mutex
-	mu                    sync.Mutex
-	nextID                int64
-	pending               map[int64]chan response
-	updates               []json.RawMessage
-	updateSize            int
-	update                func(json.RawMessage)
-	terminal              error
-	faulted               chan struct{}
-	tasks                 map[string]*PromptTask
-	cancellationGrace     time.Duration
-	cleanupOnce           sync.Once
-	cleanupDone           chan struct{}
-	cleanupErr            error
-	closing               bool
-	done                  chan struct{}
-	wait                  chan error
-	stderr                *boundedBuffer
+	cmd               *nativeprocess.Command
+	stdin             io.WriteCloser
+	writeMu           sync.Mutex
+	mu                sync.Mutex
+	nextID            int64
+	pending           map[int64]chan response
+	updates           []json.RawMessage
+	updateSize        int
+	update            func(json.RawMessage)
+	terminal          error
+	faulted           chan struct{}
+	tasks             map[string]*PromptTask
+	cancellationGrace time.Duration
+	cleanupOnce       sync.Once
+	cleanupDone       chan struct{}
+	cleanupErr        error
+	closing           bool
+	done              chan struct{}
+	wait              chan error
+	stderr            *boundedBuffer
+	// exit is how the process ended; set before done is closed.
+	exit                  *nativeprocess.ProcessExit
 	closeGrace            time.Duration
 	closeOnce             sync.Once
 	closeErr              error
@@ -125,13 +127,14 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	if err != nil {
 		return nil, err
 	}
-	stderr, err := command.StderrPipe()
+	stderrBuffer := &boundedBuffer{limit: maximumStderr}
+	stderrCapture, err := nativeprocess.CaptureStderr(command.Cmd, stderrBuffer)
 	if err != nil {
 		return nil, err
 	}
 	controller := &Controller{
 		cmd: command, stdin: stdin, nextID: 1, pending: make(map[int64]chan response),
-		done: make(chan struct{}), wait: make(chan error, 1), stderr: &boundedBuffer{limit: maximumStderr}, closeGrace: grace,
+		done: make(chan struct{}), wait: make(chan error, 1), stderr: stderrBuffer, closeGrace: grace,
 		idle:                  make(chan struct{}),
 		acceptedNotifications: acceptedNotifications, update: options.Update, permissionAnswer: options.PermissionAnswer,
 		faulted: make(chan struct{}), tasks: make(map[string]*PromptTask), cleanupDone: make(chan struct{}),
@@ -142,11 +145,12 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	}
 	close(controller.idle)
 	if err = command.Start(); err != nil {
+		stderrCapture.Abort()
 		return nil, err
 	}
 	started = true
+	stderrCapture.Started()
 	processIdentity, _ = nativeprocess.LocalObserver().Capture(command.PID())
-	go func() { _, _ = io.Copy(controller.stderr, stderr) }()
 	readDone := make(chan struct{})
 	go func() {
 		controller.readLoop(stdout)
@@ -155,6 +159,8 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	go func() {
 		<-readDone
 		waitErr := command.Wait()
+		stderrCapture.Finish()
+		controller.exit = &nativeprocess.ProcessExit{Wait: waitErr, Stderr: controller.stderr.String()}
 		nativeprocess.PublishExit(controller.done, controller.wait, waitErr)
 	}()
 	return controller, nil
@@ -613,6 +619,40 @@ func (controller *Controller) Updates() []json.RawMessage {
 
 func (controller *Controller) Stderr() string { return controller.stderr.String() }
 
+// Exit reports how the process ended once Done is closed, and nil before.
+func (controller *Controller) Exit() *nativeprocess.ProcessExit {
+	select {
+	case <-controller.done:
+		return controller.exit
+	default:
+		return nil
+	}
+}
+
+// EndedWith returns err as the failure of a process that ended on its own (an
+// exit with its standard error), and err unchanged when the process still
+// runs or the caller's context ended first. A controller whose transport has
+// ended has a process that is ending, so that exit is waited for briefly.
+func (controller *Controller) EndedWith(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return err
+	}
+	wait := time.Duration(0)
+	if native, ok := AsControllerError(err); ok && native.Kind == ErrorTransport {
+		wait = 2 * nativeprocess.StderrDrainBound
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-controller.done:
+		if controller.exit != nil {
+			return &nativeprocess.ProcessExit{Wait: controller.exit.Wait, Stderr: controller.exit.Stderr, Err: err}
+		}
+	case <-timer.C:
+	}
+	return err
+}
+
 func (controller *Controller) Close(ctx context.Context) error {
 	controller.mu.Lock()
 	controller.closing = true
@@ -914,14 +954,13 @@ type boundedBuffer struct {
 	limit int
 }
 
+// Write keeps the last limit bytes written.
 func (buffer *boundedBuffer) Write(value []byte) (int, error) {
 	buffer.mu.Lock()
 	defer buffer.mu.Unlock()
-	if remaining := buffer.limit - len(buffer.data); remaining > 0 {
-		if len(value) < remaining {
-			remaining = len(value)
-		}
-		buffer.data = append(buffer.data, value[:remaining]...)
+	buffer.data = append(buffer.data, value...)
+	if len(buffer.data) > buffer.limit {
+		buffer.data = append([]byte(nil), buffer.data[len(buffer.data)-buffer.limit:]...)
 	}
 	return len(value), nil
 }

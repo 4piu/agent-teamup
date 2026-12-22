@@ -83,9 +83,11 @@ type Controller struct {
 	done                 chan struct{}
 	closeGrace           time.Duration
 	stderr               *boundedBuffer
-	closeOnce            sync.Once
-	closeErr             error
-	observed             map[string]ControllerObservation
+	// exit is how the process ended; set before done is closed.
+	exit      *nativeprocess.ProcessExit
+	closeOnce sync.Once
+	closeErr  error
+	observed  map[string]ControllerObservation
 	// loadable keeps, per thread this controller started or resumed, exactly
 	// the settings it used, so a thread the server later unloads can be loaded
 	// again unchanged.
@@ -530,6 +532,42 @@ func (c *Controller) WaitNotificationAfter(ctx context.Context, cursor uint64) (
 		case <-notify:
 		}
 	}
+}
+
+// Exit reports how the process ended once Done is closed, and nil before.
+func (c *Controller) Exit() *nativeprocess.ProcessExit {
+	select {
+	case <-c.done:
+		return c.exit
+	default:
+		return nil
+	}
+}
+
+// EndedWith returns err as the failure of a process that ended on its own
+// (an exit with its standard error), and err unchanged when the process still
+// runs or the caller's context ended first. A controller that has already
+// failed has a process that is ending, so that exit is waited for briefly.
+func (c *Controller) EndedWith(ctx context.Context, err error) error {
+	if ctx.Err() != nil || c.cmd == nil {
+		return err
+	}
+	wait := time.Duration(0)
+	c.mu.Lock()
+	if c.terminalErr != nil {
+		wait = 2 * nativeprocess.StderrDrainBound
+	}
+	c.mu.Unlock()
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-c.done:
+		if c.exit != nil {
+			return &nativeprocess.ProcessExit{Wait: c.exit.Wait, Stderr: c.exit.Stderr, Err: err}
+		}
+	case <-timer.C:
+	}
+	return err
 }
 
 // Stderr returns the bounded diagnostic tail captured from the owned process.

@@ -11,6 +11,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/conversation"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/usagepoll"
 	"io"
 	"net"
@@ -219,7 +220,7 @@ func (a *Adapter) Adopt(ctx context.Context, id string) (adapter.Subject, string
 	text := fmt.Sprintf("The conversation %s can't be opened.", id)
 	return adapter.Subject{}, "", &adapter.UserActionError{Text: text, Err: errors.New(text)}
 }
-func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.Event, error) {
+func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (_ <-chan adapter.Event, startErr error) {
 	if err := adapter.CheckAppProgram("Copilot", a.Executable, "copilot"); err != nil {
 		return nil, err
 	}
@@ -266,10 +267,14 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	})
 	if err != nil {
 		child.stop()
-		return nil, err
+		return nil, exitError(err)
 	}
 	failed := true
 	defer func() {
+		if startErr != nil {
+			// The app's process ending on its own is a quit, not whatever the failed call said.
+			startErr = exitError(endedWith(ctx, n, startErr))
+		}
 		if failed {
 			_ = n.Close(context.Background())
 			child.stop()
@@ -299,18 +304,21 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 		defer close(done)
 		defer quota.Wait()
 		defer stopQuota()
+		var exit error
 		select {
 		case <-eventCtx.Done():
 			return
 		case <-n.Done():
 			stopQuota()
 			child.stop()
+			exit = exitOf(n)
 		case <-child.done:
 			stopQuota()
 			_ = n.Close(context.Background())
+			exit = child.exit()
 		}
 		if eventCtx.Err() == nil {
-			publish(adapter.Event{Kind: adapter.Exited})
+			publish(adapter.Event{Kind: adapter.Exited, Err: exit})
 		}
 	}()
 	failed = false
@@ -467,6 +475,51 @@ type toolChild struct {
 	cmd  *toolsCommand
 	done chan struct{}
 	once sync.Once
+	// waitErr is Wait's result; set before done is closed.
+	waitErr error
+}
+
+// exit is the Exited event's error when Teamup's tools for Copilot ended
+// before Copilot did. Their standard error already goes to the host's log.
+func (c *toolChild) exit() error {
+	status := "exit status 0"
+	if c.waitErr != nil {
+		status = c.waitErr.Error()
+	}
+	return &adapter.AppExitError{Status: "Teamup's tools for Copilot ended: " + status}
+}
+
+// endedWith returns err as the end of the app's process when that process
+// ended on its own while the call failed.
+func endedWith(ctx context.Context, n Native, err error) error {
+	if c, ok := n.(interface {
+		EndedWith(context.Context, error) error
+	}); ok {
+		return c.EndedWith(ctx, err)
+	}
+	return err
+}
+
+// exitError turns a process exit reported by the controller into the
+// AppExitError that carries it; any other error is returned as it is.
+func exitError(err error) error {
+	var exit *nativeprocess.ProcessExit
+	if errors.As(err, &exit) {
+		return adapter.AppExitOf(err)
+	}
+	return err
+}
+
+// exitOf is the Exited event's error: how the app's process ended.
+func exitOf(n Native) error {
+	if e, ok := n.(interface {
+		Exit() *nativeprocess.ProcessExit
+	}); ok {
+		if exit := e.Exit(); exit != nil {
+			return adapter.AppExitOf(exit)
+		}
+	}
+	return adapter.AppExitOf(nil)
 }
 
 func (a *Adapter) startTools(ctx context.Context, l adapter.Launch, token, program string) (*toolChild, string, error) {
@@ -495,7 +548,7 @@ func (a *Adapter) startTools(ctx context.Context, l adapter.Launch, token, progr
 		return nil, "", err
 	}
 	c := &toolChild{cmd: cmd, done: make(chan struct{})}
-	go func() { _ = cmd.Wait(); close(c.done) }()
+	go func() { c.waitErr = cmd.Wait(); close(c.done) }()
 	type result struct {
 		url string
 		err error

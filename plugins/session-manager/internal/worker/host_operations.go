@@ -355,6 +355,11 @@ func (a *Actor) effectFailed(ctx context.Context, err error) (bool, error) {
 // failureText is the text an error gives a result; a replaced error
 // is logged once per call.
 func (a *Actor) failureText(err error) string {
+	if op := a.operation; op != nil && op.Commit.State != "committed" && (op.Kind == "create" || op.Kind == "add_existing" || op.Kind == "clear") {
+		if text, ok := a.appQuitText(err); ok {
+			return text
+		}
+	}
 	if errors.Is(err, adapter.ErrUnsupported) {
 		var userActionErr *adapter.UserActionError
 		if !errors.As(err, &userActionErr) {

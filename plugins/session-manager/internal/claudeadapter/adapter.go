@@ -334,6 +334,9 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 		if !ok {
 			return
 		}
+		if k == adapter.Exited {
+			err = adapter.AppExitOf(err)
+		}
 		publish(adapter.Event{Kind: k, Err: err})
 	}
 	usage := &usageWindows{}
@@ -463,6 +466,7 @@ func (a *Adapter) AbortTurn(ctx context.Context, s adapter.Subject) error {
 	return &adapter.UserActionError{Text: text, Err: err}
 }
 func (*Adapter) Compact(context.Context, adapter.Subject) error { return adapter.ErrUnsupported }
+
 func (*Adapter) Classify(err error) adapter.Class {
 	var script *adapter.ScriptProgramError
 	if errors.As(err, &script) {

@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -120,9 +121,11 @@ type Controller struct {
 	wait       chan error
 	closeGrace time.Duration
 	stderr     *boundedBuffer
-	trace      func(string)
-	closeOnce  sync.Once
-	closeErr   error
+	// exit is how the process ended; set before done is closed.
+	exit      *nativeprocess.ProcessExit
+	trace     func(string)
+	closeOnce sync.Once
+	closeErr  error
 }
 
 // ProcessID returns the launched native controller's PID, or zero before launch.
@@ -179,21 +182,23 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	if err != nil {
 		return nil, err
 	}
-	stderr, err := cmd.StderrPipe()
+	stderrBuffer := &boundedBuffer{limit: maximumStderr}
+	stderrCapture, err := nativeprocess.CaptureStderr(cmd.Cmd, stderrBuffer)
 	if err != nil {
 		return nil, err
 	}
 	controller := &Controller{
 		cmd: cmd, stdin: stdin, workspace: options.Directory, password: password,
 		client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		done:   make(chan struct{}), wait: make(chan error, 1), closeGrace: closeGrace, stderr: &boundedBuffer{limit: maximumStderr}, trace: options.Trace,
+		done:   make(chan struct{}), wait: make(chan error, 1), closeGrace: closeGrace, stderr: stderrBuffer, trace: options.Trace,
 	}
 	if err = cmd.Start(); err != nil {
+		stderrCapture.Abort()
 		return nil, err
 	}
 	started = true
+	stderrCapture.Started()
 	processIdentity, _ = nativeprocess.LocalObserver().Capture(cmd.PID())
-	go func() { _, _ = io.Copy(controller.stderr, stderr) }()
 	startup := make(chan startupResult, 1)
 	readDone := make(chan struct{})
 	go func() {
@@ -208,6 +213,8 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	go func() {
 		<-readDone
 		waitErr := cmd.Wait()
+		stderrCapture.Finish()
+		controller.exit = &nativeprocess.ProcessExit{Wait: waitErr, Stderr: controller.stderr.String()}
 		controller.wait <- waitErr
 		close(controller.wait)
 		close(controller.done)
@@ -221,12 +228,46 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	select {
 	case result := <-startup:
 		if result.err != nil {
-			return nil, result.err
+			return nil, controller.EndedWith(ctx, result.err)
 		}
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
 	return controller, nil
+}
+
+// Exit reports how the process ended once Done is closed, and nil before.
+func (controller *Controller) Exit() *nativeprocess.ProcessExit {
+	select {
+	case <-controller.done:
+		return controller.exit
+	default:
+		return nil
+	}
+}
+
+// EndedWith returns err as the failure of a process that ended on its own (an
+// exit with its standard error), and err unchanged when the process still
+// runs or the caller's context ended first. An error that says the process's
+// output ended means the exit is imminent, so it is waited for briefly.
+func (controller *Controller) EndedWith(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return err
+	}
+	wait := time.Duration(0)
+	if errors.Is(err, errServerClosedEarly) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) {
+		wait = 2 * nativeprocess.StderrDrainBound
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-controller.done:
+		if controller.exit != nil {
+			return &nativeprocess.ProcessExit{Wait: controller.exit.Wait, Stderr: controller.exit.Stderr, Err: err}
+		}
+	case <-timer.C:
+	}
+	return err
 }
 
 type startupResult struct {
@@ -640,13 +681,15 @@ func parseStartup(line []byte) (*url.URL, error) {
 	return parsed, nil
 }
 
+var errServerClosedEarly = errors.New("OpenCode server closed before startup evidence")
+
 func readLine(reader io.Reader, maximum int) ([]byte, error) {
 	buffered := bufio.NewReaderSize(reader, 1024)
 	var line []byte
 	for {
 		part, prefix, err := buffered.ReadLine()
 		if err != nil {
-			return nil, errors.New("OpenCode server closed before startup evidence")
+			return nil, errServerClosedEarly
 		}
 		if len(line)+len(part) > maximum {
 			return nil, errors.New("OpenCode server startup evidence exceeded its bound")
@@ -709,17 +752,21 @@ type boundedBuffer struct {
 	limit int
 }
 
+// Write keeps the last limit bytes written.
 func (buffer *boundedBuffer) Write(value []byte) (int, error) {
 	buffer.mu.Lock()
 	defer buffer.mu.Unlock()
-	remaining := buffer.limit - len(buffer.data)
-	if remaining > 0 {
-		if len(value) < remaining {
-			remaining = len(value)
-		}
-		buffer.data = append(buffer.data, value[:remaining]...)
+	buffer.data = append(buffer.data, value...)
+	if len(buffer.data) > buffer.limit {
+		buffer.data = append([]byte(nil), buffer.data[len(buffer.data)-buffer.limit:]...)
 	}
 	return len(value), nil
+}
+
+func (buffer *boundedBuffer) String() string {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	return string(buffer.data)
 }
 
 type catalogResponse struct {

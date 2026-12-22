@@ -220,6 +220,40 @@ func (a *Adapter) Candidates(ctx context.Context) ([]adapter.Candidate, error) {
 	defer n.Close(context.Background())
 	return a.candidates(ctx, n)
 }
+
+// endedWith returns err as the end of the app's process when that process
+// ended on its own while the call failed.
+func endedWith(ctx context.Context, n Native, err error) error {
+	if c, ok := n.(interface {
+		EndedWith(context.Context, error) error
+	}); ok {
+		return c.EndedWith(ctx, err)
+	}
+	return err
+}
+
+// exitError turns a process exit reported by the controller into the
+// AppExitError that carries it; any other error is returned as it is.
+func exitError(err error) error {
+	var exit *nativeprocess.ProcessExit
+	if errors.As(err, &exit) {
+		return adapter.AppExitOf(err)
+	}
+	return err
+}
+
+// exitOf is the Exited event's error: how the app's process ended.
+func exitOf(n Native) error {
+	if e, ok := n.(interface {
+		Exit() *nativeprocess.ProcessExit
+	}); ok {
+		if exit := e.Exit(); exit != nil {
+			return adapter.AppExitOf(exit)
+		}
+	}
+	return adapter.AppExitOf(nil)
+}
+
 func modelRef(model string, effort adapter.Effort) opencode.ModelRef {
 	p, id, _ := strings.Cut(model, "/")
 	m := opencode.ModelRef{ProviderID: p, ID: id}
@@ -264,7 +298,7 @@ func (a *Adapter) Adopt(ctx context.Context, id string) (adapter.Subject, string
 	}
 	return adapter.Subject{}, "", errConversationUnavailable
 }
-func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.Event, error) {
+func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (_ <-chan adapter.Event, startErr error) {
 	if err := adapter.CheckAppProgram("OpenCode", a.Executable, "opencode"); err != nil {
 		return nil, err
 	}
@@ -277,10 +311,14 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	}
 	n, err := a.launch(ctx, l.Folder, a.launchConfig(l, program))
 	if err != nil {
-		return nil, err
+		return nil, exitError(err)
 	}
 	failed := true
 	defer func() {
+		if startErr != nil {
+			// The app's process ending on its own is a quit, not whatever the failed call said.
+			startErr = exitError(endedWith(ctx, n, startErr))
+		}
 		if failed {
 			_ = n.Close(context.Background())
 		}
@@ -430,12 +468,12 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 			stopUsage()
 			stopWatch()
 			<-watchDone
-			publish(adapter.Event{Kind: adapter.Exited})
+			publish(adapter.Event{Kind: adapter.Exited, Err: exitOf(n)})
 		case e := <-watchDone:
 			if eventCtx.Err() == nil {
 				select {
 				case <-n.Done():
-					publish(adapter.Event{Kind: adapter.Exited})
+					publish(adapter.Event{Kind: adapter.Exited, Err: exitOf(n)})
 				default:
 					if e == nil {
 						e = errors.New("OpenCode event stream ended")

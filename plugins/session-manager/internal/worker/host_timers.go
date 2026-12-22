@@ -108,6 +108,35 @@ func (a *Actor) startApp(ctx context.Context, w WorkerRecord) (string, error) {
 
 var errPreJoinLinkLost = errors.New("managed link lost before joining the room")
 
+// appQuitText is the failure text for an app that quit before the join: the
+// class's own text when the app's evidence names a needs-you class, otherwise
+// that the app quit while starting. It reports false for any other error.
+func (a *Actor) appQuitText(err error) (string, bool) {
+	var exit *adapter.AppExitError
+	if !errors.As(err, &exit) {
+		return "", false
+	}
+	if class, ok := startFailureClass(a.app.Classify(err)); ok && class != recoverable {
+		if class == modelRefused {
+			var refused *adapter.ModelRefusedError
+			message := ""
+			if errors.As(err, &refused) {
+				message = refused.Message
+			}
+			return modelRefusedText(a.options.AppName, value(a.worker.Model), message), true
+		}
+		detail := ""
+		var userAction *adapter.UserActionError
+		if errors.As(err, &userAction) {
+			detail = userAction.Text
+		}
+		if text, textErr := needsYouText(class, a.options.AppName, detail); textErr == nil {
+			return text, true
+		}
+	}
+	return a.options.AppName + " quit while starting. The details are in the host's log.", true
+}
+
 func (a *Actor) joinFailed(ctx context.Context, cause error) error {
 	if a.worker.LaunchNonce == nil || a.joined || a.worker.RunSwitch != "run" {
 		return nil
@@ -138,6 +167,9 @@ func (a *Actor) joinFailed(ctx context.Context, cause error) error {
 	}
 	if action.undo {
 		a.logNativeStartFailure(cause)
+		if text, ok := a.appQuitText(cause); ok {
+			return a.beginUndo(ctx, text)
+		}
 		return a.beginUndo(ctx, joinFailureText(a.joinBound))
 	}
 	if err = a.failAppStart(ctx, cause); err != nil {

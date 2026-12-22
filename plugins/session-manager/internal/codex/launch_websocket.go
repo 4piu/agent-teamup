@@ -59,11 +59,11 @@ func LaunchUnix(ctx context.Context, options LaunchOptions) (_ *Controller, laun
 	if err != nil {
 		return nil, err
 	}
-	stderr, err := cmd.StderrPipe()
+	controller := newController(nil, expectedVersion, options.CloseGrace, false)
+	stderrCapture, err := nativeprocess.CaptureStderr(cmd.Cmd, controller.stderr)
 	if err != nil {
 		return nil, err
 	}
-	controller := newController(nil, expectedVersion, options.CloseGrace, false)
 	controller.cmd = cmd
 	controller.usage = options.Usage
 	controller.usageUnauthorized = options.UsageUnauthorized
@@ -71,14 +71,17 @@ func LaunchUnix(ctx context.Context, options LaunchOptions) (_ *Controller, laun
 	controller.terminateOnClose = true
 	controller.ignoreSharedUserInput.Store(true)
 	if err = cmd.Start(); err != nil {
+		stderrCapture.Abort()
 		return nil, err
 	}
 	started = true
+	stderrCapture.Started()
 	processIdentity, _ = nativeprocess.LocalObserver().Capture(cmd.PID())
 	go func() { _, _ = io.Copy(io.Discard, stdout) }()
-	go func() { _, _ = io.Copy(controller.stderr, stderr) }()
 	go func() {
 		waitErr := cmd.Wait()
+		stderrCapture.Finish()
+		controller.exit = &nativeprocess.ProcessExit{Wait: waitErr, Stderr: controller.stderr.String()}
 		cleanupErr := cleanup()
 		terminalErr := waitErr
 		if terminalErr == nil {
@@ -100,16 +103,16 @@ func LaunchUnix(ctx context.Context, options LaunchOptions) (_ *Controller, laun
 	}()
 
 	if err = waitForPrivateUnixSocket(ctx, socketPath, controller.Done()); err != nil {
-		return nil, fmt.Errorf("wait for App Server Unix socket: %w", err)
+		return nil, controller.EndedWith(ctx, fmt.Errorf("wait for App Server Unix socket: %w", err))
 	}
 	transport, err := dialUnixWebSocket(ctx, socketPath, options.ConnectTimeout)
 	if err != nil {
-		return nil, err
+		return nil, controller.EndedWith(ctx, err)
 	}
 	controller.transport = transport
 	go controller.readLoop()
 	if err = controller.initialize(ctx); err != nil {
-		return nil, err
+		return nil, controller.EndedWith(ctx, err)
 	}
 	return controller, nil
 }

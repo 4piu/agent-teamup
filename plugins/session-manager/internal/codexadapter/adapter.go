@@ -303,7 +303,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 		o.ReasoningEffort = value(l.Effort)
 	}
 	if _, err = n.Resume(ctx, o); err != nil {
-		err = nativeMessage(err)
+		err = nativeMessage(endedWith(ctx, n, err))
 		if strings.Contains(err.Error(), "already has an active writer") {
 			return nil, &adapter.UserActionError{Text: "This conversation is open in another Codex window. Close it there, then add it again.", Err: err}
 		}
@@ -311,7 +311,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	}
 	thread, err := n.Read(ctx, l.Subject.Value, true)
 	if err != nil {
-		return nil, nativeMessage(err)
+		return nil, nativeMessage(endedWith(ctx, n, err))
 	}
 	a.native, a.subject, a.events, a.cancel, a.relayDone = n, l.Subject, events, cancel, relayDone
 	a.mu.Lock()
@@ -370,7 +370,7 @@ func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor u
 		case <-ctx.Done():
 			return
 		case <-n.Done():
-			publish(adapter.Event{Kind: adapter.Exited})
+			publish(adapter.Event{Kind: adapter.Exited, Err: exitOf(n)})
 			return
 		case observed := <-next:
 			if ctx.Err() != nil {
@@ -379,7 +379,7 @@ func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor u
 			if observed.err != nil {
 				select {
 				case <-n.Done():
-					publish(adapter.Event{Kind: adapter.Exited})
+					publish(adapter.Event{Kind: adapter.Exited, Err: exitOf(n)})
 				default:
 					publish(adapter.Event{Kind: adapter.Error, Err: nativeMessage(observed.err)})
 				}
@@ -782,9 +782,37 @@ type messageError struct {
 
 func (e *messageError) Error() string { return e.text }
 func (e *messageError) Unwrap() error { return e.cause }
+
+// endedWith returns err as the end of the app's process when that process
+// ended on its own while the call failed.
+func endedWith(ctx context.Context, n Native, err error) error {
+	if c, ok := n.(interface {
+		EndedWith(context.Context, error) error
+	}); ok {
+		return c.EndedWith(ctx, err)
+	}
+	return err
+}
+
+// exitOf is the Exited event's error: how the app's process ended.
+func exitOf(n Native) error {
+	if e, ok := n.(interface {
+		Exit() *nativeprocess.ProcessExit
+	}); ok {
+		if exit := e.Exit(); exit != nil {
+			return adapter.AppExitOf(exit)
+		}
+	}
+	return adapter.AppExitOf(nil)
+}
+
 func nativeMessage(err error) error {
 	if err == nil {
 		return nil
+	}
+	var exit *nativeprocess.ProcessExit
+	if errors.As(err, &exit) {
+		return adapter.AppExitOf(err)
 	}
 	var rpc *codex.ControllerError
 	if errors.As(err, &rpc) {

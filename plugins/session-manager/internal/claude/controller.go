@@ -236,12 +236,13 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		// StdoutPipe requires all reads to complete before Wait; otherwise
 		// Wait may close the pipe while lifecycle receipts remain buffered.
 		<-readComplete
-		<-stderrComplete
+		// A descendant that keeps the pipe open must not delay the report.
+		waitForStderr(stderrComplete)
 		err := cmd.Wait()
 		_ = stdin.Close()
 		nativeprocess.PublishExit(c.done, c.wait, err)
 		if c.observe != nil {
-			c.observe("exited", errors.Join(err, c.NativeFailure()))
+			c.observe("exited", &nativeprocess.ProcessExit{Wait: err, Stderr: c.Stderr(), Err: c.NativeFailure()})
 		}
 	}()
 	return c, nil
@@ -541,6 +542,19 @@ func (c *Controller) idleLocked() bool {
 		}
 	}
 	return true
+}
+
+// stderrDrainBound is how long after the process's output ends the controller
+// still waits for its standard error to reach the end.
+const stderrDrainBound = time.Second
+
+func waitForStderr(complete <-chan struct{}) {
+	timer := time.NewTimer(stderrDrainBound)
+	defer timer.Stop()
+	select {
+	case <-complete:
+	case <-timer.C:
+	}
 }
 
 func (c *Controller) Stderr() string        { return c.stderr.String() }
