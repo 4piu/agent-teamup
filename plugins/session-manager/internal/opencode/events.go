@@ -68,7 +68,7 @@ func (controller *Controller) WatchExecutions(ctx context.Context, ready func(),
 		if ctx.Err() != nil {
 			return nil
 		}
-		return errors.New("OpenCode event stream request failed")
+		return &streamError{text: "OpenCode event stream request failed", cause: err}
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
@@ -76,6 +76,17 @@ func (controller *Controller) WatchExecutions(ctx context.Context, ready func(),
 	}
 	return readEvents(ctx, response.Body, ready, handle)
 }
+
+// streamError is a lost event stream: its text stays the short sentence people
+// and logs read, and the transport error behind it stays in the chain, where
+// it tells whether the server's process ended.
+type streamError struct {
+	text  string
+	cause error
+}
+
+func (e *streamError) Error() string { return e.text }
+func (e *streamError) Unwrap() error { return e.cause }
 
 func readEvents(ctx context.Context, body io.Reader, ready func(), handle func(ExecutionEvent)) error {
 	reader := bufio.NewReaderSize(body, 64<<10)
@@ -88,9 +99,9 @@ func readEvents(ctx context.Context, body io.Reader, ready func(), handle func(E
 				return nil
 			}
 			if errors.Is(err, io.EOF) {
-				return errors.New("OpenCode event stream ended")
+				return &streamError{text: "OpenCode event stream ended", cause: err}
 			}
-			return errors.New("OpenCode event stream broke")
+			return &streamError{text: "OpenCode event stream broke", cause: err}
 		}
 		switch {
 		case line == "":

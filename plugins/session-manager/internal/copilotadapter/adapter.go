@@ -314,8 +314,20 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (_ <-chan adapter
 			exit = exitOf(n)
 		case <-child.done:
 			stopQuota()
+			if endedFirst(n, child) {
+				// Copilot's own process ended before the tools did; its done
+				// follows the drain of its output, a moment behind.
+				timer := time.NewTimer(adapter.ExitSettleBound)
+				select {
+				case <-n.Done():
+				case <-timer.C:
+				}
+				timer.Stop()
+				exit = exitOf(n)
+			} else {
+				exit = child.exit()
+			}
 			_ = n.Close(context.Background())
-			exit = child.exit()
 		}
 		if eventCtx.Err() == nil {
 			publish(adapter.Event{Kind: adapter.Exited, Err: exit})
@@ -475,8 +487,10 @@ type toolChild struct {
 	cmd  *toolsCommand
 	done chan struct{}
 	once sync.Once
-	// waitErr is Wait's result; set before done is closed.
+	// waitErr is Wait's result and endedAt the moment Wait returned; both are
+	// set before done is closed.
 	waitErr error
+	endedAt time.Time
 }
 
 // exit is the Exited event's error when Teamup's tools for Copilot ended
@@ -487,6 +501,17 @@ func (c *toolChild) exit() error {
 		status = c.waitErr.Error()
 	}
 	return &adapter.AppExitError{Status: "Teamup's tools for Copilot ended: " + status}
+}
+
+// endedFirst reports whether Copilot's own process ended no later than the
+// tools did.
+func endedFirst(n Native, child *toolChild) bool {
+	e, ok := n.(interface{ EndedAt() (time.Time, bool) })
+	if !ok {
+		return false
+	}
+	at, ok := e.EndedAt()
+	return ok && !at.After(child.endedAt)
 }
 
 // endedWith returns err as the end of the app's process when that process
@@ -548,7 +573,7 @@ func (a *Adapter) startTools(ctx context.Context, l adapter.Launch, token, progr
 		return nil, "", err
 	}
 	c := &toolChild{cmd: cmd, done: make(chan struct{})}
-	go func() { c.waitErr = cmd.Wait(); close(c.done) }()
+	go func() { c.waitErr = cmd.Wait(); c.endedAt = time.Now(); close(c.done) }()
 	type result struct {
 		url string
 		err error

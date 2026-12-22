@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -72,6 +73,7 @@ type Controller struct {
 	stderr            *boundedBuffer
 	// exit is how the process ended; set before done is closed.
 	exit                  *nativeprocess.ProcessExit
+	endedAt               atomic.Int64
 	closeGrace            time.Duration
 	closeOnce             sync.Once
 	closeErr              error
@@ -161,6 +163,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	}()
 	go func() {
 		waitErr := command.Wait()
+		controller.endedAt.Store(time.Now().UnixNano())
 		nativeprocess.Drain([]<-chan struct{}{readDone, stderrCapture.Done()}, stdout.Close, stderrCapture.Close)
 		controller.exit = &nativeprocess.ProcessExit{Wait: waitErr, Stderr: controller.stderr.String()}
 		nativeprocess.PublishExit(controller.done, controller.wait, waitErr)
@@ -620,6 +623,16 @@ func (controller *Controller) Updates() []json.RawMessage {
 }
 
 func (controller *Controller) Stderr() string { return controller.stderr.String() }
+
+// EndedAt reports when the process ended, which is before Done closes (the
+// output drain follows it); false while the process runs.
+func (controller *Controller) EndedAt() (time.Time, bool) {
+	ns := controller.endedAt.Load()
+	if ns == 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(0, ns), true
+}
 
 // Exit reports how the process ended once Done is closed, and nil before.
 func (controller *Controller) Exit() *nativeprocess.ProcessExit {
