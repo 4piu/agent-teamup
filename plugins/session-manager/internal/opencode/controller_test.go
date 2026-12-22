@@ -21,11 +21,15 @@ func TestLaunchOwnsStdioLifetimeAndPinsEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The race runtime sleeps for one second at exit by default. Disable
+	// that delay only in the fake server so Close still enforces its grace.
+	raceOptions := strings.TrimSpace(os.Getenv("GORACE") + " atexit_sleep_ms=0")
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	controller, err := Launch(ctx, LaunchOptions{
 		Executable: executable, Directory: root, Environment: append(os.Environ(),
-			"PWD=/wrong", "OPENCODE_PASSWORD=wrong", "OPENCODE_SERVER_PASSWORD=wrong", "TEAMUP_TEST_OBSERVED="+observed),
+			"PWD=/wrong", "OPENCODE_PASSWORD=wrong", "OPENCODE_SERVER_PASSWORD=wrong", "TEAMUP_TEST_OBSERVED="+observed,
+			"GORACE="+raceOptions),
 		CloseGrace: time.Second,
 	})
 	if err != nil {
