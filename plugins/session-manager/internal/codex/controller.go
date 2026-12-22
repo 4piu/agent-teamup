@@ -552,6 +552,11 @@ func (c *Controller) EndedWith(ctx context.Context, err error) error {
 	if ctx.Err() != nil || c.cmd == nil {
 		return err
 	}
+	select {
+	case <-c.done:
+		return c.endedErr(err)
+	default:
+	}
 	wait := time.Duration(0)
 	c.mu.Lock()
 	if c.terminalErr != nil {
@@ -562,12 +567,18 @@ func (c *Controller) EndedWith(ctx context.Context, err error) error {
 	defer timer.Stop()
 	select {
 	case <-c.done:
-		if c.exit != nil {
-			return &nativeprocess.ProcessExit{Wait: c.exit.Wait, Stderr: c.exit.Stderr, Err: err}
-		}
+		return c.endedErr(err)
 	case <-timer.C:
 	}
 	return err
+}
+
+// endedErr is err as the end of the process, once done is closed.
+func (c *Controller) endedErr(err error) error {
+	if c.exit == nil {
+		return err
+	}
+	return &nativeprocess.ProcessExit{Wait: c.exit.Wait, Stderr: c.exit.Stderr, Err: err}
 }
 
 // Stderr returns the bounded diagnostic tail captured from the owned process.

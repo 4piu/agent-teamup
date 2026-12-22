@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"errors"
+	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"strings"
@@ -102,4 +103,35 @@ func AppExitOf(err error) *AppExitError {
 		return NewAppExit(exit.Wait, exit.Stderr, exit.Err)
 	}
 	return NewAppExit(err, "", err)
+}
+
+// ExitSettleBound is how long an observer whose event stream failed waits for
+// the app's process to be reported ended before it calls the failure an app
+// error: the process's exit and its standard error drain follow the closing of
+// its streams by at most the drain bound.
+var ExitSettleBound = 2 * nativeprocess.StderrDrainBound
+
+// ProcessEnded reports whether the app's process ended: at once when done is
+// closed, and, for a native that reports its process's exit (one with an Exit
+// method), within ExitSettleBound of a transport failure that may be the
+// process ending.
+func ProcessEnded(native any, done <-chan struct{}) bool {
+	select {
+	case <-done:
+		return true
+	default:
+	}
+	if _, ok := native.(interface {
+		Exit() *nativeprocess.ProcessExit
+	}); !ok {
+		return false
+	}
+	timer := time.NewTimer(ExitSettleBound)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
+	}
 }

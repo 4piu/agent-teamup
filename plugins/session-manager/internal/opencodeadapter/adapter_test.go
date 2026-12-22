@@ -233,7 +233,7 @@ func TestStartReadinessAndClassification(t *testing.T) {
 		f.watchError <- errors.New("EOF")
 		a := fakeAdapter(t, f)
 		_, err := a.Start(context.Background(), launch())
-		if err != errEventOpen || f.closes != 1 {
+		if !errors.Is(err, errEventOpen) || f.closes != 1 {
 			t.Fatal(err)
 		}
 	})

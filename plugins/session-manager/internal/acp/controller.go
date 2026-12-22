@@ -123,13 +123,14 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := command.StdoutPipe()
+	stdout, err := nativeprocess.OwnStdout(command.Cmd)
 	if err != nil {
 		return nil, err
 	}
 	stderrBuffer := &boundedBuffer{limit: maximumStderr}
 	stderrCapture, err := nativeprocess.CaptureStderr(command.Cmd, stderrBuffer)
 	if err != nil {
+		stdout.Abort()
 		return nil, err
 	}
 	controller := &Controller{
@@ -145,21 +146,22 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	}
 	close(controller.idle)
 	if err = command.Start(); err != nil {
+		stdout.Abort()
 		stderrCapture.Abort()
 		return nil, err
 	}
 	started = true
+	stdout.Started()
 	stderrCapture.Started()
 	processIdentity, _ = nativeprocess.LocalObserver().Capture(command.PID())
 	readDone := make(chan struct{})
 	go func() {
-		controller.readLoop(stdout)
+		controller.readLoop(stdout.Reader)
 		close(readDone)
 	}()
 	go func() {
-		<-readDone
 		waitErr := command.Wait()
-		stderrCapture.Finish()
+		nativeprocess.Drain([]<-chan struct{}{readDone, stderrCapture.Done()}, stdout.Close, stderrCapture.Close)
 		controller.exit = &nativeprocess.ProcessExit{Wait: waitErr, Stderr: controller.stderr.String()}
 		nativeprocess.PublishExit(controller.done, controller.wait, waitErr)
 	}()
@@ -637,6 +639,11 @@ func (controller *Controller) EndedWith(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return err
 	}
+	select {
+	case <-controller.done:
+		return controller.endedErr(err)
+	default:
+	}
 	wait := time.Duration(0)
 	if native, ok := AsControllerError(err); ok && native.Kind == ErrorTransport {
 		wait = 2 * nativeprocess.StderrDrainBound
@@ -645,12 +652,18 @@ func (controller *Controller) EndedWith(ctx context.Context, err error) error {
 	defer timer.Stop()
 	select {
 	case <-controller.done:
-		if controller.exit != nil {
-			return &nativeprocess.ProcessExit{Wait: controller.exit.Wait, Stderr: controller.exit.Stderr, Err: err}
-		}
+		return controller.endedErr(err)
 	case <-timer.C:
 	}
 	return err
+}
+
+// endedErr is err as the end of the process, once done is closed.
+func (controller *Controller) endedErr(err error) error {
+	if controller.exit == nil {
+		return err
+	}
+	return &nativeprocess.ProcessExit{Wait: controller.exit.Wait, Stderr: controller.exit.Stderr, Err: err}
 }
 
 func (controller *Controller) Close(ctx context.Context) error {

@@ -355,8 +355,12 @@ func (a *Actor) effectFailed(ctx context.Context, err error) (bool, error) {
 // failureText is the text an error gives a result; a replaced error
 // is logged once per call.
 func (a *Actor) failureText(err error) string {
-	if op := a.operation; op != nil && op.Commit.State != "committed" && (op.Kind == "create" || op.Kind == "add_existing" || op.Kind == "clear") {
+	if op := a.operation; op != nil && op.Commit.State != "committed" && (op.Kind == "create" || op.Kind == "add_existing") {
 		if text, ok := a.appQuitText(err); ok {
+			// The text sends the person to the host's log, so the log has the
+			// app's words whichever step the app quit in; an identical line
+			// written for the same failure is not repeated.
+			a.logNativeStartFailure(err)
 			return text
 		}
 	}

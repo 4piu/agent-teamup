@@ -4,9 +4,14 @@ package nativeprocess
 
 import (
 	"bytes"
+	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -45,23 +50,42 @@ func TestCaptureStderrKeepsWhatTheProcessWroteBeforeExit(t *testing.T) {
 	}
 }
 
-func TestCaptureStderrDoesNotWaitForADescendantHoldingThePipe(t *testing.T) {
-	cmd := exec.Command("sh", "-c", "echo before >&2; sleep 2 & exit 3")
+func TestDrainBoundsTheWaitForADescendantHoldingThePipes(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	cmd := exec.Command("sh", "-c", "echo before >&2; sleep 8 & echo $! > "+pidFile+"; exit 3")
+	t.Cleanup(func() {
+		if data, err := os.ReadFile(pidFile); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && pid > 1 {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
 	var sink lockedBuffer
 	capture, err := CaptureStderr(cmd, &sink)
 	if err != nil {
 		t.Fatal(err)
 	}
+	stdout, err := OwnStdout(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		capture.Abort()
+		stdout.Abort()
 		t.Fatal(err)
 	}
 	capture.Started()
-	started := time.Now()
+	stdout.Started()
+	read := make(chan struct{})
+	go func() { _, _ = io.Copy(io.Discard, stdout.Reader); close(read) }()
 	_ = cmd.Wait()
-	capture.Finish()
-	if took := time.Since(started); took > StderrDrainBound+2*time.Second {
-		t.Fatalf("exit report waited %v for a descendant", took)
+	started := time.Now()
+	Drain([]<-chan struct{}{read, capture.Done()}, stdout.Close, capture.Close)
+	took := time.Since(started)
+	// The descendant holds both pipes for eight seconds; the report waits the
+	// bound and not much longer.
+	if took < 900*time.Millisecond || took > 2*time.Second {
+		t.Fatalf("drain took %v, want about one second", took)
 	}
 	if !strings.Contains(sink.String(), "before") {
 		t.Fatalf("stderr = %q", sink.String())

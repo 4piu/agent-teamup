@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -18,10 +19,23 @@ import (
 // event.
 type quitApp struct {
 	actorApp
-	startErr error
+	startErr  error
+	createErr error
 }
 
 func (*quitApp) ID() string { return "codex-app-server" }
+func (a *quitApp) Create(ctx context.Context, folder string, template map[string]json.RawMessage, model string, effort adapter.Effort) (adapter.Subject, error) {
+	if a.createErr != nil {
+		return adapter.Subject{}, a.createErr
+	}
+	return a.actorApp.Create(ctx, folder, template, model, effort)
+}
+func (a *quitApp) Adopt(ctx context.Context, conversation string) (adapter.Subject, string, error) {
+	if a.createErr != nil {
+		return adapter.Subject{}, "", a.createErr
+	}
+	return a.actorApp.Adopt(ctx, conversation)
+}
 func (a *quitApp) Start(context.Context, adapter.Launch) (<-chan adapter.Event, error) {
 	return nil, a.startErr
 }
@@ -203,6 +217,34 @@ func TestJoinTimeoutLinkLostAndPlainStartErrorKeepTheirTexts(t *testing.T) {
 		result := resultOf(f.room, "quit")
 		if result.Outcome != "failed" || result.Text != unexpectedText("create") {
 			t.Fatalf("result = %+v, want failed with %q", result, unexpectedText("create"))
+		}
+	})
+}
+
+// The quit text sends the person to the host's log, so an app that quits in
+// the short run Teamup makes to create or adopt a conversation has its words
+// in the log too, once. A clear that fails that way keeps the unexpected text.
+func TestAppQuitWhileSettingUpTheConversationLogsWhatTheTextPromises(t *testing.T) {
+	want := "worker member: start failed: recoverable: exit status 1: refused as root"
+	for _, kind := range []string{"create", "add_existing"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newQuitFixture(t, quitWorker(kind))
+			f.app.createErr = refusedAsRoot
+			mustEvent(t, f.a, ActorEvent{Command: ptrCommand(cmd("quit", kind))})
+			if result := resultOf(f.room, "quit"); result.Outcome != "failed" || result.Text != quitText {
+				t.Fatalf("result = %+v, want failed with %q", result, quitText)
+			}
+			if got := f.log.startFailures(); len(got) != 1 || got[0] != want {
+				t.Fatalf("log = %q, want exactly %q", got, want)
+			}
+		})
+	}
+	t.Run("clear", func(t *testing.T) {
+		f := newQuitFixture(t, quitWorker("clear"))
+		f.app.createErr = refusedAsRoot
+		mustEvent(t, f.a, ActorEvent{Command: ptrCommand(cmd("quit", "clear"))})
+		if result := resultOf(f.room, "quit"); result.Outcome != "failed" || result.Text != unexpectedText("clear") {
+			t.Fatalf("result = %+v, want failed with %q", result, unexpectedText("clear"))
 		}
 	})
 }

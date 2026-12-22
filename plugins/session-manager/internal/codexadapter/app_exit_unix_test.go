@@ -44,3 +44,20 @@ type exitedNative struct {
 }
 
 func (n *exitedNative) Exit() *nativeprocess.ProcessExit { return n.exit }
+
+// A descendant that keeps the error pipe open doesn't hide the exit or delay
+// it beyond the drain bound.
+func TestStartAppQuittingWithADescendantReturnsItsExitPromptly(t *testing.T) {
+	a := &Adapter{Project: adaptertest.Project(t, "/project"), Executable: adaptertest.QuittingAppWithDescendant(t)}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	started := time.Now()
+	_, err := a.Start(ctx, adapter.Launch{Subject: adapter.Subject{Namespace: "codex", Value: "00000000-0000-4000-8000-000000000001"}, Folder: t.TempDir()})
+	var exit *adapter.AppExitError
+	if !errors.As(err, &exit) || exit.Stderr != "line one | refused as root" {
+		t.Fatalf("Start error = %v, want the app's exit", err)
+	}
+	if took := time.Since(started); took > 3*time.Second {
+		t.Fatalf("Start returned after %v", took)
+	}
+}

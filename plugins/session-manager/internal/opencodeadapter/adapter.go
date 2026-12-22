@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/conversation"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
@@ -401,12 +402,16 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (_ <-chan adapter
 	select {
 	case <-ready:
 		timer.Stop()
-	case <-watchDone:
+	case watchErr := <-watchDone:
 		timer.Stop()
 		a.mu.Unlock()
 		stopWatch()
 		cancel()
 		<-relayDone
+		if watchErr != nil {
+			// What ended the stream tells whether the app's process did.
+			return nil, fmt.Errorf("%w: %w", errEventOpen, watchErr)
+		}
 		return nil, errEventOpen
 	case <-timer.C:
 		a.mu.Unlock()
@@ -471,10 +476,11 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (_ <-chan adapter
 			publish(adapter.Event{Kind: adapter.Exited, Err: exitOf(n)})
 		case e := <-watchDone:
 			if eventCtx.Err() == nil {
-				select {
-				case <-n.Done():
+				// A stream that fails because the app's process is ending is the
+				// exit, not an app error: it follows within the drain bound.
+				if adapter.ProcessEnded(n, n.Done()) {
 					publish(adapter.Event{Kind: adapter.Exited, Err: exitOf(n)})
-				default:
+				} else {
 					if e == nil {
 						e = errors.New("OpenCode event stream ended")
 					}

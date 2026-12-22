@@ -195,12 +195,14 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 			_ = stdin.Close()
 		}
 	}()
-	stdout, err := cmd.StdoutPipe()
+	stdout, err := nativeprocess.OwnStdout(cmd.Cmd)
 	if err != nil {
 		return nil, err
 	}
-	stderr, err := cmd.StderrPipe()
+	stderrBuffer := &boundedBuffer{limit: maximumStderr}
+	stderrCapture, err := nativeprocess.CaptureStderr(cmd.Cmd, stderrBuffer)
 	if err != nil {
+		stdout.Abort()
 		return nil, err
 	}
 	c := &Controller{
@@ -208,19 +210,23 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		sessionID:    options.ExpectedSessionID,
 		capabilities: make(map[string]bool), notify: make(chan struct{}),
 		wait: make(chan error, 1), done: make(chan struct{}), closeGrace: closeGrace,
-		stderr:  &boundedBuffer{limit: maximumStderr},
+		stderr:  stderrBuffer,
 		managed: options.Managed, observe: options.Observe, taken: options.Taken, limited: options.Limited, usage: options.Usage, usageFailure: options.UsageFailure, frame: options.Frame, transcript: options.Transcript, idle: options.Idle, failed: options.Failed, turn: newTurnRecord(),
 	}
 	if err = c.baselineTranscript(); err != nil {
+		stdout.Abort()
+		stderrCapture.Abort()
 		return nil, err
 	}
 	if err = cmd.Start(); err != nil {
+		stdout.Abort()
+		stderrCapture.Abort()
 		return nil, err
 	}
 	started = true
+	stdout.Started()
+	stderrCapture.Started()
 	processIdentity, _ = nativeprocess.LocalObserver().Capture(cmd.PID())
-	stderrComplete := make(chan struct{})
-	go func() { _, _ = io.Copy(c.stderr, stderr); close(stderrComplete) }()
 	if options.Usage != nil {
 		c.startUsageReadings()
 	}
@@ -229,16 +235,15 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	}
 	readComplete := make(chan struct{})
 	go func() {
-		c.readLoop(stdout)
+		c.readLoop(stdout.Reader)
 		close(readComplete)
 	}()
 	go func() {
-		// StdoutPipe requires all reads to complete before Wait; otherwise
-		// Wait may close the pipe while lifecycle receipts remain buffered.
-		<-readComplete
-		// A descendant that keeps the pipe open must not delay the report.
-		waitForStderr(stderrComplete)
 		err := cmd.Wait()
+		// The lifecycle receipts still buffered are read before the exit is
+		// reported; a descendant that keeps a pipe open delays that by at most
+		// the drain bound.
+		nativeprocess.Drain([]<-chan struct{}{readComplete, stderrCapture.Done()}, stdout.Close, stderrCapture.Close)
 		_ = stdin.Close()
 		nativeprocess.PublishExit(c.done, c.wait, err)
 		if c.observe != nil {
@@ -542,19 +547,6 @@ func (c *Controller) idleLocked() bool {
 		}
 	}
 	return true
-}
-
-// stderrDrainBound is how long after the process's output ends the controller
-// still waits for its standard error to reach the end.
-const stderrDrainBound = time.Second
-
-func waitForStderr(complete <-chan struct{}) {
-	timer := time.NewTimer(stderrDrainBound)
-	defer timer.Stop()
-	select {
-	case <-complete:
-	case <-timer.C:
-	}
 }
 
 func (c *Controller) Stderr() string        { return c.stderr.String() }

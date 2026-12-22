@@ -178,13 +178,14 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	stdout, err := nativeprocess.OwnStdout(cmd.Cmd)
 	if err != nil {
 		return nil, err
 	}
 	stderrBuffer := &boundedBuffer{limit: maximumStderr}
 	stderrCapture, err := nativeprocess.CaptureStderr(cmd.Cmd, stderrBuffer)
 	if err != nil {
+		stdout.Abort()
 		return nil, err
 	}
 	controller := &Controller{
@@ -193,27 +194,28 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		done:   make(chan struct{}), wait: make(chan error, 1), closeGrace: closeGrace, stderr: stderrBuffer, trace: options.Trace,
 	}
 	if err = cmd.Start(); err != nil {
+		stdout.Abort()
 		stderrCapture.Abort()
 		return nil, err
 	}
 	started = true
+	stdout.Started()
 	stderrCapture.Started()
 	processIdentity, _ = nativeprocess.LocalObserver().Capture(cmd.PID())
 	startup := make(chan startupResult, 1)
 	readDone := make(chan struct{})
 	go func() {
-		line, readErr := readLine(stdout, maximumStartupBytes)
+		line, readErr := readLine(stdout.Reader, maximumStartupBytes)
 		if readErr == nil {
 			controller.baseURL, readErr = parseStartup(line)
 		}
 		startup <- startupResult{url: controller.baseURL, err: readErr}
-		_, _ = io.Copy(io.Discard, stdout)
+		_, _ = io.Copy(io.Discard, stdout.Reader)
 		close(readDone)
 	}()
 	go func() {
-		<-readDone
 		waitErr := cmd.Wait()
-		stderrCapture.Finish()
+		nativeprocess.Drain([]<-chan struct{}{readDone, stderrCapture.Done()}, stdout.Close, stderrCapture.Close)
 		controller.exit = &nativeprocess.ProcessExit{Wait: waitErr, Stderr: controller.stderr.String()}
 		controller.wait <- waitErr
 		close(controller.wait)
@@ -230,6 +232,10 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		if result.err != nil {
 			return nil, controller.EndedWith(ctx, result.err)
 		}
+	case <-controller.done:
+		// The process ended without a startup line, even if a descendant keeps
+		// its output open.
+		return nil, controller.EndedWith(ctx, errServerClosedEarly)
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -254,6 +260,11 @@ func (controller *Controller) EndedWith(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return err
 	}
+	select {
+	case <-controller.done:
+		return controller.endedErr(err)
+	default:
+	}
 	wait := time.Duration(0)
 	if errors.Is(err, errServerClosedEarly) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) {
 		wait = 2 * nativeprocess.StderrDrainBound
@@ -262,12 +273,18 @@ func (controller *Controller) EndedWith(ctx context.Context, err error) error {
 	defer timer.Stop()
 	select {
 	case <-controller.done:
-		if controller.exit != nil {
-			return &nativeprocess.ProcessExit{Wait: controller.exit.Wait, Stderr: controller.exit.Stderr, Err: err}
-		}
+		return controller.endedErr(err)
 	case <-timer.C:
 	}
 	return err
+}
+
+// endedErr is err as the end of the process, once done is closed.
+func (controller *Controller) endedErr(err error) error {
+	if controller.exit == nil {
+		return err
+	}
+	return &nativeprocess.ProcessExit{Wait: controller.exit.Wait, Stderr: controller.exit.Stderr, Err: err}
 }
 
 type startupResult struct {

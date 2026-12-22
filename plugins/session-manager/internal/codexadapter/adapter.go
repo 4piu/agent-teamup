@@ -377,10 +377,12 @@ func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor u
 				return
 			}
 			if observed.err != nil {
-				select {
-				case <-n.Done():
+				// A notification stream that fails because the app's process is
+				// ending is the exit, not an app error: it follows within the
+				// drain bound.
+				if adapter.ProcessEnded(n, n.Done()) {
 					publish(adapter.Event{Kind: adapter.Exited, Err: exitOf(n)})
-				default:
+				} else {
 					publish(adapter.Event{Kind: adapter.Error, Err: nativeMessage(observed.err)})
 				}
 				return
