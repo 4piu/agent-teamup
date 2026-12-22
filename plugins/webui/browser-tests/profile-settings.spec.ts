@@ -17,7 +17,7 @@ test.beforeEach(async ({page, request}) => {
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
 });
 
-for (const theme of ["light", "dark"] as const) test(`one place per setting and no room-name row in General in ${theme}`, async ({page}, info) => {
+for (const theme of ["light", "dark"] as const) test(`one place per setting and no room-name row in General in ${theme}`, async ({page}) => {
   await page.emulateMedia({colorScheme: theme});
   await expect(page.locator(".topbar .status-dot")).toHaveCount(0);
   await expect(page.getByRole("button", {name: /^Theme:/})).toHaveCount(0);
@@ -40,13 +40,11 @@ for (const theme of ["light", "dark"] as const) test(`one place per setting and 
   await expect(settings.getByRole("checkbox", {name: /Show a notification/})).toHaveCount(0);
   await expect(settings.getByRole("combobox", {name: "Away after idle", exact: true})).toHaveCount(0);
   await setChoiceByHit(settings.getByRole("radio", {name: theme === "dark" ? "Dark" : "Light", exact: true}));
-  await page.screenshot({path: info.outputPath(`settings-${theme}.png`)});
   await page.keyboard.press("Escape");
   const picker = await ownProfile(page); await picker.click();
   await expect(page.getByRole("combobox", {name: "Away after idle", exact: true})).toHaveCount(1);
   await page.evaluate(() => Promise.all(document.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => undefined))));
   expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
-  await page.screenshot({path: info.outputPath(`profile-${theme}.png`)});
 });
 
 
