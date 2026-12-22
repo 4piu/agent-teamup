@@ -951,6 +951,16 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
   }
   if (request.method === "POST" && path === "/api/v1/session/human-activity") {
     mailboxCalls.push({path});
+    const caller = snapshot.members.find((member) => member.id === snapshot.caller.member_id);
+    if (caller.human_status.state === "away" && caller.human_status.automatic) {
+      const value = structuredClone(snapshot); value.through_sequence++;
+      for (const list of [value.members, value.live.members]) {
+        const member = list.find((entry) => entry.id === value.caller.member_id);
+        member.human_status = {state: "available", automatic: false, updated_at: clockStamp()};
+        member.revision++;
+      }
+      publishSnapshot(value);
+    }
     response.writeHead(204, securityHeaders); return response.end();
   }
   if (request.method === "PUT" && path === "/api/v1/session/human-status") {

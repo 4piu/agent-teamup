@@ -73,7 +73,7 @@ test("auto-away reports activity passively, restores on input, and honors Off", 
   const panel = await settings(page);
   await panel.getByRole("combobox", {name: "Away after idle", exact: true}).selectOption("5");
   await page.keyboard.press("Escape");
-  await page.clock.fastForward(5 * 60000);
+  await page.clock.runFor(5 * 60000);
   await expect.poll(async () => (await (await request.get(`${mock}/test/mailbox-calls`)).json()).filter((call: {path: string; automatic?: boolean}) => call.path.endsWith("human-status") && call.automatic).length).toBe(1);
   let calls = await (await request.get(`${mock}/test/mailbox-calls`)).json();
   expect(calls.some((call: {path: string}) => call.path === "/api/v1/session/human-activity")).toBe(true);
@@ -86,7 +86,9 @@ test("auto-away reports activity passively, restores on input, and honors Off", 
   await page.keyboard.press("Escape");
   await page.clock.fastForward(60 * 60000);
   calls = await (await request.get(`${mock}/test/mailbox-calls`)).json();
-  expect(calls.filter((call: {path: string}) => call.path.endsWith("human-status"))).toHaveLength(2);
+  expect(calls.filter((call: {path: string}) => call.path.endsWith("human-status"))).toEqual([
+    {path: "/api/v1/session/human-status", state: "away", automatic: true, idle_minutes: 5},
+  ]);
   await page.reload(); const afterReload = await settings(page);
   await expect(afterReload.getByRole("combobox", {name: "Away after idle", exact: true})).toHaveValue("0");
 });

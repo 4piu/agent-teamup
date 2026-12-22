@@ -99,9 +99,16 @@ test("interface storage: default and every preference; automatic return", async 
   await expect(select.locator("option")).toHaveText(["5 min", "10 min", "15 min", "30 min", "1 hour", "Never"]);
   await select.selectOption("5"); expect(await page.evaluate(() => localStorage.getItem("teamup.autoAwayMinutes"))).toBe("5");
   await page.keyboard.press("Escape"); await page.clock.runFor(299000); expect(await statusCalls(page)).toEqual([]);
-  await page.clock.runFor(1000); await expect.poll(() => statusCalls(page)).toEqual([{path: "/api/v1/session/human-status", state: "away", automatic: true, idle_minutes: 5}]);
+  const away = [{path: "/api/v1/session/human-status", state: "away", automatic: true, idle_minutes: 5}];
+  await page.clock.runFor(1000); await expect.poll(() => statusCalls(page)).toEqual(away);
+  const status = page.getByRole("button", {name: "Your status", includeHidden: true});
+  await expect(status).toHaveAttribute("data-status", "away");
+  const activity = page.waitForResponse(response =>
+    new URL(response.url()).pathname.endsWith("/api/v1/session/human-activity") && response.request().method() === "POST");
   await page.getByRole("textbox", {name: "Message", exact: true}).press("a");
-  await expect.poll(async () => (await statusCalls(page)).at(-1)).toMatchObject({state: "available", automatic: true});
+  expect((await activity).status()).toBe(204);
+  await expect(status).toHaveAttribute("data-status", "available");
+  expect(await statusCalls(page)).toEqual(away);
   expect(await page.evaluate(() => Number(localStorage.getItem("teamup.lastActivityAt")))).toBeGreaterThan(0);
   await page.reload(); const again = await profile(page); await expect(again.getByRole("combobox", {name: "Away after idle", exact: true})).toHaveValue("5");
 });
