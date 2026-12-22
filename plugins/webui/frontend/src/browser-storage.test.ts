@@ -43,7 +43,17 @@ describe("scoped browser storage", () => {
     expect(store.storageEvent({key:preferenceKey(entry,"last-human-activity","human_b"),newValue:"4"})).toBe(true);
     expect(store.storageEvent({key:preferenceKey(entry,"last-human-activity","human_a"),newValue:"4"})).toBe(true);
     expect(store.storageEvent({key:preferenceKey({...entry,projectID:"other"},"theme"),newValue:'"dark"'})).toBe(false);
-    expect(store.storageEvent({key:preferenceKey(entry,"theme"),newValue:'"future"'})).toBe(true); expect(store.notices()).toHaveLength(1);
+    expect(store.storageEvent({key:preferenceKey(entry,"theme"),newValue:'"future"'})).toBe(true);
+    expect(store.notices()).toEqual(["Theme has an invalid saved value and is using its default."]);
+  });
+  it("ignores remembered channel changes from another tab without a notice", () => {
+    const store = new BrowserPreferenceStore(entry, () => new MemoryStorage() as unknown as Storage);
+    const key = preferenceKey(entry, "last-channel", "human_a");
+    for (const newValue of ['"chn_alpha"', "42", "{broken", null]) {
+      const handled = store.storageEvent({key, newValue});
+      expect(store.notices()).toEqual([]);
+      expect(handled).toBe(false);
+    }
   });
   it("keeps a loaded dark theme after a different preference hits quota",()=>{const storage=new MemoryStorage(),theme=preferenceKey(entry,"theme");storage.values.set(theme,'"dark"');const store=new BrowserPreferenceStore(entry,()=>storage as unknown as Storage);expect(store.read("theme")).toBe("dark");storage.failWrites=true;store.write("send-key","enter");expect(store.read("theme")).toBe("dark");});
   it("caches accepted storage-event values before later persistence failure",()=>{const storage=new MemoryStorage(),store=new BrowserPreferenceStore(entry,()=>storage as unknown as Storage);expect(store.storageEvent({key:preferenceKey(entry,"theme"),newValue:'"dark"'})).toBe(true);storage.failWrites=true;store.write("send-key","enter");expect(store.read("theme")).toBe("dark");});

@@ -24,7 +24,6 @@ export interface PreferenceValues {
   "notification-sound": boolean;
   "auto-away-minutes": number;
   "last-human-activity": number;
-  "last-channel": string;
   language: LanguageSetting;
 }
 /** The side panels' widths in px: [narrowest, widest, default]. A stored width is read into [narrowest, widest], like a drag. The roster's narrowest is --roster-min in styles.css (18rem). */
@@ -35,7 +34,7 @@ const label = (name: PreferenceName) => t(`prefs.label.${name}`);
 const defaults: PreferenceValues = {
   theme: "system", accent: defaultAccent, animations: "system", "width.channels": 256, "width.roster": 380, "recipient-default": "everyone", "last-recipients": {},
   "show-read-receipts": true, "hide-own-receipts": true, "send-key": "modifier-enter", "history-on-scroll": true, "mark-read-on-scroll": true, "error-reports": false,
-  notifications: false, "notification-sound": true, "auto-away-minutes": 10, "last-human-activity": 0, "last-channel": "", language: "auto",
+  notifications: false, "notification-sound": true, "auto-away-minutes": 10, "last-human-activity": 0, language: "auto",
 };
 function valid<K extends PreferenceName>(name: K, value: unknown): value is PreferenceValues[K] {
   if (name === "theme") return value === "system" || value === "light" || value === "dark";
@@ -46,13 +45,12 @@ function valid<K extends PreferenceName>(name: K, value: unknown): value is Pref
   if (name === "send-key") return value === "modifier-enter" || value === "enter";
   if (name === "auto-away-minutes") return typeof value === "number" && [0,5,10,15,30,60].includes(value);
   if (name === "last-human-activity") return typeof value === "number" && Number.isFinite(value) && value >= 0;
-  if (name === "last-channel") return typeof value === "string";
   if (name === "language") return typeof value === "string" && (languageSettings as readonly string[]).includes(value);
   if (name === "last-recipients") return !!value && typeof value === "object" && !Array.isArray(value) && Object.values(value).every(v => Array.isArray(v) && v.every(x => typeof x === "string"));
   return typeof value === "boolean";
 }
 
-export function preferenceKey(entry: ProjectEntry, name: PreferenceName, memberID?: string): string {
+export function preferenceKey(entry: ProjectEntry, name: PreferenceName | "last-channel", memberID?: string): string {
   if (name === "auto-away-minutes") return "teamup.autoAwayMinutes";
   if (name === "last-human-activity") return "teamup.lastActivityAt";
   return `teamup.webui.v1:${JSON.stringify(memberID ? [entry.projectID, entry.publicPrefix, name, memberID] : [entry.projectID, entry.publicPrefix, name])}`;
@@ -114,7 +112,7 @@ export class BrowserPreferenceStore {
     try { parts = JSON.parse(event.key.slice("teamup.webui.v1:".length)); } catch { this.problem({id:"malformed-event",kind:"invalid"});return false; }
     if (!Array.isArray(parts)){this.problem({id:"malformed-event",kind:"invalid"});return false;}
     if(parts[0]!==this.entry.projectID||parts[1]!==this.entry.publicPrefix)return false;
-    if (parts[2] === "draft") return false;
+    if (parts[2] === "draft" || parts[2] === "last-channel") return false;
     if(typeof parts[2]!=="string"||!Object.prototype.hasOwnProperty.call(defaults,parts[2])){this.problem({id:"malformed-event",kind:"invalid"});return false;}
     const name = parts[2] as PreferenceName;
     if(name === "last-human-activity" || name === "auto-away-minutes") return false;
