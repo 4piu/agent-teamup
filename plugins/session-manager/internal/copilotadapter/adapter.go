@@ -309,26 +309,11 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (_ <-chan adapter
 		case <-eventCtx.Done():
 			return
 		case <-n.Done():
-			stopQuota()
-			child.stop()
-			exit = exitOf(n)
 		case <-child.done:
-			stopQuota()
-			if endedFirst(n, child) {
-				// Copilot's own process ended before the tools did; its done
-				// follows the drain of its output, a moment behind.
-				timer := time.NewTimer(adapter.ExitSettleBound)
-				select {
-				case <-n.Done():
-				case <-timer.C:
-				}
-				timer.Stop()
-				exit = exitOf(n)
-			} else {
-				exit = child.exit()
-			}
-			_ = n.Close(context.Background())
 		}
+		stopQuota()
+		exit = whoEnded(n, child)
+		_ = n.Close(context.Background())
 		if eventCtx.Err() == nil {
 			publish(adapter.Event{Kind: adapter.Exited, Err: exit})
 		}
@@ -501,6 +486,44 @@ func (c *toolChild) exit() error {
 		status = c.waitErr.Error()
 	}
 	return &adapter.AppExitError{Status: "Teamup's tools for Copilot ended: " + status}
+}
+
+// whoEnded reports the exit of whichever process ended first, once at least
+// one of them has.
+func whoEnded(n Native, child *toolChild) error {
+	appDone, toolsDone := closed(n.Done()), closed(child.done)
+	switch {
+	case appDone && toolsDone:
+		// Both ended: the recorded order says which came first.
+		if endedFirst(n, child) {
+			return exitOf(n)
+		}
+		return child.exit()
+	case appDone:
+		child.stop()
+		return exitOf(n)
+	case endedFirst(n, child):
+		// Copilot's own process ended before the tools did; its done
+		// follows the drain of its output, a moment behind.
+		timer := time.NewTimer(adapter.ExitSettleBound)
+		select {
+		case <-n.Done():
+		case <-timer.C:
+		}
+		timer.Stop()
+		return exitOf(n)
+	default:
+		return child.exit()
+	}
+}
+
+func closed(c <-chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
 }
 
 // endedFirst reports whether Copilot's own process ended no later than the

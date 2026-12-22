@@ -93,11 +93,17 @@ func TestStartAppQuittingWithADescendantReturnsItsExitPromptly(t *testing.T) {
 type lateApp struct {
 	Native
 	done chan struct{}
+	at   time.Time
 }
 
 func (l *lateApp) Done() <-chan struct{}      { return l.done }
-func (l *lateApp) EndedAt() (time.Time, bool) { return time.Unix(0, 1), true }
+func (l *lateApp) EndedAt() (time.Time, bool) { return l.at, true }
 func (l *lateApp) Exit() *nativeprocess.ProcessExit {
+	select {
+	case <-l.done:
+	default:
+		return nil // published only when the output drain completes
+	}
 	return &nativeprocess.ProcessExit{Wait: errors.New("exit status 7"), Stderr: "refused as root"}
 }
 
@@ -114,7 +120,7 @@ func TestAppEndingBeforeTheToolsIsTheExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	inner := helperLauncher(t, true, filepath.Join(project, "acp.jsonl"))
-	late := &lateApp{done: make(chan struct{})}
+	late := &lateApp{done: make(chan struct{}), at: time.Unix(0, 1)}
 	launch := func(ctx context.Context, o acp.LaunchOptions) (Native, error) {
 		n, err := inner(ctx, o)
 		if err != nil {
@@ -148,5 +154,30 @@ func TestAppEndingBeforeTheToolsIsTheExit(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("no Exited event")
 		}
+	}
+}
+
+// With both exits ready, the recorded order decides, whichever notification
+// the observer happened to take.
+func TestBothExitsReadyFollowTheRecordedOrder(t *testing.T) {
+	toolsEnd := time.Now()
+	for _, c := range []struct {
+		name      string
+		appEndsAt time.Time
+		want      string
+	}{
+		{"app first", toolsEnd.Add(-time.Second), "exit status 7"},
+		{"tools first", toolsEnd.Add(time.Second), "Teamup's tools for Copilot ended: exit status 2"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			app := &lateApp{done: make(chan struct{}), at: c.appEndsAt}
+			close(app.done)
+			child := &toolChild{done: make(chan struct{}), endedAt: toolsEnd, waitErr: errors.New("exit status 2")}
+			close(child.done)
+			var exit *adapter.AppExitError
+			if !errors.As(whoEnded(app, child), &exit) || exit.Status != c.want {
+				t.Fatalf("exit = %+v, want %q", exit, c.want)
+			}
+		})
 	}
 }
