@@ -18,9 +18,10 @@ import (
 )
 
 const (
-	convA = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"
-	convB = "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb"
-	convC = "cccccccc-3333-4333-8333-cccccccccccc"
+	rootConversationKey = "antigravity.google/root_conversation_id"
+	convA               = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"
+	convB               = "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb"
+	convC               = "cccccccc-3333-4333-8333-cccccccccccc"
 )
 
 // hostRoom is the fake room with delivery and diagnostics recorded.
@@ -150,11 +151,16 @@ func (f *fixture) connect() *mcp.ClientSession {
 
 func call(t *testing.T, session *mcp.ClientSession, conversation, tool string, args map[string]any) *mcp.CallToolResult {
 	t.Helper()
-	params := &mcp.CallToolParams{Name: tool, Arguments: args}
+	var meta mcp.Meta
 	if conversation != "" {
-		params.Meta = mcp.Meta{conversationMeta: conversation}
+		meta = mcp.Meta{conversationMeta: conversation}
 	}
-	result, err := session.CallTool(context.Background(), params)
+	return callWithMeta(t, session, meta, tool, args)
+}
+
+func callWithMeta(t *testing.T, session *mcp.ClientSession, meta mcp.Meta, tool string, args map[string]any) *mcp.CallToolResult {
+	t.Helper()
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args, Meta: meta})
 	if err != nil {
 		t.Fatalf("call %s: %v", tool, err)
 	}
@@ -188,24 +194,94 @@ func TestToolSurfaceIsTheTwentyFiveOwnAppToolsWithoutSessionID(t *testing.T) {
 	}
 }
 
+func TestCallsKeepTheRootSessionAttachment(t *testing.T) {
+	f := newFixture(t, convA, convB)
+	session := f.connect()
+	for _, tc := range []struct {
+		name string
+		meta mcp.Meta
+	}{
+		{"session", mcp.Meta{conversationMeta: convA, rootConversationKey: convA}},
+		{"conversation only", mcp.Meta{conversationMeta: convA}},
+		{"subagent", mcp.Meta{conversationMeta: convB, rootConversationKey: convA}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := callWithMeta(t, session, tc.meta, "status", map[string]any{})
+			f.mu.Lock()
+			member, rootBuilds, childBuilds := f.members[convA], f.builds[convA], f.builds[convB]
+			f.mu.Unlock()
+			if output := text(result); result.IsError || member == "" || !strings.Contains(output, member) || !strings.Contains(output, convA) {
+				t.Fatalf("status did not serve the root member: %q", output)
+			}
+			if rootBuilds != 1 || childBuilds != 0 {
+				t.Fatalf("room builds: root=%d child=%d", rootBuilds, childBuilds)
+			}
+			f.router.mu.Lock()
+			active := f.router.active
+			f.router.mu.Unlock()
+			if active == nil || active.conversation != convA {
+				t.Fatal("the root session is not the active attachment")
+			}
+			for _, log := range f.lastRoom(convA).diagnostics() {
+				if strings.Contains(log, "moved to another conversation") {
+					t.Fatalf("unexpected conversation change: %q", log)
+				}
+			}
+		})
+	}
+}
+
+func TestSubagentJoinEnrollsTheRootSession(t *testing.T) {
+	f := newFixture(t)
+	session := f.connect()
+	joined := callWithMeta(t, session, mcp.Meta{conversationMeta: convB, rootConversationKey: convA}, "join", map[string]any{"idempotency_key": "root-join"})
+	f.mu.Lock()
+	member, rootEnrolled, childEnrolled := f.members[convA], f.enrolled[convA], f.enrolled[convB]
+	f.mu.Unlock()
+	if output := text(joined); joined.IsError || !strings.Contains(output, "joined_ready") || member == "" || !strings.Contains(output, member) {
+		t.Fatalf("subagent join did not enroll the root member: %q", output)
+	}
+	f.router.mu.Lock()
+	active := f.router.active
+	f.router.mu.Unlock()
+	if !rootEnrolled || childEnrolled || active == nil || active.subject != "antigravity:"+convA {
+		t.Fatal("join did not attach exactly the root subject")
+	}
+	result := callWithMeta(t, session, mcp.Meta{conversationMeta: convA, rootConversationKey: convA}, "status", map[string]any{})
+	if output := text(result); result.IsError || !strings.Contains(output, member) {
+		t.Fatalf("root session did not retain the joined member: %q", output)
+	}
+}
+
 func TestCallWithoutACanonicalConversationIDIsRefusedAndRunsNothing(t *testing.T) {
 	f := newFixture(t, convA)
 	session := f.connect()
 	for name, meta := range map[string]mcp.Meta{
 		"none": nil, "malformed": {conversationMeta: "not-a-uuid"}, "upper case": {conversationMeta: strings.ToUpper(convA)},
 		"wrong type": {conversationMeta: 7}, "other key": {"claudecode/toolUseId": convA},
+		"bad root":        {conversationMeta: convA, rootConversationKey: "not-a-uuid"},
+		"upper case root": {conversationMeta: convA, rootConversationKey: strings.ToUpper(convA)},
+		"wrong root type": {conversationMeta: convA, rootConversationKey: 7},
+		"null root":       {conversationMeta: convA, rootConversationKey: nil},
+		"empty root":      {conversationMeta: convA, rootConversationKey: ""},
 	} {
-		result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "status", Arguments: map[string]any{}, Meta: meta})
-		if err != nil {
-			t.Fatal(err)
-		}
+		t.Run(name, func(t *testing.T) {
+			result := callWithMeta(t, session, meta, "status", map[string]any{})
+			if !result.IsError || !strings.Contains(text(result), noConversationText) {
+				t.Fatalf("status: error=%v %q", result.IsError, text(result))
+			}
+		})
+	}
+	for _, meta := range []mcp.Meta{nil, {conversationMeta: convC, rootConversationKey: nil}} {
+		result := callWithMeta(t, session, meta, "join", map[string]any{"idempotency_key": "k1"})
 		if !result.IsError || !strings.Contains(text(result), noConversationText) {
-			t.Fatalf("%s: %+v %q", name, result, text(result))
+			t.Fatalf("join: %q", text(result))
 		}
 	}
-	result, _ := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "join", Arguments: map[string]any{"idempotency_key": "k1"}})
-	if !result.IsError || !strings.Contains(text(result), noConversationText) {
-		t.Fatalf("join: %q", text(result))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.enrolled[convC] {
+		t.Fatal("invalid root enrolled the child conversation")
 	}
 	if len(f.builds) != 0 {
 		t.Fatalf("a room was built: %v", f.builds)
@@ -221,7 +297,7 @@ func TestJoinStartsDeliveryAndTheHookCommandRoundTripsOverTheSocket(t *testing.T
 	}
 	room := f.lastRoom(convA)
 	waitFor(t, "delivery port", func() bool { return room.deliveryPort() != nil })
-	port := room.deliveryPort()
+	delivery := room.deliveryPort().(*port)
 	deps := HookDeps{Euid: os.Geteuid(), RoomID: func(string) (string, error) { return f.roomID, nil }}
 	hook := func(input string) string {
 		var out bytes.Buffer
@@ -238,7 +314,28 @@ func TestJoinStartsDeliveryAndTheHookCommandRoundTripsOverTheSocket(t *testing.T
 	// One urgent offer: PreInvocation injects it.
 	pr := prompt(batchA)
 	done := make(chan localroom.DeliveryResult, 1)
-	go func() { done <- port.Submit(context.Background(), pr, true) }()
+	submitCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { done <- delivery.Submit(submitCtx, pr, true) }()
+	waitFor(t, "offer", func() bool {
+		delivery.mu.Lock()
+		defer delivery.mu.Unlock()
+		return delivery.offer != nil
+	})
+	delivery.mu.Lock()
+	originalOffer, originalState := delivery.offer, delivery.offer.state
+	originalActivity := delivery.observed
+	delivery.mu.Unlock()
+	subagent := strings.Replace(input("PreInvocation", `,"invocationNum":1,"lastUserInput":"subagent work","rootConversationId":"`+convA+`"`), convA, convB, 1)
+	if got := hook(subagent); got != "{}" {
+		t.Fatalf("subagent hook consumed the root offer: %s", got)
+	}
+	delivery.mu.Lock()
+	unchanged := delivery.offer == originalOffer && delivery.offer.state == originalState && delivery.observed == originalActivity
+	delivery.mu.Unlock()
+	if !unchanged {
+		t.Fatal("subagent hook changed root activity or its offer")
+	}
 	var got string
 	waitFor(t, "injection", func() bool {
 		got = hook(input("PreInvocation", `,"invocationNum":1,"lastUserInput":"work"`))

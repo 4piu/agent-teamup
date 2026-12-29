@@ -181,11 +181,15 @@ func (r *router) newAttachmentLocked(conversation string) *attachment {
 	}
 }
 
-// conversationOf extracts the call's `_meta` conversation ID, canonical or nothing.
+// conversationOf selects the session's root ID when Antigravity supplies it.
 func conversationOf(request *mcp.CallToolRequest) (string, error) {
 	if request != nil && request.Params != nil {
-		if value, ok := request.Params.Meta[conversationMeta].(string); ok && IsConversationID(value) {
-			return value, nil
+		value, hasRoot := request.Params.Meta["antigravity.google/root_conversation_id"]
+		if !hasRoot {
+			value = request.Params.Meta[conversationMeta]
+		}
+		if conversation, ok := value.(string); ok && IsConversationID(conversation) {
+			return conversation, nil
 		}
 	}
 	return "", errors.New(noConversationText)
