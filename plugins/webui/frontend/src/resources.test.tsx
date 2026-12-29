@@ -27,7 +27,7 @@ function setup(groups: ResourceGroup[], plugins = [plugin("teamup.webui", "Web")
   let fail = false, storageParts: unknown = parts;
   const fetchJSON = vi.fn(async (path: string): Promise<unknown> => {
     if (path === "/api/v1/plugins") return {plugins};
-    if (path === "/api/v1/diagnostics/storage") return {attachments_bytes: 1, attachments_warn_bytes: 5 * 1024 ** 3, parts: storageParts};
+    if (path === "/api/v1/diagnostics/storage") return {attachments_bytes: 3 * 1024 ** 2, attachments_warn_bytes: 5 * 1024 ** 3, parts: storageParts};
     if (path === "/api/v1/diagnostics/resources") {
       if (fail) throw new HTTPError(500, {error: {code: "resources_unavailable", message: "private ps detail", details: {}}});
       return {measured_at: "2026-12-29T10:42:00Z", sample_ms: 500, groups} satisfies ResourceDiagnostics;
@@ -219,4 +219,18 @@ it("the measured time is a time element with the full date as its title", async 
   expect(time.getAttribute("datetime")).toBe("2026-12-29T10:42:00.000Z");
   expect(time.getAttribute("title")).toContain("2026");
   expect(shown().textContent).toContain("Measured ");
+});
+
+it.each([
+  ["an extra part", (p: Record<string, unknown>) => ({...p, extra: {bytes: 1}})],
+  ["an extra key in a part", (p: Record<string, unknown>) => ({...p, logs: {bytes: 1, note: "x"}})],
+  ["an attachments error", (p: Record<string, unknown>) => ({...p, attachments: {error: "read failed"}})],
+  ["attachments that disagree with the count", (p: Record<string, unknown>) => ({...p, attachments: {bytes: 7}})],
+])("%s is a failed storage read and Processes still render", async (_name, change) => {
+  const s = setup([room]);
+  s.setParts(change(parts));
+  await act(async () => root.render(<RuntimeSections controller={s.controller} part="diagnostics"/>));
+  expect(s.runtime.current().storage).toBeUndefined();
+  expect(s.runtime.current().storageError).toBeDefined();
+  expect(shown().querySelector(".resources-processes")).not.toBeNull();
 });

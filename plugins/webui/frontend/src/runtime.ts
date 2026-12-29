@@ -285,14 +285,18 @@ export class RuntimeController {
             !Number.isSafeInteger(value.attachments_warn_bytes) || value.attachments_warn_bytes < 1048576) {
             throw new Error("The room returned invalid storage diagnostics.");
         }
-        const parts = value.parts as Partial<StorageDiagnostics["parts"]> | undefined;
+        const parts = value.parts as Record<string, {bytes?: unknown; error?: unknown} | undefined> | undefined;
+        const invalid = () => new Error("The room returned invalid storage diagnostics.");
+        if (!parts || typeof parts !== "object" || Object.keys(parts).length !== storagePartNames.length) throw invalid();
         for (const name of storagePartNames) {
-            const part = parts?.[name] as {bytes?: unknown; error?: unknown} | undefined;
-            const counted = part && "bytes" in part && !("error" in part) && Number.isSafeInteger(part.bytes) && (part.bytes as number) >= 0;
-            const failed = part && "error" in part && !("bytes" in part) && typeof part.error === "string" && part.error !== "";
-            if (!counted && !failed)
-                throw new Error("The room returned invalid storage diagnostics.");
+            const part = parts[name];
+            if (!part || typeof part !== "object" || Object.keys(part).length !== 1) throw invalid();
+            const counted = Number.isSafeInteger(part.bytes) && (part.bytes as number) >= 0;
+            const failed = typeof part.error === "string" && part.error !== "";
+            if (!counted && !failed) throw invalid();
         }
+        // The attachments part is the same measure as the warning's own count.
+        if (parts.attachments?.bytes !== value.attachments_bytes) throw invalid();
         return value;
     }
     private async refreshResources(generation: number) {

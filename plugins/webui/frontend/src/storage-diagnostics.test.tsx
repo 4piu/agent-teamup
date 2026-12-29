@@ -70,7 +70,7 @@ it("SCALEDISK: Plugins reads no storage and closing Diagnostics rejects its late
  s.fetchJSON.mockImplementation(async path=>path==='/api/v1/diagnostics/storage'?new Promise(resolve=>{finish=resolve;}):{plugins:[]});
  await act(async()=>root.render(<RuntimeSections controller={s.controller} part="diagnostics"/>));
  expect(finish).toBeTypeOf('function');await act(async()=>root.render(<RuntimeSections controller={s.controller} part="plugins"/>));
- await act(async()=>finish({attachments_bytes:20*1024**3,attachments_warn_bytes:5*1024**3,parts:{database:{bytes:1},attachments:{bytes:1},logs:{bytes:1},programs:{bytes:1},other:{bytes:1}}}));
+ await act(async()=>finish({attachments_bytes:20*1024**3,attachments_warn_bytes:5*1024**3,parts:{database:{bytes:1},attachments:{bytes:20*1024**3},logs:{bytes:1},programs:{bytes:1},other:{bytes:1}}}));
  expect(host.textContent).not.toContain('Attachments use');expect(s.runtime.current().loading).toBe(false);
 });
 
