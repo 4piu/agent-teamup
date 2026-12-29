@@ -10,7 +10,7 @@ import {Popover} from "./popover";
  * Focus opens it unless a pointer press caused it, so a click doesn't open it and then toggle it shut; blur closes it unless focus moves
  * into the bubble.
  */
-export function InfoTip({kind, label, children}: {kind: "info" | "warning"; label: string; children: ReactNode}) {
+export function InfoTip({kind, label, name: given, children}: {kind: "info" | "warning"; label: string; /** The icon's own accessible name, when "About <label>" does not say it. */ name?: string; children: ReactNode}) {
   const t = useT();
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -21,7 +21,7 @@ export function InfoTip({kind, label, children}: {kind: "info" | "warning"; labe
   // A blur closes it without taking focus back from where the person went.
   const [keepFocus, setKeepFocus] = useState(false);
   const change = (next: boolean, reason?: string) => { if (!next && (reason === "escape-key" || reason === "direction-change")) closedAt.current = performance.now(); if (next) setKeepFocus(false); setOpen(next); };
-  const name = t(kind === "info" ? "ui.infoTip.about" : "ui.infoTip.unavailable", {label});
+  const name = given ?? t(kind === "info" ? "ui.infoTip.about" : "ui.infoTip.unavailable", {label});
   const Glyph = kind === "info" ? Info : TriangleAlert;
   return <Popover openOnHover arrow collisionPadding={16} side="bottom" align="start" label={name} className="ui-info-bubble" open={open} onOpenChange={(next, details) => change(next, details?.reason ?? "direction-change")} initialFocus={false} finalFocus={keepFocus ? false : undefined}
     trigger={<Button variant="ghost" size="icon-sm" className={`ui-info-tip ui-info-tip-${kind}`} aria-label={name} aria-describedby={id}

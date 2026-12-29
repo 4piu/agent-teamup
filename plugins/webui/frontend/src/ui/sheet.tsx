@@ -12,7 +12,7 @@ export const swipeCloses = (startY: number, endY: number) => endY - startY >= sw
  * focus stays inside; it closes on Esc, on the backdrop and on a swipe down from the grab handle, and focus
  * returns to the control that opened it (or `returnTo`).
  */
-export function Sheet({open: wanted = true, title, header, children, onClose, returnTo, className}: {open?: boolean; title: string;
+export function Sheet({open: wanted = true, title, header, children, onClose, returnTo, className, initialFocus}: {open?: boolean; title: string; /** Where focus lands when the sheet opens; by default its first control. */ initialFocus?: (popup: HTMLElement | null) => HTMLElement | null | boolean;
   /** A custom header in place of the plain title (an avatar beside the name, badges, a close button); it labels the sheet through the id it is given. */
   header?: (titleID: string) => ReactNode; children: ReactNode; onClose: () => void;
   returnTo?: RefObject<HTMLElement | null>; className?: string}) {
@@ -40,7 +40,7 @@ export function Sheet({open: wanted = true, title, header, children, onClose, re
     if (start !== undefined && swipeCloses(start, event.clientY)) onClose();
   };
   return <SheetPart open={open} onOpenChange={(next) => { if (!next) onClose(); }} onOpenChangeComplete={(next) => { if (!next) {setOnPage(false);release();} }}>
-    <SheetContent ref={popup} className={className} {...({open: (open || onPage) || undefined})} finalFocus={false} {...(header ? {"aria-labelledby": titleID} : {})}>
+    <SheetContent ref={popup} className={className} {...(initialFocus ? {initialFocus: () => initialFocus(popup.current)} : {})} {...({open: (open || onPage) || undefined})} finalFocus={false} {...(header ? {"aria-labelledby": titleID} : {})}>
       <div className="ui-sheet-grab flex touch-none justify-center pt-3 pb-2 cursor-grab" onPointerDown={(event) => { drag.current = event.clientY; event.currentTarget.setPointerCapture?.(event.pointerId); }} onPointerUp={end} onPointerCancel={() => { drag.current = undefined; }}>
         <span className="ui-sheet-handle h-1 w-10 rounded-full bg-border" aria-hidden="true" />
       </div>

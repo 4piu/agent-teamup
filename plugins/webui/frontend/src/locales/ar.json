@@ -1602,5 +1602,7 @@
   "resources.notIncluded": "لا تشمل الوكلاء الذين تشغّلهم بنفسك.",
   "resources.measuredAt": "تم القياس {{time}}",
   "resources.workerValue": "المعالج {{cpu}} · {{size}}",
-  "memberCard.fact.resources": "الموارد"
+  "memberCard.fact.resources": "الموارد",
+  "memberCard.turnFailed": "سبب فشل الدور",
+  "memberCard.copyDetail": "نسخ"
 }

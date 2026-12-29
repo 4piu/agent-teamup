@@ -14,7 +14,8 @@ import {usageModelGroup, usageWindowName} from "./usage-window-label";
 import {say, type Text} from "./words";
 import {fullTime, formatResumeTime, formatTime} from "./time-format";
 import type {LimitResumePolicy, Member, RuntimeLimitWindow, WorkerHost, WorkerCommand} from "./types";
-import {Alert, Badge, Button, IconButton, Time, TruncatedText, useNarrow} from "./ui";
+import {useCopyFailureTooltip, useCopyFeedback} from "./copy-feedback";
+import {Alert, Badge, Button, IconButton, InfoTip, Time, TruncatedText, useNarrow} from "./ui";
 import {formattingLocale, t, useT} from "./i18n";
 import {useWorkerResources} from "./resources-ui";
 import {workerResourcesText} from "./resource-format";
@@ -180,6 +181,20 @@ export function WorkerCardCommands({member, controller}: {member: Member; contro
     </section>;
 }
 
+/** Why the turn failed: the app's own message as plain text behind an info icon, with a button that copies it exactly. */
+function TurnFailureDetail({detail}: {detail: string}) {
+  const t = useT();
+  const {outcome, copy} = useCopyFeedback(detail);
+  const copied = outcome === "copied";
+  const status = outcome ? t(copied ? "ui.copied" : "ui.copyFailed") : "";
+  const button = useCopyFailureTooltip(outcome === "failed" ? status : "");
+  return <InfoTip kind="info" label="" name={t("memberCard.turnFailed")}>
+    <p className="turn-failure-detail" dir="auto">{detail}</p>
+    <IconButton ref={button} icon={copied ? "check" : "copy"} label={t("memberCard.copyDetail")} variant="ghost" data-tooltip={copied ? status : t("memberCard.copyDetail")} onClick={() => copy(detail)} />
+    <span className="visually-hidden" role="status">{status}</span>
+  </InfoTip>;
+}
+
 /** The avatar, the name and what they are (their status chip, and for an agent whether managed and in which app). */
 export function MemberCardHeader({member, hosts, titleID, onClose, pending, limitResume}: {member: Member; limitResume?: LimitResumePolicy; pending?: Pick<WorkerCommand, "kind" | "state">; hosts?: WorkerHost[]; titleID?: string; onClose?: () => void}) {
   const t = useT();
@@ -214,7 +229,7 @@ export function MemberCardHeader({member, hosts, titleID, onClose, pending, limi
         {!isManaged(member) && <MemberPresence member={member}/>}
         {!managerOffline && member.kind !== "human" && chipText && <Badge tone="neutral">{chipText}</Badge>}
       </div>
-      {isManaged(member) && !managerOffline && member.worker?.state !== "limited" && member.worker?.reason && <p className="member-card-reason">{member.worker.reason}</p>}
+      {isManaged(member) && !managerOffline && member.worker?.state !== "limited" && member.worker?.reason && <p className="member-card-reason">{member.worker.reason}{member.worker.reason_detail && <TurnFailureDetail detail={member.worker.reason_detail}/>}</p>}
     </div>
     {onClose && <IconButton icon="close" label={t("memberCard.close")} variant="ghost" className="member-card-close" onClick={onClose} />}
   </div>

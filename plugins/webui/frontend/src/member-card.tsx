@@ -25,6 +25,8 @@ const realTimers = {set: (run: () => void, ms: number) => window.setTimeout(run,
  * so the next Tab stop is not hidden); below 640 px it is a bottom sheet that traps focus and closes on Esc, the backdrop or
  * a swipe down.
  */
+/** A member sheet starts on its close button, so nothing in the header opens by itself when the sheet appears. */
+const memberSheetFocus = (popup: HTMLElement | null) => popup?.querySelector<HTMLElement>(".member-card-close") ?? true;
 export function MemberAvatar({member, controller}: {member: Member; controller: RoomController}) {
   const t = useT();
   const narrow = useNarrow();
@@ -94,7 +96,7 @@ export function MemberAvatar({member, controller}: {member: Member; controller: 
     </Button>
     {action.dialog}
     {!yielded && <Presence reuse>{narrow
-      ? open && <Sheet title={member.display_name} className="member-sheet" onClose={() => setOpen(false)} returnTo={{current: anchor}}
+      ? open && <Sheet title={member.display_name} className="member-sheet" initialFocus={memberSheetFocus} onClose={() => setOpen(false)} returnTo={{current: anchor}}
           header={(titleID) => <div className="member-sheet-header"><BoundMemberCard onAction={action.choose} member={member} controller={controller} titleID={titleID} part="header" onClose={() => setOpen(false)} /></div>}>
           <BoundMemberCard onAction={action.choose} member={member} controller={controller} part="rest" onClose={() => setOpen(false)} />
         </Sheet>
@@ -134,7 +136,7 @@ export function MemberCardPopover({member: suppliedMember, controller, anchor, o
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
   }, [open, narrow, onClose, anchor]);
-  return <>{action.dialog}{!yielded && <Presence reuse>{open && (narrow ? <Sheet title={member.display_name} className="member-sheet" onClose={onClose} returnTo={anchor}
+  return <>{action.dialog}{!yielded && <Presence reuse>{open && (narrow ? <Sheet title={member.display_name} className="member-sheet" initialFocus={memberSheetFocus} onClose={onClose} returnTo={anchor}
     header={(titleID) => <div className="member-sheet-header"><BoundMemberCard onAction={action.choose} member={member} controller={controller} titleID={titleID} part="header" onClose={onClose} /></div>}>
     <BoundMemberCard onAction={action.choose} member={member} controller={controller} part="rest" onClose={onClose} />
   </Sheet> : <Popover anchor={anchor.current} open label={t("member.profileLabel", {name: member.display_name})} side="bottom" align="start" className={instant ? "member-card member-card-instant" : "member-card"} finalFocus={anchor}

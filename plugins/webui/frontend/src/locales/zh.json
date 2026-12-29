@@ -1447,5 +1447,7 @@
   "resources.notIncluded": "不包括你自己运行的智能体。",
   "resources.measuredAt": "测量于 {{time}}",
   "resources.workerValue": "CPU {{cpu}} · {{size}}",
-  "memberCard.fact.resources": "资源"
+  "memberCard.fact.resources": "资源",
+  "memberCard.turnFailed": "回合失败的原因",
+  "memberCard.copyDetail": "复制"
 }

@@ -1540,5 +1540,7 @@
   "resources.notIncluded": "Агенты, которых вы запускаете сами, не учитываются.",
   "resources.measuredAt": "Измерено {{time}}",
   "resources.workerValue": "ЦП {{cpu}} · {{size}}",
-  "memberCard.fact.resources": "Ресурсы"
+  "memberCard.fact.resources": "Ресурсы",
+  "memberCard.turnFailed": "Почему ход завершился ошибкой",
+  "memberCard.copyDetail": "Копировать"
 }

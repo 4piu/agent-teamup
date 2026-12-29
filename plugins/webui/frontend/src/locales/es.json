@@ -1509,5 +1509,7 @@
   "resources.notIncluded": "No se incluyen los agentes que ejecutas tú mismo.",
   "resources.measuredAt": "Medido {{time}}",
   "resources.workerValue": "CPU {{cpu}} · {{size}}",
-  "memberCard.fact.resources": "Recursos"
+  "memberCard.fact.resources": "Recursos",
+  "memberCard.turnFailed": "Por qué falló el turno",
+  "memberCard.copyDetail": "Copiar"
 }
