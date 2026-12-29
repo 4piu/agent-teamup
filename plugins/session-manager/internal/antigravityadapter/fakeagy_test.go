@@ -139,6 +139,9 @@ func fakeACP() {
 				answer := <-answers
 				logLine("permission answer " + string(answer))
 				reply(r.ID, map[string]any{"stopReason": "end_turn"})
+			case text == "/usage":
+				update(p.SessionID, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Usage summary."}})
+				reply(r.ID, map[string]any{"stopReason": "end_turn"})
 			case strings.HasPrefix(text, "fail"):
 				update(p.SessionID, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "x"}})
 				fail(r.ID, -32603, "model refused the turn")

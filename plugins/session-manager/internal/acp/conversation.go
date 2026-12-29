@@ -60,12 +60,14 @@ const localReplyWait = 5 * time.Second
 
 // LocalReply waits for one prompt's terminal answer without cancelling that
 // prompt. A long-running command continues as a normal conversation turn.
-func (task *PromptTask) LocalReply() adapter.ConversationWait {
+// A direct reply waits for the adapter to finish handling the completed turn
+// and reopen admission. The native answer still has its own five-second bound.
+func (task *PromptTask) LocalReply(ready <-chan struct{}) adapter.ConversationWait {
 	deadline := time.Now().Add(localReplyWait)
 	return func(ctx context.Context) (adapter.SendResult, error) {
-		ctx, cancel := context.WithDeadline(ctx, deadline)
-		defer cancel()
-		result, err := task.Wait(ctx)
+		nativeCtx, cancel := context.WithDeadline(ctx, deadline)
+		result, err := task.Wait(nativeCtx)
+		cancel()
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			return adapter.Sent(), nil
 		}
@@ -87,7 +89,12 @@ func (task *PromptTask) LocalReply() adapter.ConversationWait {
 		if result.StopReason != "end_turn" {
 			return adapter.Sent(), nil
 		}
-		return adapter.Done(text), nil
+		select {
+		case <-ready:
+			return adapter.Done(text), nil
+		case <-ctx.Done():
+			return adapter.Sent(), nil
+		}
 	}
 }
 

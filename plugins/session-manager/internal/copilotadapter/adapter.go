@@ -355,7 +355,7 @@ func (a *Adapter) Land(ctx context.Context, requestID, prompt string) error {
 	return err
 }
 
-func (a *Adapter) land(ctx context.Context, requestID, prompt string, capture bool) (*acp.PromptTask, error) {
+func (a *Adapter) land(ctx context.Context, requestID, prompt string, capture bool) (adapter.ConversationWait, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.runningLocked() {
@@ -371,12 +371,21 @@ func (a *Adapter) land(ctx context.Context, requestID, prompt string, capture bo
 	}
 	a.busy = true
 	a.publish(adapter.Event{Kind: adapter.Busy})
+	var ready chan struct{}
+	var wait adapter.ConversationWait
+	if capture {
+		ready = make(chan struct{})
+		wait = task.LocalReply(ready)
+	}
 	a.turns.Add(1)
 	publish := a.publish
 	n := a.native
 	quota := a.quota
 	go func() {
 		defer a.turns.Done()
+		if ready != nil {
+			defer close(ready)
+		}
 		go func() {
 			select {
 			case <-task.Started():
@@ -412,7 +421,7 @@ func (a *Adapter) land(ctx context.Context, requestID, prompt string, capture bo
 			publish(ended)
 		}
 	}()
-	return task, nil
+	return wait, nil
 }
 func (a *Adapter) AbortTurn(ctx context.Context, _ adapter.Subject) error {
 	a.mu.Lock()

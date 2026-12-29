@@ -186,6 +186,11 @@ func TestACPHelper(t *testing.T) {
 			if os.Getenv("COPILOT_ADAPTER_FIXTURE_UPDATE") == "1" {
 				_ = writer.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": ownedID, "update": map[string]any{"sessionUpdate": "usage_update"}}})
 			}
+			if text := os.Getenv("COPILOT_ADAPTER_FIXTURE_REPLY"); text != "" {
+				_ = writer.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
+					"sessionId": ownedID, "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": text}},
+				}})
+			}
 			if os.Getenv("COPILOT_ADAPTER_FIXTURE_HOLD") == "1" {
 				pending = r.ID
 			} else {

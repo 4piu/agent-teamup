@@ -32,7 +32,7 @@ func TestConversationCaptureACPCatalogAndOnlyThisPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wait := task.LocalReply()
+	wait := task.LocalReply(task.Retired())
 	receiveTaskFrame(t, frames, "session/prompt")
 	chunk(other, "other session")
 	chunk(fixtureSessionID, "line one\n")
@@ -51,7 +51,7 @@ func TestConversationCaptureACPCatalogAndOnlyThisPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wait = task.LocalReply()
+	wait = task.LocalReply(task.Retired())
 	receiveTaskFrame(t, frames, "session/prompt")
 	departed, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -69,7 +69,7 @@ func TestConversationACPReplyWaitEndsAfterFiveSeconds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		task := &PromptTask{controller: &Controller{}, done: make(chan struct{})}
 		started := time.Now()
-		result, err := task.LocalReply()(t.Context())
+		result, err := task.LocalReply(task.Retired())(t.Context())
 		if err != nil || result.Outcome != "sent" || result.Reply != nil {
 			t.Fatalf("long prompt = %+v, %v", result, err)
 		}
@@ -79,5 +79,35 @@ func TestConversationACPReplyWaitEndsAfterFiveSeconds(t *testing.T) {
 		if task.finished || task.cancellationReason != "" {
 			t.Fatal("the reply wait changed the ongoing prompt")
 		}
+	})
+}
+
+func TestConversationACPTimelyReplyWaitsForAdapterReadiness(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		task := &PromptTask{
+			controller: &Controller{},
+			done:       make(chan struct{}),
+			finishedAt: time.Now(),
+			result:     PromptResult{StopReason: "end_turn"},
+			reply:      "Local reply.",
+		}
+		close(task.done)
+		ready := make(chan struct{})
+		replied := make(chan struct{})
+		go func() {
+			defer close(replied)
+			result, err := task.LocalReply(ready)(t.Context())
+			if err != nil || result.Outcome != "done" || result.Reply == nil || *result.Reply != task.reply {
+				t.Errorf("local reply = %+v, %v", result, err)
+			}
+		}()
+		synctest.Wait()
+		select {
+		case <-replied:
+			t.Fatal("reply visible before the adapter reopened admission")
+		default:
+		}
+		close(ready)
+		<-replied
 	})
 }

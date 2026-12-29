@@ -31,12 +31,12 @@ func (a *Adapter) BeginSend(ctx context.Context, s adapter.Subject, text string)
 		return adapter.SendResult{}, nil, adapter.ConversationRefusal(errors.New("Copilot is not running."))
 	}
 	_, _, command := adapter.CommandLine(text)
-	task, err := a.land(ctx, uuid.NewString(), text, command)
+	wait, err := a.land(ctx, uuid.NewString(), text, command)
 	if err != nil {
 		return adapter.SendResult{}, nil, acp.ConversationError(err)
 	}
-	if command {
-		return adapter.SendResult{}, task.LocalReply(), nil
+	if wait != nil {
+		return adapter.SendResult{}, wait, nil
 	}
 	return adapter.Sent(), nil, nil
 }
