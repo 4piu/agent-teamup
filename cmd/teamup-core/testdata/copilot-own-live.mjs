@@ -56,11 +56,20 @@ async function quota() {
 }
 
 let remainingPrompts = 3;
+function assertNoOverageIncrease(snapshot) {
+  const before = beforeQuota.premium_interactions?.overage;
+  const after = snapshot.premium_interactions?.overage;
+  if (Number.isFinite(before) && Number.isFinite(after) && after > before) {
+    throw new Error(`Copilot premium overage increased from ${before} to ${after}`);
+  }
+}
+
 function requireIncludedRequests(snapshot) {
+  assertNoOverageIncrease(snapshot);
   const premium = snapshot.premium_interactions;
   const { included, used } = premium ?? {};
-  const remaining = Number.isSafeInteger(included) && included >= 0 &&
-    Number.isSafeInteger(used) && used >= 0 ? Math.max(0, included - used) : null;
+  const remaining = Number.isFinite(included) && included >= 0 &&
+    Number.isFinite(used) && used >= 0 ? Math.max(0, included - used) : null;
   const required = 2 * remainingPrompts;
   report("included request check", { remaining, required, remainingPrompts });
   if (remaining === null || remaining < required) {
@@ -153,6 +162,7 @@ const id = randomUUID();
 let attempted = false;
 let created = false;
 let beforeQuota;
+let journeyError;
 try {
   await client.start();
   assert((await client.getAuthStatus()).isAuthenticated, "installed Copilot sign-in unavailable");
@@ -163,12 +173,15 @@ try {
   report("first listed model", { model: model.id });
   requireIncludedRequests(beforeQuota);
   if (core) await exerciseConnector(model.id);
+} catch (error) {
+  journeyError = error;
+  throw error;
 } finally {
   try {
     if (attempted) await cleanUpSession();
   } finally {
     try {
-      if (beforeQuota) await reportQuotaDelta();
+      if (beforeQuota) await reportQuotaDelta(journeyError);
     } finally {
       await stopRuntime();
     }
@@ -242,14 +255,22 @@ async function cleanUpSession() {
   report("owned native session absent after cleanup", { id, created });
 }
 
-async function reportQuotaDelta() {
-  const after = await quota();
+async function reportQuotaDelta(priorError) {
+  let after;
+  try {
+    after = await quota();
+  } catch (error) {
+    report("final quota read failed", { error: String(error) });
+    if (!priorError) throw error;
+    return;
+  }
   report("quota after", after);
   const delta = Object.fromEntries(Object.keys(after).filter(name => beforeQuota[name]).map(name => [name, {
     used: after[name].used - beforeQuota[name].used,
     overage: after[name].overage - beforeQuota[name].overage,
   }]));
   report("quota delta", { delta, nativeUsageEvents: usageCount, distinctCalls: usageIDs.size });
+  assertNoOverageIncrease(after);
 }
 
 async function stopRuntime() {
