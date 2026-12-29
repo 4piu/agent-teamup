@@ -33,7 +33,7 @@ func (r *managedRoom) eventCount(eventType string) int64 {
 	return n
 }
 
-func (r *managedRoom) workerReport(member string, state string, model string, context any, quotaAsOf string, effort string) hostReply {
+func (r *managedRoom) workerReport(member string, state string, model string, context any, observedAt string, effort string) hostReply {
 	r.f.t.Helper()
 	sub := any(nil)
 	if state == "running" {
@@ -41,7 +41,8 @@ func (r *managedRoom) workerReport(member string, state string, model string, co
 	}
 	return r.host.call(http.MethodPut, "/v1/hosts/self/workers/"+member, map[string]any{
 		"adapter": "claude-stream-json", "state": state, "sub_state": sub, "reason": nil, "model": model, "effort": effort,
-		"context": context, "quota": []any{map[string]any{"account": "acct", "figure": "5h", "as_of": quotaAsOf}},
+		"context": context, "limits": []any{map[string]any{"bucket_id": "acct", "bucket_label": nil, "slot": "primary", "kind": "five_hour", "window_minutes": 300, "used_percent": 37, "resets_at": nil, "observed_at": observedAt, "source": "fixture.report", "historical": false}},
+		"resumes_at": nil, "background_tasks": 0,
 		"recovering_since": nil, "autocompact": "auto",
 	})
 }
@@ -73,7 +74,7 @@ func TestScaleroomWorkerReports(t *testing.T) {
 		_ = i
 	}
 	first := r.eventCount("worker.state") - base
-	// repeated reports: only the context grows and only the quota's as_of moves
+	// repeated reports: only the context grows and only the limit's observed_at moves
 	for round := 1; round <= rounds; round++ {
 		for _, m := range members {
 			rep := r.workerReport(m, "running", managedModel, map[string]any{"used_tokens": 1000 + round*37, "window_tokens": 200000}, asOf(round), "medium")
@@ -106,7 +107,7 @@ func TestScaleroomWorkerReports(t *testing.T) {
 		t.Errorf("30 first reports should append 30 worker.state events, got %d", first)
 	}
 	if quiet != 0 {
-		t.Errorf("%d reports changed only the context or a quota's as_of; they should append 0 worker.state events, got %d", rounds*30, quiet)
+		t.Errorf("%d reports changed only the context or a limit's observed_at; they should append 0 worker.state events, got %d", rounds*30, quiet)
 	}
 	if changed != 20 {
 		t.Errorf("20 reports changed the state, model or effort; want 20 worker.state events, got %d", changed)

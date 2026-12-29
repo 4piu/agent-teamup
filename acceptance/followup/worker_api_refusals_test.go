@@ -15,7 +15,7 @@ const managedUnknownMember = "mem_00000000000000000000000000"
 func managedReport(state string, subState any, rebind map[string]any) map[string]any {
 	body := map[string]any{
 		"adapter": "claude-stream-json", "state": state, "sub_state": subState, "reason": nil, "model": managedModel, "effort": "medium",
-		"context": nil, "quota": []any{}, "recovering_since": nil, "autocompact": "auto",
+		"context": nil, "limits": []any{}, "resumes_at": nil, "background_tasks": 0, "recovering_since": nil, "autocompact": "auto",
 	}
 	if rebind != nil {
 		body["rebind"] = rebind
