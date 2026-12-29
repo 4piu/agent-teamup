@@ -180,21 +180,29 @@ func TestCleanupStepsAllRunAfterAFailure(t *testing.T) {
 }
 
 func TestClaudePurgeFoundNothingOnlyOnACompletedExit(t *testing.T) {
-	output, err := runBounded(5*time.Second, "", nil, "sh", "-c", "echo 'No Claude Code project state found for /x'; exit 1")
-	if !claudePurgeFoundNothing(output, err) {
+	output, err := runBounded(5*time.Second, "", nil, "sh", "-c", "echo 'No Claude Code project data found for /x under /home/test/.claude.'; exit 1")
+	if !claudePurgeFoundNothing("/x", output, err) {
 		t.Fatalf("the completed diagnostic exit was not recognized: %q, %v", output, err)
 	}
 	// The diagnostic followed by a hang is a killed purge, not a clean one.
-	output, err = runBounded(300*time.Millisecond, "", nil, "sh", "-c", "echo 'No Claude Code project state found for /x'; exec sleep 30")
-	if claudePurgeFoundNothing(output, err) {
+	output, err = runBounded(300*time.Millisecond, "", nil, "sh", "-c", "echo 'No Claude Code project data found for /x under /home/test/.claude.'; exec sleep 30")
+	if claudePurgeFoundNothing("/x", output, err) {
 		t.Fatalf("a killed purge counted as finding nothing: %q, %v", output, err)
 	}
-	if claudePurgeFoundNothing([]byte("No Claude Code project state found"), nil) {
+	if claudePurgeFoundNothing("/x", []byte("No Claude Code project data found for /x under /home/test/.claude."), nil) {
 		t.Fatal("a successful purge is not the found-nothing case")
 	}
 	output, err = runBounded(5*time.Second, "", nil, "sh", "-c", "echo 'some other failure'; exit 1")
-	if claudePurgeFoundNothing(output, err) {
+	if claudePurgeFoundNothing("/x", output, err) {
 		t.Fatal("an unrelated failure counted as finding nothing")
+	}
+	output, err = runBounded(5*time.Second, "", nil, "sh", "-c", "echo 'No Claude Code project data found for /x under /home/test/.claude.'; exit 2")
+	if claudePurgeFoundNothing("/x", output, err) {
+		t.Fatal("an unexpected exit code counted as finding nothing")
+	}
+	output, err = runBounded(5*time.Second, "", nil, "sh", "-c", "echo 'No Claude Code project data found for /x under /home/test/.claude.'; echo 'cleanup failed'; exit 1")
+	if claudePurgeFoundNothing("/x", output, err) {
+		t.Fatal("an additional error counted as finding nothing")
 	}
 }
 

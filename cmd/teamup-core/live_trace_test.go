@@ -332,15 +332,15 @@ func retainScratch(root string) (string, error) {
 	return retained, nil
 }
 
-// claudePurgeFoundNothing recognizes only a purge that ran to completion and
-// exited nonzero with its "no project state" diagnostic. A timeout, a signal
-// or a WaitDelay expiry is never "nothing to purge", whatever it printed.
-func claudePurgeFoundNothing(output []byte, err error) bool {
+// claudePurgeFoundNothing recognizes the completed no-data exit for this project.
+func claudePurgeFoundNothing(projectPath string, output []byte, err error) bool {
 	var exit *exec.ExitError
-	if err == nil || errors.Is(err, exec.ErrWaitDelay) || !errors.As(err, &exit) || !exit.Exited() || exit.ExitCode() == 0 {
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
 		return false
 	}
-	return bytes.Contains(output, []byte("No Claude Code project state found"))
+	diagnostic := strings.TrimSpace(string(output))
+	return strings.HasPrefix(diagnostic, "No Claude Code project data found for "+projectPath+" under ") &&
+		!strings.ContainsAny(diagnostic, "\r\n")
 }
 
 // finishOwnedRun removes a run folder the test created, unless the test

@@ -4,6 +4,7 @@ import (
 	"context"
 	cryptorand "crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -255,6 +256,26 @@ func TestLiveExactResume(t *testing.T) {
 	}
 }
 
+func purgeDisposableProject(binary, directory string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, binary, "purge", "--yes", directory)
+	command.WaitDelay = 5 * time.Second
+	output, err := command.CombinedOutput()
+	if err == nil {
+		return nil
+	}
+
+	var exit *exec.ExitError
+	diagnostic := strings.TrimSpace(string(output))
+	if ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() == 1 &&
+		strings.HasPrefix(diagnostic, "No Claude Code project data found for "+directory+" under ") &&
+		!strings.ContainsAny(diagnostic, "\r\n") {
+		return nil
+	}
+	return fmt.Errorf("purge disposable Claude project %q: %w (%s)", directory, err, output)
+}
+
 // A persisted Claude conversation must be loaded by its exact ID after the
 // room's working directory changes. Both paths are purged from native state.
 func TestLiveExactResumeAfterWorkspaceMove(t *testing.T) {
@@ -274,9 +295,8 @@ func TestLiveExactResumeAfterWorkspaceMove(t *testing.T) {
 			}
 			t.Cleanup(func() {
 				for _, directory := range []string{before, after} {
-					command := exec.Command(binary, "purge", "--yes", directory)
-					if output, purgeErr := command.CombinedOutput(); purgeErr != nil && !strings.Contains(string(output), "No Claude Code project state found") {
-						t.Errorf("purge disposable Claude project %q: %v (%s)", directory, purgeErr, output)
+					if err := purgeDisposableProject(binary, directory); err != nil {
+						t.Error(err)
 					}
 				}
 			})

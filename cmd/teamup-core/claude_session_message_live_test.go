@@ -76,7 +76,7 @@ func TestLiveClaudeNativeSessionMessageDelivery(t *testing.T) {
 			arguments := arguments
 			steps = append(steps, func() error {
 				output, err := runBounded(30*time.Second, "", claudeEnvironment, claudeBinary, arguments...)
-				if arguments[0] == "project" && claudePurgeFoundNothing(output, err) {
+				if arguments[0] == "purge" && claudePurgeFoundNothing(projectPath, output, err) {
 					return nil // nothing was created for this project, so nothing to purge
 				}
 				if err != nil {
