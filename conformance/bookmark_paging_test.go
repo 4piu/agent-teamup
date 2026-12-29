@@ -84,6 +84,53 @@ func (r *bookmarkRoom) send(channel string) string {
 	return result["message"].(map[string]any)["id"].(string)
 }
 
+// restart starts the stopped room again. Sessions end with the room, so both
+// members sign in again.
+func (r *bookmarkRoom) restart() {
+	r.t.Helper()
+	r.harness.run(r.t, r.project, "start")
+	reopened := r.expect(http.MethodPost, "/v1/sessions/operator", "", map[string]any{"attach_human": true, "connector_protocol": 1}, http.StatusCreated)
+	if reopened["member"].(map[string]any)["id"] != r.member {
+		r.t.Fatalf("the person is a different member after the restart: %#v", reopened["member"])
+	}
+	r.handle = reopened["session_handle"].(string)
+	status, again := r.api.joinAndBootstrap(map[string]any{
+		"adapter_id": "fixture.local", "adapter_version": "1", "subject_namespace": "fixture",
+		"subject_value": "bookmark-paging-agent", "display_name": "Bookmark paging agent",
+	})
+	if status != http.StatusCreated || again["member"].(map[string]any)["id"] != r.agentID {
+		r.t.Fatalf("the agent after the restart: %d %#v", status, again)
+	}
+	r.agent = again["session_handle"].(string)
+}
+
+// mixedBookmarks bookmarks 45 messages of the global channel and 5 of a second
+// channel, the second channel's interleaved one after every nine, and checks the
+// full list before any deletion. It returns the live and doomed messages.
+func (r *bookmarkRoom) mixedBookmarks(doomedChannel string) (live, doomed []string) {
+	r.t.Helper()
+	for i := 0; i < 45; i++ {
+		live = append(live, r.send(r.channel))
+	}
+	for i := 0; i < 5; i++ {
+		doomed = append(doomed, r.send(doomedChannel))
+	}
+	var order []string
+	for i, id := range live {
+		order = append(order, id)
+		if (i+1)%9 == 0 {
+			order = append(order, doomed[(i+1)/9-1])
+		}
+	}
+	for _, id := range order {
+		r.expect(http.MethodPut, r.bookmarks()+"/"+id, r.handle, nil, http.StatusOK)
+	}
+	if ids, sizes := r.listAll(20); len(ids) != 50 || fmt.Sprint(sizes) != "[20 20 10]" {
+		r.t.Fatalf("before the deletion the list holds %d bookmarks in pages %v, want 50 in [20 20 10]", len(ids), sizes)
+	}
+	return live, doomed
+}
+
 func (r *bookmarkRoom) bookmarks() string { return "/v1/members/" + r.member + "/bookmarks" }
 
 func (r *bookmarkRoom) database(mode string) *sql.DB {
@@ -122,9 +169,13 @@ func (r *bookmarkRoom) listAll(limit int) (ids []string, sizes []int) {
 			ids = append(ids, message["id"].(string))
 		}
 		sizes = append(sizes, len(rows))
-		next, _ := page["next_before"].(string)
+		cursor, present := page["next_before"]
+		if !present {
+			r.t.Fatalf("a page of %d rows omits next_before instead of sending a string or null", len(rows))
+		}
+		next, _ := cursor.(string)
 		if next == "" {
-			if page["next_before"] != nil {
+			if cursor != nil {
 				r.t.Fatalf("next_before is neither a string nor null: %#v", page["next_before"])
 			}
 			return ids, sizes
@@ -175,28 +226,7 @@ func bookmarkID(t *testing.T, prefix string) string {
 func TestExternalBookmarkListSkipsDeletedChannelsAndPurges(t *testing.T) {
 	r := newBookmarkRoom(t, "bookmark-purge")
 	doomedChannel, revision := r.createChannel("bookmark-doomed")
-	var live, doomed []string
-	for i := 0; i < 45; i++ {
-		live = append(live, r.send(r.channel))
-	}
-	for i := 0; i < 5; i++ {
-		doomed = append(doomed, r.send(doomedChannel))
-	}
-	// 45 readable bookmarks with 5 of the doomed channel's interleaved, one
-	// after every nine.
-	var order []string
-	for i, id := range live {
-		order = append(order, id)
-		if (i+1)%9 == 0 {
-			order = append(order, doomed[(i+1)/9-1])
-		}
-	}
-	for _, id := range order {
-		r.expect(http.MethodPut, r.bookmarks()+"/"+id, r.handle, nil, http.StatusOK)
-	}
-	if ids, sizes := r.listAll(20); len(ids) != 50 || fmt.Sprint(sizes) != "[20 20 10]" {
-		t.Fatalf("before the deletion the list holds %d bookmarks in pages %v, want 50 in [20 20 10]", len(ids), sizes)
-	}
+	live, doomed := r.mixedBookmarks(doomedChannel)
 
 	r.deleteChannel(doomedChannel, revision)
 
@@ -246,6 +276,73 @@ func TestExternalBookmarkListSkipsDeletedChannelsAndPurges(t *testing.T) {
 	}
 	if n := count(`SELECT count(*) FROM message_bookmarks WHERE member_id=?`, r.member); n != len(live) {
 		t.Errorf("after the purge the member has %d bookmark rows, want the %d of the live channel", n, len(live))
+	}
+}
+
+// While a deleted channel's rows are still stored, the list, PUT and DELETE
+// already treat them as gone. The deletion marker is written with the room
+// running, which keeps the purge from starting; a restart then resumes it.
+func TestExternalBookmarkHiddenRowsAreGoneBeforeThePurge(t *testing.T) {
+	r := newBookmarkRoom(t, "bookmark-hidden")
+	doomedChannel, _ := r.createChannel("bookmark-hidden-doomed")
+	// The bookmarks are made first, so the marker is the only change below.
+	live, doomed := r.mixedBookmarks(doomedChannel)
+	rw := r.database("rwc")
+	if _, err := rw.Exec(`INSERT INTO channel_deletions(channel_id,started_at_us) VALUES(?,?)`, doomedChannel, time.Now().UnixMicro()); err != nil {
+		t.Fatal(err)
+	}
+	stored := func() int {
+		var n int
+		if err := rw.QueryRow(`SELECT count(*) FROM message_bookmarks WHERE message_id IN (?,?,?,?,?)`, anyIDs(doomed)...).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := stored(); n != len(doomed) {
+		t.Fatalf("%d of the doomed bookmarks are stored after the marker, want %d", n, len(doomed))
+	}
+	want := make([]string, 0, len(live))
+	for i := len(live) - 1; i >= 0; i-- {
+		want = append(want, live[i])
+	}
+	for _, limit := range []int{20, 1} {
+		if ids, _ := r.listAll(limit); strings.Join(ids, ",") != strings.Join(want, ",") {
+			t.Errorf("limit %d lists hidden rows or loses live ones: got %d rows, want %d live", limit, len(ids), len(want))
+		}
+	}
+	r.expect(http.MethodPut, r.bookmarks()+"/"+doomed[0], r.handle, nil, http.StatusNotFound)
+	for _, id := range doomed[:2] {
+		for i := 0; i < 2; i++ {
+			if status := r.status(http.MethodDelete, r.bookmarks()+"/"+id, r.handle, nil); status != http.StatusNoContent {
+				t.Errorf("DELETE of a stored bookmark in a deleted channel: %d, want 204", status)
+			}
+		}
+	}
+	if n := stored(); n != len(doomed)-2 {
+		t.Errorf("%d doomed bookmarks are stored after two DELETEs, want %d", n, len(doomed)-2)
+	}
+
+	// Release: a restart resumes the unfinished deletion and removes the rest.
+	r.harness.run(t, r.project, "stop")
+	rw.Close()
+	r.restart()
+	ro := r.database("ro")
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		var n int
+		if err := ro.QueryRow(`SELECT count(*) FROM message_bookmarks WHERE message_id IN (?,?,?,?,?)`, anyIDs(doomed)...).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the resumed purge left %d bookmarks of the deleted channel", n)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if ids, _ := r.listAll(20); strings.Join(ids, ",") != strings.Join(want, ",") {
+		t.Errorf("after the purge the list changed: got %d rows, want %d", len(ids), len(want))
 	}
 }
 
@@ -324,21 +421,7 @@ func TestExternalBookmarkTiesAndPrivateMail(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
-	r.harness.run(t, r.project, "start")
-	// Sessions end with the room: sign in again as the same two members.
-	reopened := r.expect(http.MethodPost, "/v1/sessions/operator", "", map[string]any{"attach_human": true, "connector_protocol": 1}, http.StatusCreated)
-	if reopened["member"].(map[string]any)["id"] != r.member {
-		t.Fatalf("the person is a different member after the restart: %#v", reopened["member"])
-	}
-	r.handle = reopened["session_handle"].(string)
-	status, again := r.api.joinAndBootstrap(map[string]any{
-		"adapter_id": "fixture.local", "adapter_version": "1", "subject_namespace": "fixture",
-		"subject_value": "bookmark-paging-agent", "display_name": "Bookmark paging agent",
-	})
-	if status != http.StatusCreated || again["member"].(map[string]any)["id"] != r.agentID {
-		t.Fatalf("the agent after the restart: %d %#v", status, again)
-	}
-	r.agent = again["session_handle"].(string)
+	r.restart()
 
 	want := append([]string(nil), ids...)
 	sort.Sort(sort.Reverse(sort.StringSlice(want)))
