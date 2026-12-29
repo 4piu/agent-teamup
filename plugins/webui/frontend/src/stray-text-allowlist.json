@@ -371,6 +371,11 @@
   },
   {
     "file": "reply-deadline.ts",
+    "text": "Dismissed",
+    "reason": "stable receipt state code rendered through the localized app.receipt.Dismissed key"
+  },
+  {
+    "file": "reply-deadline.ts",
     "text": "Overdue",
     "reason": "stable state code; the words come from recipientLabelText, recipientBadgeText and releaseLabelText"
   },
