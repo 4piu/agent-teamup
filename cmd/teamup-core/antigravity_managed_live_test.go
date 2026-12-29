@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -24,18 +25,32 @@ func TestLiveAntigravityManagedSmoke(t *testing.T) {
 	harness := newRuntimeHarness(t)
 	project := harness.newProject(t, "managed")
 	processes := filepath.Join(harness.root, "agy-processes")
-	launcher := app.managedLauncher(t, harness.root, processes)
-	var memberID, conversationID string
+	creates := filepath.Join(harness.root, "agy-creates.jsonl")
+	launcher := app.managedLauncher(t, harness.root, project, processes, creates)
+	var conversationID string
+	var createAttempted bool
 	t.Cleanup(func() {
-		if conversationID == "" && memberID != "" {
-			conversationID, _ = antigravityManagedConversation(project, memberID)
+		owned, err := antigravityCreatedConversations(creates)
+		if err != nil {
+			t.Errorf("managed native cleanup could not be fully verified: %v", err)
 		}
-		if conversationID != "" && t.Failed() {
-			_, err := app.run(project, 20*time.Second, "conversations", "clean", "--yes", conversationID)
-			if err != nil {
-				t.Logf("native cleanup returned %v for %s; checking absence", err, conversationID)
+		if conversationID != "" {
+			owned[conversationID] = true
+		}
+		if createAttempted && len(owned) == 0 && err == nil {
+			t.Error("managed native cleanup is unverified: the worker create was attempted but no native conversation ID was recorded")
+		}
+		for id := range owned {
+			if !t.Failed() && id == conversationID {
+				continue // The removal check already verified this ID.
 			}
-			app.checkConversationGone(t, project, conversationID)
+			if !t.Failed() {
+				t.Errorf("managed test created an unexpected extra native conversation %s", id)
+			}
+			if _, err := app.run(project, 20*time.Second, "conversations", "clean", "--yes", id); err != nil {
+				t.Logf("native cleanup returned %v for %s; checking absence", err, id)
+			}
+			app.checkConversationGone(t, project, id)
 		}
 		antigravityCheckProcesses(t, processes, false)
 	})
@@ -77,11 +92,12 @@ func TestLiveAntigravityManagedSmoke(t *testing.T) {
 	})
 
 	const name = "Antigravity smoke worker"
+	createAttempted = true
 	created := antigravityDecode[struct {
 		MemberID string `json:"member_id"`
 	}](t, harness.mustRun(t, project, "agent", "create", "--host", host, "--template", "antigravity",
 		"--folder", project, "--model", app.model, "--name", name, "--json"))
-	memberID = created.MemberID
+	memberID := created.MemberID
 	if memberID == "" {
 		t.Fatal("agent create did not return its member ID")
 	}
@@ -103,6 +119,10 @@ func TestLiveAntigravityManagedSmoke(t *testing.T) {
 	conversationID, err = antigravityManagedConversation(project, memberID)
 	if err != nil {
 		t.Fatalf("read worker native conversation: %v", err)
+	}
+	owned, err := antigravityCreatedConversations(creates)
+	if err != nil || len(owned) != 1 || !owned[conversationID] {
+		t.Fatalf("native create receipt did not identify the worker conversation %s: %v", conversationID, err)
 	}
 	t.Logf("worker %s running and online in native conversation %s", memberID, conversationID)
 
@@ -195,8 +215,59 @@ func antigravityManagedConversation(project, memberID string) (string, error) {
 	return id, nil
 }
 
-func (app antigravityShortApp) managedLauncher(t *testing.T, root, processes string) string {
+func antigravityCreatedConversations(path string) (map[string]bool, error) {
+	owned := make(map[string]bool)
+	file, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return owned, nil
+	}
+	if err != nil {
+		return owned, err
+	}
+	defer file.Close()
+	pending := make(map[string]bool)
+	var receiptErrors []error
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		var event struct {
+			Request      string `json:"request"`
+			Conversation string `json:"conversation"`
+		}
+		if err := json.Unmarshal(scanner.Bytes(), &event); err != nil || event.Request == "" {
+			receiptErrors = append(receiptErrors, errors.New("invalid native create observation"))
+			continue
+		}
+		if event.Conversation == "" {
+			pending[event.Request] = true
+			continue
+		}
+		id, err := uuid.Parse(event.Conversation)
+		if err != nil || id.String() != event.Conversation || !pending[event.Request] {
+			receiptErrors = append(receiptErrors, fmt.Errorf("unverified native create response for request %s", event.Request))
+			continue
+		}
+		owned[event.Conversation] = true
+		delete(pending, event.Request)
+	}
+	if err := scanner.Err(); err != nil {
+		receiptErrors = append(receiptErrors, err)
+	}
+	for request := range pending {
+		receiptErrors = append(receiptErrors, fmt.Errorf("no conversation ID captured for native create request %s", request))
+	}
+	return owned, errors.Join(receiptErrors...)
+}
+
+func (app antigravityShortApp) managedLauncher(t *testing.T, root, project, processes, creates string) string {
 	t.Helper()
+	observer, err := filepath.Abs("testdata/antigravity-acp-observer.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Fatal(err)
+	}
 	var script strings.Builder
 	script.WriteString("#!/bin/sh\nset -eu\numask 077\n")
 	// Record the process identity before exec. exec preserves it for agy.
@@ -215,6 +286,8 @@ func (app antigravityShortApp) managedLauncher(t *testing.T, root, processes str
 			fmt.Fprintf(&script, "unset %s\n", key)
 		}
 	}
+	fmt.Fprintf(&script, "if [ \"${1:-}\" = acp ]; then exec %s %s %s %s %s %s; fi\n",
+		shellLiteral(python), shellLiteral(observer), shellLiteral(app.binary), shellLiteral(project), shellLiteral(creates), shellLiteral(processes))
 	fmt.Fprintf(&script, "exec %s \"$@\"\n", shellLiteral(app.binary))
 	launcher := filepath.Join(root, "agy")
 	if err := os.WriteFile(launcher, []byte(script.String()), 0700); err != nil {
@@ -242,7 +315,7 @@ func antigravityCheckProcesses(t *testing.T, path string, requireWorker bool) {
 			t.Errorf("invalid recorded agy process identity: %q", line)
 			continue
 		}
-		worker = worker || operation == "acp"
+		worker = worker || operation == "acp-native"
 		deadline := time.Now().Add(4 * time.Second)
 		for {
 			current, err := localruntime.ProcessStartTicks(pid)
@@ -301,5 +374,27 @@ func installAntigravityShortManager(t *testing.T, harness *runtimeHarness, proje
 	}
 	if err := os.WriteFile(filepath.Join(project, ".teamup", "config", "plugin.session-manager.json"), config, 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAntigravityCreateObservationsPreserveKnownIDsWhenCleanupIsUnverified(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "creates.jsonl")
+	const known = "81a4d875-76bb-4a05-a978-1a02ba6b162c"
+	const unowned = "bcb4b80e-c61e-4ab5-9031-d3c5f91a8257"
+	records := `{"request":"10:1"}
+{"request":"10:1","conversation":"` + known + `"}
+{"request":"10:2"}
+{"request":"10:3","conversation":"` + unowned + `"}
+`
+	if err := os.WriteFile(path, []byte(records), 0600); err != nil {
+		t.Fatal(err)
+	}
+	owned, err := antigravityCreatedConversations(path)
+	if len(owned) != 1 || !owned[known] {
+		t.Errorf("owned conversations = %v, want only %s", owned, known)
+	}
+	if err == nil || !strings.Contains(err.Error(), "no conversation ID captured for native create request 10:2") ||
+		!strings.Contains(err.Error(), "unverified native create response for request 10:3") {
+		t.Errorf("cleanup diagnostics = %v, want both unverified requests", err)
 	}
 }
