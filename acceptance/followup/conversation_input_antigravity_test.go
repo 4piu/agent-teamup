@@ -152,7 +152,7 @@ func TestConversationInputManagedAntigravity(t *testing.T) {
 		t.Errorf("one key is one prompt, the app saw %d", n)
 	}
 
-	f.waitFor(30*time.Second, idle, "Antigravity idle after the local command")
+	// The next send follows the answer at once: the worker takes input again as soon as `done` returns.
 	// A command still running after 5 s answers sent.
 	slow, took := send("agy-slow-1", "/slow")
 	if slow.Status != http.StatusOK || !ciOutcomeIs(string(slow.Body), "sent") || took < 4*time.Second || took > 9*time.Second {

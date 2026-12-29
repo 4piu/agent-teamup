@@ -77,10 +77,7 @@ func TestConversationInputManagedCopilot(t *testing.T) {
 	if n := len(r.promptWith(id, "/session")); n != 1 {
 		t.Errorf("one key is one prompt, the app saw %d", n)
 	}
-	// The next send starts from a settled worker: the prompt has its end and the worker reads idle.
-	r.waitPrompt(id, "/session", true, 30*time.Second)
-
-	r.waitIdle(m, 30*time.Second)
+	// The next send follows the answer at once: the worker takes input again as soon as `done` returns.
 	// A command still running after 5 s answers sent; the reply then arrives in the conversation.
 	slow, took := send("cp-slow-1", "/slow")
 	if slow.Status != http.StatusOK || !ciOutcomeIs(string(slow.Body), "sent") {

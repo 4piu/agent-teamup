@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -197,22 +198,50 @@ func TestConversationInputManagedClaude(t *testing.T) {
 	if put := h.f.do(http.MethodPut, "/v1/config/settings", h.owner, map[string]any{"expected_revision": cfg.Revision, "values": map[string]any{"normal_delay_ms": 0}}); put.Status != http.StatusOK {
 		t.Fatalf("fixture precondition: normal_delay_ms 0: %d %s", put.Status, put.Body)
 	}
-	landsBefore := h.landLines(c.MemberID)
-	if len(landsBefore) != 0 {
-		t.Errorf("typed input emitted landing frames to the connector: %v", landsBefore)
+	before := h.batchLines(c.MemberID)
+	if len(before) != 0 {
+		t.Errorf("typed input emitted reads or landings to the connector: %v", before)
 	}
 	channel := h.f.channelID(h.owner)
 	mail := h.f.post(h.f.sender(), channel, c.MemberID, "a normal message after typing", nil)
 	h.f.waitFor(60*time.Second, func() bool { return h.seenBy(mail.ID, c.MemberID) }, "the normal message to get its receipt from the worker")
-	h.f.waitFor(30*time.Second, func() bool { return len(h.landLines(c.MemberID)) > 0 }, "the normal message's landing in the connector trace")
-	started := 0
-	for _, line := range h.landLines(c.MemberID) {
-		if strings.Contains(line, " land_started ") {
-			started++
-		}
+	var seq string
+	var doc struct {
+		Sequence json.Number `json:"accepted_sequence"`
+		Message  struct {
+			Sequence json.Number `json:"accepted_sequence"`
+		} `json:"message"`
 	}
-	if started != 1 {
-		t.Errorf("the connector traces one landing, for the normal message: %v", h.landLines(c.MemberID))
+	h.f.do(http.MethodGet, "/v1/messages/"+mail.ID, h.owner, nil).decode(t, &doc)
+	if seq = doc.Sequence.String(); seq == "" {
+		seq = doc.Message.Sequence.String()
+	}
+	if seq == "" {
+		t.Fatalf("fixture precondition: the message's accepted sequence")
+	}
+	read := regexp.MustCompile(`^\S+ read 1 messages through ` + seq + `, batch (bat_[0-9a-z]+)$`)
+	var batch string
+	h.f.waitFor(30*time.Second, func() bool {
+		for _, line := range h.batchLines(c.MemberID) {
+			if m := read.FindStringSubmatch(line); m != nil {
+				batch = m[1]
+			}
+		}
+		return batch != ""
+	}, "the connector's read of the normal message")
+	h.f.waitFor(30*time.Second, func() bool {
+		for _, line := range h.batchLines(c.MemberID) {
+			if strings.Contains(line, " land_started "+batch+", delivered through "+seq) {
+				return true
+			}
+		}
+		return false
+	}, "the normal message's landing started")
+	// Every read and landing record is of that one batch, and none is dropped.
+	for _, line := range h.batchLines(c.MemberID) {
+		if !strings.Contains(line, batch) || strings.Contains(line, " land_dropped ") {
+			t.Errorf("the connector's records are all of the normal message's batch %s, none dropped: %s", batch, line)
+		}
 	}
 }
 
@@ -226,12 +255,12 @@ func (h *managedRealHost) workerStates(member string) (state, sub string, doc ma
 	return state, sub, m.Worker
 }
 
-// landLines are the connector trace's landing lines of one worker.
-func (h *managedRealHost) landLines(member string) []string {
+// batchLines are the connector trace's read and landing records of one worker.
+func (h *managedRealHost) batchLines(member string) []string {
 	raw, _ := os.ReadFile(filepath.Join(h.f.teamup(), "logs", "connectors", member+".trace"))
 	var out []string
 	for _, line := range strings.Split(string(raw), "\n") {
-		if strings.Contains(line, " land_") {
+		if strings.Contains(line, "bat_") {
 			out = append(out, line)
 		}
 	}

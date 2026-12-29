@@ -126,7 +126,7 @@ func TestConversationInputManagedOpenCode(t *testing.T) {
 	ended := func() int {
 		n := 0
 		for _, rec := range gateRecords(r.wrapper) {
-			if rec.str("event") == "sse_frame" && strings.Contains(rec.str("frame"), "session.execution.succeeded") {
+			if rec.str("event") == "sse_frame" && strings.Contains(rec.str("frame"), "session.execution.succeeded") && strings.Contains(rec.str("frame"), `"sessionID":"`+session+`"`) {
 				n++
 			}
 		}
