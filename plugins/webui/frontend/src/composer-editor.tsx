@@ -503,6 +503,13 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
     const root = editor.getRootElement();
     if (!root) return;
     const typed = (event: InputEvent) => {
+      // Text with line breaks that arrives as one insertion (a dictation, an app's insert) is taken whole, as a paste is.
+      if (event.inputType === "insertText" && !event.isComposing && event.data && /[\r\n]/.test(event.data)) {
+        event.preventDefault(); event.stopImmediatePropagation();
+        const data = event.data;
+        editor.update(() => { $ensureOutsideChip(); const selection = $getSelection(); if ($isRangeSelection(selection)) selection.insertRawText(data); });
+        return;
+      }
       if (event.inputType !== "insertText" || event.isComposing || !event.data || event.data.length !== 1 || !nameEnders.includes(event.data)) return;
       // A typed name ender goes through the editor's own text insertion, which completes the name when the rules say so.
       if (!editor.getEditorState().read(() => $typedNameBeforeCaret(live.current.names))) return;
@@ -686,21 +693,38 @@ function useEditorSizing(editor: LexicalEditor, ref: React.RefObject<HTMLDivElem
         if (content) contentObserver?.observe(content);
       };
       observeContent();
-      // every caret change leaves the caret's line in view when the box scrolls; the read happens once a frame, after the keystroke.
+      // every caret change leaves the caret's line in view when the box scrolls. An edit reveals it at once, in the same task as the edit (a
+      // textarea did, and what reads the box right after the key sees it), and the read after the next frame settles anything that moved since.
+      const revealCaret = () => {
+        const selection = element.ownerDocument.getSelection();
+        const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
+        if (!range || !element.contains(range.endContainer)) return;
+        const next = composerRangeInView(element, range);
+        if (next !== element.scrollTop) element.scrollTop = next;
+      };
       let following = 0;
       followCaret = () => {
         if (following || element.ownerDocument.activeElement !== element) return;
         following = requestAnimationFrame(() => {
           following = 0;
           if (!overflowing || dragging) return;
-          const range = element.ownerDocument.getSelection()?.rangeCount ? element.ownerDocument.getSelection()!.getRangeAt(0) : undefined;
-          if (!range || !element.contains(range.endContainer)) return;
-          const next = composerRangeInView(element, range);
-          if (next !== element.scrollTop) element.scrollTop = next;
+          revealCaret();
         });
       };
-      const removeUpdate = editor.registerUpdateListener(() => { observeContent(); if (overflowing) followCaret(); });
-      element.ownerDocument.addEventListener("selectionchange", followCaret);
+      const removeUpdate = editor.registerUpdateListener(() => {
+        observeContent();
+        if (overflowing) {
+          if (!dragging && element.ownerDocument.activeElement === element) revealCaret();
+          followCaret();
+        }
+      });
+      const selectionMoved = () => {
+        if (overflowing && !dragging && element.ownerDocument.activeElement === element) revealCaret();
+        followCaret();
+      };
+      element.ownerDocument.addEventListener("selectionchange", selectionMoved);
+      // a key's own caret move is done by its release, before anything reads the box
+      element.addEventListener("keyup", selectionMoved);
       element.addEventListener("pointerdown", start);
       window.addEventListener("pointerup", finish);
       window.addEventListener("pointercancel", finish);
@@ -710,7 +734,8 @@ function useEditorSizing(editor: LexicalEditor, ref: React.RefObject<HTMLDivElem
         if (following) cancelAnimationFrame(following);
         if (resizing) cancelAnimationFrame(resizing);
         contentObserver?.disconnect(); removeUpdate();
-        element.ownerDocument.removeEventListener("selectionchange", followCaret);
+        element.ownerDocument.removeEventListener("selectionchange", selectionMoved);
+        element.removeEventListener("keyup", selectionMoved);
         element.removeEventListener("pointerdown", start);
         window.removeEventListener("pointerup", finish);
         window.removeEventListener("pointercancel", finish);
