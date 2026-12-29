@@ -10,8 +10,14 @@ export default defineConfig({
   testIgnore: [],
   grepInvert: undefined,
   retries: 0,
+  use: composer.use,
   projects: [
-    {...desktop, testMatch: "input-keeps-up.spec.ts", grep: /@idle-timing\b/},
+    {
+      ...desktop,
+      testMatch: "input-keeps-up.spec.ts",
+      grep: /@idle-timing\b/,
+      use: {...browser.use, ...desktop.use},
+    },
     ...(composer.projects ?? []).map(project => ({
       ...project, testMatch: "composer-chip-timing.real.spec.ts", timeout: composer.timeout,
     })),
