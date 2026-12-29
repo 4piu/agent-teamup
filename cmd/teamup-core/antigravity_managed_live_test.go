@@ -45,7 +45,8 @@ func TestLiveAntigravityManagedSmoke(t *testing.T) {
 	})
 	harness.deferDown(t, project)
 	installAntigravityShortManager(t, harness, project, launcher)
-	harness.mustRun(t, project, "server", "ensure")
+	// Keep the scratch room running while its managed host discovers models.
+	harness.mustRun(t, project, "start")
 	harness.mustRun(t, project, "plugin", "enable", "teamup.session-manager", "--json")
 	roster := antigravityShortRoster(t, harness, project)
 	var host string
