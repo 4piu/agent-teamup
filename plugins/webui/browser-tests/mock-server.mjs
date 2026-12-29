@@ -849,7 +849,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     if(id==="human_former"){formerMemberReads++;if(failFormerMemberReads>0){failFormerMemberReads--;return json(response,{error:{code:"unavailable"}},503);}return json(response,{...members[0],id,display_name:"Former Teammate",membership:"dismissed",presence:"offline",last_online_at:now,dismissed_at:now});}
     return json(response,{error:{code:"not_found"}},404);
   }
-  // Q&A batches : the answerer's queue, submit and withdraw with
+  // Q&A batches : the answerer's queue, submit, withdraw and dismiss with
   // idempotent replay by key, and scripted outcomes. The mock keeps no rules
   // beyond what a test needs to observe.
   if (request.method === "GET" && path === "/api/v1/members/human_self/question-batches") {
@@ -867,7 +867,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     qaLedger.push({operation: "queue", state, after, returned: page.length});
     return json(response, {items: page, next_after_sequence: page.at(-1)?.accepted_sequence ?? after, has_more: items.length > page.length, total: all.length});
   }
-  const qaAction = /^\/api\/v1\/messages\/([^/]+)\/question-batch:(submit|withdraw)$/.exec(path);
+  const qaAction = /^\/api\/v1\/messages\/([^/]+)\/question-batch:(submit|withdraw|dismiss)$/.exec(path);
   if (request.method === "POST" && qaAction) {
     const [, messageID, operation] = [null, decodeURIComponent(qaAction[1]), qaAction[2]];
     const key = request.headers["idempotency-key"] ?? null;
@@ -897,6 +897,9 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     if (operation === "withdraw") {
       const sequence = close("withdrawn");
       result = {message_id: messageID, state: "withdrawn", sequence};
+    } else if (operation === "dismiss") {
+      const sequence = close("dismissed");
+      result = {message_id: messageID, state: "dismissed", sequence};
     } else {
       const sent = JSON.parse(text);
       const answers = message.question_batch.questions.map((question) => { const given = sent.answers.find((item) => item.question_id === question.id);

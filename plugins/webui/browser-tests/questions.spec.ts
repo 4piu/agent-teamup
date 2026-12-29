@@ -32,7 +32,7 @@ const seed = (request: APIRequestContext, messages: unknown[]) => request.post(`
 const script = (request: APIRequestContext, steps: unknown[]) => request.post(`${mock}/test/qa-script`, {data: steps});
 type Entry = {operation: string; message_id?: string; key?: string; body?: string; outcome?: string; reply_created?: boolean; state?: string; after?: number; returned?: number};
 const ledger = async (request: APIRequestContext) => (await (await request.get(`${mock}/test/qa-ledger`)).json()) as {ledger: Entry[]; replies: number};
-const posts = async (request: APIRequestContext, operation: "submit" | "withdraw") => (await ledger(request)).ledger.filter((entry) => entry.operation === operation);
+const posts = async (request: APIRequestContext, operation: "submit" | "withdraw" | "dismiss") => (await ledger(request)).ledger.filter((entry) => entry.operation === operation);
 const stored = (page: Page) => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("qa-")));
 
 async function load(page: Page) {
@@ -390,6 +390,153 @@ test("a Withdraw whose reply was lost after it committed shows Withdrawn after a
   await expect(page.getByRole("button", {name: "Withdraw questions"})).toHaveCount(0);
   expect(await stored(page)).toEqual([]);
   expect(await posts(request, "withdraw")).toHaveLength(1);
+});
+
+const dismissDialog = (page: Page) => page.getByRole("dialog", {name: "Dismiss these questions?"});
+async function dismissFromDetail(page: Page) {
+  await page.getByRole("button", {name: "Dismiss questions"}).click();
+  await dismissDialog(page).getByRole("button", {name: "Dismiss", exact: true}).click();
+}
+const rowOf = (page: Page, id: string) => page.locator(`.question-row[data-question-id="${id}"]`);
+const dismissedBy = (patch: Record<string, unknown> = {}) => ({state: "dismissed", sequence: 99, closed_by_member_id: "human_self", closed_at: "2026-09-21T12:00:00Z", ...patch});
+
+test("only the answerer is offered Dismiss; it asks first, tells the asker nothing and discards the draft", async ({page, request}) => {
+  await seed(request, [asked("msg_d1")]);
+  await load(page);
+  const form = inline(page);
+  await form.getByRole("textbox", {name: "Answer to question 3"}).fill("a draft that will not be sent");
+  await expect(form.getByRole("button", {name: "Dismiss questions"})).toBeVisible();
+  await form.getByRole("button", {name: "Dismiss questions"}).click();
+  const dialog = dismissDialog(page);
+  await expect(dialog).toContainText("They close without an answer, and Remote Boss isn't told.");
+  await dialog.getByRole("button", {name: "Cancel"}).click();
+  await expect(dialog).toHaveCount(0);
+  expect((await posts(request, "dismiss")).length).toBe(0);
+  await expect(form.getByRole("textbox", {name: "Answer to question 3"})).toHaveValue("a draft that will not be sent");
+  await form.getByRole("button", {name: "Dismiss questions"}).click();
+  await dismissDialog(page).getByRole("button", {name: "Dismiss", exact: true}).click();
+  // A closed card collapses to its badge and shows the outcome line when opened.
+  const card = page.getByRole("button", {name: /3 questions for you/});
+  await expect(card).toContainText("dismissed");
+  await card.click();
+  await expect(page.getByText("Dismissed by you.")).toBeVisible();
+  await expect(page.getByRole("button", {name: "Dismiss questions"})).toHaveCount(0);
+  await expect(page.getByRole("button", {name: "Submit answers"})).toHaveCount(0);
+  const sent = await posts(request, "dismiss");
+  expect(sent.map((entry) => entry.outcome)).toEqual(["committed"]);
+  expect(sent[0].body).toBe("{}");
+  expect((await ledger(request)).replies).toBe(0);
+  expect(await stored(page)).toEqual([]);
+});
+
+test("the asker is offered Withdraw and not Dismiss", async ({page, request}) => {
+  await seed(request, [askerBatch()]);
+  await load(page);
+  await page.getByRole("button", {name: /3 questions for Remote Boss/}).click();
+  await expect(page.getByRole("button", {name: "Withdraw questions"})).toBeVisible();
+  await expect(page.getByRole("button", {name: "Dismiss questions"})).toHaveCount(0);
+});
+
+test("the asker sees who dismissed the set and has nothing left to do", async ({page, request}) => {
+  await seed(request, [asked("msg_w1", {sender_member_id: "human_self", recipient_member_ids: ["human_peer"]}, dismissedBy({answerer_member_id: "human_peer", closed_by_member_id: "human_peer"}))]);
+  await load(page);
+  await page.getByRole("button", {name: /3 questions for Remote Boss/}).click();
+  await expect(page.getByText("Dismissed by Remote Boss.")).toBeVisible();
+  await expect(page.getByRole("button", {name: "Withdraw questions"})).toHaveCount(0);
+});
+
+test("dismissing from the Questions view returns to the list, drops the row and the count, and moves focus on", async ({page, request}) => {
+  await seed(request, ["msg_d1", "msg_d2", "msg_d3"].map((id, index) => asked(id, {content: {format: "text/plain", text: `Question ${index + 1}`}})));
+  await load(page);
+  await openQuestions(page);
+  await expect(page.locator(".question-row")).toHaveCount(3);
+  // The middle row: focus goes to the next row.
+  await rowOf(page, "msg_d2").locator(".ui-list-primary").click();
+  await dismissFromDetail(page);
+  await expect(page.locator(".question-row")).toHaveCount(2);
+  await expect(rowOf(page, "msg_d2")).toHaveCount(0);
+  await expect(rowOf(page, "msg_d3").locator(".ui-list-primary")).toBeFocused();
+  await expect(page.getByRole("img", {name: "2 questions waiting for your answer"}).filter({visible: true}).first()).toBeVisible();
+  // The last row: focus goes to the previous one.
+  await rowOf(page, "msg_d3").locator(".ui-list-primary").click();
+  await dismissFromDetail(page);
+  await expect(rowOf(page, "msg_d1").locator(".ui-list-primary")).toBeFocused();
+  // The only row left: focus goes to the list's status line.
+  await rowOf(page, "msg_d1").locator(".ui-list-primary").click();
+  await dismissFromDetail(page);
+  const none = page.getByText("No questions waiting for you.");
+  await expect(none).toBeVisible();
+  await expect(none).toBeFocused();
+  expect((await posts(request, "dismiss")).map((entry) => entry.outcome)).toEqual(["committed", "committed", "committed"]);
+  expect((await ledger(request)).replies).toBe(0);
+});
+
+async function loseDismiss(page: Page) {
+  await load(page);
+  await inline(page).getByRole("button", {name: "Dismiss questions"}).click();
+  await dismissDialog(page).getByRole("button", {name: "Dismiss", exact: true}).click();
+  await expect(page.getByText("Dismiss outcome unknown.")).toBeVisible();
+}
+
+test("a Dismiss whose reply was lost before it committed survives a reload and is retried with the same key and body", async ({page, request}) => {
+  await seed(request, [asked("msg_d1")]);
+  await script(request, [{operation: "dismiss", outcome: "drop"}]);
+  await loseDismiss(page);
+  expect((await stored(page)).filter((key) => key.startsWith("qa-dismiss:"))).toHaveLength(1);
+  await expect(page.getByRole("button", {name: "Submit answers"})).toHaveCount(0);
+  await page.reload();
+  await expectPageConnected(page);
+  // The set is still open, so only the exact retry is offered, never a second Dismiss.
+  await expect(page.getByText("Dismiss outcome unknown.")).toBeVisible();
+  await expect(page.getByRole("button", {name: "Dismiss questions"})).toHaveCount(0);
+  await page.getByRole("button", {name: "Retry dismiss"}).click();
+  await page.getByRole("button", {name: /3 questions for you/}).click();
+  await expect(page.getByText("Dismissed by you.")).toBeVisible();
+  const sent = await posts(request, "dismiss");
+  expect(sent.map((entry) => entry.outcome)).toEqual(["dropped", "committed"]);
+  expect(sent[1].key).toBe(sent[0].key);
+  expect(sent[1].body).toBe("{}");
+  expect(await stored(page)).toEqual([]);
+});
+
+test("a Dismiss whose reply was lost after it committed shows Dismissed after a reload and sends nothing more", async ({page, request}) => {
+  await seed(request, [asked("msg_d1")]);
+  await script(request, [{operation: "dismiss", outcome: "lose"}]);
+  await loseDismiss(page);
+  await page.reload();
+  await expectPageConnected(page);
+  // The terminal copy ends the uncertainty: no retry is offered and the stored key is gone.
+  await page.getByRole("button", {name: /3 questions for you/}).click();
+  await expect(page.getByText("Dismissed by you.")).toBeVisible();
+  await expect(page.getByRole("button", {name: "Retry dismiss"})).toHaveCount(0);
+  await expect(page.getByRole("button", {name: "Dismiss questions"})).toHaveCount(0);
+  expect(await stored(page)).toEqual([]);
+  expect(await posts(request, "dismiss")).toHaveLength(1);
+});
+
+test("a Dismiss refused because the set was already dismissed says so and drops the draft", async ({page, request}) => {
+  await seed(request, [asked("msg_d1")]);
+  await script(request, [{operation: "dismiss", outcome: "closed", state: "dismissed"}]);
+  await load(page);
+  await inline(page).getByRole("button", {name: "Dismiss questions"}).click();
+  await dismissDialog(page).getByRole("button", {name: "Dismiss", exact: true}).click();
+  await page.getByRole("button", {name: /3 questions for you/}).click();
+  await expect(page.getByText("These questions were already dismissed.")).toBeVisible();
+  expect(await stored(page)).toEqual([]);
+});
+
+test("a Submit refused because the set was dismissed elsewhere says the answers were not saved", async ({page, request}) => {
+  await seed(request, [asked("msg_d2")]);
+  await script(request, [{operation: "submit", outcome: "closed", state: "dismissed"}]);
+  await load(page);
+  const form = inline(page);
+  await form.getByRole("radio", {name: /last_state/}).check();
+  await form.getByRole("checkbox", {name: "Linux"}).first().check();
+  await form.getByRole("textbox", {name: "Answer to question 3"}).fill("too late");
+  await form.getByRole("button", {name: "Submit answers", exact: true}).click();
+  await page.getByRole("button", {name: /3 questions for you/}).click();
+  await expect(page.getByText("Your answers were not saved: these questions were already dismissed.")).toBeVisible();
+  expect((await ledger(request)).replies).toBe(0);
 });
 
 test("the waiting count carries its own question-mark badge and accessible name", async ({page, request}) => {

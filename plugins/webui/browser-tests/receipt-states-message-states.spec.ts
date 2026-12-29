@@ -105,6 +105,27 @@ test("every recipient has an ordered main label and independent badge", async ({
   await expect(row(page, "msg_receipt_table").locator(".read-closed")).toHaveText(`${ids[0]}: Removed`);
 });
 
+test("a dismissed question set shows Dismissed on its answerer, which wins over Overdue", async ({page, request}) => {
+  const ids = ["receipt_dismissed_answerer", "receipt_other"];
+  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  const template = snapshot.members.find((item: {id: string}) => item.id === "mem_codex");
+  const members = ids.map(id => ({...template, id, display_name: id, membership: "active"}));
+  snapshot.members.push(...members); snapshot.live.members.push(...members);
+  await request.post(`${mock}/test/snapshot`, {data: snapshot});
+  await seed(request, [message("msg_receipt_dismissed", {sender_member_id: "human_self", recipient_member_ids: ids,
+    read_state: [receipt(ids[0], null, "reminded"), receipt(ids[1], at)], reply_by: "2099-01-01T00:00:00Z",
+    question_batch: {state: "dismissed", answerer_member_id: ids[0], sequence: 200, answers: null, closed_by_member_id: ids[0], closed_at: at,
+      reply_status: null, reply_message_id: null, questions: [{id: "q1", prompt: "Choose", choices: [{id: "yes", label: "Yes"}], multi_select: false}]}})]);
+  await load(page);
+  const list = await receiptList(page, row(page, "msg_receipt_dismissed"));
+  await expect(list.locator(".receipt-name")).toHaveText(ids);
+  const answerer = list.locator("li").nth(0);
+  await expect(answerer.getByText("Dismissed", {exact: true})).toHaveCount(1);
+  await expect(answerer.getByText("Overdue", {exact: true})).toHaveCount(0);
+  await expect(answerer.getByText("Withdrawn", {exact: true})).toHaveCount(0);
+  await expect(list.locator("li").nth(1).getByText("Dismissed", {exact: true})).toHaveCount(0);
+});
+
 for (const count of [0, 1, 3]) test(`footer counts ${count} seen, excludes Sent, adds overdue, opens the device list`, async ({page, request}, info) => {
   const ids = ["mem_codex", "mem_claude", "human_peer", "human_self"];
   // Three seen-count arms plus an unseen overdue agent.
