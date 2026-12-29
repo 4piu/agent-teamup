@@ -152,18 +152,18 @@ test("the Questions page's Answered tab lists an answered batch although the ans
     await expect(questions.getByRole("img", {name: "1 question waiting for your answer"})).toBeVisible();
     await questions.click();
     await expect(page.locator("#messages-heading")).toHaveText("Questions");
-    await page.locator(".question-row .ui-list-primary").filter({hasText: "Questioner"}).click();
+    await page.locator(".question-row .question-row-header").filter({hasText: "Questioner"}).click();
     const form = page.getByRole("region", {name: "Questions for you"});
     await form.getByRole("radio", {name: /last_state/}).check();
     await form.getByRole("button", {name: "Submit answers", exact: true}).click();
-    await expect(form).toContainText("Answered by you.");
+    await expect(page.getByRole("status").filter({hasText: "Answers sent to Questioner."})).toBeVisible();
+    await expect(page.locator(".question-row-panel")).toHaveCount(0);
     // the open list has total 3 style counts in the badge; the Answered tab's list has none
-    await page.getByRole("button", {name: "All questions", exact: true}).click();
     await page.screenshot({path: testInfo.outputPath("before-answered-tab.png")});
     await expect(page.getByRole("button", {name: "Answered", exact: true})).toBeVisible();
     await page.getByRole("button", {name: "Answered", exact: true}).click();
     await expect(page.getByRole("button", {name: "Answered", exact: true})).toHaveAttribute("aria-pressed", "true");
-    await expect(page.locator(".question-row .ui-list-primary").filter({hasText: "Questioner"})).toBeVisible();
+    await expect(page.locator(".question-row .question-row-header").filter({hasText: "Questioner"})).toBeVisible();
     await expect(page.locator(".list-page-header ~ [role=alert], .list-page [role=alert]")).toHaveCount(0);
     await expect(page.getByText("No answered questions yet.")).toHaveCount(0);
   } finally {

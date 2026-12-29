@@ -157,7 +157,7 @@ test("the inline card and the Questions detail share one draft", async ({page, r
   await form.getByRole("radio", {name: /off/}).check();
   await form.getByRole("textbox", {name: "Answer to question 3"}).fill("typed inline");
   await openQuestions(page);
-  await page.locator(".question-row .ui-list-primary").filter({hasText: "Remote Boss"}).click();
+  await page.locator(".question-row .question-row-header").filter({hasText: "Remote Boss"}).click();
   const detail = inline(page);
   await expect(detail.getByRole("radio", {name: /off/})).toBeChecked();
   await expect(detail.getByRole("textbox", {name: "Answer to question 3"})).toHaveValue("typed inline");
@@ -171,6 +171,59 @@ test("the inline card and the Questions detail share one draft", async ({page, r
   await expect(again.getByRole("checkbox", {name: "Linux"}).first()).toBeChecked();
   expect((await posts(request, "submit")).length).toBe(0);
   expect((await stored(page)).filter((key) => key.startsWith("qa-draft:"))).toHaveLength(1);
+});
+
+test("the chosen answer and own text survive opening another question and reloading", async ({page, request}) => {
+  expect((await seed(request, [asked("msg_draft_a"), asked("msg_draft_b")])).ok()).toBe(true);
+  await load(page);
+  await openQuestions(page);
+  const first = rowOf(page, "msg_draft_a");
+  const other = rowOf(page, "msg_draft_b");
+  const header = first.locator(".question-row-header");
+  await header.click();
+  const choice = first.getByRole("radio", {name: /off/});
+  const own = first.getByRole("textbox", {name: "Answer to question 3", exact: true});
+  await choice.check();
+  await own.fill("Draft kept across question rows");
+  await other.locator(".question-row-header").click();
+  await expect(header).toHaveAttribute("aria-expanded", "false");
+  await header.click();
+  await expect(choice).toBeChecked();
+  await expect(own).toHaveValue("Draft kept across question rows");
+  await page.reload();
+  await expectPageConnected(page);
+  if (!(await first.isVisible())) await openQuestions(page);
+  if (await header.getAttribute("aria-expanded") === "false") await header.click();
+  await expect(choice).toBeChecked();
+  await expect(own).toHaveValue("Draft kept across question rows");
+});
+
+test("an own answer grows to twelve lines and holds the last typed line in view", async ({page, request}) => {
+  expect((await seed(request, [asked("msg_own_text_size")])).ok()).toBe(true);
+  await load(page);
+  await openQuestions(page);
+  const row = rowOf(page, "msg_own_text_size");
+  await row.locator(".question-row-header").click();
+  const box = row.getByRole("textbox", {name: "Answer to question 3", exact: true});
+  const read = () => box.evaluate((field: HTMLTextAreaElement) => {
+    const style = getComputedStyle(field);
+    const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+    return {
+      lines: Math.round((field.clientHeight - padding) / parseFloat(style.lineHeight)),
+      width: field.getBoundingClientRect().width,
+      hiddenAtEnd: field.scrollHeight - field.clientHeight - field.scrollTop,
+    };
+  });
+  const initial = await read();
+  expect(initial.lines).toBe(2);
+  await box.fill("Line 1");
+  for (let line = 2; line <= 20; line++) {
+    await box.press("Enter");
+    await box.press(`Digit${line % 10}`);
+  }
+  await expect.poll(read).toEqual({lines: 12, width: initial.width, hiddenAtEnd: 0});
+  await box.fill("One line again");
+  await expect.poll(read).toEqual({lines: 2, width: initial.width, hiddenAtEnd: 0});
 });
 
 test("a complete Submit answers once, sends one reply and moves the batch to Answered", async ({page, request}) => {
@@ -192,7 +245,7 @@ test("a complete Submit answers once, sends one reply and moves the batch to Ans
   await openQuestions(page);
   await expect(page.getByText("No questions waiting for you.")).toBeVisible();
   await page.getByRole("button", {name: "Answered", exact: true}).click();
-  await page.locator(".question-row .ui-list-primary").filter({hasText: "Remote Boss"}).click();
+  await page.locator(".question-row .question-row-header").filter({hasText: "Remote Boss"}).click();
   await expect(page.getByText("Answered by you.")).toBeVisible();
   await expect(page.getByRole("button", {name: "Open the reply"})).toBeVisible();
   await expect(page.getByRole("button", {name: "Submit answers"})).toHaveCount(0);
@@ -206,12 +259,12 @@ test("a removed question target reports failure and leaves the list", async ({pa
   await openQuestions(page);
   const rows = page.locator(".question-row");
   await expect(rows).toHaveCount(2);
-  await rows.filter({hasText: "Remote Boss"}).locator(".ui-list-primary").click();
+  await rows.filter({hasText: "Remote Boss"}).locator(".question-row-header").click();
   await expect(page.getByRole("button", {name: "Open the message"})).toBeVisible();
   await page.route((url) => batchReadsMessage(url, "msg_gone_q"), (route) => route.fulfill({json: {messages: [], missing_message_ids: ["msg_gone_q"]}}));
   await page.getByRole("button", {name: "Open the message"}).click();
   // The list's notice line, no Dismiss, the reader back on the list, and the row gone in the same render.
-  const notice = page.getByRole("alert").filter({hasText: "This message isn't available."});
+  const notice = page.getByRole("status").filter({hasText: "This message isn't available."});
   await expect(notice).toBeVisible();
   await expect(notice.getByRole("button", {name: "Dismiss"})).toHaveCount(0);
   await expect(page.locator("#messages-heading")).toHaveText("Questions");
@@ -290,7 +343,7 @@ test("removing the asker withdraws their open questions", async ({page, request}
   await seed(request, [asked("msg_q1")]);
   await load(page);
   await openQuestions(page);
-  await page.locator(".question-row .ui-list-primary").click();
+  await page.locator(".question-row .question-row-header").click();
   const detail = inline(page);
   await detail.getByRole("radio", {name: /off/}).check();
   await detail.getByRole("checkbox", {name: "Linux"}).first().check();
@@ -298,7 +351,7 @@ test("removing the asker withdraws their open questions", async ({page, request}
   await expect.poll(async () => (await stored(page)).filter((key) => key.startsWith("qa-draft:")).length).toBe(1);
   await request.post(`${mock}/test/qa-remove-asker`, {data: {message_id: "msg_q1"}});
   await expect(detail).toContainText("Withdrawn by Remote Boss.");
-  await expect(page.locator(".question-inactive")).toContainText("no longer active");
+  await expect(page.locator(".question-row-fact")).toContainText("no longer active");
   await expect(detail.getByRole("button", {name: "Submit answers", exact: true})).toHaveCount(0);
   await expect.poll(async () => (await stored(page)).filter((key) => key.startsWith("qa-draft:")).length).toBe(0);
 });
@@ -451,22 +504,21 @@ test("dismissing from the Questions view returns to the list, drops the row and 
   await openQuestions(page);
   await expect(page.locator(".question-row")).toHaveCount(3);
   // The middle row: focus goes to the next row.
-  await rowOf(page, "msg_d2").locator(".ui-list-primary").click();
+  await rowOf(page, "msg_d2").locator(".question-row-header").click();
   await dismissFromDetail(page);
   await expect(page.locator(".question-row")).toHaveCount(2);
   await expect(rowOf(page, "msg_d2")).toHaveCount(0);
-  await expect(rowOf(page, "msg_d3").locator(".ui-list-primary")).toBeFocused();
+  await expect(rowOf(page, "msg_d3").locator(".question-row-header")).toBeFocused();
   await expect(page.getByRole("img", {name: "2 questions waiting for your answer"}).filter({visible: true}).first()).toBeVisible();
   // The last row: focus goes to the previous one.
-  await rowOf(page, "msg_d3").locator(".ui-list-primary").click();
+  await rowOf(page, "msg_d3").locator(".question-row-header").click();
   await dismissFromDetail(page);
-  await expect(rowOf(page, "msg_d1").locator(".ui-list-primary")).toBeFocused();
+  await expect(rowOf(page, "msg_d1").locator(".question-row-header")).toBeFocused();
   // The only row left: focus goes to the list's status line.
-  await rowOf(page, "msg_d1").locator(".ui-list-primary").click();
+  await rowOf(page, "msg_d1").locator(".question-row-header").click();
   await dismissFromDetail(page);
-  const none = page.getByText("No questions waiting for you.");
-  await expect(none).toBeVisible();
-  await expect(none).toBeFocused();
+  await expect(page.getByText("No questions waiting for you.")).toBeVisible();
+  await expect(page.getByRole("status").filter({hasText: "Questions from Remote Boss dismissed."})).toBeFocused();
   expect((await posts(request, "dismiss")).map((entry) => entry.outcome)).toEqual(["committed", "committed", "committed"]);
   expect((await ledger(request)).replies).toBe(0);
 });
@@ -574,13 +626,13 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(page.locator(".tooltip-layer").filter({hasText: /^Close$/})).toHaveCount(0);
     }
     await check("list");
-    await page.locator(".question-row .ui-list-primary").click();
+    await page.locator(".question-row .question-row-header").click();
     await expect(inline(page)).toBeVisible();
     await check("detail");
   });
 }
 
-const detailView = (page: Page) => page.locator(".question-detail");
+const detailView = (page: Page) => page.locator(".question-row-panel");
 const detailSource = (page: Page) => detailView(page).locator(".question-source");
 const detailToggle = (page: Page, label = "Show more") => detailView(page).getByRole("button", {name: label, exact: true});
 const questionText = (lines: number, prefix = "") => Array.from({length: lines}, (_, i) => `${prefix}Line ${i + 1}.`).join("\n");
@@ -588,8 +640,11 @@ const withQuestionText = (id: string, text: string, sender_member_id = "human_pe
   asked(id, {sender_member_id, content: {format: "text/plain", text}});
 
 async function openDetail(page: Page, asker = "Remote Boss") {
-  await page.locator(".question-row .ui-list-primary").filter({hasText: asker}).click();
-  await expect(detailView(page).getByRole("heading", {name: asker, exact: true})).toBeFocused();
+  const header = page.locator(".question-row-header").filter({hasText: asker});
+  await header.click();
+  await expect(header).toBeFocused();
+  await expect(header).toHaveAttribute("aria-expanded", "true");
+  await expect(detailView(page)).toHaveId((await header.getAttribute("aria-controls"))!);
 }
 
 async function expectSourceLines(page: Page, visible: number, total: number) {
@@ -632,13 +687,15 @@ test("shows five lines, expands, reclamps in view, and shows a short message who
   await expectSourceLines(page, 5, 20);
   await expect(more).toBeInViewport({ratio: 1});
   await more.click();
-  await detailView(page).getByRole("button", {name: "All questions", exact: true}).click();
-  await page.locator('[data-question-id="msg_QUESTION_DETAIL_short"] .ui-list-primary').click();
-  await expect(detailView(page).getByRole("heading")).toBeFocused();
+  const shortHeader = rowOf(page, "msg_QUESTION_DETAIL_short").locator(".question-row-header");
+  await shortHeader.click();
+  await expect(shortHeader).toBeFocused();
   expect(await source.textContent()).toBe(short);
   await expectSourceLines(page, 3, 3);
   await expect(more.or(less)).toHaveCount(0);
-  await detailView(page).getByRole("button", {name: "All questions", exact: true}).click();
+  await shortHeader.press("Enter");
+  await expect(shortHeader).toHaveAttribute("aria-expanded", "false");
+  await expect(detailView(page)).toHaveCount(0);
   await openDetail(page);
   await expect(more).toHaveAttribute("aria-expanded", "false");
 });
@@ -674,18 +731,16 @@ for (const width of [1440, 900, 390]) for (const colorScheme of ["light", "dark"
     await expectLayoutBounds(page, info, "Questions list", ".questions-view");
     await openDetail(page);
     const detail = detailView(page);
-    const card = detail.locator("article");
-    await expect(card).toBeVisible();
-    const available = await detail.evaluate(node => {
-      const style = getComputedStyle(node);
-      return node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-    });
-    expect(Math.abs((await card.boundingBox())!.width - available), "card fills the content box").toBeLessThanOrEqual(1);
+    const widths = await detail.evaluate(panel => ({
+      panel: panel.getBoundingClientRect().width,
+      row: panel.closest("li")!.getBoundingClientRect().width,
+    }));
+    expect(Math.abs(widths.panel - widths.row), "panel fills its list row").toBeLessThanOrEqual(1);
     await expect(detail.locator(".question-source[tabindex]")).toHaveCount(0);
     expect(await detailSource(page).evaluate(node => getComputedStyle(node).overflow)).toBe("visible");
     const scrollBoxes = await detail.evaluate(node => [node, ...node.querySelectorAll("*")].filter(element =>
       /^(auto|scroll)$/.test(getComputedStyle(element).overflowY) && !element.matches("textarea, input, select")).map(element => element === node ? "detail" : element.className));
-    expect(scrollBoxes).toEqual(["detail"]);
+    expect(scrollBoxes).toEqual([]);
     await expect(detailToggle(page)).toHaveAttribute("aria-expanded", "false");
     const check = async (state: string) => {
       await expectLayoutBounds(page, info, state, ".questions-view");
@@ -696,7 +751,9 @@ for (const width of [1440, 900, 390]) for (const colorScheme of ["light", "dark"
     await check("clamped Questions detail");
     await detailToggle(page).click();
     await expect(detailToggle(page, "Show less")).toHaveAttribute("aria-expanded", "true");
-    await expect.poll(() => detail.evaluate(node => node.scrollHeight - node.clientHeight)).toBeGreaterThan(0);
+    await expect.poll(() => detail.evaluate(node => { let scroller = node.parentElement;
+      while (scroller && !/^(auto|scroll)$/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+      return scroller ? scroller.scrollHeight - scroller.clientHeight : 0; })).toBeGreaterThan(0);
     await check("expanded Questions detail");
   });
 }
@@ -764,7 +821,7 @@ async function submitInQuestions(page: Page, request: APIRequestContext) {
   expect((await seed(request, [asked(answerSourceID, {channel_id: "chn_webui"})])).ok()).toBe(true);
   await load(page);
   await openQuestions(page);
-  await page.locator(".question-row .ui-list-primary").filter({hasText: "Reviewer"}).click();
+  await page.locator(".question-row .question-row-header").filter({hasText: "Reviewer"}).click();
   const detail = page.locator(".questions-view");
   await detail.getByRole("radio", {name: /last_state/}).check();
   await detail.getByRole("checkbox", {name: "macOS"}).check();
@@ -817,10 +874,78 @@ test("old answer paints without its source page and copies and searches plain co
   await expect(result).toHaveCount(1);
   await expect(result.locator("mark")).toHaveText("Answers");
   await watchAnswerFrames(page, oldAnswerID);
-  await result.locator(".ui-list-primary").click();
+  await result.locator(".question-row-header").click();
   await expectFirstAnswerFrame(page, oldAnswerID);
   await expect(answerRow(page, answerSourceID)).toHaveCount(0);
   const row = answerRow(page, oldAnswerID);
   await messageAction(page, row, "Copy text");
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(plainAnswer);
+});
+
+for (const tall of [false, true]) {
+  test(`opening the next question holds its place on the first frame (${tall ? "tall" : "short"} panel)`, async ({page, request}) => {
+    const a = "msg_place_a", b = "msg_place_b";
+    const many = Array.from({length: 10}, (_, index) => ({id: `q${index + 1}`, prompt: `Prompt ${index + 1}`, multi_select: false, choices: []}));
+    await seed(request, [
+      asked(a, {}, {questions: many.slice(0, 4)}),
+      asked(b, {}, {questions: tall ? many : many.slice(0, 1)}),
+      ...Array.from({length: 30}, (_, index) => asked(`msg_place_tail_${index}`)),
+    ]);
+    await load(page);
+    await openQuestions(page);
+    const first = rowOf(page, a).locator(".question-row-header");
+    const second = rowOf(page, b).locator(".question-row-header");
+    await first.click();
+    await expect(first).toHaveAttribute("aria-expanded", "true");
+    await second.evaluate(header => {
+      let viewport = header.parentElement;
+      while (viewport && !/^(auto|scroll)$/.test(getComputedStyle(viewport).overflowY)) viewport = viewport.parentElement;
+      if (!viewport) throw new Error("Questions has no scrolling content");
+      const area = viewport;
+      area.scrollTop += header.getBoundingClientRect().top - area.getBoundingClientRect().top - 12;
+      header.addEventListener("click", () => {
+        const before = header.getBoundingClientRect().top - area.getBoundingClientRect().top;
+        requestAnimationFrame(() => {
+          const panel = document.getElementById(header.getAttribute("aria-controls")!);
+          header.dataset.paint = JSON.stringify({before,
+            after: header.getBoundingClientRect().top - area.getBoundingClientRect().top,
+            panelHeight: panel?.getBoundingClientRect().height, areaHeight: area.clientHeight,
+          });
+        });
+      }, {capture: true, once: true});
+    });
+    await second.press("Enter");
+    await expect(second).toHaveAttribute("data-paint", /panelHeight/);
+    const paint = JSON.parse((await second.getAttribute("data-paint"))!);
+    if (tall) {
+      expect(paint.panelHeight).toBeGreaterThan(paint.areaHeight);
+      expect(Math.abs(paint.after)).toBeLessThanOrEqual(1);
+    } else {
+      expect(paint.panelHeight).toBeLessThan(paint.areaHeight);
+      expect(Math.abs(paint.after - paint.before)).toBeLessThanOrEqual(1);
+    }
+    await expect(first).toHaveAttribute("aria-expanded", "false");
+    await expect(second).toHaveAttribute("aria-expanded", "true");
+    await expect(second).toBeFocused();
+  });
+}
+
+test("the open question panel aligns with the asker on desktop and the gutter on phone in RTL", async ({page, request}, info) => {
+  await seed(request, [asked("msg_rtl_question")]);
+  await load(page);
+  await openQuestions(page);
+  await page.locator("html").evaluate(element => element.setAttribute("dir", "rtl"));
+  await openDetail(page);
+  const positions = await detailView(page).evaluate(panel => {
+    const row = panel.closest(".question-row")!;
+    const bounds = panel.getBoundingClientRect();
+    const style = getComputedStyle(panel);
+    const name = row.querySelector(".question-row-name")!.getBoundingClientRect();
+    return {direction: style.direction, start: bounds.right - parseFloat(style.paddingInlineStart),
+      name: name.right, gutterEnd: parseFloat(style.paddingInlineEnd), gutterStart: parseFloat(style.paddingInlineStart)};
+  });
+  expect(positions.direction).toBe("rtl");
+  const delta = info.project.name === "phone"
+    ? positions.gutterStart - positions.gutterEnd : positions.start - positions.name;
+  expect(Math.abs(delta)).toBeLessThanOrEqual(1);
 });

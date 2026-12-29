@@ -200,12 +200,12 @@ test("Markdown and code keep formatting while chips rename on every body project
   await expect(page.getByRole("heading", {name: "# global", exact: true})).toBeVisible();
 });
 
-test("Questions list and detail render annotated body chips", async ({page, request}, info) => {
+test("Questions shows the question excerpt and its open panel renders body mentions", async ({page, request}, info) => {
   const questions=[{id:"q1",prompt:"Choose",multi_select:false,choices:[]}];
   await request.post(`${mock}/test/qa-seed`,{data:[mentioned("msg_question_mention",201,"Ask @Owner",[{start:4,length:6,kind:"member",id:"human_self",name:"Owner",state:"active",source:"explicit"}],{sender_member_id:"human_peer",recipient_member_ids:["human_self"],question_batch:{answerer_member_id:"human_self",state:"open",questions,answers:null,closed_by_member_id:null,closed_at:null,reply_status:null,reply_message_id:null}})]});
   await ready(page);await openPersonal(page,info.project.name,"Questions");
-  await expect(page.locator(".question-row .mention-chip").filter({hasText:"Owner"})).toBeVisible();
-  await page.locator(".question-row .ui-list-primary").click();
+  await expect(page.locator(".question-row-excerpt")).toHaveText(/[“"]Choose[”"]/);
+  await page.locator(".question-row .question-row-header").click();
   await expect(page.locator(".question-source").getByRole("button",{name:"Member Owner"})).toBeVisible();
 });
 

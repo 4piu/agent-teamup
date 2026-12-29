@@ -75,8 +75,10 @@ async function joinAgent(roomID: string, subject: string, displayName: string) {
   return coreCall<{session_handle: string; member: Member}>(roomID, "POST", "/v1/sessions/agent", identity);
 }
 
-test.beforeAll(async () => {
+test.beforeEach(async () => {
   test.setTimeout(300_000);
+  browserProcess = undefined;
+  browserOutput = "";
   artifacts = mkdtempSync(join(tmpdir(), "teamup-qa-real-"));
   project = join(artifacts, "project");
   const binaryDirectory = join(artifacts, "bin");
@@ -84,9 +86,14 @@ test.beforeAll(async () => {
   mkdirSync(project); mkdirSync(binaryDirectory); mkdirSync(bundle);
   manager = join(binaryDirectory, "teamup");
   const core = join(binaryDirectory, "teamup-core");
-  run("go", ["build", "-o", manager, "./cmd/teamup"], repositoryRoot);
-  run("go", ["build", "-o", core, "./cmd/teamup-core"], repositoryRoot);
-  run("go", ["build", "-o", join(bundle, "teamup-webui"), "./cmd/teamup-webui"], pluginRoot);
+  const build = (name: string, target: string, packagePath: string, cwd: string) => {
+    const binary = process.env[`TEAMUP_REAL_BROWSER_${name}_BIN`];
+    if (binary) copyFileSync(binary, target);
+    else run("go", ["build", "-o", target, packagePath], cwd);
+  };
+  build("MANAGER", manager, "./cmd/teamup", repositoryRoot);
+  build("CORE", core, "./cmd/teamup-core", repositoryRoot);
+  build("WEBUI", join(bundle, "teamup-webui"), "./cmd/teamup-webui", pluginRoot);
   copyFileSync(join(pluginRoot, "manifest.json"), join(bundle, "manifest.json"));
   copyFileSync(join(pluginRoot, "THIRD_PARTY_NOTICES.txt"), join(bundle, "THIRD_PARTY_NOTICES.txt"));
   for (const dir of ["schemas", "config-defaults"]) cpSync(join(pluginRoot, dir), join(bundle, dir), {recursive: true}); // the packaged settings schema and defaults
@@ -107,7 +114,7 @@ test.beforeAll(async () => {
   launchURL = await until(() => existsSync(launchPath) ? readFileSync(launchPath, "utf8").trim() || undefined : undefined);
 });
 
-test.afterAll(async () => {
+test.afterEach(async () => {
   if (browserProcess && browserProcess.exitCode === null && browserProcess.signalCode === null) {
     const exited = new Promise<void>((done) => browserProcess?.once("exit", () => done()));
     browserProcess.kill("SIGTERM");
@@ -128,8 +135,7 @@ test.afterAll(async () => {
 });
 
 
-test("a human answers an agent's question batch and the real core sends exactly one reply", async ({page}) => {
-  await pairFromTerminal(page, launchURL, () => browserOutput);
+async function pairedSnapshot(page: import("@playwright/test").Page) {
   // a healthy connection has no success banner.
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   // Use the real transport's authenticated path and current tab/load identity.
@@ -145,6 +151,12 @@ test("a human answers an agent's question batch and the real core sends exactly 
   const snapshotResponse = await page.request.get(api("snapshot"));
   expect(snapshotResponse.status()).toBe(200);
   const snapshot = await snapshotResponse.json() as RoomSnapshot;
+  return {api, snapshot};
+}
+
+test("a human answers an agent's question batch and the real core sends exactly one reply", async ({page}) => {
+  await pairFromTerminal(page, launchURL, () => browserOutput);
+  const {api, snapshot} = await pairedSnapshot(page);
   const human = snapshot.caller.member_id!;
   const global = snapshot.channels.find((channel) => channel.global)!.id;
   const asker = await joinAgent(roomID, "real-qa-asker", "Questioner");
@@ -166,12 +178,13 @@ test("a human answers an agent's question batch and the real core sends exactly 
     await expect(questions.getByRole("img", {name: "1 question waiting for your answer"})).toBeVisible();
     await questions.click();
     await expect(page.locator("#messages-heading")).toHaveText("Questions");
-    await page.locator(".question-row .ui-list-primary").filter({hasText: "Questioner"}).click();
+    await page.locator(".question-row .question-row-header").filter({hasText: "Questioner"}).click();
     const form = page.getByRole("region", {name: "Questions for you"});
     await form.getByRole("radio", {name: /last_state/}).check();
     await form.getByRole("textbox", {name: "Answer to question 2"}).fill("Keep the CLI wording.");
     await form.getByRole("button", {name: "Submit answers", exact: true}).click();
-    await expect(form).toContainText("Answered by you.");
+    await expect(page.getByRole("status").filter({hasText: "Answers sent to Questioner."})).toBeVisible();
+    await expect(page.locator(".question-row-panel")).toHaveCount(0);
 
     const source = await (await page.request.get(api(`messages/${sourceID}`))).json() as Message;
     expect(source.question_batch).toMatchObject({state: "answered", reply_status: "sent", answers: [
@@ -187,5 +200,43 @@ test("a human answers an agent's question batch and the real core sends exactly 
   } finally {
     const closed = await coreCall(roomID, "DELETE", "/v1/session", undefined, asker.body.session_handle);
     expect(closed.status).toBe(204);
+  }
+});
+
+test("a withdrawn question stays expanded until its header is closed", async ({page}) => {
+  await pairFromTerminal(page, launchURL, () => browserOutput);
+  const {snapshot} = await pairedSnapshot(page);
+  const human = snapshot.caller.member_id!;
+  const global = snapshot.channels.find(channel => channel.global)!.id;
+  const name = "Withdrawing Asker";
+  const asker = await joinAgent(roomID, "real-withdrawing-asker", name);
+  expect(asker.status).toBe(201);
+  const handle = asker.body.session_handle;
+  try {
+    const sent = await coreCall<MessageAdmissionResponse>(roomID, "POST", "/v1/messages", {
+      channel_id: global, recipient_member_ids: [human], priority: "normal",
+      content: {format: "text/plain", text: "A question I will withdraw"},
+      question_batch: {answerer_member_id: human, questions: [
+        {id: "q1", prompt: "What do you think?", choices: [], multi_select: false},
+      ]},
+    }, handle, {"Idempotency-Key": "withdrawal-source"});
+    expect(sent.status).toBe(201);
+    if (page.viewportSize()!.width < 640) await page.getByRole("button", {name: "Channels", exact: true}).click();
+    await page.getByRole("button", {name: /^Questions/}).click();
+    const id = sent.body.message.id;
+    const row = page.locator(`[data-question-id="${id}"]`);
+    const header = row.locator(".question-row-header");
+    await header.click();
+    const panel = row.locator(".question-row-panel");
+    await expect(panel.getByRole("button", {name: "Submit answers"})).toBeVisible();
+    const withdrawn = await coreCall(roomID, "POST", `/v1/messages/${id}/question-batch:withdraw`,
+      {}, handle, {"Idempotency-Key": "withdrawal-action"});
+    expect(withdrawn.status).toBe(200);
+    await expect(panel).toContainText(`Withdrawn by ${name}.`);
+    await expect(header).toHaveAttribute("aria-expanded", "true");
+    await header.click();
+    await expect(row).toHaveCount(0);
+  } finally {
+    expect((await coreCall(roomID, "DELETE", "/v1/session", undefined, handle)).status).toBe(204);
   }
 });

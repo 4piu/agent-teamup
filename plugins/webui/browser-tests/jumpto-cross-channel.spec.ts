@@ -80,7 +80,7 @@ for (const origin of ["Search", "attachments", "Teamup mail", "reply quote", "Op
       await page.getByRole("button", {name: /^Questions/}).click();
       await expect(page.locator("#messages-heading")).toHaveText("Questions");
       await page.getByRole("button", {name: "Answered", exact: true}).click();
-      await page.locator(".question-row .ui-list-primary").click();
+      await page.locator(".question-row .question-row-header").click();
       notice = page.locator(".questions-view .question-outcome");
       control = notice.getByRole("button", {name: "Open the reply", exact: true});
       await expect(control).toBeVisible();

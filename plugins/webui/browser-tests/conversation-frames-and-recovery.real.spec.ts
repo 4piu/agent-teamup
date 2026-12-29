@@ -326,12 +326,12 @@ for (const view of ['For you', 'Mentions', 'Questions', 'Open the reply'])
             let target = m.id, click: () => Promise<void>;
             if (question) {
                 await personal(page, 'Questions');
-                await page.locator(`[data-question-id="${m.id}"] .ui-list-primary`).click();
+                await page.locator(`[data-question-id="${m.id}"] .question-row-header`).click();
                 if (view === 'Open the reply') {
                     const form = page.getByRole('region', { name: 'Questions for you' });
                     await form.getByRole('radio', { name: 'Yes', exact: true }).check();
                     await form.getByRole('button', { name: 'Submit answers', exact: true }).click();
-                    await expect(form).toContainText('Answered by you.');
+                    await expect(page.getByRole('status').filter({hasText: 'Answers sent to'})).toBeVisible();
                     const q = await room.coreCall<any>('GET', `/v1/messages/${m.id}`, undefined, h);
                     target = q.body.question_batch.reply_message_id;
                     expect(target).toBeTruthy();

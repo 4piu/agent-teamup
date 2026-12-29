@@ -148,7 +148,7 @@ export const surfaces: Surface[] = [
   {id: "room-for-you", scope: ".for-you", open: async (page) => { await channels(page); await page.getByRole("button", {name: "For you", exact: true}).click(); await page.waitForTimeout(500); }},
   {id: "room-mentions", scope: ".mentions-view", open: async (page) => { await channels(page); await page.getByRole("button", {name: "Mentions", exact: true}).click(); await page.waitForTimeout(500); }},
   {id: "room-questions", scope: ".questions-view", open: async (page) => { await channels(page); await page.getByRole("button", {name: /^Questions/}).click(); await page.waitForTimeout(500); }},
-  {id: "question-detail", scope: ".questions-view", open: async (page) => { await channels(page); await page.getByRole("button", {name: /^Questions/}).click(); await page.locator(".question-row .ui-list-primary").first().click(); await expect(page.locator(".question-detail-heading")).toBeVisible(); await page.waitForTimeout(300); }},
+  {id: "question-detail", scope: ".questions-view", open: async (page) => { await channels(page); await page.getByRole("button", {name: /^Questions/}).click(); await page.locator(".question-row .question-row-header").first().click(); await expect(page.locator(".question-row-panel")).toBeVisible(); await page.waitForTimeout(300); }},
   {id: "room-long-message", history: ["msg_real_long"], open: message("msg_real_long")},
   {id: "room-image-attachment", history: ["msg_real_image"], open: message("msg_real_image")},
   {id: "room-urgent-and-low", history: ["msg_real_urgent", "msg_real_low"], open: message("msg_real_urgent")},
