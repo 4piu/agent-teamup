@@ -74,7 +74,10 @@ const paths = {
   travel: <path d="M4 15l1.5-5a2 2 0 011.9-1.4h9.2a2 2 0 011.9 1.4L20 15v4h-3v-2H7v2H4v-4zM4 15h16M7.5 12.5v.01M16.5 12.5v.01" />,
   bulb: <path d="M9 18h6M10 21h4M12 3a6 6 0 00-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0012 3z" />,
   heart: <path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0112 7.3 4.3 4.3 0 0119.5 10c0 5.4-7.5 10-7.5 10z" />,
-  flag: <path d="M5 21V4M5 4h11l-2 4 2 4H5" />
+  flag: <path d="M5 21V4M5 4h11l-2 4 2 4H5" />,
+  inbox: <path d="M4 13l2.5-7h11L20 13v5a1 1 0 01-1 1H5a1 1 0 01-1-1v-5zM4 13h4.5l1 2h5l1-2H20" />,
+  at: <><circle cx="12" cy="12" r="3.5" /><path d="M15.5 12v1.5a2.5 2.5 0 005 0V12a8.5 8.5 0 10-3.4 6.8" /></>,
+  question: <><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 114 2c-1 .6-1.5 1.2-1.5 2.2M12 17v.01" /></>
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof paths;

@@ -11,7 +11,7 @@ vi.mock("./search", async original => ({...await original<object>(), SearchPanel
 vi.mock("./message-row", async original => ({...await original<object>(), MessageRow: (props: {onOpenRegarding?: typeof captured.regarding}) => { captured.regarding = props.onOpenRegarding; return null; }}));
 vi.mock("./ui", async original => {
   const actual = await original<Record<string, any>>();
-  return {...actual, Button: (props: any) => { if (props.children === "For you") captured.forYou = props.onClick; return <actual.Button {...props} />; }};
+  return {...actual, Button: (props: any) => { if ([props.children].flat().includes("For you")) captured.forYou = props.onClick; return <actual.Button {...props} />; }};
 });
 import {App, ReadReceipts} from "./app";
 
