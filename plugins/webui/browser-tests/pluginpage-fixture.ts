@@ -33,9 +33,9 @@ export class PluginPageRoom extends RealBrowserRoom {
     this.sourcePlugins = sourcePlugins;
     this.release = new PluginReleaseServer(join(this.root, "releases")); await this.release.start();
     this.release.addBundle("webui", this.bundle);
-    this.release.addBundle("session-manager", required("PLUGINPAGE_MANAGER_BUNDLE"));
+    this.release.addBundle("session-manager", required("TEAMUP_REAL_BROWSER_SESSION_MANAGER_BUNDLE"));
     await this.start(productRoot);
-    if (!sourcePlugins.length) this.teamup("install", required("PLUGINPAGE_MANAGER_BUNDLE"));
+    if (!sourcePlugins.length) this.teamup("install", required("TEAMUP_REAL_BROWSER_SESSION_MANAGER_BUNDLE"));
   }
   override async start(pluginRoot: string): Promise<void> {
     if (!this.sourcePlugins.length) {await super.start(pluginRoot); return;}

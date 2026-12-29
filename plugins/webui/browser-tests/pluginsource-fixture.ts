@@ -45,7 +45,7 @@ export class PluginSourceRoom extends PluginPageRoom {
   }
   managerPackage(): string {
     const bundle = join(this.root, "packages", "managed-agents-candidate");
-    cpSync(required("PLUGINPAGE_MANAGER_BUNDLE"), bundle, {recursive: true});
+    cpSync(required("TEAMUP_REAL_BROWSER_SESSION_MANAGER_BUNDLE"), bundle, {recursive: true});
     const manifest = JSON.parse(readFileSync(join(bundle, "manifest.json"), "utf8"));
     manifest.plugin_version = "0.2.0";
     writeFileSync(join(bundle, "manifest.json"), JSON.stringify(manifest));

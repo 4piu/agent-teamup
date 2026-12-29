@@ -410,6 +410,9 @@ const restartSelect = (panel: Locator) => panel.getByRole("combobox", {name: "Af
 
 test("General has no plugin or template block; After a restart is a select that saves at once", async ({page}, info) => {
   test.skip(info.project.name !== "desktop", "a setting is not a viewport matter");
+  const managerBundle = process.env.TEAMUP_REAL_BROWSER_SESSION_MANAGER_BUNDLE;
+  if (!managerBundle) throw new Error("TEAMUP_REAL_BROWSER_SESSION_MANAGER_BUNDLE must name the candidate bundle");
+  room.teamup("install", managerBundle);
   await open(page);
   let panel = await generalPanel(page);
   await expect(panel.getByText("Worker templates")).toHaveCount(0);

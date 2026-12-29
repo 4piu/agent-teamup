@@ -161,6 +161,7 @@ test("composer growth does not move a scrolled-up reader", async ({page}) => {
 test("a stationary corner press with a CSS cap change is not manual resizing", async ({page}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "confirmed desktop pointer interleaving");
   await input(page).fill(Array(80).fill("A draft line").join("\n"));
+  await waitForSettledComposerHeight(input(page));
   const box = (await input(page).boundingBox())!;
   const inline = await input(page).evaluate(element => element.style.height);
   await page.mouse.move(box.x + box.width - 18, box.y + box.height - 18);

@@ -375,7 +375,7 @@ for (const typing of [false, true]) {
     ? "50 member and runtime updates while typing preserve text without message renders"
     : "50 member and runtime updates while idle stay below a long task without message renders";
   // Score typing samples in pairs with score-live-update-timing.mjs.
-  test(title, async ({page, request}, info) => {
+  test(title, {tag: typing ? [] : "@idle-timing"}, async ({page, request}, info) => {
     test.setTimeout(180_000);
     const eventData = await openLiveUpdateRoom(page, request);
     const measured = await replayLiveEvents(page, typing, eventData.member, eventData.runtime);

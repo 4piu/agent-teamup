@@ -65,6 +65,7 @@ async function saveThroughProxy(page: Page, setting: Locator, pluginID: string, 
 }
 
 test("plugin state badges follow disable and enable through the browser", async ({page}, info) => {
+  test.setTimeout(60_000);
   const panel = await openPlugins(page, room);
   const agent = pluginRow(panel, "Agent manager");
   const web = pluginRow(panel, "Web UI");

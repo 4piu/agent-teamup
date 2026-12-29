@@ -1,7 +1,7 @@
 import type {Page} from "@playwright/test";
 import type {RealBrowserRoom} from "./room-connection-real-fixture";
 import {settings} from "./settings-and-pairing-helpers";
-import {expect, openRoom, test} from "./shell-and-storage-fixture";
+import {expect, navigation, openRoom, test} from "./shell-and-storage-fixture";
 import {trustedBrowserRow} from "./trusted-browser-helpers";
 
 const namedTitle = "Teamup Dev · Teamup";
@@ -72,6 +72,7 @@ test("the named tab counts incoming messages and clears when they are read", asy
   await send(3);
   await titleUpdated;
 
+  await navigation(page);
   await page.getByRole("button", {name: "For you", exact: true}).click();
   await page.getByRole("button", {name: "Mark all as read", exact: true}).click();
   const cleared = unreadSummary(page, 0);

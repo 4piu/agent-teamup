@@ -1,5 +1,5 @@
 import {setChoiceByHit} from "./choice-hit";
-import {expect, openRoom, test} from "./shell-and-storage-fixture";
+import {expect, navigation, openRoom, test} from "./shell-and-storage-fixture";
 import {settings} from "./settings-and-pairing-helpers";
 import {trustedBrowserRow} from "./trusted-browser-helpers";
 
@@ -40,6 +40,7 @@ test("the page icon follows unread messages and the chosen accent, then resets o
       selector_provenance: null,
     }, agent.handle, {"Idempotency-Key": `incoming-message-${count}`});
     expect(sent.status).toBe(201);
+    await navigation(page);
     await expect(page.getByRole("button", {
       name: `Jump to first unread in # incoming: ${count} unread messages`, exact: true,
     })).toBeVisible();

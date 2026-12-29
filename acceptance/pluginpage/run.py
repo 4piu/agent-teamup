@@ -91,7 +91,7 @@ try:
     (logs / "input-hashes.json").write_text(json.dumps({str(p.relative_to(scratch)): hashlib.sha256(p.read_bytes()).hexdigest() for p in (scratch / "inputs").rglob("*") if p.is_file()}, indent=2))
     runtime_env = {"HOME": "/s/home", "TMPDIR": "/s/tmp", "TEAMUP_REAL_BROWSER_MANAGER_BIN": "/s/inputs/teamup",
         "TEAMUP_REAL_BROWSER_CORE_BIN": "/s/inputs/teamup-core", "TEAMUP_REAL_BROWSER_WEBUI_BIN": "/s/inputs/teamup-webui",
-        "PLUGINPAGE_MANAGER_BUNDLE": "/s/inputs/session-manager",
+        "TEAMUP_REAL_BROWSER_SESSION_MANAGER_BUNDLE": "/s/inputs/session-manager",
         "PLUGINPAGE_FAKE_CLAUDE": "/s/inputs/fake-claude", "TEAMUP_REAL_BROWSER_PRODUCT_PLUGIN_ROOT": "/w/plugins/webui",
         "PLUGINPAGE_SOURCE_SEED": "/s/source-seed", "PLUGINPAGE_SANDBOX": "bubblewrap-network-isolated",
         "TEAMUP_REAL_BROWSER_PRODUCT_HEAD": head, "TEAMUP_REAL_BROWSER_SCRATCH_ROOT": "/s/rooms", "TEAMUP_REAL_BROWSER_EVIDENCE_ROOT": "/e/rooms",
