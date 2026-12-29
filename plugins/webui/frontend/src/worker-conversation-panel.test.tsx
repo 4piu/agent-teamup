@@ -8,7 +8,7 @@ import {MemberMenu} from "./member-menu";
 import {MemberCardHeader} from "./member-runtime";
 import {RoomController} from "./state";
 import {TooltipLayer} from "./tooltip";
-import {HTTPError, TransportResponseLostError, type RoomRequestInit, type RoomTransport} from "./transport";
+import {createBrowserTransport, HTTPError, TransportResponseLostError, type RoomRequestInit, type RoomTransport} from "./transport";
 import type {ConversationPage, Member, RoomSnapshot, WorkerHost} from "./types";
 const member = {id:"mem_a",display_name:"Ada",kind:"agent",control_mode:"managed",membership:"active",presence:"online",runtime:null,worker:{host_id:"svc_a",adapter:"claude-stream-json",state:"running",sub_state:"busy",activity:{text:"Running go test ./...",since:"2026-11-18T00:00:00Z"},reported_at:"2026-11-18T00:00:00Z"}} as unknown as Member;
 const host = {host_id:"svc_a"} as WorkerHost;
@@ -444,4 +444,55 @@ it("keeps a refused draft, replays a lost answer with its original request, and 
   const later = fetchJSON.mock.calls.filter(([path]) => path.endsWith("/conversation:send"));
   expect(later[4]?.[1]?.headers).not.toEqual(later[3]?.[1]?.headers);
   Reflect.deleteProperty(navigator, "clipboard");
+});
+
+it.each(["unknown", "not-sent"] as const)("handles a proxy 502 with %s admission", async admission => {
+  const {controller, fetchJSON} = controllerWith();
+  const transport = createBrowserTransport({
+    csrfToken: "csrf",
+    tabID: "tab",
+    loadID: "load",
+    state: "ready",
+    wait: async () => () => {},
+    refused: () => {},
+    checkStream: async () => {},
+    track: () => () => {},
+  }, "/test/");
+  const send = vi.fn(async (_url: string, _init: RequestInit) =>
+    Response.json({outcome: "done", reply: null}))
+    .mockImplementationOnce(async () => Response.json({error: {message: "Room response unavailable."}}, {
+      status: 502,
+      headers: {"X-Teamup-Proxy-Admission": admission},
+    }));
+  vi.stubGlobal("fetch", send);
+  fetchJSON.mockImplementation(async (path, init) => {
+    if (path.endsWith("/hosts")) return {hosts: [host]};
+    if (path.endsWith("/conversation:send")) return transport.fetchJSON(path, init);
+    return newest;
+  });
+  await controller.workers.refreshHosts();
+  await mount(inputPanel(controller), controller);
+  await enterDraft("Keep this message");
+  await act(async () => sendButton().click());
+
+  const uncertain = admission === "unknown";
+  const retry = [...document.querySelectorAll("button")].find(button => button.textContent === "Retry");
+  expect(box().value).toBe("Keep this message");
+  expect(box().readOnly).toBe(uncertain);
+  expect(sendButton().disabled).toBe(uncertain);
+  expect(Boolean(retry)).toBe(uncertain);
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    uncertain ? "Couldn't confirm the message was sent." : "Room response unavailable.",
+  );
+  await act(async () => (retry ?? sendButton()).click());
+  expect(box().value).toBe("");
+  expect(send).toHaveBeenCalledTimes(2);
+  const [[, first], [, second]] = send.mock.calls;
+  expect(first.body).toBe(JSON.stringify({text: "Keep this message"}));
+  expect(second.body).toBe(first.body);
+  const firstKey = new Headers(first.headers).get("Idempotency-Key");
+  const secondKey = new Headers(second.headers).get("Idempotency-Key");
+  expect(firstKey).toBeTruthy();
+  expect(secondKey).toBeTruthy();
+  expect(secondKey === firstKey).toBe(uncertain);
 });

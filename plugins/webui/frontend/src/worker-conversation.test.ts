@@ -317,3 +317,32 @@ it("returns to the newest page on send from an older window", async () => {
   expect(store.current().jumped).toBe(false);
   expect(store.current().items[0].id).toBe("200");
 });
+
+it.each(["sent", "done"] as const)("reads latest when a %s outcome arrives during an older read", async outcome => {
+  let finishOlder!: (value: ConversationPage) => void;
+  const read = vi.fn(async (_query: {before?: string; after?: string}, _signal: AbortSignal) => page(1100))
+    .mockResolvedValueOnce(page(500))
+    .mockResolvedValueOnce(page(400))
+    .mockResolvedValueOnce(page(300))
+    .mockResolvedValueOnce(page(200))
+    .mockResolvedValueOnce(page(100))
+    .mockImplementationOnce(() => new Promise(resolve => {finishOlder = resolve;}));
+  store = new WorkerConversation(read);
+  store.configure(false, true, true);
+  await flush();
+  for (let i = 0; i < 4; i++) await store.older();
+  expect(store.current().items).toHaveLength(500);
+  expect(store.current().jumped).toBe(false);
+  const older = store.older();
+  const [query, signal] = read.mock.calls.at(-1)!;
+  expect(query).toEqual({before: "c:100"});
+
+  await store.sent(outcome);
+  finishOlder(page(0));
+  await older;
+
+  expect(read.mock.calls.at(-1)?.[0]).toEqual({});
+  expect(signal.aborted).toBe(true);
+  expect(store.current().jumped).toBe(false);
+  expect(store.current().items.map(item => item.id)).toEqual(page(1100).items.map(item => item.id));
+});

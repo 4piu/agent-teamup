@@ -110,7 +110,7 @@ export function WorkerConversationInput({member, controller, enabled, onSent}: {
     } catch (error) {
       const answer = localAnswer(error);
       const body = answer?.document as {error?: {message?: string}} | undefined;
-      if (answer?.status === 504 || !answer && error instanceof TransportResponseLostError) {
+      if (error instanceof TransportResponseLostError || answer?.status === 504) {
         setResult({kind: "uncertain", request});
       } else setResult({kind: "refused", text: body?.error?.message || failureShown(error)});
     } finally {

@@ -84,7 +84,12 @@ export class WorkerConversation {
     return this.load("older");
   };
   sent = (outcome: WorkerConversationSend["outcome"]) => {
-    if (this.state.jumped) {
+    const olderRead = this.request?.mode === "older" ? this.request : undefined;
+    if (olderRead) {
+      this.request = undefined;
+      olderRead.abort.abort();
+    }
+    if (this.state.jumped || olderRead) {
       this.pendingLatest = Boolean(this.request) || !this.online;
       if (!this.pendingLatest) return this.latest();
     } else if (outcome === "sent") {
