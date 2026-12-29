@@ -106,17 +106,6 @@ func (r *codexRoom) reasonOf(member string) string {
 	return *s
 }
 
-// detailOf is the worker's reported reason detail ("" for none).
-func (r *codexRoom) detailOf(member string) string {
-	_, _, w := r.worker(member)
-	var s *string
-	_ = json.Unmarshal(w["reason_detail"], &s)
-	if s == nil {
-		return ""
-	}
-	return *s
-}
-
 func (r *codexRoom) hostTrace() string {
 	raw, _ := os.ReadFile(filepath.Join(r.f.teamup(), "logs", "plugins", "teamup.session-manager.trace"))
 	return string(raw)
@@ -196,27 +185,49 @@ func TestTurnfailOtherFailureWarnsThenClears(t *testing.T) {
 	r := newTFRoom(t, []string{"complete", "fail_server_overloaded", "complete", "complete", "complete", "complete", "complete", "complete"}, false)
 	m := r.createCodex("overloaded-worker", "auto")
 	first := r.f.post(r.person, r.channel, m, "(OVERLOADED) Reply with OK.", nil)
-	r.f.waitFor(30*time.Second, func() bool { return r.reasonOf(m) == tfLastFail }, "the warning after the failed turn")
+	// The raw worker object from the read that shows the warning.
+	var warned map[string]json.RawMessage
+	r.f.waitFor(30*time.Second, func() bool {
+		_, _, w := r.worker(m)
+		var reason *string
+		_ = json.Unmarshal(w["reason"], &reason)
+		warned = w
+		return reason != nil && *reason == tfLastFail
+	}, "the warning after the failed turn")
 	if s, sub, _ := r.worker(m); s != "running" || sub != "idle" {
 		t.Errorf("the worker stays usable, got %s · %s", s, sub)
 	}
 	if _, seen := r.seenBy(first.ID, m); !seen {
 		t.Errorf("the first mail was taken by the worker")
 	}
+	// The detail is the message on this worker's own host log line.
+	logged := "worker " + m + ": Codex's turn failed: "
 	log := r.hostLog()
-	const logged = "Codex's turn failed: "
 	at := strings.Index(log, logged)
 	if at < 0 {
-		t.Errorf("the host log has no `worker <id>: Codex's turn failed: <message>` line")
-	} else if want, _, _ := strings.Cut(log[at+len(logged):], "\n"); want == "" || r.detailOf(m) != want {
-		t.Errorf("the worker's reason detail is %q, want the host log line's message %q", r.detailOf(m), want)
+		t.Errorf("the host log has no `%s<message>` line", logged)
+	} else if want, _, _ := strings.Cut(log[at+len(logged):], "\n"); want == "" {
+		t.Errorf("the host log line for %s has no message", m)
+	} else if !jsonStringEquals(warned["reason_detail"], want) {
+		t.Errorf("the worker's reason detail is %s, want the host log line's message %q", warned["reason_detail"], want)
 	}
 	second := r.f.post(r.person, r.channel, m, "(RECOVERY) Reply with OK.", nil)
 	r.f.waitFor(30*time.Second, func() bool { _, seen := r.seenBy(second.ID, m); return seen }, "mail flows after the failed turn")
-	r.f.waitFor(30*time.Second, func() bool { return r.reasonOf(m) == "" }, "the warning clears once a later turn succeeds")
-	if got := r.detailOf(m); got != "" {
-		t.Errorf("the reason detail clears with the warning, got %q", got)
+	// Recovery: the reason and the detail are both explicit JSON null in one read.
+	var recovered map[string]json.RawMessage
+	r.f.waitFor(30*time.Second, func() bool {
+		_, _, w := r.worker(m)
+		recovered = w
+		return string(w["reason"]) == "null"
+	}, "the warning clears once a later turn succeeds")
+	if got := string(recovered["reason_detail"]); got != "null" {
+		t.Errorf("the reason detail clears with the warning as JSON null, got %q (reason %s)", got, recovered["reason"])
 	}
+}
+
+func jsonStringEquals(raw json.RawMessage, want string) bool {
+	var got string
+	return json.Unmarshal(raw, &got) == nil && got == want
 }
 
 // The setup turn of a Clear fails.
