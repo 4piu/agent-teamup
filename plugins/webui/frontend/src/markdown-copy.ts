@@ -1,4 +1,4 @@
-import {useLayoutEffect, useRef, type MouseEvent} from "react";
+import {useCallback, useLayoutEffect, useRef, type MouseEvent} from "react";
 import {createCopyFeedback} from "./copy-feedback";
 import {t} from "./i18n";
 import {showCopyFailure} from "./tooltip";
@@ -16,7 +16,7 @@ export function useMarkdownCopy(html: string, copiedKey: string, failedKey: stri
     };
   }, [html]);
 
-  return (event: MouseEvent<HTMLDivElement>) => {
+  return useCallback((event: MouseEvent<HTMLDivElement>) => {
     const button = (event.target as Element).closest<HTMLButtonElement>("button.code-copy");
     if (!button || !event.currentTarget.contains(button)) return;
     const snippet = button.closest(".code-snippet");
@@ -43,5 +43,5 @@ export function useMarkdownCopy(html: string, copiedKey: string, failedKey: stri
       controls.current.set(button, feedback);
     }
     void feedback.run(code.textContent ?? "");
-  };
+  }, [copiedKey, failedKey]);
 }

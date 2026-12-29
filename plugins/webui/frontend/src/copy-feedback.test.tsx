@@ -7,7 +7,7 @@ import {renderMarkdown} from "./markdown";
 import {MentionMarkdown} from "./mentions";
 import {MessageRow} from "./message-row";
 import {RenderedHTML} from "./rendered-markdown";
-import type {Message} from "./types";
+import type {Member, Message} from "./types";
 import {TooltipLayer} from "./tooltip";
 import {TruncatedText} from "./ui";
 
@@ -137,6 +137,49 @@ it.each([
   await mount(null);
   await act(async () => finish());
   expect(vi.getTimerCount()).toBe(0);
+});
+
+const mentionedMessage: Message = {
+  ...message,
+  content: {format: "text/markdown", text: "Ask @Ada.\n\n" + markdown},
+  mentions: [{start: 4, length: 4, kind: "member", id: "mem_ada", name: "Ada", state: "active", source: "explicit"}],
+};
+const mentionedMarkdown = (name: string) => {
+  const member = {id: "mem_ada", display_name: name, membership: "active"} as Member;
+  return <MentionMarkdown message={mentionedMessage} members={new Map([[member.id, member]])} channels={[]} />;
+};
+
+it("mounts a live mention in its visible Markdown slot and updates its roster label", async () => {
+  await mount(mentionedMarkdown("Ada"));
+  const chip = host.querySelector("[data-mention-slot] button");
+  expect(chip?.textContent).toBe("@Ada");
+  await mount(mentionedMarkdown("Ada Lovelace"));
+  expect(host.querySelector("[data-mention-slot] button")).toBe(chip);
+  expect(chip?.textContent).toBe("@Ada Lovelace");
+});
+
+it("keeps the focused copy button and its full feedback interval during a roster update", async () => {
+  const render = (name: string) => mount(<><TooltipLayer />{mentionedMarkdown(name)}</>);
+  await render("Ada");
+  const button = host.querySelector<HTMLButtonElement>("button.code-copy")!;
+  const tooltip = () => host.querySelector(".tooltip-layer")?.textContent;
+  await act(async () => {
+    button.focus();
+    button.dispatchEvent(new MouseEvent("pointerover", {bubbles: true}));
+  });
+  await activate(button);
+  expect(tooltip()).toBe("Code copied.");
+  await tick(1000);
+
+  await render("Ada Lovelace");
+  expect(host.querySelector("button.code-copy")).toBe(button);
+  expect(document.activeElement).toBe(button);
+  await tick(999);
+  expect(button.querySelector('[data-icon="check"]:not([hidden])')).not.toBeNull();
+  expect(tooltip()).toBe("Code copied.");
+  await tick(1);
+  expect(button.querySelector('[data-icon="copy"]:not([hidden])')).not.toBeNull();
+  expect(tooltip()).toBe("Copy code");
 });
 
 it("updates an open tooltip while the pointer stays on the copy button", async () => {
