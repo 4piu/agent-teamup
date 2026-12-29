@@ -178,7 +178,7 @@ it.each([
 
   expect(fetchJSON).toHaveBeenCalledWith(`/api/v1/members/mem_reader/bookmarks/${item.id}`, {method});
   expect(button.getAttribute("aria-pressed")).toBe(String(bookmarked));
-  expect(host.querySelector(".tooltip-layer")?.textContent).toBe(feedback);
-  expect(host.querySelector('[role="status"].visually-hidden')?.textContent)
-    .toBe(`${feedback} The room didn't accept this from this browser. Reload the page.`);
+  const refusalText = `${feedback} The room didn't accept this from this browser. Reload the page.`;
+  expect(host.querySelector(".tooltip-layer")?.textContent).toBe(refusalText);
+  expect(host.querySelector('[role="status"].visually-hidden')?.textContent).toBe(refusalText);
 });

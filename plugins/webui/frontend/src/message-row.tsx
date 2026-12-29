@@ -95,7 +95,7 @@ export function MessageRow({message, senderName, recipientNames, continued, repl
   const reactionUI = useMessageReactions(message, reactionController, reactionsArchived, mentionContext && {selfID: mentionContext.selfID, nameOf: (id) => mentionContext.members.get(id)?.display_name});
   const bookmarks = bookmarkMemberID ? reactionController?.bookmarks : undefined;
   const bookmark = useBookmark(bookmarks, message.id, message.bookmarked === true);
-  const bookmarkStatus = bookmark.failure ? t(bookmarkFailureKey(bookmark.failure)) : "";
+  const bookmarkStatus = bookmark.failure ? t(bookmarkFailureKey(bookmark.failure)) + " " + say(bookmark.failure.reason) : "";
   const bookmarkButton = useActionFailureTooltip(bookmarkStatus);
   const toggleBookmark = () => { if (bookmarks && bookmarkMemberID) void bookmarks.toggle(bookmarkMemberID, message); };
   const bodyID = useId();
@@ -173,7 +173,7 @@ export function MessageRow({message, senderName, recipientNames, continued, repl
         </OverflowActions>
         {refusal && <span id={refusalID} className="visually-hidden" aria-hidden="true">{refusal}</span>}
         {bookmarks && <span className="visually-hidden" role="status">
-          {bookmark.failure && <>{bookmarkStatus} {say(bookmark.failure.reason)}</>}
+          {bookmarkStatus}
         </span>}
         <span className={copyFromMenu ? undefined : "visually-hidden"} role="status">{copyStatus}</span>
       </div>
