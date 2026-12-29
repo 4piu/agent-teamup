@@ -9,6 +9,37 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
+type conversationInputApp struct {
+	adapter.Adapter
+}
+
+func (conversationInputApp) Commands(context.Context, adapter.Subject) ([]adapter.AppCommand, error) {
+	return []adapter.AppCommand{}, nil
+}
+
+func (conversationInputApp) Send(context.Context, adapter.Subject, string) (adapter.SendResult, error) {
+	return adapter.Done("app answered"), nil
+}
+
+func TestConversationInputRefusesStoppedWorker(t *testing.T) {
+	actor := &Actor{worker: sampleWorker(), options: ActorOptions{Now: time.Now}, app: conversationInputApp{}}
+	want := teamup.ConversationError{Code: "worker_refused", Text: "This agent isn't running. Start it to send it a message."}
+	for _, op := range []string{"commands", "send"} {
+		t.Run(op, func(t *testing.T) {
+			input := &conversationInput{
+				ctx:   t.Context(),
+				read:  teamup.ConversationRead{Op: op, Text: "/status", SendKey: "key"},
+				reply: make(chan *conversationReceipt, 1),
+			}
+			actor.handleConversation(t.Context(), input)
+			answer := (<-input.reply).answer
+			if answer.Error == nil || *answer.Error != want || answer.Commands != nil || answer.Sent != nil {
+				t.Fatalf("answer = %+v, refusal = %v, want %+v", answer, answer.Error, want)
+			}
+		})
+	}
+}
+
 type waitingConversationApp struct {
 	*landApp
 	sends  chan string

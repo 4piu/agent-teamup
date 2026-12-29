@@ -11,6 +11,7 @@ import (
 )
 
 const conversationReceiptLifetime = 10 * time.Minute
+const conversationNotRunning = "This agent isn't running. Start it to send it a message."
 
 type conversationInput struct {
 	ctx   context.Context
@@ -51,7 +52,7 @@ func (a *Actor) conversationInput(ctx context.Context, read teamup.ConversationR
 	case <-ctx.Done():
 		return teamup.ConversationAnswer{}
 	case <-a.done:
-		return conversationRefused(a.options.AppName + " is not running.")
+		return conversationRefused(conversationNotRunning)
 	case p = <-input.reply:
 	}
 	select {
@@ -69,6 +70,11 @@ func (a *Actor) handleConversation(actorCtx context.Context, input *conversation
 	}
 	p := &conversationReceipt{done: make(chan struct{})}
 	if read.Op == "commands" {
+		if a.worker.State != "running" {
+			p.finish(a.options.Now(), conversationRefused(conversationNotRunning))
+			input.reply <- p
+			return
+		}
 		commands, err := a.app.Commands(ctx, a.subject())
 		answer := teamup.ConversationAnswer{}
 		if err != nil {
@@ -104,6 +110,12 @@ func (a *Actor) handleConversation(actorCtx context.Context, input *conversation
 	if a.conversationSends == nil {
 		a.conversationSends = make(map[string]*conversationReceipt)
 	}
+	a.conversationSends[read.SendKey] = p
+	if a.worker.State != "running" {
+		p.finish(now, conversationRefused(conversationNotRunning))
+		input.reply <- p
+		return
+	}
 	var result adapter.SendResult
 	var wait adapter.ConversationWait
 	var err error
@@ -112,7 +124,6 @@ func (a *Actor) handleConversation(actorCtx context.Context, input *conversation
 	} else {
 		result, err = a.app.Send(ctx, a.subject(), read.Text)
 	}
-	a.conversationSends[read.SendKey] = p
 	if wait != nil && err == nil {
 		go func() {
 			result, err := wait(actorCtx)

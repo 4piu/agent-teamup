@@ -134,13 +134,6 @@ func (r *Repository) beginConversationInputLocked(ctx context.Context, actor Act
 			}
 		}
 	}
-	worker, err := projectWorker(ctx, tx, read.MemberID, r.clock.Now())
-	if err != nil {
-		return nil, empty, err
-	}
-	if worker == nil || worker.State != "running" {
-		return nil, empty, workerError(409, "worker_not_running", member.DisplayName+" isn't running. Start it to send it a message.")
-	}
 	sessionID, err := r.liveWorkerHostSessionTx(ctx, tx, hostID)
 	if err != nil {
 		return nil, empty, err
