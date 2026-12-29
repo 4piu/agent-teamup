@@ -989,7 +989,23 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     if (snapshot.caller.role !== "operator") return json(response, {error: {code: "forbidden", message: "operation is not authorized", details: {}}}, 403);
     const attachments_bytes = [...attachmentFiles.values()].filter(item => !item.removed).reduce((total, item) => total + item.bytes.length, 0);
     // Matches settings.Default's attachment warning threshold; measure the actual generated payloads.
-    return json(response, {attachments_bytes, attachments_warn_bytes: 5 * 1024 ** 3});
+    return json(response, {
+      attachments_bytes, attachments_warn_bytes: 5 * 1024 ** 3,
+      parts: {
+        database: {bytes: 1024 ** 2}, attachments: {bytes: attachments_bytes},
+        logs: {bytes: 1024}, programs: {bytes: 0}, other: {bytes: 0}
+      }
+    });
+  }
+  if (request.method === "GET" && path === "/api/v1/diagnostics/resources") {
+    if (snapshot.caller.role !== "operator") return json(response, {error: {code: "forbidden", message: "operation is not authorized", details: {}}}, 403);
+    const groups = [
+      {kind: "room", state: "measured", cpu_percent: 1.2, memory_bytes: 32 * 1024 ** 2, processes: 1},
+      ...(workerRoom?.plugins ?? []).map(plugin => ({kind: "plugin", plugin_id: plugin.plugin_id, state: "not_running"})),
+      ...snapshot.members.filter(member => member.control_mode === "managed" && member.membership === "active")
+        .map(member => ({kind: "worker", member_id: member.id, state: "not_running"}))
+    ];
+    return json(response, {measured_at: clockStamp(), sample_ms: 1000, groups});
   }
   if (request.method === "GET" && path === "/api/v1/plugin-releases") return json(response, {releases_state:"none", accepts_releases:true, plugins:[]});
   if (request.method === "GET" && path === "/api/v1/plugins") return json(response, {plugins:workerRoom?.plugins ?? []});

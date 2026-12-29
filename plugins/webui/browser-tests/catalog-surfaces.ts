@@ -192,8 +192,18 @@ export const surfaces: Surface[] = [
     filesURL.pathname = filesURL.pathname.replace("/diagnostics/storage", "/attachments");
     filesURL.search = "?order=size";
     const files = await (await page.request.get(filesURL.href)).json();
-    expect(measure).toEqual({attachments_bytes: Number(files.total_bytes), attachments_warn_bytes: 5 * 1024 ** 3});
-    await expect(dialog(page, "Settings").getByRole("alert")).toHaveCount(0);
+    expect(measure).toEqual({
+      attachments_bytes: Number(files.total_bytes), attachments_warn_bytes: 5 * 1024 ** 3,
+      parts: {
+        database: {bytes: 1024 ** 2}, attachments: {bytes: Number(files.total_bytes)},
+        logs: {bytes: 1024}, programs: {bytes: 0}, other: {bytes: 0}
+      }
+    });
+    const panel = dialog(page, "Settings");
+    const disk = panel.getByRole("table", {name: "Disk", exact: true});
+    await expect(disk.getByRole("rowheader")).toHaveText(["Messages database", "Attachments", "Logs", "Programs", "Other", "Total"]);
+    await expect(panel.getByRole("table", {name: "Processes", exact: true}).getByRole("rowheader", {name: "Room server"})).toBeVisible();
+    await expect(panel.getByRole("alert")).toHaveCount(0);
   }},
   {id: "member-menu", scope: ".ui-popup", open: workerMenu},
   {id: "usage-popover", scope: ".ui-popover", open: async (page) => {
