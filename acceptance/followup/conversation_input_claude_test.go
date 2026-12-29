@@ -305,3 +305,33 @@ func (h *managedRealHost) seenBy(messageID, member string) bool {
 	}
 	return false
 }
+
+// A stopped worker is refused by its host, which owns that state: the room
+// relays the read, and the host's own text comes back.
+func TestConversationInputManagedClaudeStopped(t *testing.T) {
+	h := newManagedRealHost(t)
+	c := h.create("stopped-claude", "sonnet", "medium")
+	if cmd := h.waitCommand(c.MemberID, c.Command.CommandID, 40*time.Second); cmd.State != "done" {
+		t.Fatalf("the create ends done: %+v", cmd)
+	}
+	h.waitState(c.MemberID, "running", 30*time.Second)
+	res := h.f.do(http.MethodPost, "/v1/workers/"+c.MemberID+"/commands", h.owner, map[string]any{"kind": "stop", "args": map[string]any{}, "idempotency_key": "ci-stop"})
+	var admitted managedCommand
+	res.decode(t, &admitted)
+	if got := h.waitCommand(c.MemberID, admitted.CommandID, 40*time.Second); got.State != "done" {
+		t.Fatalf("stop ends done: %+v", got)
+	}
+	h.waitState(c.MemberID, "stopped", 30*time.Second)
+	const notRunning = "stopped-claude isn't running. Start it to send it a message."
+	room := &managedRoom{f: h.f, owner: h.owner}
+	send := room.ciRequest(http.MethodPost, ciSendPath(c.MemberID), "stopped-1", map[string]any{"text": "hi"})
+	if send.err != nil {
+		t.Fatal(send.err)
+	}
+	expectRefusal(t, "send to a stopped worker", send.res, http.StatusUnprocessableEntity, "worker_refused", notRunning)
+	list := room.ciRequest(http.MethodGet, ciCommandsPath(c.MemberID), "", nil)
+	if list.err != nil {
+		t.Fatal(list.err)
+	}
+	expectRefusal(t, "commands of a stopped worker", list.res, http.StatusUnprocessableEntity, "worker_refused", notRunning)
+}

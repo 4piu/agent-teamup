@@ -167,7 +167,7 @@ func TestConversationInputRefusals(t *testing.T) {
 	got := r.ciRequest(http.MethodPost, ciSendPath(unknown), "unknown-1", map[string]any{"text": "hi"})
 	expectRefusal(t, "send to an unknown worker", got.res, http.StatusNotFound, "not_found", "No such worker.")
 
-	// Input checks come before the worker's state: this worker isn't running yet.
+	// Input checks come first: they never reach the host.
 	expectRefusal(t, "send without a key", send("", "hi"), http.StatusBadRequest, "input_invalid", "")
 	expectRefusal(t, "send with empty text", send("empty-1", ""), http.StatusBadRequest, "input_invalid", "")
 	over := send("over-1", strings.Repeat("x", 16385))
@@ -177,12 +177,32 @@ func TestConversationInputRefusals(t *testing.T) {
 		t.Errorf("one byte over max_message_bytes: want 400 invalid_request with setting, limit 16384, size 16385; got %d %s", over.Status, over.Body)
 	}
 
-	// The worker isn't running.
+	// A worker that isn't running is the host's to refuse: the room relays the read
+	// and carries the host's refusal with its text. The room decides nothing on the
+	// worker's state; the text of exactly max_message_bytes passes the size check
+	// and reaches the host whole.
 	const notRunning = "typing-worker isn't running. Start it to send it a message."
-	expectRefusal(t, "send to a worker that isn't running", send("idle-1", "hi"), http.StatusConflict, "worker_not_running", notRunning)
-	expectRefusal(t, "commands of a worker that isn't running", list(c.MemberID), http.StatusConflict, "worker_not_running", notRunning)
-	// Text of exactly max_message_bytes passes the size check and meets the next one.
-	expectRefusal(t, "text of exactly max_message_bytes", send("exact-1", strings.Repeat("x", 16384)), http.StatusConflict, "worker_not_running", notRunning)
+	stopped := func(what string, call func() <-chan ciReply, wantOp string, wantBytes int) {
+		t.Helper()
+		pending := call()
+		time.Sleep(300 * time.Millisecond)
+		ciWaiting(t, what, pending)
+		reads := r.ciPoll(t, 1)
+		if reads[0].Op != wantOp || reads[0].MemberID != c.MemberID || len(reads[0].Text) != wantBytes {
+			t.Fatalf("%s: the host's read is op %s for the worker with %d bytes: %+v", what, wantOp, wantBytes, reads[0])
+		}
+		r.ciAnswer(t, reads[0], map[string]any{"error": map[string]any{"code": "worker_refused", "text": notRunning}})
+		expectRefusal(t, what, r.ciWait(t, what, pending), http.StatusUnprocessableEntity, "worker_refused", notRunning)
+	}
+	stopped("send to a worker that isn't running", func() <-chan ciReply {
+		return r.ciAsync(http.MethodPost, ciSendPath(c.MemberID), "idle-1", map[string]any{"text": "hi"})
+	}, "send", 2)
+	stopped("commands of a worker that isn't running", func() <-chan ciReply {
+		return r.ciAsync(http.MethodGet, ciCommandsPath(c.MemberID), "", nil)
+	}, "commands", 0)
+	stopped("text of exactly max_message_bytes", func() <-chan ciReply {
+		return r.ciAsync(http.MethodPost, ciSendPath(c.MemberID), "exact-1", map[string]any{"text": strings.Repeat("x", 16384)})
+	}, "send", 16384)
 
 	// A running worker whose host has gone: host_not_connected.
 	r.reportRunning(r.host, c.MemberID)
