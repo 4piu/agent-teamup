@@ -39,7 +39,7 @@ func realInputEvidence(t *testing.T, app string, record map[string]any) {
 // saw. native_end_ms is the app's own time from the input to the end of its turn.
 type realNative struct {
 	plain   func(text string) map[string]any
-	command func(name string) map[string]any
+	command func(name string, reply *string) map[string]any
 }
 
 // realInputRound is the app-independent part of a real round trip: list the
@@ -101,7 +101,7 @@ func realInputRound(t *testing.T, f *fixture, owner, member, app, command, wantO
 	if (out.Reply != nil) != (wantOutcome == "done") || (out.Reply != nil && strings.TrimSpace(*out.Reply) == "") {
 		t.Errorf("/%s's reply %v fits its outcome %s", command, out.Reply, out.Outcome)
 	}
-	seen = native.command(command)
+	seen = native.command(command, out.Reply)
 	seen["api_answer_ms"] = answered.Milliseconds()
 	seen["outcome"] = out.Outcome
 	seen["reply"] = out.Reply
@@ -191,6 +191,6 @@ func acpNative(t *testing.T, f *fixture, tee string, session func() string) real
 	}
 	return realNative{
 		plain:   func(text string) map[string]any { return see(text) },
-		command: func(name string) map[string]any { return see("/" + name) },
+		command: func(name string, _ *string) map[string]any { return see("/" + name) },
 	}
 }

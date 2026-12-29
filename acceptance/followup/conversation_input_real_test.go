@@ -4,6 +4,7 @@ package followup
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -34,15 +35,91 @@ func TestConversationInputRealCodex(t *testing.T) {
 	m := r.createCodex("real-input-codex", "auto")
 	thread := r.thread(m)
 	record := map[string]any{"app": "codex", "thread": thread}
-	// Codex's own record is the thread's rollout: one more user input line per typed text.
+	// Codex's own record is the thread's rollout and the app's own thread/read.
+	// A plain message is exactly one user message with the typed text, and its turn
+	// ends with a task_complete record. /status is a local command: it adds no user
+	// message, and its reply is the thread/read fields the app returns.
+	type rolloutLine struct {
+		Type    string `json:"type"`
+		Payload struct {
+			Type       string `json:"type"`
+			Role       string `json:"role"`
+			TurnID     string `json:"turn_id"`
+			DurationMS int64  `json:"duration_ms"`
+			Content    []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"payload"`
+	}
+	scan := func() (users []string, userAt, completeAt int, duration int64) {
+		userAt, completeAt = -1, -1
+		for i, raw := range r.rollout(thread) {
+			var l rolloutLine
+			if json.Unmarshal([]byte(raw), &l) != nil {
+				continue
+			}
+			switch {
+			case l.Type == "response_item" && l.Payload.Type == "message" && l.Payload.Role == "user" && len(l.Payload.Content) > 0:
+				text := strings.TrimSpace(l.Payload.Content[0].Text)
+				if !strings.HasPrefix(text, "<environment_context>") {
+					users = append(users, text)
+					userAt = i
+				}
+			case l.Type == "event_msg" && l.Payload.Type == "task_complete":
+				completeAt, duration = i, l.Payload.DurationMS
+			}
+		}
+		return
+	}
+	onboarding := len(func() []string { u, _, _, _ := scan(); return u }())
 	native := realNative{
 		plain: func(text string) map[string]any {
-			var n int
-			r.f.waitFor(120*time.Second, func() bool { n = countLines(r.rollout(thread), text); return n == 1 }, "the thread's rollout to hold the typed text once")
-			return map[string]any{"native_rollout_lines": n}
+			var users []string
+			var userAt, completeAt int
+			var duration int64
+			r.f.waitFor(120*time.Second, func() bool {
+				users, userAt, completeAt, duration = scan()
+				return len(users) == onboarding+1 && completeAt > userAt
+			}, "the thread's rollout to hold the typed text once and the end of its turn")
+			if users[len(users)-1] != text {
+				t.Fatalf("the thread's newest user message is exactly the typed text: %q", users[len(users)-1])
+			}
+			return map[string]any{"native_user_text": users[len(users)-1], "native_turn_ms": duration}
 		},
-		command: func(name string) map[string]any {
-			return map[string]any{"native_rollout_lines": len(r.rollout(thread))}
+		command: func(name string, reply *string) map[string]any {
+			users, _, _, _ := scan()
+			if len(users) != onboarding+1 {
+				t.Fatalf("a local command adds no user message: %d user messages, want %d", len(users), onboarding+1)
+			}
+			var read struct {
+				Thread struct {
+					Model           *string `json:"model"`
+					ReasoningEffort *string `json:"reasoningEffort"`
+					DaybreakEnabled *bool   `json:"daybreakEnabled"`
+					Status          struct {
+						Type string `json:"type"`
+					} `json:"status"`
+				} `json:"thread"`
+			}
+			got := r.native(r.work).call("thread/read", map[string]any{"threadId": thread, "includeTurns": false})
+			if err := json.Unmarshal([]byte(got), &read); err != nil || strings.HasPrefix(got, "error:") {
+				t.Fatalf("the app's thread/read: %s", got)
+			}
+			val := func(p *string) string {
+				if p == nil {
+					return ""
+				}
+				return *p
+			}
+			daybreak := "off"
+			if read.Thread.DaybreakEnabled != nil && *read.Thread.DaybreakEnabled {
+				daybreak = "on"
+			}
+			want := fmt.Sprintf("Model %s · effort %s · Daybreak %s · %s", val(read.Thread.Model), val(read.Thread.ReasoningEffort), daybreak, read.Thread.Status.Type)
+			if reply == nil || *reply != want {
+				t.Fatalf("the reply is the app's own thread fields: want %q, got %v", want, reply)
+			}
+			return map[string]any{"native_thread_read": want}
 		},
 	}
 	realInputRound(t, r.f, r.owner, m, "codex", "status", "done", native, r.turnEnd(m), record)
@@ -105,7 +182,7 @@ func TestConversationInputRealOpenCode(t *testing.T) {
 		},
 		// A listed command is the app's own expansion of that command, never the typed
 		// "/init" as text, and its turn ends.
-		command: func(name string) map[string]any {
+		command: func(name string, _ *string) map[string]any {
 			var users, idles []nativeRecord
 			r.f.waitFor(240*time.Second, func() bool { users, idles = read(); return len(users) == 2 && len(idles) == 2 }, "the app's record of the command and the end of its turn")
 			for _, u := range users {
@@ -122,7 +199,7 @@ func TestConversationInputRealOpenCode(t *testing.T) {
 			if !strings.HasPrefix(expanded.Text, "Create or update `AGENTS.md`") {
 				t.Fatalf("the app's record of the command is its own expansion: %.80q", expanded.Text)
 			}
-			return map[string]any{"native_user_text_start": expanded.Text[:60], "native_end_ms": lastIdle(idles) - expanded.Time.Created}
+			return map[string]any{"native_user_text_start": expanded.Text[:min(len(expanded.Text), 60)], "native_end_ms": lastIdle(idles) - expanded.Time.Created}
 		},
 	}
 	realInputRound(t, r.f, r.owner, m, "opencode", "init", "sent", native, r.turnEnd(m), record)

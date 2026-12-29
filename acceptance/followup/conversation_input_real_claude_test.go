@@ -91,11 +91,11 @@ func TestConversationInputRealClaude(t *testing.T) {
 		begin := time.Now()
 		h.waitItemWithin(t, c.MemberID, "prompt", text, 120*time.Second)
 		items := h.waitReplyAfter(t, c.MemberID, text, 120*time.Second)
-		return map[string]any{"native_prompt": text, "native_reply": items, "native_end_ms": time.Since(begin).Milliseconds(), "kind": kind}
+		return map[string]any{"native_prompt": text, "native_reply": items, "reply_observed_ms": time.Since(begin).Milliseconds(), "kind": kind}
 	}
 	native := realNative{
 		plain:   func(text string) map[string]any { return seen(text, "turn") },
-		command: func(name string) map[string]any { return seen("/"+name, "local") },
+		command: func(name string, _ *string) map[string]any { return seen("/"+name, "local") },
 	}
 	realInputRound(t, f, h.owner, c.MemberID, "claude", "usage", "sent", native, idle, record)
 }
