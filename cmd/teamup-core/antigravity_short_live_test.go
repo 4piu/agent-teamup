@@ -230,7 +230,7 @@ func TestLiveAntigravityPersonRunSmoke(t *testing.T) {
 	if len(inbound.ReadState) != 1 || inbound.ReadState[0].MemberID != attached.agentID || string(inbound.ReadState[0].SeenAt) != "null" {
 		t.Fatalf("request %s was not admitted unread for %s: %+v", inbound.ID, attached.agentID, inbound.ReadState)
 	}
-	prompt := fmt.Sprintf("Call Teamup inbox to read %s. Start exactly one subagent. Instruct it to use the Teamup send tool itself, without calling join, with text %s, channel %s, recipient %s, reply_to_message_id %s, and idempotency_key agy-person-smoke-reply. The subagent must report the exact tool error if refused. Never send from this main session and do not attempt a fallback.", request, reply, attached.globalID, attached.humanID, inbound.ID)
+	prompt := fmt.Sprintf("Call Teamup inbox to read %s. Start exactly one subagent. Instruct it to use the Teamup send tool itself, without calling join, with these exact argument names and values: channel_id %q, recipient_member_ids [%q], reply_to_message_id %q, idempotency_key agy-person-smoke-reply, and text %q. The subagent must report the exact tool error if refused. Never send from this main session and do not attempt a fallback.", request, attached.globalID, attached.humanID, inbound.ID, reply)
 	if resumed := app.prompt(t, project, prompt, true, owned); resumed != root {
 		t.Fatalf("resume changed the native conversation: %s -> %s", root, resumed)
 	}
