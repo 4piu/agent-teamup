@@ -9,13 +9,21 @@ export function scrollToShow(scrollTop: number, viewHeight: number, top: number,
 
 
 /**
- * The rectangle of the caret. On an empty line the browser gives a collapsed range no rectangle, and then the line's own block, one line
- * tall, stands for it: without it the browser's own scroll leaves the line short of its bottom padding.
+ * The rectangle of the line the caret is on. A caret at the boundary of a line break (the boundary between two children of a line
+ * container) is on the line of the break next to it, which is what a collapsed range's own rectangle may miss: on an empty line it has
+ * none, and some engines give the one of the line before. Otherwise the range's rectangle stands, and with none the caret's own block,
+ * when one line tall, does.
  */
 function caretRect(range: Range, lineHeight: number): {top: number; height: number} | undefined {
+  const node = range.endContainer;
+  if (range.collapsed && node.nodeType === 1) {
+    const next = node.childNodes[range.endOffset] as Element | undefined;
+    const rect = next?.nodeName === "BR" ? next.getBoundingClientRect?.() : undefined;
+    if (rect && rect.height > 0) return rect;
+  }
   const rect = range.getClientRects?.()[0] ?? range.getBoundingClientRect?.();
   if (rect && rect.height > 0) return rect;
-  const node = range.endContainer, block = node.nodeType === 1 ? node as Element : node.parentElement;
+  const block = node.nodeType === 1 ? node as Element : node.parentElement;
   const blockRect = block?.getBoundingClientRect?.();
   return blockRect && lineHeight > 0 && blockRect.height > 0 && blockRect.height <= lineHeight * 1.5 ? blockRect : undefined;
 }

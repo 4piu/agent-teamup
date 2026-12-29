@@ -38,3 +38,35 @@ describe("composerRangeInView on an empty line", () => {
     expect(composerRangeInView(element, range)).toBe(40);
   });
 });
+
+describe("composerRangeInView after a line break", () => {
+  // The shape Enter leaves: one paragraph holding the earlier lines, the inserted break and the editor's trailing break; the caret sits
+  // between the two breaks. A box 100 px tall (client 98), 4 px padding, 20 px lines, scrolled to 40.
+  const setup = (rangeRect: {top: number; height: number}, breakTop: number) => {
+    const element = document.createElement("div");
+    element.style.cssText = "line-height: 20px; padding: 4px 0";
+    Object.defineProperty(element, "clientHeight", {value: 98});
+    element.scrollTop = 40;
+    element.getBoundingClientRect = () => ({top: 0, height: 100} as DOMRect);
+    const paragraph = document.createElement("p");
+    paragraph.getBoundingClientRect = () => ({top: -40, height: 360} as DOMRect);
+    paragraph.append(document.createTextNode("Line 26"), document.createElement("br"), document.createElement("br"));
+    (paragraph.childNodes[2] as HTMLElement).getBoundingClientRect = () => ({top: breakTop, height: 20} as DOMRect);
+    element.append(paragraph);
+    const range = {collapsed: true, getClientRects: () => rangeRect.height ? [rangeRect] : [], getBoundingClientRect: () => rangeRect, endContainer: paragraph, endOffset: 2} as unknown as Range;
+    return {element, range};
+  };
+  it("scrolls the new line and its padding in when the range has no rectangle", () => {
+    const {element, range} = setup({top: 0, height: 0}, 94);
+    expect(composerRangeInView(element, range)).toBe(158 - 98);
+  });
+  it("uses the break's line when the range's rectangle is the one of the line before", () => {
+    const {element, range} = setup({top: 74, height: 20}, 94);
+    expect(composerRangeInView(element, range)).toBe(158 - 98);
+  });
+  it("uses the range's rectangle when no break is next to the caret", () => {
+    const {element, range} = setup({top: 94, height: 20}, 0);
+    (range as unknown as {endOffset: number}).endOffset = 1;
+    expect(composerRangeInView(element, range)).toBe(158 - 98);
+  });
+});
