@@ -76,7 +76,7 @@ test("bookmark updates optimistically, appears at rest and survives reload", asy
   await expect(marks(page, id)).toBeVisible();
 });
 
-test("a bookmark refusal restores the state and three quick presses leave the last intent in the room", async ({page, room, agent}, info) => {
+test("a bookmark refusal restores the state and shows its reason", async ({page, room, agent}, info) => {
   test.skip(info.project.name !== "desktop");
   const snap = await openRoom(page, room);
   const member = snap.caller.member_id!;
@@ -89,16 +89,24 @@ test("a bookmark refusal restores the state and three quick presses leave the la
   await expect(message(page, id).getByRole("status").filter({hasText: "Couldn't bookmark the message."})).toContainText(reason);
   await expect(bookmark(page, id)).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator(".tooltip-layer").filter({hasText: reason})).toBeVisible();
+});
 
+test("three quick bookmark presses leave the last intent in the room", async ({page, room, agent}, info) => {
+  test.skip(info.project.name !== "desktop");
+  const snap = await openRoom(page, room);
+  const member = snap.caller.member_id!;
+  const id = await seedMessage(room, agent.handle, snap.channels.find(row => row.global)!.id, member, "Bookmark last intent");
+  await message(page, id).hover();
+  const writesForMessage = (url: URL) => routeID(url, id);
   let release!: () => void;
   const held = new Promise<void>(done => { release = done; });
   const writes: string[] = [];
-  await page.route(refused, async route => {
+  await page.route(writesForMessage, async route => {
     writes.push(route.request().method());
     await held;
     await route.continue();
   });
-  const saved = page.waitForResponse(response => refused(new URL(response.url())));
+  const saved = page.waitForResponse(response => writesForMessage(new URL(response.url())));
   try {
     await bookmark(page, id).click();
     await expect.poll(() => writes).toEqual(["PUT"]);
@@ -188,7 +196,7 @@ test("deleting a channel removes its bookmark without a list read", async ({page
       {name: "bookmark-removal", description: ""}, handle, {"Idempotency-Key": "create-bookmark-removal-channel"});
     expect(channel.status).toBe(201);
     const id = await seedMessage(room, agent.handle, channel.body.id, member, "Bookmark in deleted channel");
-    await page.getByRole("button", {name: /bookmark-removal/}).click();
+    await page.getByRole("button", {name: "# bookmark-removal", exact: true}).click();
     const url = await bookmarkURL(page, member);
     url.pathname += `/${id}`;
     expect((await page.request.put(url.href, {headers})).status()).toBe(200);

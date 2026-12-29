@@ -118,7 +118,7 @@ test("message actions are direct, ordered controls and Copy message copies the f
   expect(labels).toEqual(["Add reaction", "Bookmark", "Reply", "Reply all", "Copy message"]);
   await expect(message.getByRole("button", {name: "Message actions"})).toHaveCount(0);
   await message.getByRole("button", {name: "Copy message"}).click();
-  await expect(message.locator(".actions-anchor").getByRole("status")).toHaveText("Message copied.");
+  await expect(message.locator(".actions-anchor").getByRole("status").filter({hasText: "Message copied."})).toHaveText("Message copied.");
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   expect(copied.endsWith("Please reply with ACCEPT or CHANGES.")).toBe(true);
   await message.getByRole("button", {name: "Reply", exact: true}).click();
