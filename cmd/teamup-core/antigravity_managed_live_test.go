@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/google/uuid"
 )
@@ -26,6 +27,9 @@ func TestLiveAntigravityManagedSmoke(t *testing.T) {
 	app := openAntigravityShortApp(t, "TEAMUP_RUN_ANTIGRAVITY_MANAGED_LIVE")
 	harness := newRuntimeHarness(t)
 	project := harness.newProject(t, "managed")
+	if !app.checkConversationGone(t, project, uuid.NewString()) {
+		t.FailNow()
+	}
 	processes := filepath.Join(harness.root, "agy-processes")
 	creates := filepath.Join(harness.root, "agy-creates.jsonl")
 	launcher := app.managedLauncher(t, harness.root, project, processes, creates)
@@ -133,7 +137,34 @@ func TestLiveAntigravityManagedSmoke(t *testing.T) {
 		t.Fatalf("worker reply after stop: %v", err)
 	}
 
-	harness.mustRun(t, project, "agent", "remove", memberID, "--conversation", "delete", "--yes", "--json")
+	remove := antigravityDecode[chat.WorkerCommand](t, harness.mustRun(t, project, "agent", "remove", memberID, "--conversation", "delete", "--yes", "--json"))
+	if remove.CommandID == "" || remove.MemberID != memberID || remove.Kind != "remove" {
+		t.Fatalf("unexpected remove receipt: %+v", remove)
+	}
+	t.Logf("remove command %s admitted at %s with state %s", remove.CommandID, remove.CreatedAt.Format(time.RFC3339Nano), remove.State)
+	antigravityWait(t, "native conversation deletion for "+remove.CommandID, 45*time.Second, func() bool {
+		page := antigravityDecode[chat.WorkerCommandPage](t, harness.mustRun(t, project, "agent", "history", memberID, "--limit", "10", "--json"))
+		for _, command := range page.Items {
+			if command.CommandID != remove.CommandID {
+				continue
+			}
+			switch command.State {
+			case "refused", "failed":
+				t.Fatalf("remove command %s %s: %s", command.CommandID, command.State, string(command.Result))
+			case "done":
+				var result struct {
+					Type         string `json:"type"`
+					Conversation string `json:"conversation"`
+				}
+				if err := json.Unmarshal(command.Result, &result); err != nil || result.Type != "remove" || result.Conversation != "deleted" {
+					t.Fatalf("remove command %s result = %s, want deleted", command.CommandID, command.Result)
+				}
+				t.Logf("remove command %s completed at %s with result %s", command.CommandID, time.Now().UTC().Format(time.RFC3339Nano), command.Result)
+				return true
+			}
+		}
+		return false
+	})
 	antigravityWait(t, "managed agent removed", 45*time.Second, func() bool {
 		member := readAgent()
 		return member.ID == "" || member.Membership == "dismissed"
