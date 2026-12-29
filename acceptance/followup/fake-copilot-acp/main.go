@@ -75,6 +75,14 @@ var configOptions = []map[string]any{{
 	"options":      []map[string]any{{"value": "https://agentclientprotocol.com/protocol/session-modes#agent", "name": "Agent", "description": "Default agent mode"}},
 }}
 
+// commands is what the app offers to typed input, in the shape of Copilot's
+// available_commands_update (name, description, and input.hint when it takes an argument).
+var commands = []map[string]any{
+	{"name": "session", "description": "Show information about the current session"},
+	{"name": "usage", "description": "Show session usage", "input": map[string]any{"hint": "[detail]"}},
+	{"name": "slow", "description": "A local command that takes a while"},
+}
+
 func update(session string, u map[string]any) {
 	emit(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": session, "update": u}})
 }
@@ -130,14 +138,14 @@ func main() {
 			set := readSet("conversations.json")
 			set[id] = req.Params.Cwd
 			writeSet("conversations.json", set)
-			update(id, map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": []any{}})
+			update(id, map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": commands})
 			reply(map[string]any{"sessionId": id, "models": models, "configOptions": configOptions})
 		case "session/load":
 			if _, ok := readSet("conversations.json")[req.Params.SessionID]; !ok {
 				emit(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32002, "message": "Resource not found: session " + req.Params.SessionID}})
 				continue
 			}
-			update(req.Params.SessionID, map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": []any{}})
+			update(req.Params.SessionID, map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": commands})
 			reply(map[string]any{"models": models, "configOptions": configOptions})
 		case "session/cancel":
 		case "session/prompt":
@@ -164,7 +172,31 @@ func main() {
 				chunk := func() {
 					update(session, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "OK"}})
 				}
+				typed := strings.TrimSpace(prompt)
+				text := func(s string) {
+					update(session, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": s}})
+				}
 				switch {
+				case strings.HasPrefix(typed, "/session") || strings.HasPrefix(typed, "/usage"):
+					// A local command: the answer streams as chunks, then the prompt ends; no history.
+					text("Session Info\n\n")
+					text("ID: " + session)
+					time.Sleep(300 * time.Millisecond)
+					finish("end_turn")
+				case strings.HasPrefix(typed, "/slow"):
+					time.Sleep(8 * time.Second)
+					text("Done slowly.")
+					finish("end_turn")
+				case strings.Contains(prompt, "(CT-LONG)"):
+					// A turn that stays open until the file release appears beside the app.
+					for {
+						if _, err := os.Stat(filepath.Join(dir, "release")); err == nil {
+							break
+						}
+						time.Sleep(50 * time.Millisecond)
+					}
+					chunk()
+					finish("end_turn")
 				case strings.Contains(prompt, "(CT-CANCELLED)"):
 					finish("cancelled")
 				case strings.Contains(prompt, "(CT-REFUSAL)"):
