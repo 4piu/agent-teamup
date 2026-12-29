@@ -5,13 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/4piu/agent-teamup/internal/settings"
 	"log"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/messagewire"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 // qaRoom is a room with an agent asker and the human answerer.
@@ -629,4 +630,56 @@ func TestQuestionBatchReplayRefusesUnsupportedResult(t *testing.T) {
 			assertCount(t, room.store.DB(), `SELECT count(*) FROM durable_events WHERE event_type='message.question_batch.updated'`, 1)
 		})
 	}
+}
+
+func TestDismissQuestionBatchClearsDeadlinesWithoutSending(t *testing.T) {
+	room := newQARoom(t)
+	channel, err := room.repo.CreateChannel(room.ctx, room.actor, "old-questions", "Old questions", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	answerer := mustAttachAgent(t, room.roomFixture, "answerer")
+	request := basicMessageRequest(room.roomFixture, "ask-before-archive", []string{answerer.Member.ID})
+	request.ChannelID = channel.ID
+	request.QuestionBatch = sampleBatch(answerer.Member.ID)
+	within := int64(time.Minute / time.Millisecond)
+	request.ReplyWithinMS = &within
+	sent, err := room.repo.SendMessage(room.ctx, room.askerActor, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := sent.Message.ID
+	db := room.store.DB()
+	assertCountArgs(t, db, `SELECT count(*) FROM message_receipts WHERE message_id=? AND open_reply_by_us IS NOT NULL`, 1, id)
+	if _, err := room.repo.ArchiveChannel(room.ctx, room.actor, channel.ID, channel.Revision); err != nil {
+		t.Fatal(err)
+	}
+
+	actor := ActorFromSession(answerer.Issued.Session)
+	room.repo.deletingChannels[channel.ID] = struct{}{}
+	if _, err := room.repo.DismissQuestionBatch(room.ctx, actor, id, "dismiss"); !errors.Is(err, ErrChannelBusy) {
+		t.Fatalf("dismiss during deletion: %v", err)
+	}
+	delete(room.repo.deletingChannels, channel.ID)
+
+	var messageCount int
+	if err := db.QueryRow(`SELECT count(*) FROM messages`).Scan(&messageCount); err != nil {
+		t.Fatal(err)
+	}
+	result, err := room.repo.DismissQuestionBatch(room.ctx, actor, id, "dismiss")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.State != QuestionBatchDismissed || result.ReplyMessageID != "" || result.ReplyStatus != "" {
+		t.Fatalf("dismiss result = %+v", result)
+	}
+	assertCountArgs(t, db, `SELECT count(*) FROM durable_events WHERE event_type='message.question_batch.updated' AND affected_entity_id=?`, 1, id)
+	assertCountArgs(t, db, `SELECT count(*) FROM question_batches WHERE message_id=? AND closed_by_member_id=? AND closed_sequence=? AND closed_at_us=?`, 1,
+		id, answerer.Member.ID, result.Sequence, room.clock.Now().UnixMicro())
+	assertCountArgs(t, db, `SELECT count(*) FROM message_receipts WHERE message_id=? AND open_reply_by_us IS NOT NULL`, 0, id)
+	room.clock.Advance(time.Minute)
+	if err := room.repo.ReconcileReplyDeadlines(room.ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(t, db, `SELECT count(*) FROM messages`, messageCount)
 }

@@ -178,7 +178,7 @@ func TestQuestionBatchHTTPInactiveAskerIsInternalError(t *testing.T) {
 func TestQuestionBatchResultSchemaRequiresReplyExactlyWhenAnswered(t *testing.T) {
 	schema := compileContractSchema(t, "/components/schemas/QuestionBatchResult")
 	base := map[string]any{"message_id": "msg_00000000000000000000000000", "sequence": float64(1)}
-	for _, state := range []string{"answered", "withdrawn"} {
+	for _, state := range []string{"answered", "withdrawn", "dismissed"} {
 		for _, status := range []bool{false, true} {
 			for _, reply := range []bool{false, true} {
 				value := map[string]any{}
@@ -192,7 +192,7 @@ func TestQuestionBatchResultSchemaRequiresReplyExactlyWhenAnswered(t *testing.T)
 				if reply {
 					value["reply_message_id"] = "msg_00000000000000000000000004"
 				}
-				valid := state == "answered" && status && reply || state == "withdrawn" && !status && !reply
+				valid := state == "answered" && status && reply || state != "answered" && !status && !reply
 				if err := schema.Validate(value); (err == nil) != valid {
 					t.Errorf("%v: valid=%v, error=%v", value, valid, err)
 				}
@@ -204,5 +204,50 @@ func TestQuestionBatchResultSchemaRequiresReplyExactlyWhenAnswered(t *testing.T)
 		if err := schema.Validate(value); err == nil {
 			t.Errorf("accepted reply ID %v", reply)
 		}
+	}
+}
+
+func TestQuestionBatchHTTPDismiss(t *testing.T) {
+	f := newMailboxAPIFixture(t)
+	sent := askBatchHTTP(t, f, "ask-to-dismiss", qaBatchJSON(f))
+	base := "/v1/messages/" + sent.Message.ID + "/question-batch:"
+	post := func(action, body, key, handle string) (int, string) {
+		r := f.api.request(http.MethodPost, base+action, body, handle, map[string]string{"Idempotency-Key": key})
+		return r.Code, r.Body.String()
+	}
+	if code, body := post("dismiss", "{}", "dismiss-asker", f.agentHandle); code != http.StatusForbidden {
+		t.Fatalf("asker dismiss = %d %s", code, body)
+	}
+	if code, body := post("dismiss", "null", "dismiss-null", f.operator); code != http.StatusBadRequest {
+		t.Fatalf("dismiss with null body = %d %s", code, body)
+	}
+	code, body := post("dismiss", "{}", "dismiss", f.operator)
+	if code != http.StatusOK || !strings.Contains(body, `"state":"dismissed"`) {
+		t.Fatalf("dismiss = %d %s", code, body)
+	}
+	assertContractSchema(t, "/components/schemas/QuestionBatchResult", []byte(body))
+	if code, replay := post("dismiss", "{}", "dismiss", f.operator); code != http.StatusOK || replay != body {
+		t.Fatalf("dismiss replay = %d %s, want %s", code, replay, body)
+	}
+	for _, change := range []struct{ action, body, handle string }{
+		{"dismiss", "{}", f.operator},
+		{"withdraw", "{}", f.agentHandle},
+		{"submit", `{"answers":[{"question_id":"q1","choice_ids":["a"]},{"question_id":"q2","text":"Yes"}]}`, f.operator},
+	} {
+		code, body := post(change.action, change.body, "after-dismiss", change.handle)
+		if code != http.StatusConflict || !strings.Contains(body, `"code":"question_batch_closed"`) ||
+			!strings.Contains(body, `"state":"dismissed"`) {
+			t.Fatalf("%s after dismiss = %d %s", change.action, code, body)
+		}
+		assertContractSchema(t, "/components/schemas/Error", []byte(body))
+	}
+	for _, state := range []string{"open", "answered", "dismissed"} {
+		queue := f.api.request(http.MethodGet, "/v1/members/"+f.humanID+"/question-batches?state="+state, "", f.operator, nil)
+		body := queue.Body.String()
+		if queue.Code != http.StatusOK || strings.Contains(body, sent.Message.ID) != (state == "dismissed") ||
+			strings.Contains(body, `"total":null`) != (state != "open") {
+			t.Fatalf("%s queue = %d %s", state, queue.Code, body)
+		}
+		assertContractSchema(t, "/components/schemas/QuestionBatchPage", queue.Body.Bytes())
 	}
 }

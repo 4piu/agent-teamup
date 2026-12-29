@@ -342,7 +342,8 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/messages/{message_id}/reactions", server.authenticatedNoQuery(server.removeReaction))
 	mux.HandleFunc("GET /v1/messages/{message_id}/reactions", server.roomReadAuthenticated(server.listReactions))
 	mux.HandleFunc("POST /v1/messages/{message_id}/question-batch:submit", server.authenticatedNoQuery(server.submitQuestionBatch))
-	mux.HandleFunc("POST /v1/messages/{message_id}/question-batch:withdraw", server.authenticatedNoQuery(server.withdrawQuestionBatch))
+	mux.HandleFunc("POST /v1/messages/{message_id}/question-batch:withdraw", server.authenticatedNoQuery(closeQuestionBatch("withdraw", server.repository.WithdrawQuestionBatch)))
+	mux.HandleFunc("POST /v1/messages/{message_id}/question-batch:dismiss", server.authenticatedNoQuery(closeQuestionBatch("dismiss", server.repository.DismissQuestionBatch)))
 	mux.HandleFunc("GET /v1/members/{member_id}/question-batches", server.authenticated(server.listQuestionBatches))
 	mux.HandleFunc("GET /v1/members/{member_id}/client-record", server.authenticatedNoQuery(server.getClientRecord))
 	mux.HandleFunc("PUT /v1/members/{member_id}/client-record", server.authenticatedNoQuery(server.putClientRecord))
@@ -399,7 +400,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 		"/v1/channels/{channel_id}/instructions", "/v1/messages", "/v1/bridge/messages", "/v1/messages/{message_id}",
 		"/v1/messages:batch-get",
 		"/v1/messages/{message_id}/reactions", "/v1/messages/{message_id}/question-batch:submit",
-		"/v1/messages/{message_id}/question-batch:withdraw", "/v1/members/{member_id}/question-batches",
+		"/v1/messages/{message_id}/question-batch:withdraw", "/v1/messages/{message_id}/question-batch:dismiss", "/v1/members/{member_id}/question-batches",
 		"/v1/messages/{message_id}/deliveries", "/v1/deliveries", "/v1/deliveries/{delivery_id}",
 		"/v1/members/{member_id}/queue:clear", "/v1/members/{member_id}/limit-retry",
 		"/v1/session/delivery-inputs:start", "/v1/delivery-inputs/{input_id}/messages", "/v1/delivery-inputs/{input_action}",

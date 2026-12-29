@@ -2,8 +2,10 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -46,29 +48,30 @@ func (server *Server) submitQuestionBatch(writer http.ResponseWriter, request *h
 	writeJSON(writer, http.StatusOK, questionBatchResultDocument(result))
 }
 
-// withdrawQuestionBatch closes the asker's open batch. Its body is exactly {}.
-func (server *Server) withdrawQuestionBatch(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
-	key, err := idempotencyKey(request.Header)
-	if err != nil {
-		writeError(writer, invalidRequest(err))
-		return
+func closeQuestionBatch(action string, closeBatch func(context.Context, chat.Actor, string, string) (chat.QuestionBatchResult, error)) authenticatedHandler {
+	return func(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
+		key, err := idempotencyKey(request.Header)
+		if err != nil {
+			writeError(writer, invalidRequest(err))
+			return
+		}
+		// The body is exactly {}: a pointer tells null apart from an object.
+		var body *struct{}
+		if err := decodeStrictLimit(request, &body, maxRequestBodyBytes); err != nil {
+			writeError(writer, invalidRequest(err))
+			return
+		}
+		if body == nil {
+			writeError(writer, invalidRequest(fmt.Errorf("%s body must be {}", action)))
+			return
+		}
+		result, err := closeBatch(request.Context(), actor, request.PathValue("message_id"), key)
+		if err != nil {
+			writeError(writer, mapError(err))
+			return
+		}
+		writeJSON(writer, http.StatusOK, questionBatchResultDocument(result))
 	}
-	// The body is exactly {}: a pointer tells null apart from an object.
-	var body *struct{}
-	if err := decodeStrictLimit(request, &body, maxRequestBodyBytes); err != nil {
-		writeError(writer, invalidRequest(err))
-		return
-	}
-	if body == nil {
-		writeError(writer, invalidRequest(errors.New("withdraw body must be {}")))
-		return
-	}
-	result, err := server.repository.WithdrawQuestionBatch(request.Context(), actor, request.PathValue("message_id"), key)
-	if err != nil {
-		writeError(writer, mapError(err))
-		return
-	}
-	writeJSON(writer, http.StatusOK, questionBatchResultDocument(result))
 }
 
 func questionBatchResultDocument(result chat.QuestionBatchResult) map[string]any {

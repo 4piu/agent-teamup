@@ -13,9 +13,8 @@ type deadlineItem struct {
 	replyBy                                int64
 }
 
-// An open deadline is a receipt whose open_reply_by_us is set;
-// it is cleared when the receipt leaves "open", so the set never grows with
-// closed deadlines.
+// Deadline passes and idle reminders read open_reply_by_us. Withdrawal and
+// dismissal clear it on every receipt for the batch in the closing transaction.
 const replyDeadlineDueQuery = `SELECT e.message_id,e.member_id,m.sender_member_id,m.content_text,e.open_reply_by_us FROM message_receipts e INDEXED BY message_receipts_open_deadline JOIN messages m ON m.message_id=e.message_id WHERE e.owes_reply=1 AND e.open_reply_by_us IS NOT NULL AND e.open_reply_by_us<=? AND NOT EXISTS(SELECT 1 FROM channel_deletions cd WHERE cd.channel_id=m.channel_id) ORDER BY e.open_reply_by_us,e.message_id,e.member_id`
 const replyDeadlineMinQuery = `SELECT min(open_reply_by_us) FROM message_receipts e WHERE owes_reply=1 AND open_reply_by_us IS NOT NULL AND NOT EXISTS(SELECT 1 FROM channel_deletions cd WHERE cd.channel_id=e.channel_id)`
 

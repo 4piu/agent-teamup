@@ -332,3 +332,18 @@ func TestRenderQuestionBatchPageOmitsTheTotalWhenNotCounted(t *testing.T) {
 		t.Fatalf("answered page = %q, %v", got.Text, err)
 	}
 }
+
+func TestQuestionBatchesListsDismissedSets(t *testing.T) {
+	message := questionMessage("msg_q", 7, "dismissed")
+	batch := message["question_batch"].(map[string]any)
+	batch["closed_by_member_id"] = "mem_self"
+	batch["closed_at"] = "2026-10-15T10:00:00Z"
+	room := &questionRoom{page: map[string]any{
+		"items": []map[string]any{message}, "next_after_sequence": 7, "has_more": false, "total": nil,
+	}}
+	got, err := ExecuteQuestionBatchTool(context.Background(), room, ToolQuestionBatches,
+		[]byte(`{"state":"dismissed"}`), renderTestPresentation())
+	if err != nil || !strings.Contains(got.Text, "Dismissed by you.") {
+		t.Fatalf("dismissed question list = %q, %v", got.Text, err)
+	}
+}

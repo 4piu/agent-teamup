@@ -126,7 +126,7 @@ type ReactionSummary struct {
 }
 
 // QuestionBatch is a message's immutable questions for one answerer and
-// their state. Every field is present: answers, reply_status and
+// their state (open, answered, withdrawn or dismissed). Every field is present: answers, reply_status and
 // reply_message_id are null unless answered; closed_by_member_id and
 // closed_at are null while open. Sequence is the event sequence of the
 // batch's last change; a client keeps the copy with the higher one.

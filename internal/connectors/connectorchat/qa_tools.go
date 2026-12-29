@@ -24,7 +24,7 @@ var QuestionBatchTools = []string{ToolQuestionBatchSubmit, ToolQuestionBatchWith
 var questionBatchDescriptions = map[string]string{
 	ToolQuestionBatchSubmit:   "Answer a Teamup question batch addressed to you, all at once: one answer per question, each with the chosen choice IDs and/or custom text, using the IDs shown with the questions; each is a JSON string in brackets, like [\"q1\"], so pass \"q1\". This saves your answers, closes the batch as answered and sends the asker one ordinary reply. It cannot be changed afterwards. Reuse the exact idempotency_key and answers after an uncertain response.",
 	ToolQuestionBatchWithdraw: "Withdraw a question batch you asked that is still open. Nothing is sent. It cannot be reopened; ask again with a new message. Reuse the exact idempotency_key after an uncertain response.",
-	ToolQuestionBatches:       "List the question batches waiting for your answer, oldest first (state open by default; answered and withdrawn are for reference). Follow the returned after_sequence for more. Answer with question_batch_submit.",
+	ToolQuestionBatches:       "List the question batches waiting for your answer, oldest first (state open by default; answered, withdrawn and dismissed are for reference). Follow the returned after_sequence for more. Answer with question_batch_submit.",
 }
 
 // QuestionBatchToolDescription returns the model-facing description of one
@@ -121,7 +121,7 @@ type QuestionBatchWithdrawInput struct {
 }
 
 type QuestionBatchesRequest struct {
-	State         string `json:"state,omitempty" jsonschema:"open (default), answered or withdrawn"`
+	State         string `json:"state,omitempty" jsonschema:"open (default), answered, withdrawn or dismissed"`
 	AfterSequence int64  `json:"after_sequence,omitempty" jsonschema:"continue after this accepted_sequence, as returned"`
 	Limit         int    `json:"limit,omitempty" jsonschema:"items per page, 1 to 100; the result budget may present fewer"`
 }
@@ -179,9 +179,9 @@ func ValidateQuestionBatchTool(method string, raw []byte) error {
 			return err
 		}
 		switch input.State {
-		case "", "open", "answered", "withdrawn":
+		case "", "open", "answered", "withdrawn", "dismissed":
 		default:
-			return errors.New("state must be open, answered or withdrawn")
+			return errors.New("state must be open, answered, withdrawn or dismissed")
 		}
 		if input.AfterSequence < 0 || input.Limit < 0 || input.Limit > 100 {
 			return errors.New("after_sequence must not be negative and limit must be 1 to 100")
@@ -253,7 +253,7 @@ type QuestionBatchPage struct {
 	Items             []map[string]any `json:"items"`
 	NextAfterSequence int64            `json:"next_after_sequence"`
 	HasMore           bool             `json:"has_more"`
-	// Total counts the open batches; it is null for answered and withdrawn.
+	// Total counts the open batches; it is null unless the state is open.
 	Total *int64 `json:"total"`
 }
 
@@ -419,6 +419,8 @@ func writeRenderedQuestionBatch(text *strings.Builder, message *renderMessage, l
 		fmt.Fprintf(text, "Answered by %s%s; reply %s.\n", name(batch.ClosedByMemberID), when, batch.ReplyMessageID)
 	case "withdrawn":
 		fmt.Fprintf(text, "Withdrawn by %s.\n", name(batch.ClosedByMemberID))
+	case "dismissed":
+		fmt.Fprintf(text, "Dismissed by %s.\n", name(batch.ClosedByMemberID))
 	}
 }
 
@@ -455,7 +457,7 @@ func QuestionBatchToolSchema(tool string) map[string]any {
 	case ToolQuestionBatchWithdraw:
 		return object(map[string]any{"message_id": text, "idempotency_key": key}, "message_id", "idempotency_key")
 	default:
-		return object(map[string]any{"state": map[string]any{"type": "string", "enum": []string{"open", "answered", "withdrawn"}},
+		return object(map[string]any{"state": map[string]any{"type": "string", "enum": []string{"open", "answered", "withdrawn", "dismissed"}},
 			"after_sequence": map[string]any{"type": "integer", "minimum": 0},
 			"limit":          map[string]any{"type": "integer", "minimum": 1, "maximum": 100}})
 	}

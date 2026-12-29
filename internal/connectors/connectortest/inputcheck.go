@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -227,6 +228,13 @@ func AssertSchemaMap(t *testing.T, schemas map[string]map[string]any) {
 		enum, _ := p["enum"].([]any)
 		if len(enum) != 2 || !((enum[0] == "text/plain" && enum[1] == "text/markdown") || (enum[0] == "text/markdown" && enum[1] == "text/plain")) {
 			t.Errorf("send: format enum = %v, want text/plain and text/markdown", p["enum"])
+		}
+	}
+	if p := property("question_batches", "state"); p != nil {
+		enum, _ := p["enum"].([]any)
+		want := []any{"open", "answered", "withdrawn", "dismissed"}
+		if !slices.Equal(enum, want) {
+			t.Errorf("question_batches: state enum = %v, want %v", p["enum"], want)
 		}
 	}
 	if p := property("question_batch_submit", "answers"); p != nil {

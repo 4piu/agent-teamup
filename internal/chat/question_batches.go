@@ -23,16 +23,18 @@ const (
 	QuestionBatchOpen      = "open"
 	QuestionBatchAnswered  = "answered"
 	QuestionBatchWithdrawn = "withdrawn"
+	QuestionBatchDismissed = "dismissed"
 
 	QuestionBatchSubmit   = "question_batch.submit"
 	QuestionBatchWithdraw = "question_batch.withdraw"
+	QuestionBatchDismiss  = "question_batch.dismiss"
 
 	// ReplySent records that an answered batch admitted its generated reply.
 	ReplySent = "sent"
 )
 
-// ErrQuestionBatchClosed refuses any change to an answered or withdrawn
-// batch. QuestionBatchClosedError carries its current state.
+// ErrQuestionBatchClosed refuses changes to a closed batch.
+// QuestionBatchClosedError carries its current state.
 var ErrQuestionBatchClosed = errors.New("question batch is closed")
 
 type QuestionBatchClosedError struct {
@@ -98,7 +100,7 @@ type QuestionBatchAnswer struct {
 	ClosedByMemberID string
 }
 
-// QuestionBatchResult is the outcome of a submit or withdraw. A replay
+// QuestionBatchResult is the outcome of a submit, withdraw or dismiss. A replay
 // returns the recorded result.
 type QuestionBatchResult struct {
 	MessageID      string `json:"message_id"`
@@ -130,8 +132,8 @@ type QuestionBatchPage struct {
 	// sequence, or the request's BeforeSequence when none is listed.
 	NextBeforeSequence int64
 	HasMore            bool
-	// Total counts the answerer's open batches. It is nil for the answered and
-	// withdrawn sets, which grow with history and are never counted.
+	// Total counts the answerer's open batches. It is nil for the closed
+	// states, which grow with history and are never counted.
 	Total *int64
 }
 
@@ -387,6 +389,11 @@ func (r *Repository) WithdrawQuestionBatch(ctx context.Context, actor Actor, mes
 	return r.closeQuestionBatch(ctx, actor, QuestionBatchWithdraw, messageID, key, nil)
 }
 
+// DismissQuestionBatch closes the answerer's open batch without a reply.
+func (r *Repository) DismissQuestionBatch(ctx context.Context, actor Actor, messageID, key string) (QuestionBatchResult, error) {
+	return r.closeQuestionBatch(ctx, actor, QuestionBatchDismiss, messageID, key, nil)
+}
+
 func (r *Repository) closeQuestionBatch(ctx context.Context, actor Actor, operation, messageID, key string, answers []QuestionAnswer) (QuestionBatchResult, error) {
 	if err := identity.Validate(messageID, "msg"); err != nil {
 		return QuestionBatchResult{}, ErrNotFound
@@ -434,7 +441,7 @@ func (r *Repository) closeQuestionBatch(ctx context.Context, actor Actor, operat
 JOIN channels c ON c.channel_id = m.channel_id WHERE m.message_id = ?`, messageID).Scan(&askerID, &channelID, &channelStatus); err != nil {
 			return fmt.Errorf("read question batch message: %w", err)
 		}
-		if operation == QuestionBatchSubmit && member.ID != batch.AnswererMemberID ||
+		if operation != QuestionBatchWithdraw && member.ID != batch.AnswererMemberID ||
 			operation == QuestionBatchWithdraw && member.ID != askerID {
 			return ErrForbidden
 		}
@@ -446,20 +453,24 @@ JOIN channels c ON c.channel_id = m.channel_id WHERE m.message_id = ?`, messageI
 		}
 		now := r.now()
 		result = QuestionBatchResult{MessageID: messageID}
-		if operation == QuestionBatchWithdraw {
+		if operation != QuestionBatchSubmit {
+			state := QuestionBatchWithdrawn
+			if operation == QuestionBatchDismiss {
+				state = QuestionBatchDismissed
+			}
 			sequence, err := r.appendEventSequence(ctx, tx, actor, "message.question_batch.updated", "message", messageID, nil)
 			if err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE question_batches SET state = 'withdrawn',
+			if _, err := tx.ExecContext(ctx, `UPDATE question_batches SET state = ?,
 closed_sequence = ?, closed_by_member_id = ?, closed_at_us = ? WHERE message_id = ? AND state = 'open'`,
-				sequence, member.ID, now.UnixMicro(), messageID); err != nil {
-				return fmt.Errorf("withdraw question batch: %w", err)
+				state, sequence, member.ID, now.UnixMicro(), messageID); err != nil {
+				return fmt.Errorf("close question batch as %s: %w", state, err)
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE message_receipts SET open_reply_by_us=NULL WHERE message_id=?`, messageID); err != nil {
-				return fmt.Errorf("close withdrawn deadlines: %w", err)
+				return fmt.Errorf("clear closed question batch deadlines: %w", err)
 			}
-			result.State, result.Sequence = QuestionBatchWithdrawn, sequence
+			result.State, result.Sequence = state, sequence
 		} else {
 			if channelStatus != "active" {
 				return ErrChannelArchived
@@ -644,9 +655,9 @@ func (r *Repository) ListQuestionBatches(ctx context.Context, filter QuestionBat
 		filter.State = QuestionBatchOpen
 	}
 	switch filter.State {
-	case QuestionBatchOpen, QuestionBatchAnswered, QuestionBatchWithdrawn:
+	case QuestionBatchOpen, QuestionBatchAnswered, QuestionBatchWithdrawn, QuestionBatchDismissed:
 	default:
-		return QuestionBatchPage{}, fmt.Errorf("%w: state must be open, answered or withdrawn", ErrInvalidRequest)
+		return QuestionBatchPage{}, fmt.Errorf("%w: state must be open, answered, withdrawn or dismissed", ErrInvalidRequest)
 	}
 	if filter.AfterSequence < 0 {
 		return QuestionBatchPage{}, fmt.Errorf("%w: after_sequence must not be negative", ErrInvalidRequest)
