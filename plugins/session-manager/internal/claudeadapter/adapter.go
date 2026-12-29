@@ -384,6 +384,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 		return nil, err
 	}
 	a.native, a.subject, a.events, a.cancel, a.eventsDone = n, l.Subject, events, cancel, eventsDone
+	l.ReportOwnedProcess(n)
 	return events, nil
 }
 func (a *Adapter) Attach(ctx context.Context, l adapter.Launch) (<-chan adapter.Event, error) {

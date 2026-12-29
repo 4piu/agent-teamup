@@ -50,3 +50,26 @@ func peerUID(connection *net.UnixConn) (uint32, error) {
 	}
 	return credential.Uid, nil
 }
+
+func AcceptedPeerProcess(connection net.Conn) ProcessIdentity {
+	peer, ok := connection.(*net.UnixConn)
+	if !ok {
+		return ProcessIdentity{}
+	}
+	raw, err := peer.SyscallConn()
+	if err != nil {
+		return ProcessIdentity{}
+	}
+	var pid int
+	var readErr error
+	if err := raw.Control(func(fd uintptr) {
+		pid, readErr = unix.GetsockoptInt(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERPID)
+	}); err != nil || readErr != nil {
+		return ProcessIdentity{}
+	}
+	identity, err := IdentifyProcess(pid)
+	if err != nil {
+		return ProcessIdentity{}
+	}
+	return identity
+}

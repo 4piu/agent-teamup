@@ -540,9 +540,17 @@ components:
     WorkerReport:
       type: object
       additionalProperties: false
-      required: [adapter, state, sub_state, reason, model, effort, context, limits, resumes_at, recovering_since]
+      required: [adapter, state, sub_state, reason, model, effort, context, limits, resumes_at, recovering_since, app_process]
       allOf: [{"if":{"properties":{"state":{"const":"running"}}},"then":{"properties":{"sub_state":{"enum":["idle","busy"]}}},"else":{"properties":{"sub_state":{"type":"null"}}}},{"if":{"properties":{"state":{"const":"limited"}},"required":["state"]},"then":{"properties":{"resumes_at":{"type":["string","null"],"format":"date-time"},"sub_state":{"type":"null"}}},"else":{"properties":{"resumes_at":{"type":"null"}}}}]
       properties:
+        app_process:
+          description: Private to the room. Null when the worker's app is not running.
+          type: [object, "null"]
+          additionalProperties: false
+          required: [pid, started]
+          properties:
+            pid: {type: integer, minimum: 1}
+            started: {type: string, pattern: '^[0-9]+$', description: Operating system process start value in decimal.}
         adapter: {$ref: '#/components/schemas/AdapterID'}
         state: {type: string, enum: [starting, running, recovering, limited, stopped, needs_you]}
         sub_state: {type: [string, "null"], enum: [idle, busy, null], description: Only with running}

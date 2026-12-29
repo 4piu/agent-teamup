@@ -314,6 +314,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 		return nil, nativeMessage(endedWith(ctx, n, err))
 	}
 	a.native, a.subject, a.events, a.cancel, a.relayDone = n, l.Subject, events, cancel, relayDone
+	l.ReportOwnedProcess(n)
 	a.mu.Lock()
 	a.activeTurn = ""
 	a.requests = nil

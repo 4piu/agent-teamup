@@ -241,6 +241,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (_ <-chan adapter
 	}
 	done := make(chan struct{})
 	a.native, a.subject, a.model, a.busy, a.frames = n, l.Subject, model, false, frames
+	l.ReportOwnedProcess(n)
 	a.events, a.publish, a.cancel, a.observerDone, a.relayDone = events, publish, cancel, done, relayDone
 	publish(adapter.Event{Kind: adapter.Idle})
 	// Live frames that arrived before this point follow the Idle, in order.

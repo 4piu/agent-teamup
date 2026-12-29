@@ -17,6 +17,8 @@ import (
 
 const sid = "ses_0123456789abcdefghijklmnop"
 
+func (*fakeNative) ProcessID() int { return 42 }
+
 type fakeNative struct {
 	done                                        chan struct{}
 	once                                        sync.Once
@@ -242,11 +244,17 @@ func TestStartReadinessAndClassification(t *testing.T) {
 		f.active = true
 		f.session.Model = nil
 		a := fakeAdapter(t, f)
-		es, err := a.Start(context.Background(), launch())
+		var appPID int
+		l := launch()
+		l.ReportProcess = func(pid int) { appPID = pid }
+		es, err := a.Start(context.Background(), l)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer a.Stop(context.Background(), launch().Subject)
+		if appPID != 42 {
+			t.Fatalf("owned process PID = %d", appPID)
+		}
 		event(t, es, adapter.Busy)
 		if f.switches != 1 {
 			t.Fatal(f.switches)

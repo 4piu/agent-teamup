@@ -34,29 +34,35 @@ func (server *Server) listPlugins(writer http.ResponseWriter, request *http.Requ
 		writePluginAdministrationUnavailable(writer)
 		return
 	}
-	statuses, err := server.pluginAdministration.Statuses(request.Context())
+	statuses, err := server.pluginStatuses(request.Context())
 	if err != nil {
 		writeError(writer, mapPluginError(err))
 		return
 	}
-	// Disabled enablement tombstones preserve service identity for reinstall;
-	// they are not installed plugins and leave this list after removal.
-	if server.pluginPackages != nil {
-		installed := make([]plugins.PluginStatus, 0, len(statuses))
-		for _, status := range statuses {
-			_, err := server.pluginPackages.registry.Get(request.Context(), status.PluginID)
-			if !status.Enabled && errors.Is(err, plugins.ErrRegistrationNotFound) {
-				continue
-			}
-			if err != nil && !errors.Is(err, plugins.ErrRegistrationNotFound) {
-				writeError(writer, mapPluginError(err))
-				return
-			}
-			installed = append(installed, status)
-		}
-		statuses = installed
-	}
 	writeJSON(writer, http.StatusOK, map[string]any{"plugins": statuses})
+}
+
+func (server *Server) pluginStatuses(ctx context.Context) ([]plugins.PluginStatus, error) {
+	if server.pluginAdministration == nil {
+		return nil, nil
+	}
+	statuses, err := server.pluginAdministration.Statuses(ctx)
+	if err != nil || server.pluginPackages == nil {
+		return statuses, err
+	}
+	// Disabled enablement tombstones preserve identity, but aren't installed plugins.
+	installed := make([]plugins.PluginStatus, 0, len(statuses))
+	for _, status := range statuses {
+		_, err := server.pluginPackages.registry.Get(ctx, status.PluginID)
+		if !status.Enabled && errors.Is(err, plugins.ErrRegistrationNotFound) {
+			continue
+		}
+		if err != nil && !errors.Is(err, plugins.ErrRegistrationNotFound) {
+			return nil, err
+		}
+		installed = append(installed, status)
+	}
+	return installed, nil
 }
 
 func (server *Server) getPlugin(writer http.ResponseWriter, request *http.Request, snapshot session.Session, _ chatActor) {

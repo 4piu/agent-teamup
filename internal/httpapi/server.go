@@ -85,6 +85,7 @@ func (DenyAgentBootstrap) AdmitAgentEnrollment(context.Context, AgentBootstrapRe
 }
 
 type Config struct {
+	WebUIProcessID func() int
 	// Profiling is set when the server process starts with profiling enabled.
 	Profiling            bool
 	Repository           *chat.Repository
@@ -118,6 +119,8 @@ type Config struct {
 }
 
 type Server struct {
+	webUIProcessID        func() int
+	resourceState         resourceState
 	profiling             bool
 	profileContext        context.Context
 	profileCancel         context.CancelFunc
@@ -203,7 +206,8 @@ func New(config Config) (*Server, error) {
 	streamsIdle := make(chan struct{})
 	close(streamsIdle)
 	return &Server{
-		profiling: config.Profiling, profileContext: profileContext, profileCancel: profileCancel,
+		webUIProcessID: config.WebUIProcessID,
+		profiling:      config.Profiling, profileContext: profileContext, profileCancel: profileCancel,
 		repository: config.Repository, agentBootstrap: config.AgentBootstrap,
 		pluginAdministration:  config.PluginAdministration,
 		pluginPackages:        config.PluginPackages,
@@ -349,6 +353,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("POST /v1/members/{member_id}/inbox:seen-through", server.authenticatedFinishNoQuery(server.markInboxSeenThrough))
 	mux.HandleFunc("POST /v1/members/{member_id}/inbox:seen", server.authenticatedFinishNoQuery(server.markInboxSeen))
 	mux.HandleFunc("GET /v1/project", server.roomReadAuthenticatedNoQuery(server.getProject))
+	mux.HandleFunc("GET /v1/diagnostics/resources", server.authenticatedNoQuery(server.resourceDiagnostics))
 	mux.HandleFunc("GET /v1/diagnostics/storage", server.authenticatedNoQuery(server.storageDiagnostics))
 	mux.HandleFunc("GET /v1/diagnostics/profiles/{kind}", server.roomReadAuthenticated(server.profile))
 	mux.HandleFunc("POST /v1/backup", server.authenticatedNoQuery(server.createBackup))
@@ -402,7 +407,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 		"/v1/members/{member_id}/client-record", "/v1/members/{member_id}/messages", "/v1/members/{member_id}/messages:summary",
 		"/v1/project", "/v1/snapshot", "/v1/session/agent-status", "/v1/session/human-status", "/v1/session/human-activity", "/v1/events",
 		"/v1/attachments", "/v1/attachments/{attachment_id}",
-		"/v1/plugin-packages", "/v1/plugin-packages/{package_id}", "/v1/backup", "/v1/diagnostics/storage", "/v1/diagnostics/profiles/{kind}", "/v1/plugin-releases", "/v1/plugin-releases:install", "/v1/plugins", "/v1/plugins/{plugin_id}", "/v1/plugins/{plugin_id}/enablement",
+		"/v1/plugin-packages", "/v1/plugin-packages/{package_id}", "/v1/backup", "/v1/diagnostics/storage", "/v1/diagnostics/resources", "/v1/diagnostics/profiles/{kind}", "/v1/plugin-releases", "/v1/plugin-releases:install", "/v1/plugins", "/v1/plugins/{plugin_id}", "/v1/plugins/{plugin_id}/enablement",
 		"/v1/services", "/v1/services/{service_id}",
 		"/v1/services/{service_id}/commands", "/v1/services/{service_id}/changes", "/v1/service-commands", "/v1/service-commands/{command_id}",
 		"/v1/service-commands:claim", "/v1/activity",
@@ -589,6 +594,7 @@ func (server *Server) authenticated(next authenticatedHandler) http.HandlerFunc 
 			writeError(writer, mapError(err))
 			return
 		}
+		server.observeOperatorPeer(request, snapshot)
 		setExpiryHeader(writer, snapshot)
 		next(writer, request, snapshot, chat.ActorFromSession(snapshot))
 	}
@@ -618,6 +624,7 @@ func (server *Server) roomReadAuthenticated(next authenticatedHandler) http.Hand
 		}
 		roomSession, roomErr := server.repository.Heartbeat(request.Context(), credential)
 		if roomErr == nil {
+			server.observeOperatorPeer(request, roomSession)
 			setExpiryHeader(writer, roomSession)
 			next(writer, request, roomSession, chat.ActorFromSession(roomSession))
 			return
@@ -662,6 +669,7 @@ func (server *Server) authenticatedFinish(next authenticatedHandler) http.Handle
 		if server.ready() {
 			snapshot, err = server.repository.Heartbeat(request.Context(), credential)
 			if err == nil {
+				server.observeOperatorPeer(request, snapshot)
 				setExpiryHeader(writer, snapshot)
 				next(writer, request, snapshot, chat.ActorFromSession(snapshot))
 				return
@@ -682,6 +690,7 @@ func (server *Server) authenticatedFinish(next authenticatedHandler) http.Handle
 			writeError(writer, mapError(err))
 			return
 		}
+		server.observeOperatorPeer(request, snapshot)
 		setExpiryHeader(writer, snapshot)
 		next(writer, request, snapshot, chat.ActorFromSession(snapshot))
 	}
@@ -795,6 +804,7 @@ func (server *Server) operatorBootstrap(writer http.ResponseWriter, request *htt
 		document := memberToDocument(member)
 		response.Member = &document
 	}
+	server.observeOperatorPeer(request, issued.Session)
 	server.onPresenceChanged()
 	writeJSON(writer, http.StatusCreated, response)
 }
@@ -988,6 +998,7 @@ func (server *Server) heartbeat(writer http.ResponseWriter, request *http.Reques
 		writeError(writer, mapError(err))
 		return
 	}
+	server.observeOperatorPeer(request, snapshot)
 	setExpiryHeader(writer, snapshot)
 	writeJSON(writer, http.StatusOK, map[string]any{"session": sessionToDocument(snapshot)})
 }

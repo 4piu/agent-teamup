@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"reflect"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 )
 
@@ -19,14 +21,20 @@ type clockAlarm struct {
 }
 
 type launchEnvironmentApp struct {
+	processID int
 	adapter.Adapter
 	launch adapter.Launch
 }
 
 func (app *launchEnvironmentApp) Start(_ context.Context, launch adapter.Launch) (<-chan adapter.Event, error) {
 	app.launch = launch
+	if app.processID != 0 {
+		launch.ReportProcess(app.processID)
+	}
 	return make(chan adapter.Event), nil
 }
+
+func (app *launchEnvironmentApp) Stop(context.Context, adapter.Subject) error { return nil }
 
 func TestStartPassesTheCurrentSubjectAlongsideFreshLaunchCredentials(t *testing.T) {
 	app := &launchEnvironmentApp{}
@@ -53,6 +61,39 @@ func TestStartPassesTheCurrentSubjectAlongsideFreshLaunchCredentials(t *testing.
 	nonce, err = actor.startApp(context.Background(), w)
 	if err != nil || nonce == old {
 		t.Fatal("Start reused launch credentials")
+	}
+}
+
+func TestWorkerReportCapturesAndClearsAppProcess(t *testing.T) {
+	identity, err := localruntime.IdentifyProcess(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &launchEnvironmentApp{processID: identity.PID}
+	actor := &Actor{app: app, options: ActorOptions{
+		Now: time.Now, JoinTimeout: func() time.Duration { return time.Second },
+		Timer: func(time.Duration) (<-chan time.Time, func()) { return make(chan time.Time), func() {} },
+	}}
+	if actor.workerReport().AppProcess != nil {
+		t.Fatal("app process reported before start")
+	}
+	if _, err := actor.startApp(context.Background(), sampleWorker()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(actor.cancelTimers)
+	if got := actor.workerReport().AppProcess; got == nil || *got != identity {
+		t.Fatalf("app process = %+v, want %+v", got, identity)
+	}
+	actor.appProcess.Started++
+	if actor.workerReport().AppProcess != nil {
+		t.Fatal("PID reuse was reported as the running app")
+	}
+	actor.appProcess = &identity
+	if err := actor.stopApp(context.Background(), adapter.Subject{}); err != nil {
+		t.Fatal(err)
+	}
+	if actor.workerReport().AppProcess != nil {
+		t.Fatal("app process remained after stop")
 	}
 }
 

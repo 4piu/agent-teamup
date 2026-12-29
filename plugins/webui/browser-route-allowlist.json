@@ -17,6 +17,7 @@
     ["POST", "/v1/plugins/{}:remove"],
     ["GET", "/v1/project"],
     ["GET", "/v1/diagnostics/storage"],
+    ["GET", "/v1/diagnostics/resources"],
     ["GET", "/v1/config"],
     ["PUT", "/v1/config/settings"],
     ["PUT", "/v1/config/plugins/{}"],

@@ -67,7 +67,7 @@ func TestHTTPHostReportsUseDirectoryAndCanonicalMemberWorker(t *testing.T) {
 	}
 	directory.connected = true
 	missing := "mem_00000000000000000000000000"
-	body := `{"adapter":"claude-stream-json","background_tasks":0,"state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null}`
+	body := `{"adapter":"claude-stream-json","app_process":{"pid":123,"started":"456"},"background_tasks":0,"state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null}`
 	response := fixture.request(http.MethodPut, "/v1/hosts/self/workers/"+missing, body, host, nil)
 	if response.Code != 404 || strings.TrimSpace(response.Body.String()) != `{"error":{"code":"not_found","message":"No such worker."}}` {
 		t.Fatalf("missing member: %d %s", response.Code, response.Body)
@@ -91,6 +91,14 @@ func TestHTTPHostReportsUseDirectoryAndCanonicalMemberWorker(t *testing.T) {
 	if response.Code != 200 || member.Worker == nil || member.Worker.State != "running" || member.Worker.HostID != directory.info.ServiceID {
 		t.Fatalf("worker projection: %d %s", response.Code, response.Body)
 	}
+	if strings.Contains(response.Body.String(), `"app_process"`) {
+		t.Fatal("member projection exposes the worker process")
+	}
+	processes, err := fixture.repo.ManagedProcesses(t.Context())
+	if err != nil || len(processes) != 0 {
+		t.Fatalf("person-run process included: %+v, %v", processes, err)
+	}
+
 }
 
 func TestHTTPNonHostRefusedBeforeBodyOnEverySelfRoute(t *testing.T) {
@@ -113,7 +121,7 @@ func TestHTTPNonHostRefusedBeforeBodyOnEverySelfRoute(t *testing.T) {
 func TestHTTPWorkerReportSchemaRejectsMalformedNestedFields(t *testing.T) {
 	fixture := newAPIFixture(t, nil)
 	handle, _ := installHTTPWorkerHost(t, fixture)
-	base := `{"adapter":"claude-stream-json","background_tasks":0,"state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null}`
+	base := `{"adapter":"claude-stream-json","app_process":null,"background_tasks":0,"state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null}`
 	for _, mutation := range []struct {
 		field  string
 		value  any
@@ -125,6 +133,7 @@ func TestHTTPWorkerReportSchemaRejectsMalformedNestedFields(t *testing.T) {
 		{"recovering_since", "yesterday", false}, {"effort", nil, true}, {"rebind", nil, false},
 		{"limits", []any{map[string]any{"account": "a", "figure": "f", "as_of": "not-a-time"}}, false},
 		{"sub_state", nil, false},
+		{"app_process", nil, true}, {"app_process", map[string]any{"pid": 0, "started": "456"}, false}, {"app_process", map[string]any{"pid": 123, "started": 456}, false},
 		{"background_tasks", nil, true}, {"background_tasks", -1, false}, {"background_tasks", 10001, false}, {"background_tasks", 1.5, false}, {"background_tasks", "2", false},
 	} {
 		t.Run(fmt.Sprintf("%s-%v-%v", mutation.field, mutation.value, mutation.remove), func(t *testing.T) {
@@ -174,7 +183,7 @@ func TestHTTPWorkerReportBackgroundTasksMustBeZeroUnlessRunning(t *testing.T) {
 		if tc.state == "limited" {
 			resumes = `"2030-01-01T00:00:00Z"`
 		}
-		body := fmt.Sprintf(`{"adapter":"claude-stream-json","background_tasks":%d,"state":%q,"sub_state":%s,"reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":%s,"recovering_since":null}`, tc.count, tc.state, tc.sub, resumes)
+		body := fmt.Sprintf(`{"adapter":"claude-stream-json","app_process":null,"background_tasks":%d,"state":%q,"sub_state":%s,"reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":%s,"recovering_since":null}`, tc.count, tc.state, tc.sub, resumes)
 		response := fixture.request(http.MethodPut, "/v1/hosts/self/workers/mem_00000000000000000000000000", body, handle, nil)
 		if response.Code != tc.want {
 			t.Fatalf("%s with %d tasks: %d %s, want %d", tc.state, tc.count, response.Code, response.Body, tc.want)

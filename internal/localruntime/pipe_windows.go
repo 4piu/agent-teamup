@@ -24,7 +24,8 @@ func (a pipeAddress) String() string  { return string(a) }
 
 type pipeConnection struct {
 	*os.File
-	address pipeAddress
+	address     pipeAddress
+	peerProcess ProcessIdentity
 }
 
 func (c *pipeConnection) LocalAddr() net.Addr  { return c.address }
@@ -260,7 +261,8 @@ func (l *pipeListener) Accept() (net.Conn, error) {
 			err = verifyPipeAccount(pid, l.accountReader, l.label)
 		}
 		if err == nil {
-			return &pipeConnection{File: os.NewFile(uintptr(handle), l.address.String()), address: l.address}, nil
+			identity, _ := IdentifyProcess(int(pid))
+			return &pipeConnection{File: os.NewFile(uintptr(handle), l.address.String()), address: l.address, peerProcess: identity}, nil
 		}
 		windows.CloseHandle(handle)
 	}
@@ -313,4 +315,12 @@ func (l *pipeListener) acceptPipe() (windows.Handle, error) {
 	}
 	l.pending = next
 	return handle, nil
+}
+
+func AcceptedPeerProcess(connection net.Conn) ProcessIdentity {
+	pipe, ok := connection.(*pipeConnection)
+	if !ok {
+		return ProcessIdentity{}
+	}
+	return pipe.peerProcess
 }

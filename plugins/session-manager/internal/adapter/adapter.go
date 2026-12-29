@@ -29,14 +29,21 @@ type ModelChoice struct {
 type Candidate struct{ Conversation, Title, Folder string }
 
 type Launch struct {
-	Subject      Subject
-	Folder       string
-	Template     map[string]json.RawMessage
-	Model        string
-	Effort       Effort
-	Env          []string
-	Autocompact  *int64
-	UsageFailure func(error) // records a failed model-free usage read without changing worker state
+	Subject       Subject
+	Folder        string
+	Template      map[string]json.RawMessage
+	Model         string
+	Effort        Effort
+	Env           []string
+	Autocompact   *int64
+	ReportProcess func(int)   // receives the PID of the worker-owned app after a successful start
+	UsageFailure  func(error) // records a failed model-free usage read without changing worker state
+}
+
+func (l Launch) ReportOwnedProcess(native any) {
+	if owned, ok := native.(interface{ ProcessID() int }); ok && l.ReportProcess != nil {
+		l.ReportProcess(owned.ProcessID())
+	}
 }
 
 type EventKind int

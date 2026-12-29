@@ -180,6 +180,7 @@ var pageCalls = [][2]string{
 	{"POST", "/v1/plugins/x1:stop"},
 	{"POST", "/v1/plugins/x1:restart"},
 	{"GET", "/v1/diagnostics/storage"},
+	{"GET", "/v1/diagnostics/resources"},
 	// worker-commands.ts.
 	{"GET", "/v1/workers/x1/commands"},
 	{"GET", "/v1/workers/x1/commands/x1"},
@@ -217,6 +218,9 @@ func TestBrowserStorageDiagnosticsRoute(t *testing.T) {
 		want          bool
 	}{
 		{http.MethodGet, "/v1/diagnostics/storage", true},
+		{http.MethodGet, "/v1/diagnostics/resources", true},
+		{http.MethodPost, "/v1/diagnostics/resources", false},
+		{http.MethodGet, "/v1/diagnostics/resources/extra", false},
 		{http.MethodPost, "/v1/diagnostics/storage", false},
 		{http.MethodGet, "/v1/diagnostics/storage/extra", false},
 		{http.MethodGet, "/v1/diagnostics", false},

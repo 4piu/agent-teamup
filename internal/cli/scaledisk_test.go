@@ -43,14 +43,16 @@ func TestOfflineDiagnosticsAttachmentWarningAndInvalidSettings(t *testing.T) {
 	text := output.String()
 	projectLine := strings.Index(text, "Project:")
 	notice := strings.Index(text, "Attachments use 6 GB. Nothing is removed automatically.")
-	if projectLine < 0 || notice < projectLine {
+	disk := strings.Index(text, "Disk: database ")
+	if projectLine < 0 || notice < projectLine || disk < notice || !strings.Contains(text[disk:], ", attachments 6 GB, logs ") {
 		t.Fatal(text)
 	}
 	output.Reset()
 	writeDiagnostics(&output, report, true)
 	var doc map[string]any
 	json.Unmarshal(output.Bytes(), &doc)
-	if doc["storage"] == nil {
+	storage, ok := doc["storage"].(map[string]any)
+	if !ok || storage["parts"] == nil {
 		t.Fatal(output.String())
 	}
 }

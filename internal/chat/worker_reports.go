@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/session"
 )
 
@@ -61,17 +62,18 @@ type RuntimeLimitWindow struct {
 }
 
 type WorkerReport struct {
-	Autocompact     any                  `json:"autocompact"`
-	Adapter         string               `json:"adapter"`
-	State           string               `json:"state"`
-	SubState        *string              `json:"sub_state"`
-	Reason          *string              `json:"reason"`
-	Model           *string              `json:"model"`
-	Effort          *string              `json:"effort"`
-	Context         *WorkerContext       `json:"context"`
-	Limits          []RuntimeLimitWindow `json:"limits"`
-	ResumesAt       *time.Time           `json:"resumes_at"`
-	RecoveringSince *time.Time           `json:"recovering_since"`
+	AppProcess      *localruntime.ProcessIdentity `json:"app_process"`
+	Autocompact     any                           `json:"autocompact"`
+	Adapter         string                        `json:"adapter"`
+	State           string                        `json:"state"`
+	SubState        *string                       `json:"sub_state"`
+	Reason          *string                       `json:"reason"`
+	Model           *string                       `json:"model"`
+	Effort          *string                       `json:"effort"`
+	Context         *WorkerContext                `json:"context"`
+	Limits          []RuntimeLimitWindow          `json:"limits"`
+	ResumesAt       *time.Time                    `json:"resumes_at"`
+	RecoveringSince *time.Time                    `json:"recovering_since"`
 	// BackgroundTasks counts the background tasks the app tracks and will wake
 	// the agent for (0-10000); 0 in every state but running.
 	BackgroundTasks int           `json:"background_tasks"`
@@ -98,14 +100,15 @@ type Worker struct {
 }
 
 type workerReportDetail struct {
-	Autocompact     any                  `json:"autocompact"`
-	Model           *string              `json:"model"`
-	Effort          *string              `json:"effort"`
-	Context         *WorkerContext       `json:"context"`
-	Limits          []RuntimeLimitWindow `json:"limits"`
-	ResumesAt       *time.Time           `json:"resumes_at"`
-	RecoveringSince *time.Time           `json:"recovering_since"`
-	BackgroundTasks int                  `json:"background_tasks"`
+	AppProcess      *localruntime.ProcessIdentity `json:"app_process"`
+	Autocompact     any                           `json:"autocompact"`
+	Model           *string                       `json:"model"`
+	Effort          *string                       `json:"effort"`
+	Context         *WorkerContext                `json:"context"`
+	Limits          []RuntimeLimitWindow          `json:"limits"`
+	ResumesAt       *time.Time                    `json:"resumes_at"`
+	RecoveringSince *time.Time                    `json:"recovering_since"`
+	BackgroundTasks int                           `json:"background_tasks"`
 }
 
 type WorkerModelChoice struct {
@@ -347,7 +350,11 @@ func (r *Repository) PutWorkerReport(ctx context.Context, actor Actor, host Host
 		if err != nil {
 			return err
 		}
-		detail, err := json.Marshal(workerReportDetail{report.Autocompact, report.Model, report.Effort, report.Context, report.Limits, report.ResumesAt, report.RecoveringSince, report.BackgroundTasks})
+		detail, err := json.Marshal(workerReportDetail{
+			AppProcess: report.AppProcess, Autocompact: report.Autocompact, Model: report.Model, Effort: report.Effort,
+			Context: report.Context, Limits: report.Limits, ResumesAt: report.ResumesAt, RecoveringSince: report.RecoveringSince,
+			BackgroundTasks: report.BackgroundTasks,
+		})
 		if err != nil {
 			return err
 		}
@@ -473,4 +480,36 @@ func projectWorkers(ctx context.Context, database queryer, memberIDs []string, n
 		return nil, err
 	}
 	return result, nil
+}
+
+// ManagedProcess is a room-internal measurement target, ordered by the roster.
+type ManagedProcess struct {
+	MemberID string
+	Process  localruntime.ProcessIdentity
+}
+
+func (r *Repository) ManagedProcesses(ctx context.Context) ([]ManagedProcess, error) {
+	rows, err := r.store.DB().QueryContext(ctx, `
+ SELECT m.member_id, coalesce(json_extract(w.detail_json,'$.app_process'),'null')
+ FROM members m JOIN agent_members a USING(member_id)
+ LEFT JOIN worker_reports w USING(member_id)
+ WHERE m.status='active' AND a.control_mode='managed'
+ ORDER BY m.created_at_us,m.member_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []ManagedProcess
+	for rows.Next() {
+		var worker ManagedProcess
+		var process string
+		if err := rows.Scan(&worker.MemberID, &process); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(process), &worker.Process); err != nil {
+			return nil, err
+		}
+		result = append(result, worker)
+	}
+	return result, rows.Err()
 }

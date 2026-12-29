@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 )
 
@@ -83,7 +84,7 @@ func (a *Actor) startApp(ctx context.Context, w WorkerRecord) (string, error) {
 			env = a.options.Environment(w.MemberID, nonce)
 		}
 		env = append(env, "TEAMUP_MANAGED_SUBJECT="+value(w.SubjectNamespace)+":"+value(w.SubjectValue))
-		a.appEvents, err = a.app.Start(start, adapter.Launch{Subject: adapter.Subject{Namespace: value(w.SubjectNamespace), Value: value(w.SubjectValue)}, Folder: w.Folder, Template: template, Model: value(w.Model), Effort: w.Effort, Autocompact: cloneInt64(w.Autocompact), Env: env, UsageFailure: a.options.UsageFailure})
+		a.appEvents, err = a.app.Start(start, adapter.Launch{Subject: adapter.Subject{Namespace: value(w.SubjectNamespace), Value: value(w.SubjectValue)}, Folder: w.Folder, Template: template, Model: value(w.Model), Effort: w.Effort, Autocompact: cloneInt64(w.Autocompact), Env: env, UsageFailure: a.options.UsageFailure, ReportProcess: a.captureAppProcess})
 	}
 	if err == nil {
 		err = start.Err()
@@ -316,4 +317,12 @@ func (a *Actor) refreshTimers(ctx context.Context) error {
 		a.recoveryAlarm.clear()
 	}
 	return nil
+}
+
+func (a *Actor) captureAppProcess(pid int) {
+	if pid > 0 {
+		if identity, err := localruntime.IdentifyProcess(pid); err == nil {
+			a.appProcess = &identity
+		}
+	}
 }

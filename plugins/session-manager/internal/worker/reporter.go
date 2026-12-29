@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
@@ -20,6 +21,11 @@ type HostRoom interface {
 func (a *Actor) workerReport() teamup.WorkerReport {
 	w := a.worker
 	r := teamup.WorkerReport{Adapter: w.Adapter, State: w.State, SubState: w.SubState, Reason: w.Reason, Model: w.Model, Effort: w.Effort, Context: a.observedContext, Limits: append([]teamup.RuntimeLimitWindow{}, a.limits...)}
+	if identity := a.appProcess; identity != nil {
+		if current, err := localruntime.IdentifyProcess(identity.PID); err == nil && current == *identity {
+			r.AppProcess = identity
+		}
+	}
 	if w.State == "running" {
 		r.BackgroundTasks = a.backgroundTasks
 	}

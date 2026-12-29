@@ -27,7 +27,7 @@ func TestHostFolderAndWorkerAdapterRoundTrip(t *testing.T) {
 			t.Fatalf("stored folder = %q, %v", stored, err)
 		}
 	}
-	body := `{"adapter":"claude-stream-json","background_tasks":0,"state":"stopped","sub_state":null,"reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null}`
+	body := `{"adapter":"claude-stream-json","app_process":{"pid":123,"started":"456"},"background_tasks":0,"state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null}`
 	response := f.request(http.MethodPut, "/v1/hosts/self/workers/"+created.MemberID, body, host, nil)
 	if response.Code != 204 {
 		t.Fatalf("worker report: %d %s", response.Code, response.Body)
@@ -41,8 +41,16 @@ func TestHostFolderAndWorkerAdapterRoundTrip(t *testing.T) {
 		t.Fatalf("stored adapter = %q, %v", stored, err)
 	}
 	var keys map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(detail), &keys); err != nil || len(keys) != 8 || string(keys["autocompact"]) != "null" || keys["adapter"] != nil {
+	if err := json.Unmarshal([]byte(detail), &keys); err != nil || len(keys) != 9 || string(keys["app_process"]) != `{"pid":123,"started":"456"}` || string(keys["autocompact"]) != "null" || keys["adapter"] != nil {
 		t.Fatalf("report detail keys = %s, %v", detail, err)
+	}
+
+	processes, err := f.repo.ManagedProcesses(t.Context())
+	if err != nil || len(processes) != 1 || processes[0].MemberID != created.MemberID || processes[0].Process.PID != 123 || processes[0].Process.Started != 456 {
+		t.Fatalf("private process identity: %+v, %v", processes, err)
+	}
+	if strings.Contains(response.Body.String(), `"app_process"`) {
+		t.Fatal("member projection exposes the worker process")
 	}
 }
 

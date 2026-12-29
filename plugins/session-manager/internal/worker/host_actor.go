@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
@@ -194,6 +195,7 @@ type Actor struct {
 	recoveryDelay   time.Duration
 	backgroundError error
 	appEvents       <-chan adapter.Event
+	appProcess      *localruntime.ProcessIdentity
 	reportRemoved   bool
 	pendingRemove   bool
 	modelDeadline   time.Time
@@ -824,6 +826,7 @@ func (a *Actor) signalInput() {
 func (a *Actor) stopApp(ctx context.Context, s adapter.Subject) error {
 	err := a.app.Stop(ctx, s)
 	if err == nil {
+		a.appProcess = nil
 		a.backgroundTasks = 0
 	}
 	a.endOpenTurn("lost")

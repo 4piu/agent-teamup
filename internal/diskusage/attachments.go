@@ -1,46 +1,17 @@
-// Package diskusage measures attachment storage without reading file contents.
+// Package diskusage measures project storage without reading file contents.
 package diskusage
 
 import (
-	"fmt"
 	"math"
-	"os"
-	"path/filepath"
 	"strconv"
 )
 
 type Storage struct {
 	AttachmentsBytes     int64 `json:"attachments_bytes"`
 	AttachmentsWarnBytes int64 `json:"attachments_warn_bytes"`
+	Parts                Parts `json:"parts"`
 }
 
-func Attachments(root string) (int64, error) {
-	entries, err := os.ReadDir(filepath.Join(root, ".teamup", "data", "attachments"))
-	if os.IsNotExist(err) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	var size int64
-	for _, entry := range entries {
-		if !entry.Type().IsRegular() {
-			continue
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return 0, err
-		}
-		if !info.Mode().IsRegular() {
-			continue
-		}
-		if info.Size() > math.MaxInt64-size {
-			return 0, fmt.Errorf("attachment sizes overflow")
-		}
-		size += info.Size()
-	}
-	return size, nil
-}
 func FormatBytes(size int64) string {
 	if size < 1024 {
 		return strconv.FormatInt(size, 10) + " B"

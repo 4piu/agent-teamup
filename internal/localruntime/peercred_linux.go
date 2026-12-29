@@ -64,3 +64,19 @@ func verifyPeerUID(peer, expected uint32) error {
 	}
 	return nil
 }
+
+func AcceptedPeerProcess(connection net.Conn) ProcessIdentity {
+	unix, ok := connection.(*net.UnixConn)
+	if !ok {
+		return ProcessIdentity{}
+	}
+	credential, err := peerCredentials(unix)
+	if err != nil {
+		return ProcessIdentity{}
+	}
+	identity, err := IdentifyProcess(int(credential.Pid))
+	if err != nil {
+		return ProcessIdentity{}
+	}
+	return identity
+}

@@ -728,7 +728,8 @@
         "recovering_since",
         "autocompact",
         "resumes_at",
-        "background_tasks"
+        "background_tasks",
+        "app_process"
       ],
       "allOf": [
         {
@@ -789,6 +790,29 @@
         }
       ],
       "properties": {
+        "app_process": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "pid",
+            "started"
+          ],
+          "properties": {
+            "pid": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "started": {
+              "type": "string",
+              "pattern": "^[0-9]+$",
+              "description": "The operating system's process start value, expressed in decimal."
+            }
+          },
+          "description": "Private to the room. Null when the worker's app is not running."
+        },
         "adapter": {
           "$ref": "#/$defs/AdapterID"
         },

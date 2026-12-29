@@ -17,6 +17,8 @@ import (
 	"time"
 )
 
+func (*fakeNative) ProcessID() int { return 42 }
+
 type fakeNative struct {
 	done     chan struct{}
 	calls    []string
@@ -81,7 +83,8 @@ func TestClaudeLifecycleHasNoCreateEffectAndAttachNeverLaunches(t *testing.T) {
 	if e != nil || id.Version() != 4 || s.Namespace != Namespace || len(launches) != 0 {
 		t.Fatal(s, launches)
 	}
-	l := adapter.Launch{Subject: s, Folder: dir, Model: "model-a", Effort: text("high"), Template: map[string]json.RawMessage{"approval_policy": json.RawMessage(`"never"`), "base_instructions": json.RawMessage(`"Keep evidence."`), "sandbox": json.RawMessage(`"read-only"`)}, Env: []string{"TEAMUP_MANAGED_NONCE=fresh"}}
+	var appPID int
+	l := adapter.Launch{ReportProcess: func(pid int) { appPID = pid }, Subject: s, Folder: dir, Model: "model-a", Effort: text("high"), Template: map[string]json.RawMessage{"approval_policy": json.RawMessage(`"never"`), "base_instructions": json.RawMessage(`"Keep evidence."`), "sandbox": json.RawMessage(`"read-only"`)}, Env: []string{"TEAMUP_MANAGED_NONCE=fresh"}}
 	if _, err = a.Attach(context.Background(), l); err == nil {
 		t.Fatal("adopted a foreign process")
 	}
@@ -90,6 +93,9 @@ func TestClaudeLifecycleHasNoCreateEffectAndAttachNeverLaunches(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Stop(context.Background(), s)
+	if appPID != 42 {
+		t.Fatalf("owned process PID = %d", appPID)
+	}
 	program, err := adapter.ManagedConnectorProgram(a.Project)
 	if err != nil {
 		t.Fatal(err)

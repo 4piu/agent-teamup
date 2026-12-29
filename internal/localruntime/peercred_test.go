@@ -5,6 +5,7 @@ package localruntime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -94,7 +95,20 @@ func TestVerifyAcceptedPeerRealUnixSocket(t *testing.T) {
 			return
 		}
 		defer connection.Close()
-		result <- VerifyAcceptedPeer(connection)
+		if err := VerifyAcceptedPeer(connection); err != nil {
+			result <- err
+			return
+		}
+		want, err := IdentifyProcess(os.Getpid())
+		if err != nil {
+			result <- err
+			return
+		}
+		if got := AcceptedPeerProcess(connection); got != want {
+			result <- fmt.Errorf("accepted peer = %+v, want %+v", got, want)
+			return
+		}
+		result <- nil
 	}()
 	client, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: socketPath, Net: "unix"})
 	if err != nil {

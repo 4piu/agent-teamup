@@ -484,6 +484,5 @@ func (r *Repository) AppendConfigChanged(ctx context.Context, revision string, s
 // StorageDiagnostics uses live room policy and never changes an attachment.
 func (r *Repository) StorageDiagnostics() (diskusage.Storage, error) {
 	root := filepath.Dir(filepath.Dir(filepath.Dir(r.store.Path())))
-	size, err := diskusage.Attachments(root)
-	return diskusage.Storage{AttachmentsBytes: size, AttachmentsWarnBytes: r.Settings().AttachmentsWarnBytes}, err
+	return diskusage.Measure(root, r.Settings().AttachmentsWarnBytes)
 }

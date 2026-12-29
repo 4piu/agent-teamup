@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/session"
 )
 
@@ -82,12 +83,19 @@ func TestHostPassesSecretOnlyThroughInheritedBootstrapAndStopsOwnedProcess(t *te
 	if _, err := fixture.repository.AuthenticateService(context.Background(), credential); err != nil {
 		t.Fatalf("authenticate running service: %v", err)
 	}
+	identity := host.ResourceProcess(projectRepositoryPluginID)
+	if current, err := localruntime.IdentifyProcess(identity.PID); err != nil || current != identity {
+		t.Fatalf("owned process = %+v, current = %+v, error = %v", identity, current, err)
+	}
 	stopped, err := host.Stop(context.Background(), fixture.actor, projectRepositoryPluginID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if stopped.State != RuntimeExited || stopped.SessionID != status.SessionID {
 		t.Fatalf("stopped process = %#v", stopped)
+	}
+	if host.ResourceProcess(projectRepositoryPluginID).PID != 0 {
+		t.Fatal("stopped service still has an owned process")
 	}
 	if _, err := fixture.repository.AuthenticateService(context.Background(), credential); !errors.Is(err, session.ErrSessionRevoked) {
 		t.Fatalf("stopped credential authentication = %v", err)

@@ -289,6 +289,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (_ <-chan adapter
 	}
 	done := make(chan struct{})
 	a.native, a.child, a.subject, a.busy = n, child, l.Subject, false
+	l.ReportOwnedProcess(n)
 	a.events, a.publish, a.cancel, a.observerDone, a.relayDone = events, publish, cancel, done, relayDone
 	publish(adapter.Event{Kind: adapter.Idle})
 	quotaCtx, stopQuota := context.WithCancel(eventCtx)

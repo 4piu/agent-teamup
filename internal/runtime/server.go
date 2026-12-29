@@ -29,6 +29,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/logrotate"
 	"github.com/4piu/agent-teamup/internal/parentexit"
 	"github.com/4piu/agent-teamup/internal/plugins"
+	"github.com/4piu/agent-teamup/internal/plugins/webserver"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/storage"
@@ -233,6 +234,13 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 		policy = fixtureBootstrapPolicy{production: policy}
 	}
 	api, err := httpapi.New(httpapi.Config{
+		WebUIProcessID: func() int {
+			_, status, _ := webserver.Inspect(server.projectRoot, server.projectID)
+			if status == nil {
+				return 0
+			}
+			return status.PID
+		},
 		Profiling:  profiling,
 		Repository: server.repository, AgentBootstrap: policy,
 		PluginAdministration:  server.pluginHost,
@@ -252,7 +260,7 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 	}
 	server.api = api
 	api.Register(mux)
-	httpServer := &http.Server{Handler: mux, ReadHeaderTimeout: 2 * time.Second, ErrorLog: newServerHTTPLogger()}
+	httpServer := &http.Server{Handler: mux, ConnContext: httpapi.WithPeerProcess, ReadHeaderTimeout: 2 * time.Second, ErrorLog: newServerHTTPLogger()}
 	serveResult := make(chan error, 1)
 	go func() { serveResult <- httpServer.Serve(verifiedProjectListener(listener)) }()
 	go func() {

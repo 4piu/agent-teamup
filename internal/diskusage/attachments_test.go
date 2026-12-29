@@ -21,7 +21,8 @@ func TestDirectRegularFilesUseLogicalSize(t *testing.T) {
 	os.Mkdir(filepath.Join(dir, "nested"), 0700)
 	os.WriteFile(filepath.Join(dir, "nested", "ignored"), []byte("nested"), 0600)
 	os.Symlink(filepath.Join(dir, "sparse"), filepath.Join(dir, "link"))
-	size, err := Attachments(root)
+	storage, err := Measure(root, 5<<30)
+	size := storage.AttachmentsBytes
 	if err != nil || size != 5<<30 {
 		t.Fatal(size, err)
 	}

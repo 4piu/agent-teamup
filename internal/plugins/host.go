@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/localruntime"
+
 	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/logrotate"
 	"github.com/4piu/agent-teamup/internal/parentexit"
@@ -148,6 +150,7 @@ type Host struct {
 }
 
 type ownedProcess struct {
+	identity           localruntime.ProcessIdentity
 	pluginID           string
 	serviceID          string
 	sessionID          string
@@ -589,9 +592,10 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string, purpose 
 	}
 	started = true
 	parentPipe.Started()
+	identity, _ := localruntime.IdentifyProcess(command.Process.Pid)
 	process := &ownedProcess{
 		pluginID: pluginID, serviceID: bootstrap.ServiceID, sessionID: bootstrap.Issued.Session.ID,
-		launchID: launchID, cmd: command, done: make(chan struct{}), state: RuntimeStarting,
+		launchID: launchID, cmd: command, identity: identity, done: make(chan struct{}), state: RuntimeStarting,
 		startedAt:          host.now().UTC(),
 		operations:         cloneOperations(bootstrap.Operations),
 		publishedResources: append([]PublishedResource(nil), bootstrap.PublishedResources...),
@@ -1267,4 +1271,14 @@ func (host *Host) RetryBlocked(ctx context.Context) map[string]error {
 		host.mu.Unlock()
 	}
 	return result
+}
+
+// ResourceProcess returns the identity captured when the host launched the service.
+func (host *Host) ResourceProcess(pluginID string) localruntime.ProcessIdentity {
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	if process := host.processes[pluginID]; process != nil {
+		return process.identity
+	}
+	return localruntime.ProcessIdentity{}
 }

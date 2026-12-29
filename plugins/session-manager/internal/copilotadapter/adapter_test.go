@@ -393,11 +393,15 @@ func TestCreateDisablesTheTeamupServerAndStartDoesNot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	events, err := a.Start(ctx, adapter.Launch{Subject: subject, Folder: project})
+	var appPID int
+	events, err := a.Start(ctx, adapter.Launch{ReportProcess: func(pid int) { appPID = pid }, Subject: subject, Folder: project})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer a.Stop(context.Background(), subject)
+	if appPID <= 0 || appPID == os.Getpid() {
+		t.Fatalf("owned process PID = %d", appPID)
+	}
 	takeEvent(t, events, adapter.Idle)
 	if len(launches) != 2 {
 		t.Fatalf("launches = %v", launches)

@@ -458,6 +458,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (_ <-chan adapter
 	close(usageReady)
 	a.mu.Unlock()
 	a.native, a.subject, a.events, a.cancel, a.relayDone = n, l.Subject, events, cancel, relayDone
+	l.ReportOwnedProcess(n)
 	done := make(chan struct{})
 	a.observerDone = done
 	go func() {

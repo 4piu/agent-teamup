@@ -108,11 +108,11 @@ func collectDiagnostics(ctx context.Context, start string) (diagnosticsReport, b
 	}
 	report.Project = diagnosticsProject{Detected: true, ProjectID: selected.Binding.ProjectID}
 	policy := configprovider.SavedSettings(selected.Root)
-	size, measureErr := diskusage.Attachments(selected.Root)
+	storage, measureErr := diskusage.Measure(selected.Root, policy.AttachmentsWarnBytes)
 	if measureErr != nil {
 		report.Storage = map[string]string{"error": measureErr.Error()}
 	} else {
-		report.Storage = diskusage.Storage{AttachmentsBytes: size, AttachmentsWarnBytes: policy.AttachmentsWarnBytes}
+		report.Storage = storage
 	}
 
 	for index := range report.Connectors {
@@ -250,6 +250,7 @@ func writeDiagnostics(output io.Writer, report diagnosticsReport, jsonOutput boo
 			if storage.AttachmentsBytes > storage.AttachmentsWarnBytes {
 				fmt.Fprintln(&text, diskusage.Notice(storage.AttachmentsBytes))
 			}
+			fmt.Fprintln(&text, storage.Parts.Summary())
 		case map[string]string:
 			fmt.Fprintf(&text, "Couldn't measure attachments: %s.\n", storage["error"])
 		}

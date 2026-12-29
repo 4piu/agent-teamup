@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 )
 
@@ -69,19 +70,20 @@ func ReportLimitWindows(windows []adapter.LimitWindow) []RuntimeLimitWindow {
 // Nullable fields are required on the wire; only rebind may be omitted. Reason
 // carries display text.
 type WorkerReport struct {
-	Autocompact     any                  `json:"autocompact"`
-	Adapter         string               `json:"adapter"`
-	State           string               `json:"state"`
-	SubState        *string              `json:"sub_state"`
-	Reason          *string              `json:"reason"`
-	Model           *string              `json:"model"`
-	Effort          *string              `json:"effort"`
-	Context         *WorkerContext       `json:"context"`
-	BackgroundTasks int                  `json:"background_tasks"`
-	Limits          []RuntimeLimitWindow `json:"limits"`
-	ResumesAt       *string              `json:"resumes_at"`
-	RecoveringSince *string              `json:"recovering_since"`
-	Rebind          *WorkerRebind        `json:"rebind,omitempty"`
+	AppProcess      *localruntime.ProcessIdentity `json:"app_process"`
+	Autocompact     any                           `json:"autocompact"`
+	Adapter         string                        `json:"adapter"`
+	State           string                        `json:"state"`
+	SubState        *string                       `json:"sub_state"`
+	Reason          *string                       `json:"reason"`
+	Model           *string                       `json:"model"`
+	Effort          *string                       `json:"effort"`
+	Context         *WorkerContext                `json:"context"`
+	BackgroundTasks int                           `json:"background_tasks"`
+	Limits          []RuntimeLimitWindow          `json:"limits"`
+	ResumesAt       *string                       `json:"resumes_at"`
+	RecoveringSince *string                       `json:"recovering_since"`
+	Rebind          *WorkerRebind                 `json:"rebind,omitempty"`
 }
 
 type WorkerModelChoice struct {
