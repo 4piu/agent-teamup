@@ -115,6 +115,8 @@ details[open] > .ui-details-summary > .icon { transform: none; }
 
 /* TruncatedText */
 .ui-truncated{display:inline-flex;align-items:center;gap:var(--space-1);max-width:100%;min-width:0;vertical-align:bottom}
+.ui-truncated:has(>.ui-truncated-copy-failure){position:relative}
+.ui-truncated-copy-failure{position:absolute;inset-inline-end:0;top:100%;z-index:calc(var(--z-base) + 1);font-size:var(--text-sm);padding:var(--space-1) var(--space-2);border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--card);color:var(--foreground)}
 .ui-truncated-text{display:inline-flex;min-width:0;max-width:100%}
 .ui-truncated-head{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ui-truncated-tail{flex:none;white-space:nowrap}
 .ui-truncated-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}

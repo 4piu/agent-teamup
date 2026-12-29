@@ -1,7 +1,7 @@
 import {useEffect, useMemo, useRef, useState, type RefObject} from "react";
 import {attachmentLanguage, type PreviewKind} from "./attachment-kind";
 import {attachmentBytes} from "./bytes";
-import {copyText} from "./copy-text";
+import {useCopyFeedback} from "./copy-feedback";
 import {highlightFile} from "./file-highlight";
 import {highlightByteLimit, previewByteLimit, readTextPreview, type TextPreview} from "./file-preview-text";
 import {IconButton} from "./icons";
@@ -28,10 +28,10 @@ export function FileViewer({name, kind, url, size, file, close, returnTo}: {
   const [preview, setPreview] = useState<Preview>();
   const [mediaError, setMediaError] = useState<Status>();
   const [highlighted, setHighlighted] = useState<{__html: string}>();
-  const [copyStatus, setCopyStatus] = useState("");
+  const {outcome, copy} = useCopyFeedback(closing || url);
+  const copied = outcome === "copied";
+  const copyStatus = outcome ? t(copied ? "viewer.copied" : "message.codeCopyFailed") : "";
   const mediaProbe = useRef<AbortController>(undefined);
-  const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const copyAttempt = useRef(0);
   const language = markdown ? "markdown" : attachmentLanguage(name);
 
   useEffect(() => {
@@ -68,22 +68,6 @@ export function FileViewer({name, kind, url, size, file, close, returnTo}: {
   }, [closing, formatted, language, shown]);
 
   const markup = useMemo(() => formatted && shown ? renderMarkdown(shown.text) : undefined, [formatted, shown, i18n.language]);
-  useEffect(() => () => { copyAttempt.current++; clearTimeout(copyTimer.current); }, [closing]);
-  async function copy() {
-    if (!shown) return;
-    const attempt = ++copyAttempt.current;
-    clearTimeout(copyTimer.current);
-    setCopyStatus("");
-    try {
-      await copyText(shown.text);
-      if (copyAttempt.current !== attempt) return;
-      setCopyStatus(t("viewer.copied"));
-      copyTimer.current = setTimeout(() => setCopyStatus(""), 2000);
-    } catch {
-      if (copyAttempt.current === attempt) setCopyStatus(t("message.codeCopyFailed"));
-    }
-  }
-
   useEffect(() => () => mediaProbe.current?.abort(), [closing]);
   function mediaFailed(event: React.SyntheticEvent<HTMLMediaElement>) {
     if (closing || mediaProbe.current || mediaError) return;
@@ -113,10 +97,11 @@ export function FileViewer({name, kind, url, size, file, close, returnTo}: {
       <Button variant="outline" aria-pressed={!source} onClick={() => setSource(false)}>{t("viewer.formatted")}</Button>
       <Button variant="outline" aria-pressed={source} onClick={() => setSource(true)}>{t("viewer.source")}</Button>
     </div>}
-    {textFile && <IconButton icon="copy" label={t("viewer.copy")} disabled={!shown} onClick={() => void copy()}/>}
+    {textFile && <IconButton icon={copied ? "check" : "copy"} label={t("viewer.copy")} tooltip={copied ? copyStatus : undefined}
+      disabled={!shown} onClick={() => { if (shown) copy(shown.text); }}/>}
     <FileDownload name={name} url={url}/>
     <IconButton icon="close" label={t("viewer.close")} data-autofocus onClick={close}/>
-    {textFile && <span className="file-viewer-copy-status" role="status">{copyStatus}</span>}
+    {textFile && <span className={copied ? "visually-hidden" : "file-viewer-copy-status"} role="status">{copyStatus}</span>}
   </>}>
     <div className="file-viewer-backdrop" aria-hidden="true" onClick={close}/>
     <div className="file-viewer-body" data-media={!panel || undefined}>

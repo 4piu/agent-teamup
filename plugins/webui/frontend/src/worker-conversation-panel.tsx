@@ -2,7 +2,7 @@ import {tabIndexForKey} from "./inline-direction";
 import {usePageDirection} from "./language-runtime";
 import {memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject} from "react";
 import {say} from "./words";
-import {copyText} from "./copy-text";
+import {useCopyFeedback} from "./copy-feedback";
 import type {RoomController} from "./state";
 import type {ConversationItem, Member} from "./types";
 import {renderMarkdown} from "./markdown";
@@ -248,31 +248,19 @@ function ToolGroup({part,expanded,onToggle,children}: {part:ConversationPart;exp
 }
 function ToolDetail({kind, text}: {kind: "input" | "output"; text: string}) {
   const t=useT();
-  const attempt = useRef(0);
-  const [copyStatus, setCopyStatus] = useState("");
-
-  async function copy() {
-    const current = ++attempt.current;
-    setCopyStatus("");
-    let status: string;
-    try {
-      await copyText(text);
-      status = t("conversation.copied");
-    } catch {
-      status = t("conversation.copyFailed");
-    }
-    if (attempt.current === current) setCopyStatus(status);
-  }
-
+  const {outcome, copy} = useCopyFeedback(text);
+  const copied = outcome === "copied";
+  const copyStatus = outcome ? t(copied ? "conversation.copied" : "conversation.copyFailed") : "";
   return <div className="worker-tool-detail">
     <div className="worker-tool-caption">{kind === "input" ? t("conversation.input") : t("conversation.output")}</div>
     <div className="worker-tool-box">
       <pre dir={text ? "ltr" : undefined} tabIndex={0} role="group" aria-label={kind === "input" ? t("conversation.input") : t("conversation.output")} data-empty={!text || undefined}>{text || (kind === "input" ? t("conversation.noInput") : t("conversation.noOutput"))}</pre>
       {text !== "" && <>
-        <Button className="worker-tool-copy" variant="ghost" size="icon-sm" aria-label={kind === "input" ? t("conversation.copyInput") : t("conversation.copyOutput")} data-tooltip={t("conversation.copy")} onClick={copy}>
-          <Icon name="copy"/>
+        <Button className="worker-tool-copy" variant="ghost" size="icon-sm" aria-label={kind === "input" ? t("conversation.copyInput") : t("conversation.copyOutput")} data-tooltip={copied ? copyStatus : t("conversation.copy")}
+          data-copied={copied || undefined} onClick={() => copy(text)}>
+          <Icon name={copied ? "check" : "copy"}/>
         </Button>
-        <span className="worker-tool-copy-status" role="status">{copyStatus}</span>
+        <span className={copied ? "visually-hidden" : "worker-tool-copy-status"} role="status">{copyStatus}</span>
       </>}
     </div>
   </div>;

@@ -1,5 +1,5 @@
 import {useCallback, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
-import {copyText} from "./copy-text";
+import {useCopyFeedback} from "./copy-feedback";
 import {i18n, useT} from "./i18n";
 import {Avatar} from "./avatar";
 import {announceSwitch, pressVerdict} from "./card-press";
@@ -72,7 +72,10 @@ export interface MessageRowProps {
  */
 export function MessageRow({message, senderName, recipientNames, continued, reply, onShowOriginal, receipts, attachments, reactions, reactionController, reactionsArchived = false, questions, onOpenRegarding, composeLocked, onReply, mentionContext, now, timeZone}: MessageRowProps) {
   const t = useT();
-  const [copied, setCopied] = useState<string>();
+  const [copyFromMenu, setCopyFromMenu] = useState(false);
+  const {outcome, copy} = useCopyFeedback(message.id);
+  const copied = outcome === "copied";
+  const copyStatus = outcome ? t(copied ? "message.copied" : "message.copyFailed") : "";
   const [foldable, setFoldable] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const collapseFocus = useRef<HTMLButtonElement | null>(null);
@@ -98,20 +101,16 @@ export function MessageRow({message, senderName, recipientNames, continued, repl
     {id: "reply-all", label: t("message.replyAll"), icon: "replyAll", disabled: replyLocked, description: refusal},
     ...(reactionUI.openPicker ? [{id: "react", label: t("message.addReaction"), icon: "smileyPlus" as const, disabled: reactionUI.pending}] : []),
     {id: "copy", label: t("message.copyText"), icon: "copy"}];
+  const copyMessage = (fromMenu: boolean) => {
+    setCopyFromMenu(fromMenu);
+    copy(message.content.text);
+  };
   const selectAction = (id: string) => {
     if (replyLocked && (id === "reply" || id === "reply-all")) return;
     if (id === "reply") onReply(message, false);
     else if (id === "reply-all") onReply(message, true);
-    else if (id === "copy") void copy();
+    else if (id === "copy") copyMessage(true);
     else if (id === "react") { const trigger = actionsAnchor.current?.querySelector("button"); if (trigger) reactionUI.openPicker?.(trigger); }
-  };
-  const copy = async () => {
-    try {
-      await copyText(message.content.text);
-      setCopied(t("message.copied"));
-    } catch {
-      setCopied(t("message.copyFailed"));
-    }
   };
   const senderMember = mentionContext && message.sender_member_id ? mentionContext.members.get(message.sender_member_id) : undefined;
   // A removed member has no card, so their name stays plain; a continued message has no sender header and no button.
@@ -155,10 +154,11 @@ export function MessageRow({message, senderName, recipientNames, continued, repl
           {reactionUI.addButton}
           <IconButton className="actions-toggle" icon="reply" label={t("message.reply")} disabled={replyLocked} data-tooltip={refusal} aria-describedby={refusal ? refusalID : undefined} onClick={() => onReply(message, false)} />
           <IconButton className="actions-toggle" icon="replyAll" label={t("message.replyAll")} disabled={replyLocked} data-tooltip={refusal} aria-describedby={refusal ? refusalID : undefined} onClick={() => onReply(message, true)} />
-          <IconButton className="actions-toggle" icon="copy" label={t("message.copyMessage")} onClick={() => void copy()} />
+          <IconButton className="actions-toggle" icon={copied ? "check" : "copy"} label={t("message.copyMessage")}
+            data-copied={copied || undefined} tooltip={copied ? copyStatus : undefined} onClick={() => copyMessage(false)} />
         </OverflowActions>
         {refusal && <span id={refusalID} className="visually-hidden" aria-hidden="true">{refusal}</span>}
-        {copied && <span role="status">{copied}</span>}
+        <span className={copied && !copyFromMenu ? "visually-hidden" : undefined} role="status">{copyStatus}</span>
       </div>
       <span className="recipients"><span className="recipient-address" title={recipientNames}><span className="recipient-arrow" aria-hidden="true"><Icon name="arrowRight" /></span><span className="visually-hidden">{t("message.to")}</span><TruncatedText text={recipientNames || t("message.noRecipients")} /></span>
         {message.reply_by && <span className="reply-deadline">{t("message.replyBy", {deadline: formatReplyDeadline(message.reply_by, {now, timeZone})})}</span>}</span>

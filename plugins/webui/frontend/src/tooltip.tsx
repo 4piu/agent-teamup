@@ -25,11 +25,18 @@ export function TooltipLayer() {
   useEffect(() => {
     const target = (node: EventTarget | null) => (node instanceof Element ? node.closest<HTMLElement>("[data-tooltip]") : null);
     let source: HTMLElement | null = null;
-    const show = (element: HTMLElement | null) => {
-      source = element;
+    const labelChanges = new MutationObserver(() => {
+      if (source?.isConnected && (tipShown.current || source.matches(":hover, :focus-visible"))) show(source);
+    });
+    function show(element: HTMLElement | null) {
+      if (source !== element) {
+        source = element;
+        labelChanges.disconnect();
+        if (source) labelChanges.observe(source, {attributeFilter: ["data-tooltip"]});
+      }
       const text = element?.dataset.tooltip;
       setTip(element && text ? {text, rect: element.getBoundingClientRect()} : undefined);
-    };
+    }
     const over = (event: PointerEvent) => { if (event.pointerType !== "touch") show(target(event.target)); };
     // A tooltip hidden by a press comes back on the next move over the control.
     const move = (event: PointerEvent) => { if (event.pointerType !== "touch" && !tipShown.current) show(target(event.target)); };
@@ -82,6 +89,7 @@ export function TooltipLayer() {
       document.removeEventListener("click", click, true);
       document.removeEventListener("contextmenu", menu);
       cancelPress();
+      labelChanges.disconnect();
       window.removeEventListener("scroll", hide, true);
       window.removeEventListener("resize", hide);
     };

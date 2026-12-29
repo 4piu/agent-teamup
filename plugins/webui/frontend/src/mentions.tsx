@@ -1,5 +1,5 @@
 import {forwardRef, memo, useCallback, useLayoutEffect, useMemo, useRef, useState} from "react";
-import {copyText} from "./copy-text";
+import {useMarkdownCopy} from "./markdown-copy";
 import {excerptLead, shownExcerpt} from "./search-excerpt";
 import {createPortal} from "react-dom";
 import type {Channel, Member, Mention, Message} from "./types";
@@ -88,8 +88,7 @@ export function MentionMarkdown({message,className="markdown-body",...context}:{
   const plan=useMemo(()=>mentionMarkdownPlan(message),[message.content.text,spanKey,i18n.language]);const spans=plan.spans;
   const root=useRef<HTMLDivElement>(null);const [slots,setSlots]=useState<Element[]>([]);
   useLayoutEffect(()=>setSlots(root.current?[...root.current.querySelectorAll("[data-mention-slot]")]:[]),[plan.html]);
-  const attempts=useRef(new WeakMap<Element,symbol>());
-  const copyCode=useCallback(async(event:React.MouseEvent<HTMLDivElement>)=>{const button=(event.target as Element).closest<HTMLButtonElement>("button.code-copy");if(!button)return;const snippet=button.closest(".code-snippet"),code=snippet?.querySelector("pre > code"),status=snippet?.querySelector(".code-copy-status");if(!code||!status)return;const attempt=Symbol();attempts.current.set(status,attempt);status.textContent="";const publish=(text:string)=>{if(status.isConnected&&attempts.current.get(status)===attempt)status.textContent=text;};try{await copyText(code.textContent??"");publish(t("mention.copied"));}catch{publish(t("mention.copyFailed"));}},[]);
+  const copyCode = useMarkdownCopy(plan.html, "mention.copied", "mention.copyFailed");
   return <><MarkdownIsland ref={root} className={className} onClick={copyCode} html={plan.html}/>{slots.map((slot,index)=>createPortal(<MentionChip key={index} mention={spans[index]} stored={plan.stored[index]} {...context}/>,slot))}</>;
 }
 

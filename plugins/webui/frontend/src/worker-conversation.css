@@ -66,7 +66,8 @@
   pointer-events: none;
 }
 .worker-tool-box :is(.worker-tool-copy, .worker-tool-copy-status) { opacity: 0; }
-.worker-tool-box:is(:hover, :focus-within) :is(.worker-tool-copy, .worker-tool-copy-status) { opacity: 1; }
+.worker-tool-box:is(:hover, :focus-within) .worker-tool-copy,
+.worker-tool-box .worker-tool-copy[data-copied], .worker-tool-box .worker-tool-copy-status:not(:empty) { opacity: 1; }
 .worker-tool-box:is(:hover, :focus-within) .worker-tool-copy { pointer-events: auto; }
 @media (hover: none) {
   .worker-tool-box :is(.worker-tool-copy, .worker-tool-copy-status) { opacity: 1; }

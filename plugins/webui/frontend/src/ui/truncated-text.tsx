@@ -1,5 +1,5 @@
 import {memo, useLayoutEffect, useRef, useState} from "react";
-import {copyText} from "../copy-text";
+import {useCopyFeedback} from "../copy-feedback";
 import {useT} from "../i18n";
 import {IconButton} from "./icon-button";
 
@@ -16,7 +16,9 @@ export function splitMiddle(text: string, tail = 14): {head: string; tail: strin
  */
 export const TruncatedText = memo(function TruncatedText({text, middle, filename, mono, copyLabel, className}: {text: string; middle?: boolean; filename?: boolean; mono?: boolean; copyLabel?: string; className?: string}) {
   const t = useT();
-  const [copied, setCopied] = useState<"copied" | "failed">();
+  const {outcome, copy} = useCopyFeedback(copyLabel ? text : undefined);
+  const copied = outcome === "copied";
+  const copyStatus = outcome ? t(copied ? "ui.copied" : "ui.copyFailed") : "";
   const box = useRef<HTMLSpanElement>(null);
   const [fitted, setFitted] = useState<{text: string; label: string}>();
   const extensionStart = filename ? text.lastIndexOf(".") : -1;
@@ -55,16 +57,14 @@ export const TruncatedText = memo(function TruncatedText({text, middle, filename
     void document.fonts?.ready.then(fit);
     return () => { active = false; observer.disconnect(); };
   }, [filename, head, tail, text]);
-  const copy = async () => {
-    try { await copyText(text); setCopied("copied"); } catch { setCopied("failed"); }
-  };
   return <span className={`ui-truncated${mono ? " ui-truncated-mono" : ""}${className ? ` ${className}` : ""}`}>
     <span ref={box} className="ui-truncated-text" dir={mono ? "ltr" : "auto"} title={text} data-fitted={filename && fitted?.text === text || undefined}>
       <span className="ui-truncated-head">{parts.head}</span>
       {parts.tail && <span className="ui-truncated-tail">{parts.tail}</span>}
       {filename && fitted?.text === text && <span className="ui-truncated-fitted" aria-hidden="true">{fitted.label}</span>}
     </span>
-    {copyLabel && <IconButton icon="copy" label={copyLabel} variant="ghost" onClick={() => void copy()} />}
-    {copyLabel && <span className="visually-hidden" role="status">{copied === "copied" ? t("ui.copied") : copied === "failed" ? t("ui.copyFailed") : ""}</span>}
+    {copyLabel && <IconButton icon={copied ? "check" : "copy"} label={copyLabel} variant="ghost"
+      data-tooltip={copied ? copyStatus : copyLabel} onClick={() => copy(text)} />}
+    {copyLabel && <span className={outcome === "failed" ? "ui-truncated-copy-failure" : "visually-hidden"} role="status">{copyStatus}</span>}
   </span>;
 });

@@ -94,11 +94,29 @@ it("copies the displayed text and only the latest attempt publishes status", asy
   }));
   await mount(<WorkerConversationPanel member={member} controller={controller} returnTo={{current:null}} onClose={()=>{}}/>, controller);
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Details"]')!.click());
+  vi.useFakeTimers();
   const copy = document.querySelector<HTMLButtonElement>('[aria-label="Copy input"]')!;
   const status = copy.parentElement!.querySelector('[role="status"]')!;
   await act(async () => copy.click());
   expect(writeText).toHaveBeenLastCalledWith(input);
   expect(status.textContent).toBe("Copied.");
+  expect(copy.querySelector('svg[data-icon="check"]')).not.toBeNull();
+
+  expect(copy.dataset.tooltip).toBe("Copied.");
+  await act(async () => { await vi.advanceTimersByTimeAsync(1999); });
+  expect(status.textContent).toBe("Copied.");
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(status.textContent).toBe("");
+  expect(copy.querySelector('svg[data-icon="copy"]')).not.toBeNull();
+  expect(copy.dataset.tooltip).toBe("Copy");
+
+  await act(async () => copy.click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  await act(async () => copy.click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(1999); });
+  expect(status.textContent).toBe("Copied.");
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(status.textContent).toBe("");
 
   let resolveEarlier!: () => void;
   writeText.mockImplementationOnce(() => new Promise<void>(resolve => {resolveEarlier = resolve;}));
@@ -110,7 +128,12 @@ it("copies the displayed text and only the latest attempt publishes status", asy
 
   await act(async () => resolveEarlier());
   expect(status.textContent).toBe("Copy failed.");
-  expect(writeText.mock.calls).toEqual([[input], [input], [input]]);
+  expect(copy.querySelector('svg[data-icon="copy"]')).not.toBeNull();
+  await act(async () => { await vi.advanceTimersByTimeAsync(4999); });
+  expect(status.textContent).toBe("Copy failed.");
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(status.textContent).toBe("");
+  expect(writeText.mock.calls).toEqual(Array.from({length: 5}, () => [input]));
 });
 
 it.each([
