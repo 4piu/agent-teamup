@@ -50,3 +50,9 @@ it("a sheet can start focus on a chosen control, so an info icon in its header d
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
   expect(document.activeElement?.className).toBe("later");
 });
+
+it("the live roster admits a failure detail only as null or 1 to 2,000 code points of text", async () => {
+  const {validReasonDetail} = await import("./state");
+  expect([null, "x", "x".repeat(2000), "😀".repeat(2000)].map(validReasonDetail)).toEqual([true, true, true, true]);
+  expect([undefined, "", "x".repeat(2001), "😀".repeat(2001), {text: "x"}, 5, ["x"]].map(validReasonDetail)).toEqual([false, false, false, false, false, false, false]);
+});

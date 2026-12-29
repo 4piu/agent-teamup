@@ -203,7 +203,7 @@ export interface Worker {
   state: "starting" | "running" | "recovering" | "limited" | "stopped" | "needs_you" | (string & {});
   sub_state: "idle" | "busy" | null; context: {used_tokens: number; window_tokens: number | null} | null; reason: string | null;
   /** The app's own message behind a failed turn: up to 2,000 characters of plain text, null with every other reason. */
-  reason_detail?: string | null; host_id: string; adapter: HostAdapter["adapter"];
+  reason_detail: string | null; host_id: string; adapter: HostAdapter["adapter"];
   model: string | null; effort: string | null; autocompact: "auto" | number | null;
   /** Non-null exactly when `state` is `limited`. */
   resumes_at: string | null; limits: RuntimeLimitWindow[]; reported_at: string;

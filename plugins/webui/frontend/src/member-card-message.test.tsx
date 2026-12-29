@@ -13,7 +13,7 @@ import type {Member, RoomSnapshot} from "./types";
 
 const person = {id: "ada", display_name: "Ada", kind: "human", membership: "active", presence: "online", revision: 1, avatar_seed: null, runtime: null, description: null, worker: null, mail_paused: false, control_mode: null} as unknown as Member;
 const managed = {...person, id: "bot", display_name: "Bot", kind: "agent", control_mode: "managed", profile: "worker",
-  worker: {adapter: "claude-stream-json", state: "running", sub_state: "idle", reason: null, host_id: "host", model: "m", effort: null, autocompact: null, context: null, resumes_at: null, limits: [], reported_at: "2026-11-18T12:00:00Z", activity: null}} as unknown as Member;
+  worker: {adapter: "claude-stream-json", state: "running", sub_state: "idle", reason: null, reason_detail: null, host_id: "host", model: "m", effort: null, autocompact: null, context: null, resumes_at: null, limits: [], reported_at: "2026-11-18T12:00:00Z", activity: null}} as unknown as Member;
 let cleanup = () => {};
 afterEach(() => { cleanup(); cleanup = () => {}; vi.restoreAllMocks(); });
 function controllerFor(member: Member) {

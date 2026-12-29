@@ -7,6 +7,9 @@ import {BoundMemberCard} from "./member-runtime";
 import type {RoomController} from "./state";
 import type {Member} from "./types";
 import {Button, Popover, Sheet, useNarrow} from "./ui";
+import {infoTipOpen} from "./ui/info-tip";
+/** Focus moving into an info bubble opened from the card is still on the card. */
+const inInfoBubble = (target: EventTarget | null) => target instanceof Element && target.closest(".ui-info-bubble") !== null;
 import {Presence} from "./presence";
 import {useT} from "./i18n";
 
@@ -53,7 +56,7 @@ export function MemberAvatar({member, controller}: {member: Member; controller: 
   useEffect(() => {
     if (!open || narrow) return;
     // Escape closes the card first and goes no further, so an open members drawer stays.
-    const key = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopPropagation(); if (document.activeElement?.closest(".member-card")) anchor?.focus(); machine.escape(); } };
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape" && !infoTipOpen()) { event.stopPropagation(); if (document.activeElement?.closest(".member-card")) anchor?.focus(); machine.escape(); } };
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
   }, [open, narrow, machine, anchor]);
@@ -109,7 +112,7 @@ export function MemberAvatar({member, controller}: {member: Member; controller: 
               const controls=[...event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], input:not(:disabled), [tabindex='0']")];
               if(event.shiftKey && document.activeElement===controls[0]){event.preventDefault();anchor?.focus();}
               else if(!event.shiftKey && document.activeElement===controls.at(-1) && anchor){const next=nextStop(anchor);if(next){event.preventDefault();next.focus();machine.outside();}}
-            }} onFocus={(event) => machine.cardFocusIn((event.target as Element).matches(":focus-visible"))} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) machine.cardFocusOut(event.relatedTarget === anchor); }}>
+            }} onFocus={(event) => machine.cardFocusIn((event.target as Element).matches(":focus-visible"))} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null) && !inInfoBubble(event.relatedTarget)) machine.cardFocusOut(event.relatedTarget === anchor); }}>
             <BoundMemberCard onAction={action.choose} member={member} controller={controller} />
           </div>
         </Popover>}</Presence>}
@@ -132,7 +135,7 @@ export function MemberCardPopover({member: suppliedMember, controller, anchor, o
   useLayoutEffect(() => { if (open) setYielded(false); }, [open]);
   useEffect(() => {
     if (!open || narrow) return;
-    const key = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); anchor.current?.focus(); } };
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape" && !infoTipOpen()) { event.stopPropagation(); onClose(); anchor.current?.focus(); } };
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
   }, [open, narrow, onClose, anchor]);

@@ -59,11 +59,16 @@ function validLiveMember(value: LiveMember): boolean {
     validActivity(value.activity) && validRuntime(value.runtime) && (value.kind === "agent" ? typeof value.mail_paused === "boolean" && ["byoc", "managed"].includes(value.control_mode as string) : value.kind === "human" && value.control_mode === null && !("mail_paused" in value)) && validWorker(value.worker);
 }
 
+/** The app's message behind a failed turn: null, or text of 1 to 2,000 code points. */
+export function validReasonDetail(field: unknown): boolean {
+  return field === null || typeof field === "string" && Array.from(field).length >= 1 && Array.from(field).length <= 2000;
+}
+
 function validWorker(value:LiveMember["worker"]):boolean {
   const nullable=(field:unknown)=>field===null||typeof field==="string";
   const date=(field:unknown)=>typeof field==="string"&&Number.isFinite(Date.parse(field));
   return value===null || typeof value==="object" && value!==null && typeof value.state==="string" && value.state.length>0 &&
-    ["idle","busy",null].includes(value.sub_state) && nullable(value.reason) && nullable(value.model) && nullable(value.effort) &&
+    ["idle","busy",null].includes(value.sub_state) && nullable(value.reason) && validReasonDetail(value.reason_detail) && nullable(value.model) && nullable(value.effort) &&
     (value.context === null || typeof value.context === "object" && value.context !== null && Number.isInteger(value.context.used_tokens) && value.context.used_tokens >= 0 && (value.context.window_tokens === null || Number.isInteger(value.context.window_tokens) && value.context.window_tokens >= 1)) &&
     typeof value.host_id==="string" && value.host_id.startsWith("svc_") && ["claude-stream-json","codex-app-server","copilot-acp","opencode-service","antigravity-acp"].includes(value.adapter) &&
     (value.resumes_at===null || value.state==="limited" && date(value.resumes_at)) &&

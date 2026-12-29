@@ -153,3 +153,39 @@ describe("the bubble takes no Tab stop", () => {
     }
   });
 });
+
+describe("InfoTip with a control in its bubble", () => {
+  const tab = (target: Element, shiftKey = false) => { const event = new KeyboardEvent("keydown", {key: "Tab", shiftKey, bubbles: true, cancelable: true}); target.dispatchEvent(event); return event; };
+  it("Tab from the icon enters the bubble, Shift+Tab returns to the icon, and the bubble stays open", async () => {
+    await act(async () => root.render(<InfoTip kind="info" label="" name="Why" interactive><p>Text</p><button id="inside">Copy</button></InfoTip>));
+    await act(async () => icon().click());
+    expect(icon().getAttribute("aria-expanded")).toBe("true");
+    let event!: KeyboardEvent;
+    await act(async () => { event = tab(icon()); });
+    expect(event.defaultPrevented).toBe(true);
+    expect(document.activeElement?.id).toBe("inside");
+    expect(icon().getAttribute("aria-expanded")).toBe("true");
+    await act(async () => { event = tab(document.activeElement!, true); });
+    expect(event.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(icon());
+    expect(icon().getAttribute("aria-expanded")).toBe("true");
+  });
+  it("an ordinary text bubble still closes on Tab and takes no Tab stop", async () => {
+    await act(async () => root.render(<InfoTip kind="info" label="Idle timeout">Stops an unused room.</InfoTip>));
+    await act(async () => icon().click());
+    await act(async () => { tab(icon()); });
+    expect(icon().getAttribute("aria-expanded")).toBe("false");
+  });
+});
+
+describe("InfoTip Escape from inside an interactive bubble", () => {
+  it("closes the bubble, returns focus to the icon and does not open it again", async () => {
+    await act(async () => root.render(<InfoTip kind="info" label="" name="Why" interactive><button id="inside">Copy</button></InfoTip>));
+    await act(async () => icon().click());
+    await act(async () => document.getElementById("inside")!.focus());
+    await act(async () => { document.getElementById("inside")!.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true})); });
+    expect(icon().getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(icon());
+    expect(bubble()).toBeNull();
+  });
+});

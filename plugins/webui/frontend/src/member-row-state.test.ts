@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { adapterOffer, cardChipText, hostOffline, isManaged, memberBadge, rowStatus, workerActions } from "./member-row-state";
 import type { Member, Worker, WorkerHost } from "./types";
-const worker: Worker = { activity: null, adapter: "claude-stream-json", state: "running", sub_state: "busy", reason: null, host_id: "svc_host", model: "m", effort: "high", autocompact: null, context: null, resumes_at: null, limits: [], reported_at: "2026-10-29T14:00:00Z" };
+const worker: Worker = { activity: null, adapter: "claude-stream-json", state: "running", sub_state: "busy", reason: null, reason_detail: null, host_id: "svc_host", model: "m", effort: "high", autocompact: null, context: null, resumes_at: null, limits: [], reported_at: "2026-10-29T14:00:00Z" };
 const agent = { id: "mem_a", kind: "agent", control_mode: "managed", presence: "offline", mail_paused: false, worker, runtime: null } as Member;
 const allOffer = {compact: true, stop_task: true, change_model: true, autocompact: true};
 const noOffer = {compact: false, stop_task: false, change_model: false, autocompact: false};
