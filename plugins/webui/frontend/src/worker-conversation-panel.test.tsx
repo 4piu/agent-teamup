@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {StrictMode, act} from "react";
+import {BrowserPreferenceStore, BrowserStorageProvider} from "./browser-storage";
 import {createRoot} from "react-dom/client";
 import {afterEach, beforeAll, expect, it, vi} from "vitest";
 import {WorkerConversationPanel, conversationStatus, conversationBytes} from "./worker-conversation-panel";
@@ -7,7 +8,7 @@ import {MemberMenu} from "./member-menu";
 import {MemberCardHeader} from "./member-runtime";
 import {RoomController} from "./state";
 import {TooltipLayer} from "./tooltip";
-import type {RoomTransport} from "./transport";
+import {HTTPError, TransportResponseLostError, type RoomRequestInit, type RoomTransport} from "./transport";
 import type {ConversationPage, Member, RoomSnapshot, WorkerHost} from "./types";
 const member = {id:"mem_a",display_name:"Ada",kind:"agent",control_mode:"managed",membership:"active",presence:"online",runtime:null,worker:{host_id:"svc_a",adapter:"claude-stream-json",state:"running",sub_state:"busy",activity:{text:"Running go test ./...",since:"2026-11-18T00:00:00Z"},reported_at:"2026-11-18T00:00:00Z"}} as unknown as Member;
 const host = {host_id:"svc_a"} as WorkerHost;
@@ -24,7 +25,7 @@ beforeAll(() => {
 let cleanup=()=>{};
 afterEach(()=>{cleanup();cleanup=()=>{};vi.useRealTimers();vi.restoreAllMocks();vi.unstubAllGlobals();});
 function controllerWith(hosts: WorkerHost[] = [host], result = newest) {
-  const fetchJSON=vi.fn(async(path:string):Promise<unknown> => path==="/api/v1/hosts" ? {hosts} : result);
+  const fetchJSON=vi.fn(async(path:string, _init?: RoomRequestInit):Promise<unknown> => path==="/api/v1/hosts" ? {hosts} : result);
   const controller=new RoomController({fetchJSON,cancelLater:()=>{}} as unknown as RoomTransport);
   const current=controller.current.bind(controller);
   let previous: ReturnType<RoomController["current"]>, cached: ReturnType<RoomController["current"]>;
@@ -34,8 +35,11 @@ function controllerWith(hosts: WorkerHost[] = [host], result = newest) {
 async function mount(node: React.ReactNode, controller: RoomController) {
   const element=document.createElement("div"),root=createRoot(element);document.body.append(element);
   cleanup=()=>{act(()=>root.unmount());controller.stop();element.remove();};
-  await act(async()=>root.render(node));
-  return {element,render:async(next:React.ReactNode)=>act(async()=>root.render(next))};
+  const preferences = new BrowserPreferenceStore({projectID: "conversation-panel", publicPrefix: "/test/"});
+  const render = (content: React.ReactNode) => root.render(<BrowserStorageProvider store={preferences}>{content}</BrowserStorageProvider>);
+  await act(async()=>render(node));
+  await act(async()=>{ await new Promise(requestAnimationFrame); });
+  return {element,render:async(next:React.ReactNode)=>act(async()=>render(next))};
 }
 it("renders prompt text, safe Markdown, and a tool disclosure with explicit cuts",async()=>{
   const {controller}=controllerWith();await controller.workers.refreshHosts();
@@ -91,7 +95,7 @@ it("copies the displayed text and only the latest attempt publishes status", asy
   await controller.workers.refreshHosts();
   const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
   vi.spyOn(window, "navigator", "get").mockReturnValue(Object.create(navigator, {
-    clipboard: {value: {writeText}}
+    clipboard: {value: {writeText}}, platform: {value: navigator.platform}
   }));
   vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
   await mount(<><TooltipLayer /><WorkerConversationPanel member={member} controller={controller} returnTo={{current:null}} onClose={()=>{}}/></>, controller);
@@ -276,4 +280,168 @@ it("WV-L1 the floating jump button keeps an opaque fill in both themes, at rest 
  const tokens=host.querySelector("button")!.className.split(/\s+/);root.unmount();host.remove();
  expect(tokens).toEqual(expect.arrayContaining(["bg-popover","dark:bg-popover","dark:hover:bg-accent"]));
  for(const see of ["bg-background","dark:bg-input/30","dark:hover:bg-input/50"])expect(tokens,see).not.toContain(see);
+});
+
+const inputMember = {...member, worker: {...member.worker!, adapter: "codex-app-server", sub_state: "idle"}} as Member;
+const box = () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Ada"]')!;
+const sendButton = () => document.querySelector<HTMLButtonElement>(".worker-input button[type=submit]")!;
+const inputPanel = (controller: RoomController, shown = inputMember, key = "panel") =>
+  <WorkerConversationPanel key={key} member={shown} controller={controller} returnTo={{current: null}} onClose={() => {}}/>;
+const enterDraft = (value: string) => act(async () => {
+  const field = box();
+  field.focus();
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
+  field.dispatchEvent(new Event("input", {bubbles: true}));
+});
+const press = (key: string, init?: KeyboardEventInit) => act(async () => {
+  box().dispatchEvent(new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true, ...init}));
+});
+const optionNames = () => [...document.querySelectorAll('[role="listbox"] [role="option"]')].map(item => item.querySelector("bdi")?.textContent);
+
+it("offers commands in native order, filters them and keeps the draft across panel refreshes", async () => {
+  const {controller, fetchJSON} = controllerWith();
+  fetchJSON.mockImplementation(async path => path.endsWith("/hosts") ? {hosts: [host]} : path.endsWith("/app-commands") ? {commands: [
+    {name: "review", description: "Review changes", hint: "[target]", turn: true},
+    {name: "status", description: "", hint: "", turn: false},
+    {name: "resume", description: "", hint: "", turn: null},
+  ]} : path.includes("/commands?") ? {items: [], has_more: false} : newest);
+  await controller.workers.refreshHosts();
+  const {render} = await mount(inputPanel(controller), controller);
+  expect(box().placeholder).toBe("Message or / for a command");
+  await enterDraft("text /");
+  expect(fetchJSON.mock.calls.filter(([path]) => path.endsWith("/app-commands"))).toHaveLength(0);
+  await enterDraft("/");
+  expect(optionNames()).toEqual(["/review", "/status", "/resume"]);
+  expect(document.querySelector('[role="option"]')?.textContent).toContain("uses a turn");
+  await enterDraft("/RE");
+  expect(optionNames()).toEqual(["/review", "/resume"]);
+  await press("ArrowDown");
+  expect(document.getElementById(box().getAttribute("aria-activedescendant")!)?.textContent).toBe("/resume");
+  await press("Tab");
+  expect(box().value).toBe("/resume ");
+  expect(document.querySelector('[role="listbox"]')).toBeNull();
+  await enterDraft("/sta");
+  await press("Escape");
+  expect(document.querySelector('[role="listbox"]')).toBeNull();
+  await render(inputPanel(controller, {...inputMember, worker: {...inputMember.worker!, sub_state: "busy"}}));
+  expect(box().value).toBe("/sta");
+  expect(document.querySelector('[role="listbox"]')).toBeNull();
+  const select = (name: string) => act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent === name)!.click());
+  await select("Actions");
+  await select("Conversation");
+  expect(box().value).toBe("/sta");
+  await enterDraft("/st");
+  await act(async () => document.querySelector<HTMLElement>('[role="option"]')!.click());
+  expect(box().value).toBe("/status ");
+  expect(fetchJSON.mock.calls.filter(([path]) => path.endsWith("/app-commands"))).toHaveLength(1);
+
+  await render(inputPanel(controller, inputMember, "new-panel"));
+  expect(box().value).toBe("");
+  await enterDraft("/");
+  expect(fetchJSON.mock.calls.filter(([path]) => path.endsWith("/app-commands"))).toHaveLength(2);
+});
+
+it("retries a failed command list on the next slash and names an empty list", async () => {
+  const {controller, fetchJSON} = controllerWith();
+  let attempts = 0;
+  fetchJSON.mockImplementation(async path => {
+    if (path.endsWith("/hosts")) return {hosts: [host]};
+    if (path.endsWith("/app-commands")) {
+      if (++attempts === 1) throw new HTTPError(409, {});
+      return {commands: []};
+    }
+    return newest;
+  });
+  await controller.workers.refreshHosts();
+  await mount(inputPanel(controller), controller);
+  await enterDraft("/");
+  expect(document.querySelector('[role="listbox"]')?.textContent).toBe("Couldn't load commands.");
+  await enterDraft("/s");
+  expect(attempts).toBe(1);
+  await enterDraft("");
+  await enterDraft("/");
+  expect(document.querySelector('[role="listbox"]')?.textContent).toBe("No commands from Codex.");
+  expect(attempts).toBe(2);
+});
+
+it("blocks offline and stopped sends, announces sending and reads after an admitted send", async () => {
+  const {controller, fetchJSON} = controllerWith();
+  let complete!: (result: unknown) => void;
+  fetchJSON.mockImplementation(async path => path.endsWith("/hosts") ? {hosts: [host]} :
+    path.endsWith("/conversation:send") ? new Promise(resolve => {complete = resolve;}) : newest);
+  await controller.workers.refreshHosts();
+  const {render} = await mount(inputPanel(controller, {...inputMember, worker: {...inputMember.worker!, state: "stopped"}}), controller);
+  expect(box().disabled).toBe(true);
+  expect(sendButton().disabled).toBe(true);
+  await render(inputPanel(controller));
+  await enterDraft("  keep spacing\n");
+  await press("Enter", {ctrlKey: true, isComposing: true});
+  expect(fetchJSON.mock.calls.filter(([path]) => path.endsWith("/conversation:send"))).toHaveLength(0);
+  await press("Enter", {ctrlKey: true});
+  expect(box().disabled).toBe(true);
+  expect(sendButton().disabled).toBe(true);
+  expect(sendButton().textContent).toBe("Sending…");
+  expect(box().value).toBe("  keep spacing\n");
+  const mutation = fetchJSON.mock.calls.find(([path]) => path.endsWith("/conversation:send"))!;
+  expect(mutation).toEqual(["/api/v1/workers/mem_a/conversation:send", {
+    method: "POST", headers: {"Content-Type": "application/json", "Idempotency-Key": expect.any(String)},
+    body: JSON.stringify({text: "  keep spacing\n"}),
+  }]);
+  await act(async () => complete({outcome: "sent", reply: null}));
+  expect(box().value).toBe("");
+  expect(box().disabled).toBe(false);
+  expect(fetchJSON.mock.calls.at(-1)?.[0]).toBe("/api/v1/workers/mem_a/conversation?after=c%3A100");
+  fetchJSON.mockImplementation(async path => path.endsWith("/hosts") ? {hosts: []} : newest);
+  await act(async () => {await controller.workers.refreshHosts();});
+  expect(box().disabled).toBe(true);
+  expect(document.querySelector(".worker-conversation-status")?.textContent).toBe("Ada's machine isn't connected.");
+});
+
+it("keeps a refused draft, replays a lost answer with its original request, and copies the plain reply", async () => {
+  const {controller, fetchJSON} = controllerWith();
+  const copy = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", {configurable: true, value: {writeText: copy}});
+  let attempts = 0;
+  fetchJSON.mockImplementation(async path => {
+    if (path.endsWith("/hosts")) return {hosts: [host]};
+    if (path.endsWith("/app-commands")) return {commands: []};
+    if (!path.endsWith("/conversation:send")) return newest;
+    if (++attempts === 1) throw new HTTPError(422, {error: {code: "worker_refused", message: "Exact room refusal."}});
+    if (attempts === 2) throw new TransportResponseLostError(new HTTPError(504, {}));
+    if (attempts === 4) throw new TransportResponseLostError();
+    return {outcome: "done", reply: "**First line**\nSecond line"};
+  });
+  await controller.workers.refreshHosts();
+  await mount(inputPanel(controller), controller);
+  await enterDraft("/status");
+  await act(async () => sendButton().click());
+  expect(box().value).toBe("/status");
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe("Exact room refusal.");
+  await act(async () => sendButton().click());
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe("Couldn't confirm the message was sent.");
+  expect(box().value).toBe("/status");
+  expect(box().readOnly).toBe(true);
+  expect(sendButton().disabled).toBe(true);
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Retry")!.click());
+  expect(box().value).toBe("");
+  const sends = fetchJSON.mock.calls.filter(([path]) => path.endsWith("/conversation:send"));
+  expect(sends[0]?.[1]?.headers).not.toEqual(sends[1]?.[1]?.headers);
+  expect(sends[2]).toEqual(sends[1]);
+  expect(document.querySelector(".worker-input-reply pre")?.textContent).toBe("**First line**\nSecond line");
+  expect(fetchJSON.mock.calls.some(([path]) => path.includes("?after"))).toBe(false);
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Copy reply"]')!.click());
+  expect(copy).toHaveBeenCalledWith("**First line**\nSecond line");
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]')!.click());
+  expect(document.querySelector(".worker-input-reply")).toBeNull();
+
+  await enterDraft("Another message");
+  await act(async () => sendButton().click());
+  expect(box().readOnly).toBe(true);
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]')!.click());
+  expect(box().readOnly).toBe(false);
+  expect(box().value).toBe("Another message");
+  await act(async () => sendButton().click());
+  const later = fetchJSON.mock.calls.filter(([path]) => path.endsWith("/conversation:send"));
+  expect(later[4]?.[1]?.headers).not.toEqual(later[3]?.[1]?.headers);
+  Reflect.deleteProperty(navigator, "clipboard");
 });

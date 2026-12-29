@@ -908,6 +908,19 @@ export class RoomController {
     return this.transport.fetchJSON(`/api/v1/workers/${encodeURIComponent(memberID)}/conversation${params.size ? `?${params}` : ""}`, {signal});
   }
 
+  async workerAppCommands(memberID: string, signal: AbortSignal): Promise<import("./types").WorkerAppCommand[]> {
+    const result = await this.transport.fetchJSON<{commands: import("./types").WorkerAppCommand[]}>(`/api/v1/workers/${encodeURIComponent(memberID)}/app-commands`, {signal});
+    return result.commands;
+  }
+
+  sendWorkerConversation(memberID: string, text: string, key: string): Promise<import("./types").WorkerConversationSend> {
+    return this.transport.fetchJSON(`/api/v1/workers/${encodeURIComponent(memberID)}/conversation:send`, {
+      method: "POST",
+      headers: {"Content-Type": "application/json", "Idempotency-Key": key},
+      body: JSON.stringify({text}),
+    });
+  }
+
   async dismissal(memberID: string): Promise<Dismissal> { return this.transport.fetchJSON<Dismissal>(`/api/v1/members/${encodeURIComponent(memberID)}/dismissal`); }
   async updateMemberProfile(memberID: string, body: {expected_revision: number; profile: "worker" | "coordinator"}): Promise<Member> { const member = await this.roomMutation<Member>(`/api/v1/members/${encodeURIComponent(memberID)}/profile`, "PUT", body); this.applyMember(member); return member; }
 

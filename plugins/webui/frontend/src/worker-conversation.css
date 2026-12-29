@@ -115,3 +115,135 @@
 .worker-conversation-summary{cursor:pointer}
 @media(hover:none){.worker-tool-details.ui-button{width:44px;height:44px;min-height:44px}}
 .worker-conversation-group[data-motion]>ol{overflow:hidden;transition:height var(--duration-fast) var(--ease),opacity var(--duration-fast) var(--ease)}
+
+.worker-panel-tab[hidden] { display: none; }
+
+.worker-input {
+  position: relative;
+  flex: none;
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-block-start: 1px solid var(--border);
+}
+.worker-input-box {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-1);
+  padding-inline-start: var(--space-2);
+  background: var(--card);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-lg);
+}
+.worker-input-box:focus-within { border-color: var(--ring); }
+.worker-input-editor {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+.worker-input-editor > :is(span, textarea) {
+  grid-area: 1 / 1;
+  box-sizing: content-box;
+  min-width: 0;
+  max-block-size: 12em;
+  padding: var(--space-1) 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.worker-input-editor > span { visibility: hidden; overflow: hidden; }
+.worker-input-editor > span::after { content: "\200b"; }
+.worker-input-editor > textarea {
+  width: 100%;
+  height: auto;
+  resize: none;
+  overflow-y: auto;
+  outline: 0;
+}
+.worker-input-editor > textarea::placeholder,
+.worker-input-hint { color: var(--muted-foreground); }
+.worker-input-box[data-disabled] textarea { color: var(--muted-foreground); }
+.worker-input-box > button { flex: none; }
+.worker-input-hint { margin: 0; font-size: var(--text-xs); }
+
+.worker-input-commands {
+  --command-row: 2rem;
+  position: absolute;
+  z-index: var(--z-dropdown);
+  inset-inline-start: var(--space-4);
+  inset-block-end: 100%;
+  width: min(360px, calc(100% - 2 * var(--space-4)));
+  max-block-size: min(calc(8 * var(--command-row) + 2 * var(--space-1) + 2px), 42dvh);
+  margin: 0;
+  padding: var(--space-1);
+  overflow: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  background: var(--popover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  font-size: var(--text-sm);
+}
+.worker-input-commands[data-described] { --command-row: 3rem; }
+.worker-input-commands > li {
+  min-width: 0;
+  height: var(--command-row);
+  display: grid;
+  align-content: center;
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-md);
+}
+.worker-input-commands > li:not([aria-disabled]) { cursor: pointer; }
+.worker-input-commands > li[aria-selected="true"] { background: var(--muted); }
+.worker-input-command-name, .worker-input-command-description {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.worker-input-command-name bdi, .worker-input-reply pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.worker-input-command-name bdi { font-weight: 600; }
+.worker-input-command-name span { margin-inline-start: var(--space-2); }
+.worker-input-command-name span,
+.worker-input-command-description,
+.worker-input-command-note { color: var(--muted-foreground); }
+
+.worker-input-reply, .worker-input-refusal {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.worker-input-reply {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-2);
+  background: var(--card);
+}
+.worker-input-reply pre, .worker-input-refusal p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.worker-input-reply pre {
+  max-block-size: min(18em, 30dvh);
+  overflow: auto;
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
+.worker-input-refusal p {
+  align-self: center;
+  color: var(--destructive);
+  max-block-size: 30dvh;
+  overflow: auto;
+}
+.worker-input-reply button, .worker-input-refusal button { flex: none; }
+@media (max-width: 640px) {
+  .worker-input-commands { width: auto; inset-inline: var(--space-3); }
+}

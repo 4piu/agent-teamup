@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {act} from 'react';
+import {BrowserPreferenceStore, BrowserStorageProvider} from "./browser-storage";
 import {createRoot} from 'react-dom/client';
 import {expect,it,vi} from 'vitest';
 import {WorkerConversationPanel} from './worker-conversation-panel';
@@ -16,7 +17,8 @@ it('an unpressed update anchors the FIRST visible tool row inside an open group'
  const room={...controller.current(),snapshot:{caller:{role:'operator',member_id:'human'},members:[member]} as RoomSnapshot};vi.spyOn(controller,'current').mockReturnValue(room);
  await controller.workers.refreshHosts();
  const element=document.createElement('div'),root=createRoot(element);document.body.append(element);
- const render=(busy:boolean)=>root.render(<WorkerConversationPanel member={{...member,worker:{...member.worker!,sub_state:busy?'busy':'idle'}}} controller={controller} returnTo={{current:null}} onClose={()=>{}}/>);
+ const preferences = new BrowserPreferenceStore({projectID: "conversation-anchor", publicPrefix: "/test/"});
+ const render=(busy:boolean)=>root.render(<BrowserStorageProvider store={preferences}><WorkerConversationPanel member={{...member,worker:{...member.worker!,sub_state:busy?'busy':'idle'}}} controller={controller} returnTo={{current:null}} onClose={()=>{}}/></BrowserStorageProvider>);
  try{
   await act(async()=>render(false));
   const scroller=document.querySelector<HTMLElement>('.worker-conversation-scroller')!;
@@ -54,7 +56,8 @@ it.each([
  const room={...controller.current(),snapshot:{caller:{role:'operator',member_id:'human'},members:[member]} as RoomSnapshot};vi.spyOn(controller,'current').mockReturnValue(room);
  await controller.workers.refreshHosts();
  const element=document.createElement('div'),root=createRoot(element);document.body.append(element);
- const render=(busy:boolean)=>root.render(<WorkerConversationPanel member={{...member,worker:{...member.worker!,sub_state:busy?'busy':'idle'}}} controller={controller} returnTo={{current:null}} onClose={()=>{}}/>);
+ const preferences = new BrowserPreferenceStore({projectID: "conversation-anchor", publicPrefix: "/test/"});
+ const render=(busy:boolean)=>root.render(<BrowserStorageProvider store={preferences}><WorkerConversationPanel member={{...member,worker:{...member.worker!,sub_state:busy?'busy':'idle'}}} controller={controller} returnTo={{current:null}} onClose={()=>{}}/></BrowserStorageProvider>);
  try{
   await act(async()=>render(initialBusy));
   const scroller=document.querySelector<HTMLElement>('.worker-conversation-scroller')!;

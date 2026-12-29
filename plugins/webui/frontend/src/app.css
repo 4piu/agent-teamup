@@ -28,6 +28,14 @@
 /* dialog and sheet frames share the raised surface with menus and popovers. */
 .ui-dialog:not(.image-viewer, .file-viewer), .ui-sheet { background-color: var(--surface-raised); }
 
+/* The worker input frame supplies the editor's border and fill. */
+.worker-input-editor > textarea {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font: inherit;
+}
+
 /* Keep the viewer's own panel inset and toolbar colors above the button utilities. */
 .file-viewer-scroll { padding: var(--space-3_5) var(--space-4); }
 .file-viewer .image-viewer-toolbar :is(button, .icon-button) {

@@ -280,3 +280,40 @@ it("the 101st held result evicts exactly the oldest result", async () => {
   expect(store.current().items[0].tool?.status).toBe("running");
   expect(store.current().items[1].tool?.status).toBe("done");
 });
+
+it("reads after the settled cursor when a send completes during a live read", async () => {
+  vi.useFakeTimers();
+  let finishLive!: (value: ConversationPage) => void;
+  const read = vi.fn(async (_query: {before?: string; after?: string}) => page(0))
+    .mockImplementationOnce(async () => page(0))
+    .mockImplementationOnce(() => new Promise(resolve => {finishLive = resolve;}))
+    .mockImplementationOnce(async () => page(101, 1));
+  store = new WorkerConversation(read);
+  store.configure(true, true, true);
+  await flush();
+  await vi.advanceTimersByTimeAsync(2000);
+  await store.sent("sent");
+  expect(read.mock.calls.map(([query]) => query)).toEqual([{}, {after: "c:100"}]);
+  finishLive(page(100, 1));
+  await flush();
+  expect(read.mock.calls.at(-1)?.[0]).toEqual({after: "c:101"});
+  expect(store.current().items.at(-1)?.id).toBe("101");
+});
+
+it("returns to the newest page on send from an older window", async () => {
+  vi.useFakeTimers();
+  const read = vi.fn(async (_query: {before?: string; after?: string}) => page(200))
+    .mockImplementationOnce(async () => page(0))
+    .mockImplementationOnce(async () => page(100))
+    .mockImplementationOnce(async () => page(200));
+  store = new WorkerConversation(read);
+  store.configure(true, true, true);
+  await flush();
+  store.setAtBottom(false);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(store.current().jumped).toBe(true);
+  await store.sent("sent");
+  expect(read.mock.calls.at(-1)?.[0]).toEqual({});
+  expect(store.current().jumped).toBe(false);
+  expect(store.current().items[0].id).toBe("200");
+});

@@ -4,7 +4,7 @@ import {memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, u
 import {say} from "./words";
 import {useCopyFailureTooltip, useCopyFeedback} from "./copy-feedback";
 import type {RoomController} from "./state";
-import type {ConversationItem, Member} from "./types";
+import type {ConversationItem, Member, WorkerConversationSend} from "./types";
 import {renderMarkdown} from "./markdown";
 import {RenderedHTML} from "./rendered-markdown";
 import {hostOffline, workerActivity, workerBusy} from "./member-row-state";
@@ -12,6 +12,7 @@ import {useWorkers} from "./worker-ui";
 import {WorkerCardCommands} from "./member-runtime";
 import {conversationTurns, type ConversationPart} from "./worker-conversation-turns";
 import {WorkerConversation} from "./worker-conversation";
+import {WorkerConversationInput} from "./worker-conversation-input";
 import {Alert, Button, Dialog, Tab, Tabs, Time} from "./ui";
 import {Icon} from "./icons";
 import {formattingLocale, i18n, t, useT} from "./i18n";
@@ -25,6 +26,7 @@ export function conversationStatus(member: Member, offline: boolean): string {
 }
 
 interface ScrollAnchor {id?: string; group: boolean; top: number; offset: number; bottom: boolean; pressed?: HTMLElement}
+type AfterSend = (outcome: WorkerConversationSend["outcome"]) => void;
 type PanelProps = {member: Member; controller: RoomController; returnTo: RefObject<HTMLElement | null>; onClose: () => void; initialTab?: "conversation" | "commands"};
 /** WV-L1: the floating jump button is opaque in both themes (the outline look's dark fill is 30% see-through); `--surface-raised` is `--popover`. */
 export const jumpButtonClass = "worker-conversation-jump bg-popover dark:bg-popover dark:hover:bg-accent";
@@ -37,6 +39,14 @@ export function WorkerConversationPanel({member, controller, returnTo, onClose, 
   ]);
   const direction = usePageDirection();
   const [selected,setSelected]=useState(()=>tabs.includes(initialTab)?initialTab:tabs[0]);
+  const [visitedConversation, setVisitedConversation] = useState(selected === "conversation");
+  if (selected === "conversation" && !visitedConversation) setVisitedConversation(true);
+  const online = workers.hostsLoaded && !hostOffline(member, workers.hosts);
+  const busy = workerBusy(member);
+  const store = useMemo(() => selected === "conversation"
+    ? new WorkerConversation((query, signal) => controller.workerConversation(member.id, query, signal))
+    : undefined, [selected, controller, member.id]);
+  const afterSend = useRef<AfterSend | undefined>(undefined);
   const base=useId(), strip=useRef<HTMLDivElement>(null);
   useEffect(()=>{const frame=requestAnimationFrame(()=>strip.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());return()=>cancelAnimationFrame(frame);},[]);
   useEffect(() => {
@@ -58,22 +68,43 @@ export function WorkerConversationPanel({member, controller, returnTo, onClose, 
       const next=tabIndexForKey(event.key,current,tabs.length,direction);
       if(next<0)return;event.preventDefault();setSelected(tabs[next]);strip.current?.querySelector<HTMLElement>(`[data-view="${tabs[next]}"]`)?.focus();
     }}>{tabs.map(tab=><Tab key={tab} data-view={tab} id={`${base}-${tab}`} aria-selected={tab===selected} aria-controls={`${base}-${tab}-panel`} tabIndex={tab===selected?0:-1} onClick={()=>setSelected(tab)}>{tab==="conversation"?t("conversation.tabConversation"):t("conversation.tabActions")}</Tab>)}</Tabs></div>}>
-    <div className="worker-panel-tab" role="tabpanel" id={`${base}-${selected}-panel`} aria-labelledby={`${base}-${selected}`}>
-      {selected==="conversation" ? <WorkerConversationContent member={member} controller={controller} returnTo={returnTo} onClose={onClose}/> : <WorkerCardCommands member={member} controller={controller}/>}
-    </div>
+    {tabs.includes("conversation") && <div className="worker-panel-tab" role="tabpanel" hidden={selected !== "conversation"} id={`${base}-conversation-panel`} aria-labelledby={`${base}-conversation`}>
+      {store && <WorkerConversationHistory member={member} controller={controller} store={store} online={online} busy={busy} afterSend={afterSend}/>}
+      {visitedConversation && <WorkerConversationInput member={member} controller={controller} enabled={online && member.worker?.state === "running"} onSent={outcome => afterSend.current?.(outcome)}/>}
+      {visitedConversation && <footer className="worker-conversation-status"><span className="worker-conversation-status-dot" aria-hidden="true" data-state={!online?"warning":busy?"busy":member.worker?.state==="running"?"idle":"warning"}/>{conversationStatus(member, !online)}</footer>}
+    </div>}
+    {tabs.includes("commands") && <div className="worker-panel-tab" role="tabpanel" hidden={selected !== "commands"} id={`${base}-commands-panel`} aria-labelledby={`${base}-commands`}>
+      {selected === "commands" && <WorkerCardCommands member={member} controller={controller}/>}
+    </div>}
   </Dialog>;
 }
-function WorkerConversationContent({member, controller, onClose}: PanelProps) {
+function WorkerConversationHistory({member, controller, store, busy, online, afterSend}: Pick<PanelProps, "member" | "controller"> & {
+  store: WorkerConversation;
+  busy: boolean;
+  online: boolean;
+  afterSend: RefObject<AfterSend | undefined>;
+}) {
   const t=useT();
   const workers = useWorkers(controller);
-  const online = workers.hostsLoaded && !hostOffline(member, workers.hosts);
-  const busy = workerBusy(member);
   const [visible, setVisible] = useState(document.visibilityState === "visible");
   const [newActivity, setNewActivity] = useState(false);
-  const store = useMemo(() => new WorkerConversation((query, signal) => controller.workerConversation(member.id, query, signal)), [controller, member.id]);
   const scroller = useRef<HTMLDivElement>(null);
   const anchor = useRef<ScrollAnchor | undefined>(undefined);
   const following = useRef(true);
+  const scrollLatest = useCallback(() => {
+    if (!scroller.current) return;
+    scroller.current.scrollTop = scroller.current.scrollHeight;
+    following.current = true;
+    store.setAtBottom(true);
+    setNewActivity(false);
+  }, [store]);
+  useLayoutEffect(() => {
+    afterSend.current = outcome => {
+      scrollLatest();
+      void store.sent(outcome);
+    };
+    return () => {afterSend.current = undefined;};
+  }, [afterSend, scrollLatest, store]);
   const lastItems = useRef(store.current().items);
   const capture = (pressed?: HTMLElement) => {
     const element=scroller.current;
@@ -187,10 +218,9 @@ function WorkerConversationContent({member, controller, onClose}: PanelProps) {
       </div>
       {(view.jumped || newActivity) && <Button className={jumpButtonClass} variant="outline" onClick={() => {
         if (view.jumped) {void store.latest();}
-        else if (scroller.current) {scroller.current.scrollTop = scroller.current.scrollHeight; following.current = true; store.setAtBottom(true); setNewActivity(false);}
+        else scrollLatest();
       }}>{view.jumped ? t("conversation.jumpLatest") : t("conversation.newActivity")}</Button>}
     </div>
-    <footer className="worker-conversation-status"><span className="worker-conversation-status-dot" aria-hidden="true" data-state={!online?"warning":busy?"busy":member.worker?.state==="running"?"idle":"warning"}/>{conversationStatus(member, !online)}</footer>
   </>;
 }
 const bytes = new TextEncoder();

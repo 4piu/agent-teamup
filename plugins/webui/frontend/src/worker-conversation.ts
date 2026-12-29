@@ -1,4 +1,4 @@
-import type {ConversationItem, ConversationPage} from "./types";
+import type {ConversationItem, ConversationPage, WorkerConversationSend} from "./types";
 import {failureShown, roomErrorText} from "./failure";
 import type {Text} from "./words";
 import {localAnswer} from "./transport";
@@ -70,7 +70,7 @@ export class WorkerConversation {
     this.busy = busy; this.online = online; this.visible = visible;
     if (!online && this.request) {this.request.abort.abort(); this.request = undefined; this.patch({loading: undefined});}
     this.syncTimer();
-    if (online && this.pendingLatest) {this.pendingLatest = false; void this.load("latest");}
+    if (online && this.pendingLatest && !this.request) {this.pendingLatest = false; void this.load("latest");}
     else if (online && !this.state.loaded && returned) void this.load("latest");
     else if (online && visible && this.state.loaded && !this.state.jumped && (this.finalRead || this.reconnectRead)) void this.load(this.finalRead || !busy ? "final" : "live");
   }
@@ -82,6 +82,15 @@ export class WorkerConversation {
     if (this.fillReads >= 10) {this.patch({loadEarlier: true}); return Promise.resolve();}
     ++this.fillReads;
     return this.load("older");
+  };
+  sent = (outcome: WorkerConversationSend["outcome"]) => {
+    if (this.state.jumped) {
+      this.pendingLatest = Boolean(this.request) || !this.online;
+      if (!this.pendingLatest) return this.latest();
+    } else if (outcome === "sent") {
+      this.finalRead = true;
+      return this.load(this.state.loaded ? "final" : "latest");
+    }
   };
   cleared = () => {
     this.request?.abort.abort(); this.request = undefined;

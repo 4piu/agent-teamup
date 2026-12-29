@@ -191,6 +191,14 @@ export interface WorkerCommand {
 }
 export interface OpenCommand {command: WorkerCommand; member_name: string}
 export interface WorkerActivity {text: string; since: string}
+export interface WorkerAppCommand {
+  name: string;
+  description: string;
+  hint: string;
+  turn: boolean | null;
+}
+export type WorkerConversationSend = {outcome: "sent" | "done"; reply: string | null};
+
 export interface ConversationItem {
   id: string; kind: "prompt" | "reply" | "tool" | "gap"; at: string | null;
   text?: string; text_bytes?: number;

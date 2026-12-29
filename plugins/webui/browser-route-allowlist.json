@@ -79,6 +79,8 @@
     ["GET", "/v1/hosts"],
     ["POST", "/v1/hosts/{}/candidates:refresh"],
     ["GET", "/v1/workers/{}/conversation"],
+    ["GET", "/v1/workers/{}/app-commands"],
+    ["POST", "/v1/workers/{}/conversation:send"],
     ["POST", "/v1/plugin-packages"],
     ["POST", "/v1/plugin-packages/{}:install"],
     ["DELETE", "/v1/plugin-packages/{}"],

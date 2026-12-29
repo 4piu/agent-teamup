@@ -159,6 +159,8 @@ var pageCalls = [][2]string{
 	{"GET", "/v1/channels/x1/instructions"},
 	{"PUT", "/v1/channels/x1/instructions"},
 	{"GET", "/v1/workers/x1/conversation"},
+	{"GET", "/v1/workers/x1/app-commands"},
+	{"POST", "/v1/workers/x1/conversation:send"},
 	{"GET", "/v1/snapshot"},
 	{"GET", "/v1/events"},
 	{"GET", "/v1/attachments"},
