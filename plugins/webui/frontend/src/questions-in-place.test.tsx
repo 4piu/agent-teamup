@@ -242,3 +242,18 @@ it("a missing message found in an earlier visit still removes the row when it is
   expect(host.querySelector('[data-question-id="msg_1"]')).toBeNull();
   expect(host.querySelector(".question-status")).toBeNull();
 });
+
+it("typing past twelve lines at the end of the text keeps the last line and its padding in view", async () => {
+  vi.spyOn(window, "getComputedStyle").mockReturnValue({lineHeight: "20px", fontSize: "14px", paddingTop: "4px", paddingBottom: "4px", borderTopWidth: "1px", borderBottomWidth: "1px", boxSizing: "border-box"} as CSSStyleDeclaration);
+  vi.spyOn(HTMLTextAreaElement.prototype, "scrollHeight", "get").mockImplementation(() => 20 * 20 + 8);
+  let top = 0;
+  const text = "x\n".repeat(19) + "x";
+  const show = () => act(async () => root.render(<GrowingTextarea value={text} onChange={() => {}} />));
+  await show();
+  const box = host.querySelector("textarea")!;
+  Object.defineProperty(box, "scrollTop", {get: () => top, set: (value: number) => { top = value; }, configurable: true});
+  box.focus();
+  box.setSelectionRange(text.length, text.length);
+  await act(async () => root.render(<GrowingTextarea value={text + "y"} onChange={() => {}} />));
+  expect(top).toBe(20 * 20 + 8);
+});

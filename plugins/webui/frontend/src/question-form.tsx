@@ -237,11 +237,15 @@ export function GrowingTextarea(props: TextareaHTMLAttributes<HTMLTextAreaElemen
     const edge = style.boxSizing === "border-box" ? (Number.parseFloat(style.borderTopWidth) || 0) + (Number.parseFloat(style.borderBottomWidth) || 0) : 0;
     const pad = style.boxSizing === "border-box" ? frame + edge : 0;
     const least = line * answerBoxLines.min + pad, most = line * answerBoxLines.max + pad;
+    const top = box.scrollTop;
     box.style.height = "auto";
     const wanted = box.scrollHeight + (style.boxSizing === "border-box" ? edge : -frame);
     const height = Math.min(Math.max(wanted, least), most);
     box.style.height = `${height}px`;
     box.style.overflowY = wanted > most + 0.5 ? "auto" : "hidden";
+    // Measuring reset the scroll position: put it back, and when the caret is at the end show the last line with its padding.
+    box.scrollTop = top;
+    if (wanted > most + 0.5 && document.activeElement === box && box.selectionStart === box.value.length) box.scrollTop = box.scrollHeight;
   };
   useLayoutEffect(fit, [props.value]);
   // A change of width rewraps the text, so the lines are counted again.
