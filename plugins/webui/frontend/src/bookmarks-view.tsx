@@ -112,21 +112,21 @@ export function BookmarksView({snapshot, memberID, controller, memberByID, refre
 
   return <section className="for-you bookmarks-view messages-region" aria-label={t("bookmarks.label")} tabIndex={0} aria-busy={busy}>
     <ol className="search-results ui-list">
-      {rows.map(({message}, index) => <PersonalMessageRow key={message.id} message={message} snapshot={snapshot} controller={controller} memberByID={memberByID}
-        onChannel={onChannel} onActivate={() => void activate(message)} dataAttributes={{"data-bookmark-id": message.id}}
-        primaryButtonRef={button => { if (button) rowButtons.current.set(message.id, button); else rowButtons.current.delete(message.id); }}
-        footer={footer(message)}
-        trailing={<BookmarkButton pressed onClick={() => {
-          focusAfterRemoval.current = [...rows.slice(index + 1), ...rows.slice(0, index).reverse()].map(row => row.message.id);
-          void mutations.toggle(memberID, {...message, bookmarked: true});
-        }} />} />)}
+      {rows.map(({message}, index) => {
+        const failure = mutations.failureFor(message.id);
+        const openNotice = footer(message);
+        return <PersonalMessageRow key={message.id} message={message} snapshot={snapshot} controller={controller} memberByID={memberByID}
+          onChannel={onChannel} onActivate={() => void activate(message)} dataAttributes={{"data-bookmark-id": message.id}}
+          primaryButtonRef={button => { if (button) rowButtons.current.set(message.id, button); else rowButtons.current.delete(message.id); }}
+          footer={failure ? <>{openNotice}<BookmarkNotice className="field-note" failure={failure} /></> : openNotice}
+          trailing={<BookmarkButton pressed onClick={() => {
+            focusAfterRemoval.current = [...rows.slice(index + 1), ...rows.slice(0, index).reverse()].map(row => row.message.id);
+            void mutations.toggle(memberID, {...message, bookmarked: true});
+          }} />} />;
+      })}
     </ol>
     <p className="field-note" role="status" tabIndex={-1} ref={status}>{busy ? t("forYou.loading") : page && rows.length === 0 ? t("bookmarks.empty") : ""}</p>
     {goneNotice && <p className="field-note" role="alert">{t("forYou.gone")}</p>}
-    {rows.map(({message}) => {
-      const failure = mutations.failureFor(message.id);
-      return failure && <BookmarkNotice key={message.id} className="field-note" failure={failure} />;
-    })}
     {error && <Alert tone="error" title={t("bookmarks.loadFailed")} detail={say(error.reason)} action={{label: t("forYou.retry"), onClick: () => void read(error.older)}} />}
     {page?.next_before && <Button variant="outline" type="button" className="load-older" disabled={busy} onClick={() => void read(true)}>
       {busy ? t("forYou.loading") : t("bookmarks.older")}

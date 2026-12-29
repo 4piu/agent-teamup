@@ -119,7 +119,7 @@ it("discards a list read started before a confirmed removal and accepts a later 
 });
 
 it("reports both overlapping refusals and clears only the one retried", async () => {
-  const {fetchJSON} = await mount();
+  const {items, fetchJSON} = await mount();
   vi.spyOn(console, "warn").mockImplementation(() => {});
   let refuseFirst!: (error: Error) => void;
   let refuseSecond!: (error: Error) => void;
@@ -134,12 +134,20 @@ it("reports both overlapping refusals and clears only the one retried", async ()
     refuseSecond(new HTTPError(500));
   });
   expect(primary()).toHaveLength(2);
-  const reasons = () => [...host.querySelectorAll('[role="status"][title]')].map(node => node.getAttribute("title"));
-  expect(reasons()).toEqual(["The room didn't accept this from this browser. Reload the page.", "Something went wrong. Try again."]);
+  const notices = () => [...host.querySelectorAll('[role="status"][title]')].map(node => ({
+    row: node.closest(".ui-list-footer")?.closest("[data-bookmark-id]")?.getAttribute("data-bookmark-id"),
+    text: node.textContent?.trim(),
+    reason: node.getAttribute("title"),
+  }));
+  const secondNotice = {row: items[1].id, text: "Couldn't remove the bookmark.", reason: "Something went wrong. Try again."};
+  expect(notices()).toEqual([
+    {row: items[0].id, text: "Couldn't remove the bookmark.", reason: "The room didn't accept this from this browser. Reload the page."},
+    secondNotice,
+  ]);
 
   await click(remove()[0]);
   expect(primary()).toHaveLength(1);
-  expect(reasons()).toEqual(["Something went wrong. Try again."]);
+  expect(notices()).toEqual([secondNotice]);
 });
 
 it("drops a deleted channel without reading a page", async () => {
