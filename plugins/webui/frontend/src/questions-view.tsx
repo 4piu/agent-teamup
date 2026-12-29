@@ -309,7 +309,7 @@ function QuestionRow({message, asker, inactive, channel, preview, open, onToggle
   const t = useT();
   const id = useId();
   return <li className="question-row" data-question-id={message.id} data-open={open || undefined}>
-    <button type="button" className="question-row-header" id={`${id}-header`} aria-expanded={open} aria-controls={`${id}-panel`}
+    <Button variant="ghost" type="button" className="question-row-header h-auto rounded-none border-0 font-normal hover:bg-(--row-hover) aria-expanded:bg-(--row-hover)" id={`${id}-header`} aria-expanded={open} aria-controls={`${id}-panel`}
       onClick={(event) => onToggle(message, event.currentTarget)}>
       <Avatar memberID={message.sender_member_id} size={24} />
       <span className="question-row-line">
@@ -323,7 +323,7 @@ function QuestionRow({message, asker, inactive, channel, preview, open, onToggle
       <span className="question-row-time"><Time value={message.created_at} /></span>
       <span className="question-row-chevron" aria-hidden="true"><Icon name={open ? "caret-down" : "chevronRight"} /></span>
       {!open && <span className="question-row-excerpt" dir="auto">{preview}</span>}
-    </button>
+    </Button>
     {open && <div className="question-row-panel" role="region" id={`${id}-panel`} aria-labelledby={`${id}-header`}>{children}</div>}
   </li>;
 }
