@@ -17,7 +17,7 @@ beforeAll(()=>{
 let cleanup=()=>{};
 afterEach(()=>{cleanup();cleanup=()=>{};vi.restoreAllMocks();vi.useRealTimers();});
 async function mount(withAvatar=false,onMessage=()=>{}){
- const controller=new RoomController({fetchJSON:async(path:string)=>path==='/api/v1/hosts'?{hosts:[host]}:{items:[],has_more:false},cancelLater:()=>{}} as unknown as RoomTransport);
+ const controller=new RoomController({fetchJSON:async(path:string)=>path==='/api/v1/hosts'?{hosts:[host]}:{items:[],has_more:false},later:()=>0,cancelLater:()=>{}} as unknown as RoomTransport);
  const room={...controller.current(),snapshot:{caller:{role:'operator',member_id:'human'},members:[member]} as RoomSnapshot};
  vi.spyOn(controller,'current').mockReturnValue(room);
  await controller.workers.refreshHosts();
