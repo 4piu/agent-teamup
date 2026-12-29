@@ -3,6 +3,7 @@ import {replyReceipt} from "./receipt-fixture";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type Page, type Request} from "./csp-test";
+import {waitForSettledComposerHeight} from "./composer-editor-helpers";
 import {clearDefaultRecipients} from "./composer-helpers";
 import {togglePreference} from "./preference-controls";
 import {openChannelDetails, receiptList, receiptsTrigger} from "./message-actions";
@@ -183,6 +184,7 @@ test("the composer grows to 40% of the viewport and preserves a manual resize", 
   const input = page.getByRole("textbox", {name: "Message", exact: true});
   const height = async () => (await input.boundingBox())!.height;
   const manualResize = async () => {
+    await waitForSettledComposerHeight(input);
     const box = (await input.boundingBox())!;
     await page.mouse.move(box.x + box.width - 3, box.y + box.height - 3);
     await page.mouse.down();
@@ -201,12 +203,13 @@ test("the composer grows to 40% of the viewport and preserves a manual resize", 
     expect(Math.abs(await height() - resized)).toBeLessThanOrEqual(2);
     await input.fill("");
   }
+  await waitForSettledComposerHeight(input);
   const original = await height();
   await input.fill("one\ntwo\nthree\nfour");
   await expect.poll(height).toBeGreaterThan(original + 20);
   await input.fill(Array(100).fill("A long draft line").join("\n"));
+  await expect.poll(height, {timeout: 1000}).toBeGreaterThan(page.viewportSize()!.height * .35);
   await expect.poll(height).toBeLessThanOrEqual(Math.round(page.viewportSize()!.height * .4) + 2);
-  expect(await height()).toBeGreaterThan(page.viewportSize()!.height * .35);
   expect(await input.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
   await input.fill("");
   await expect.poll(height).toBeLessThanOrEqual(original + 2);
@@ -226,7 +229,7 @@ test("the missing-recipient balloon sits below the picker without moving the com
   await clearDefaultRecipients(page);
   const input = page.getByRole("textbox", {name: "Message", exact: true});
   await input.fill("Choose a recipient first");
-  const before = await input.boundingBox();
+  const before = (await input.boundingBox())!;
   const picker = page.getByRole("button", {name: "Add recipient", exact: true});
   const pickerBefore = await picker.boundingBox();
   await page.keyboard.press("Control+Enter");
@@ -235,13 +238,27 @@ test("the missing-recipient balloon sits below the picker without moving the com
   await expect(balloon).toHaveText("Choose who this message is for.");
   // The deliberate shake is a transform, not layout movement. Compare the
   // settled geometry once its animation has finished.
-  await page.locator(".recipients-field").evaluate(async (element) => { await Promise.all(element.getAnimations().map((animation) => animation.finished)); });
+  const field = page.locator(".recipients-field");
+  await field.evaluate(async element => {
+    await Promise.all(element.getAnimations().map(animation => animation.finished));
+  });
   const box = (await balloon.boundingBox())!;
   const pick = (await picker.boundingBox())!;
-  expect(box.y).toBeGreaterThanOrEqual(pick.y + pick.height);
+  const {width, height} = page.viewportSize()!;
+  if (width <= 640) {
+    expect(box.y + box.height).toBeLessThanOrEqual((await field.boundingBox())!.y);
+  } else {
+    expect(box.y).toBeGreaterThanOrEqual(pick.y + pick.height);
+  }
   expect(box.x).toBeLessThan(pick.x + pick.width);
   expect(box.x + box.width).toBeGreaterThan(pick.x);
-  expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(width);
+  expect(box.y + box.height).toBeLessThanOrEqual(height);
+  const overlapsComposer = box.x < before.x + before.width && box.x + box.width > before.x &&
+    box.y < before.y + before.height && box.y + box.height > before.y;
+  expect(overlapsComposer).toBe(false);
   expect(await input.boundingBox()).toEqual(before);
   expect(await picker.boundingBox()).toEqual(pickerBefore);
   expect(await (await request.get(`${mock}/test/last-message`)).json()).toBeNull();

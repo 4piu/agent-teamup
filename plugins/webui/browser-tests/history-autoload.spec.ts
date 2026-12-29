@@ -79,7 +79,7 @@ test("default on loads one bounded page from actual scrolling and preserves anch
   release();
   await expectWindowCount(page, 200);
   await expect.poll(async () => Math.abs((await page.locator(`[data-message-id="${id}"] article`).boundingBox())!.y - before)).toBeLessThan(4);
-  await expect(draft).toHaveValue("Keep my draft");
+  await expect(draft).toHaveText("Keep my draft");
   await expect(draft).toBeFocused();
   await expect(page.getByRole("button", {name: "Load older messages", exact: true})).toHaveCount(0);
   await up(page); await paint(page);

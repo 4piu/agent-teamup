@@ -1,4 +1,4 @@
-import {composerSelection, expectComposerText} from "./composer-editor-helpers";
+import {composerSelection, expectComposerText, waitForSettledComposerHeight} from "./composer-editor-helpers";
 import {readToLatest} from "./readscroll-test-setup";
 import {settleSeen} from "./seen-helpers";
 import {openPaired} from "./auth-helpers";
@@ -180,6 +180,7 @@ for (const finish of ["release", "cancel"]) {
   test(`deferred width reflow completes on tracked gesture ${finish}`, async ({page}, testInfo) => {
     test.skip(testInfo.project.name !== "desktop", "confirmed desktop pointer interleaving");
     await input(page).fill("A wrapping draft with enough words to occupy several lines when the conversation becomes narrower. ".repeat(3));
+    await waitForSettledComposerHeight(input(page));
     const box = (await input(page).boundingBox())!;
     const inline = await input(page).evaluate(element => element.style.height);
     await page.mouse.move(box.x + box.width - 18, box.y + box.height - 18);

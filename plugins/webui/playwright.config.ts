@@ -5,7 +5,7 @@ const resolverHosts = [...new Set([host, "insecure-http.test", "phone-layout.tes
 export default defineConfig({
   testDir: "./browser-tests",
   outputDir: process.env.TEAMUP_BROWSER_OUTPUT_DIR ? `${process.env.TEAMUP_BROWSER_OUTPUT_DIR}/artifacts` : undefined,
-  testIgnore: ["pluginpage.real.spec.ts", "pluginsource.real.spec.ts", "real-room.spec.ts", "qa-real.spec.ts", "catalog.spec.ts", "readme-capture.spec.ts", "worker-lifecycle.real.spec.ts", "pagescale-soak.spec.ts", "pagepaths.spec.ts", "scaledisk-notice.real.spec.ts", "viewer-touch.spec.ts"],
+  testIgnore: ["pluginpage.real.spec.ts", "pluginsource.real.spec.ts", "real-room.spec.ts", "qa-real.spec.ts", "catalog.spec.ts", "readme-capture.spec.ts", "composer-chip-timing.real.spec.ts", "worker-lifecycle.real.spec.ts", "pagescale-soak.spec.ts", "pagepaths.spec.ts", "scaledisk-notice.real.spec.ts", "viewer-touch.spec.ts"],
   timeout: 30_000,
   expect: {timeout: 5_000},
   fullyParallel: false,

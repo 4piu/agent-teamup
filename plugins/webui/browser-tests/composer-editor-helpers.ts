@@ -21,6 +21,17 @@ export async function expectComposerText(box: Locator, expected: string | RegExp
   else await assertion.toMatch(expected);
 }
 
+export async function waitForSettledComposerHeight(box: Locator) {
+  await expect.poll(() => box.evaluate(async element => {
+    const heightOnFrame = () => new Promise<number>(resolve => {
+      requestAnimationFrame(() => resolve(element.getBoundingClientRect().height));
+    });
+    const first = await heightOnFrame();
+    const second = await heightOnFrame();
+    return first === second;
+  }), {message: "composer height agrees across successive frames"}).toBe(true);
+}
+
 export function composerSelection(box: Locator): Promise<number[]> {
   return box.evaluate(element => {
     if (element instanceof HTMLTextAreaElement) return [element.selectionStart, element.selectionEnd];

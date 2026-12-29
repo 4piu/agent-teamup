@@ -172,11 +172,15 @@ async function openSpanishRoom(page: import("@playwright/test").Page) {
   const settings = page.getByRole("dialog").filter({has: page.locator('[role="tablist"]')});
   await settings.getByRole("tab", {name: translated("es", "Room"), exact: true}).click();
   const row = settings.locator('[data-config-key="display_name"]');
-  await expect(row.locator(".ui-form-label-text")).toHaveText(catalog("es")["room.setting.display_name.label"]);
+  const label = catalog("es")["room.setting.display_name.label"];
+  expect(label, "Spanish Room name label exists in the catalog").toBeDefined();
+  await expect(row.locator(".ui-form-label-text")).toHaveText(label);
   const tip = row.locator(".ui-info-tip");
   const described = await tip.getAttribute("aria-describedby");
   expect(described).toBeTruthy();
-  await expect(page.locator(`#${described}`)).toHaveText(catalog("es")["config.tip.display_name"]);
+  const help = catalog("es")["room.setting.display_name.help"];
+  expect(help, "Spanish Room name help exists in the catalog").toBeDefined();
+  await expect(page.locator(`#${described}`)).toHaveText(help);
   return {settings, row};
 }
 
@@ -191,7 +195,9 @@ for (const refusal of [
     const input = row.locator("input").first();
     await input.fill(`${await composerText(input)} language-switch`);
     await row.getByRole("button", {name: translated("es", "Save"), exact: true}).click();
-    await expect(row.getByRole("alert").locator("p")).toHaveText([refusal.expected()]);
+    const message = refusal.expected();
+    expect(message, "Spanish refusal text exists in the catalog").toBeDefined();
+    await expect(row.getByRole("alert").locator("p")).toHaveText([message]);
   });
 }
 

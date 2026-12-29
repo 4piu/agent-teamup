@@ -124,7 +124,7 @@ test("unread summary arriving after the latest page offers its captured older bo
   await expect(article(page)).toBeFocused();
   await expect(row(page).getByText("New messages", {exact: true})).toBeVisible();
   await expect(banner(page)).toHaveCount(0);
-  await expect(draft).toHaveValue("Keep this exact draft");
+  await expect(draft).toHaveText("Keep this exact draft");
   expect(await page.locator(".composer-reply").textContent()).toBe(reply);
   expect(await page.locator(".recipient-chips").textContent()).toBe(recipients);
   await readMessageEnd(page, row(page)); // unread_3 is Seen when its top passes, not by the jump itself.

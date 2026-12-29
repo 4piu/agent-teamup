@@ -54,14 +54,23 @@ function observe(page: Page) {
   const calls: StatusCall[] = [];
   const activity: number[] = [];
   const pending = new Map<Request, StatusCall>();
+  const activityRequests = new Map<Request, number>();
+  const activityAdmissions: {at: number; status: number}[] = [];
   page.on("request", request => {
-    if (!new URL(request.url()).pathname.endsWith(statusSuffix) || request.method() !== "PUT") return;
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith(activitySuffix) && request.method() === "POST") activityRequests.set(request, Date.now());
+    if (!path.endsWith(statusSuffix) || request.method() !== "PUT") return;
     const call: StatusCall = {at: Date.now(), ...request.postDataJSON()};
     calls.push(call);
     pending.set(request, call);
   });
   page.on("response", async response => {
-    if (new URL(response.url()).pathname.endsWith(activitySuffix) && response.status() === 204) activity.push(Date.now());
+    const activityAt = activityRequests.get(response.request());
+    if (activityAt !== undefined) {
+      activityRequests.delete(response.request());
+      if (response.status() === 204) activity.push(Date.now());
+      activityAdmissions.push({at: activityAt, status: response.status()});
+    }
     const call = pending.get(response.request());
     if (!call) return;
     pending.delete(response.request());
@@ -72,7 +81,7 @@ function observe(page: Page) {
       call.retry_after_ms = body.retry_after_ms;
     }
   });
-  return {calls, activity};
+  return {calls, activity, activityAdmissions};
 }
 
 async function roomObserver() {
@@ -188,12 +197,14 @@ test(twoBrowserPresenceTitle, async ({browser}, info) => {
     await expect(statusButton(a)).toHaveAttribute("data-status", "available", {timeout: Math.max(1, returnAt + 1000 - Date.now())});
     const available = await observer.status();
     expect(available).toMatchObject({state: "available", automatic: false});
-    await expect.poll(() => networkA.calls.find(call => call.state === "available" && call.status === 200)).toMatchObject({automatic: true});
-    expect(networkA.calls.find(call => call.state === "available")).not.toHaveProperty("idle_minutes");
+    await expect.poll(() => networkA.activityAdmissions.some(call => call.at >= returnAt && call.status === 204),
+      {message: "the room admits A's activity after return input"}).toBe(true);
     expect(Date.parse(available!.updated_at) - returnAt).toBeLessThanOrEqual(1000);
     await expect(statusButton(b)).toHaveAttribute("data-status", "available");
     await expect.poll(() => observer?.events.length).toBe(activeEvents + 2);
     expect(observer.isOpen()).toBe(true);
+    expect(networkA.calls.filter(call => call.at >= returnAt && call.state === "available"),
+      "A leaves the status restoration to the room").toEqual([]);
   } finally {
     await info.attach("away-across-devices-journey.json", {
       body: JSON.stringify({inputs, networkA, networkB, awayAt, returnAt, memberUpdates: observer?.events, liveStatuses: observer?.liveStates}, null, 2),

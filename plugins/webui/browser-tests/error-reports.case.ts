@@ -249,7 +249,7 @@ test("Off sends nothing and never starts the SDK", async ({page}) => {
   const draft = page.getByRole("textbox", {name: "Message", exact: true});
   const keys = "abcdefghij".repeat(10);
   await draft.pressSequentially(keys);
-  await expect(draft).toHaveValue(keys);
+  await expect(draft).toHaveText(keys);
   await quiet(page, requests);
   expect(requests).toEqual([]);
   expect(reports).toEqual([]);

@@ -184,7 +184,7 @@ test("landscape focus keeps the captured unread action in place even after the l
   await expect(target).toHaveCount(1);
   await expect(target.locator("article")).toBeFocused(); await expect(target.locator("article")).toBeInViewport();
   await expect(target.getByText("New messages", {exact: true})).toHaveCount(1);
-  await expect(draft).toHaveValue("Landscape draft stays intact");
+  await expect(draft).toHaveText("Landscape draft stays intact");
   expect(exactReads).toBe(0); expect(olderReads).toBe(0);
 });
 
@@ -355,7 +355,7 @@ test("native Tab reveals folded Copy at commit before deferred reveal-frame deli
     expect(geometry.held).toBeLessThanOrEqual(1);
     await expect.poll(() => page.evaluate(() => (window as unknown as {__foldProbe: {unrelatedDelivered: number}}).__foldProbe.unrelatedDelivered)).toBeGreaterThan(0);
     expect(await identity!.evaluate(element => element === document.activeElement)).toBe(true);
-    await expect(draft).toHaveValue("Fold focus preserves this draft");
+    await expect(draft).toHaveText("Fold focus preserves this draft");
   } finally {
     await page.evaluate(() => (window as unknown as {__foldProbe: {release: () => void}}).__foldProbe.release());
   }
