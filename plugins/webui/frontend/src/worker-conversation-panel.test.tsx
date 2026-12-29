@@ -6,6 +6,7 @@ import {WorkerConversationPanel, conversationStatus, conversationBytes} from "./
 import {MemberMenu} from "./member-menu";
 import {MemberCardHeader} from "./member-runtime";
 import {RoomController} from "./state";
+import {TooltipLayer} from "./tooltip";
 import type {RoomTransport} from "./transport";
 import type {ConversationPage, Member, RoomSnapshot, WorkerHost} from "./types";
 const member = {id:"mem_a",display_name:"Ada",kind:"agent",control_mode:"managed",membership:"active",presence:"online",runtime:null,worker:{host_id:"svc_a",adapter:"claude-stream-json",state:"running",sub_state:"busy",activity:{text:"Running go test ./...",since:"2026-11-18T00:00:00Z"},reported_at:"2026-11-18T00:00:00Z"}} as unknown as Member;
@@ -21,7 +22,7 @@ beforeAll(() => {
   HTMLDialogElement.prototype.close = function() {this.open=false;};
 });
 let cleanup=()=>{};
-afterEach(()=>{cleanup();cleanup=()=>{};vi.useRealTimers();vi.restoreAllMocks();});
+afterEach(()=>{cleanup();cleanup=()=>{};vi.useRealTimers();vi.restoreAllMocks();vi.unstubAllGlobals();});
 function controllerWith(hosts: WorkerHost[] = [host], result = newest) {
   const fetchJSON=vi.fn(async(path:string):Promise<unknown> => path==="/api/v1/hosts" ? {hosts} : result);
   const controller=new RoomController({fetchJSON,cancelLater:()=>{}} as unknown as RoomTransport);
@@ -92,7 +93,8 @@ it("copies the displayed text and only the latest attempt publishes status", asy
   vi.spyOn(window, "navigator", "get").mockReturnValue(Object.create(navigator, {
     clipboard: {value: {writeText}}
   }));
-  await mount(<WorkerConversationPanel member={member} controller={controller} returnTo={{current:null}} onClose={()=>{}}/>, controller);
+  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+  await mount(<><TooltipLayer /><WorkerConversationPanel member={member} controller={controller} returnTo={{current:null}} onClose={()=>{}}/></>, controller);
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Details"]')!.click());
   vi.useFakeTimers();
   const copy = document.querySelector<HTMLButtonElement>('[aria-label="Copy input"]')!;
@@ -125,14 +127,19 @@ it("copies the displayed text and only the latest attempt publishes status", asy
   writeText.mockRejectedValueOnce(new Error("Clipboard denied"));
   await act(async () => copy.click());
   expect(status.textContent).toBe("Copy failed.");
+  expect(status.classList.contains("visually-hidden")).toBe(true);
+  const tooltip = () => document.querySelector(".tooltip-layer")?.textContent;
+  expect(tooltip()).toBe("Copy failed.");
 
   await act(async () => resolveEarlier());
   expect(status.textContent).toBe("Copy failed.");
   expect(copy.querySelector('svg[data-icon="copy"]')).not.toBeNull();
   await act(async () => { await vi.advanceTimersByTimeAsync(4999); });
   expect(status.textContent).toBe("Copy failed.");
+  expect(tooltip()).toBe("Copy failed.");
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
   expect(status.textContent).toBe("");
+  expect(tooltip()).not.toBe("Copy failed.");
   expect(writeText.mock.calls).toEqual(Array.from({length: 5}, () => [input]));
 });
 

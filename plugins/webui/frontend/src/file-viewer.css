@@ -86,15 +86,6 @@
   background: var(--viewer-video-background);
 }
 .file-viewer-switch { display: flex; }
-.file-viewer-copy-status:not(:empty) {
-  position: absolute;
-  inset-inline-end: 0;
-  top: calc(100% + var(--space-1));
-  background: var(--viewer-bar);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
-  white-space: nowrap;
-}
 @media (max-width: 600px) {
   .file-viewer-body { inset-block-start: 6.2rem; padding: 0 var(--space-4) var(--space-4); }
 }

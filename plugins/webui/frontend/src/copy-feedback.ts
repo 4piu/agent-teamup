@@ -1,5 +1,6 @@
 import {useLayoutEffect, useMemo, useRef, useState} from "react";
 import {copyText} from "./copy-text";
+import {showCopyFailure} from "./tooltip";
 
 export type CopyOutcome = "copied" | "failed";
 
@@ -42,4 +43,15 @@ export function useCopyFeedback(scope?: string | boolean) {
     };
   }, [feedback, scope]);
   return {outcome, copy: (text: string) => { if (mounted.current) void feedback.run(text); }};
+}
+
+export function useCopyFailureTooltip(text: string) {
+  const button = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const anchor = button.current;
+    if (!text || !anchor) return;
+    showCopyFailure(anchor, text);
+    return () => showCopyFailure(anchor, "");
+  }, [text]);
+  return button;
 }

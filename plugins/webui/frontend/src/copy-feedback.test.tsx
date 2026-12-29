@@ -22,6 +22,7 @@ let writeText: ReturnType<typeof vi.fn<(text: string) => Promise<void>>>;
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
   const clipboard = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
   writeText = clipboard;
   vi.stubGlobal("navigator", Object.create(navigator, {clipboard: {value: {writeText: clipboard}}}));
@@ -49,7 +50,7 @@ it.each([
   {name: "file viewer", component: () => <FileViewer name="example.txt" kind="text" size={4} url="/file" close={() => undefined} />, label: "Copy text", success: "Copied", failure: "Copy failed.", body: "File"},
 ])("$name reports each copy for its full interval, including after blur and a repeat press", async ({component, label, success, failure, body}) => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("File")));
-  await mount(component());
+  await mount(<><TooltipLayer />{component()}</>);
   const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
   expect(button).toBeTruthy();
   const status = document.querySelector('[role="status"]')!;
@@ -82,10 +83,16 @@ it.each([
   await activate(button);
   expect(check()).toBeNull();
   expect(status.textContent).toBe(failure);
+  expect(status.classList.contains("visually-hidden")).toBe(true);
+  const tooltip = () => host.querySelector(".tooltip-layer")?.textContent;
+  expect(tooltip()).toBe(failure);
+  await act(async () => button.dispatchEvent(new MouseEvent("pointerout", {bubbles: true})));
   await tick(4999);
+  expect(tooltip()).toBe(failure);
   expect(status.textContent).toBe(failure);
   await tick(1);
   expect(status.textContent).toBe("");
+  expect(tooltip()).not.toBe(failure);
 });
 
 it("the touch menu announces a copy after closing and clears the status after two seconds", async () => {
@@ -100,6 +107,15 @@ it("the touch menu announces a copy after closing and clears the status after tw
   await tick(1999);
   expect(status.textContent).toBe("Message copied.");
   await tick(1);
+  expect(status.textContent).toBe("");
+
+  writeText.mockRejectedValue(new Error("Clipboard denied"));
+  await activate(document.querySelector('button[aria-label="Message actions"]')!);
+  await activate([...document.querySelectorAll("button")].find(button => button.textContent === "Copy text")!);
+  await tick(32);
+  expect(status.textContent).toBe("Copying failed; select the text instead.");
+  expect(status.classList.contains("visually-hidden")).toBe(false);
+  await tick(5000);
   expect(status.textContent).toBe("");
 });
 

@@ -3,6 +3,44 @@ import {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {motionOn} from "./motion";
 
 interface Tip { text: string; rect: DOMRect }
+const copyFailureEvent = "copy-failure-tooltip";
+const tooltipClass = "tooltip-layer fixed z-tooltip w-max max-w-72 whitespace-pre-line rounded-md bg-tooltip px-2 py-1 text-sm leading-sm font-medium text-tooltip-foreground pointer-events-none shadow-md";
+
+export function showCopyFailure(anchor: HTMLElement, text: string) {
+  document.dispatchEvent(new CustomEvent(copyFailureEvent, {detail: {anchor, text}}));
+}
+
+function placeTooltip(anchor: DOMRect, box: HTMLElement) {
+  const {offsetWidth: width, offsetHeight: height} = box;
+  const left = Math.min(Math.max(8, anchor.left + anchor.width / 2 - width / 2), window.innerWidth - width - 8);
+  const gap = 6;
+  const below = anchor.bottom + gap;
+  const top = below + height > window.innerHeight - 8 ? anchor.top - gap - height : below;
+  return {left, top};
+}
+
+function CopyFailureTooltip({anchor, text}: {anchor: HTMLElement; text: string}) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    let visible = true;
+    const update = () => {
+      if (!box.current) return;
+      const {left, top} = placeTooltip(anchor.getBoundingClientRect(), box.current);
+      Object.assign(box.current.style, {left: `${left}px`, top: `${top}px`, visibility: visible && anchor.getClientRects().length ? "visible" : "hidden"});
+    };
+    update();
+    const observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; update(); });
+    observer.observe(anchor);
+    window.addEventListener("scroll", update, true);
+    window.addEventListener("resize", update);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("scroll", update, true);
+      window.removeEventListener("resize", update);
+    };
+  }, [anchor, text]);
+  return <div className={tooltipClass} ref={box} aria-hidden="true">{text}</div>;
+}
 
 /**
  * One tooltip layer for every [data-tooltip] control. To keep member-menu
@@ -16,15 +54,39 @@ interface Tip { text: string; rect: DOMRect }
  */
 export function TooltipLayer() {
   const [tip, setTip] = useState<Tip>();
+  const [failures, setFailures] = useState<{anchor: HTMLElement; text: string; id: number}[]>([]);
   const tipShown = useRef(false);
   tipShown.current = Boolean(tip);
   const box = useRef<HTMLDivElement>(null);
   useDirectionChange(() => { setTip(undefined); });
   const [position, setPosition] = useState<{left: number; top: number}>();
+  const last = useRef<Tip>(undefined);
+  const [leaving, setLeaving] = useState<Tip>();
 
   useEffect(() => {
     const target = (node: EventTarget | null) => (node instanceof Element ? node.closest<HTMLElement>("[data-tooltip]") : null);
     let source: HTMLElement | null = null;
+    const failedControls = new Set<HTMLElement>();
+    let failureID = 0;
+    const showFailure = (event: Event) => {
+      const {anchor, text} = (event as CustomEvent<{anchor: HTMLElement; text: string}>).detail;
+      if (text) {
+        failedControls.add(anchor);
+        if (source === anchor) {
+          last.current = undefined;
+          setLeaving(undefined);
+          setTip(undefined);
+        }
+      } else {
+        if (!failedControls.delete(anchor)) return;
+        if (source === anchor && source.matches(":hover, :focus-visible")) show(anchor);
+      }
+      const id = ++failureID;
+      setFailures(previous => {
+        const others = previous.filter(failure => failure.anchor !== anchor);
+        return text ? [...others, {anchor, text, id}] : others;
+      });
+    };
     const labelChanges = new MutationObserver(() => {
       if (source?.isConnected && (tipShown.current || source.matches(":hover, :focus-visible"))) show(source);
     });
@@ -34,7 +96,7 @@ export function TooltipLayer() {
         labelChanges.disconnect();
         if (source) labelChanges.observe(source, {attributeFilter: ["data-tooltip"]});
       }
-      const text = element?.dataset.tooltip;
+      const text = element && !failedControls.has(element) ? element.dataset.tooltip : undefined;
       setTip(element && text ? {text, rect: element.getBoundingClientRect()} : undefined);
     }
     const over = (event: PointerEvent) => { if (event.pointerType !== "touch") show(target(event.target)); };
@@ -61,6 +123,7 @@ export function TooltipLayer() {
     const pressMove = (event: PointerEvent) => { if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancelPress(); };
     const click = (event: MouseEvent) => { if (swallow) { swallow = false; event.preventDefault(); event.stopPropagation(); } };
     const menu = (event: Event) => { if (target(event.target)?.dataset.tooltipPress) event.preventDefault(); };
+    document.addEventListener(copyFailureEvent, showFailure);
     document.addEventListener("pointerover", over);
     document.addEventListener("pointermove", move);
     document.addEventListener("pointerout", out);
@@ -76,6 +139,7 @@ export function TooltipLayer() {
     window.addEventListener("scroll", hide, true);
     window.addEventListener("resize", hide);
     return () => {
+      document.removeEventListener(copyFailureEvent, showFailure);
       document.removeEventListener("pointerover", over);
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerout", out);
@@ -96,8 +160,6 @@ export function TooltipLayer() {
   }, []);
 
   // The tooltip fades out where it was: the last one stays on screen, inert, until its close motion ends.
-  const last = useRef<Tip>(undefined);
-  const [leaving, setLeaving] = useState<Tip>();
   useLayoutEffect(() => {
     if (tip) { last.current = tip; setLeaving(undefined); return; }
     if (last.current && motionOn()) setLeaving(last.current); else setPosition(undefined);
@@ -111,18 +173,14 @@ export function TooltipLayer() {
   }, [leaving]);
   useLayoutEffect(() => {
     if (!tip || !box.current) return;
-    const width = box.current.offsetWidth;
-    const height = box.current.offsetHeight;
-    const gap = 6;
-    const left = Math.min(Math.max(8, tip.rect.left + tip.rect.width / 2 - width / 2), window.innerWidth - width - 8);
-    const below = tip.rect.bottom + gap;
-    const top = below + height > window.innerHeight - 8 ? tip.rect.top - gap - height : below;
-    setPosition({left, top});
+    setPosition(placeTooltip(tip.rect, box.current));
   }, [tip]);
 
   // The render in which the tip goes away still has it in `last`, so the same element carries on into its close and is never taken off in between.
   const shown = tip ?? leaving ?? (last.current && motionOn() ? last.current : undefined);
-  if (!shown) return null;
-  return <div ref={box} data-closing={tip ? undefined : ""} onAnimationEnd={() => { if (!tip) doneLeaving(); }} className="tooltip-layer fixed z-tooltip w-max max-w-72 whitespace-pre-line rounded-md bg-tooltip px-2 py-1 text-sm leading-sm font-medium text-tooltip-foreground pointer-events-none shadow-md" aria-hidden="true"
-    style={position ? {left: position.left, top: position.top} : {left: 0, top: 0, visibility: "hidden"}}>{shown.text}</div>;
+  return <>
+    {shown && <div ref={box} data-closing={tip ? undefined : ""} onAnimationEnd={() => { if (!tip) doneLeaving(); }} className={tooltipClass} aria-hidden="true"
+      style={position ? {left: position.left, top: position.top} : {left: 0, top: 0, visibility: "hidden"}}>{shown.text}</div>}
+    {failures.map(({anchor, text, id}) => <CopyFailureTooltip key={id} anchor={anchor} text={text} />)}
+  </>;
 }

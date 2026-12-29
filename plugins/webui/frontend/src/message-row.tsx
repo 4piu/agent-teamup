@@ -1,5 +1,5 @@
 import {useCallback, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
-import {useCopyFeedback} from "./copy-feedback";
+import {useCopyFailureTooltip, useCopyFeedback} from "./copy-feedback";
 import {i18n, useT} from "./i18n";
 import {Avatar} from "./avatar";
 import {announceSwitch, pressVerdict} from "./card-press";
@@ -76,6 +76,7 @@ export function MessageRow({message, senderName, recipientNames, continued, repl
   const {outcome, copy} = useCopyFeedback(message.id);
   const copied = outcome === "copied";
   const copyStatus = outcome ? t(copied ? "message.copied" : "message.copyFailed") : "";
+  const copyButton = useCopyFailureTooltip(outcome === "failed" && !copyFromMenu ? copyStatus : "");
   const [foldable, setFoldable] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const collapseFocus = useRef<HTMLButtonElement | null>(null);
@@ -154,11 +155,11 @@ export function MessageRow({message, senderName, recipientNames, continued, repl
           {reactionUI.addButton}
           <IconButton className="actions-toggle" icon="reply" label={t("message.reply")} disabled={replyLocked} data-tooltip={refusal} aria-describedby={refusal ? refusalID : undefined} onClick={() => onReply(message, false)} />
           <IconButton className="actions-toggle" icon="replyAll" label={t("message.replyAll")} disabled={replyLocked} data-tooltip={refusal} aria-describedby={refusal ? refusalID : undefined} onClick={() => onReply(message, true)} />
-          <IconButton className="actions-toggle" icon={copied ? "check" : "copy"} label={t("message.copyMessage")}
-            data-copied={copied || undefined} tooltip={copied ? copyStatus : undefined} onClick={() => copyMessage(false)} />
+          <IconButton buttonRef={copyButton} className="actions-toggle" icon={copied ? "check" : "copy"} label={t("message.copyMessage")}
+            data-copy-feedback={outcome && !copyFromMenu ? "" : undefined} tooltip={copied ? copyStatus : undefined} onClick={() => copyMessage(false)} />
         </OverflowActions>
         {refusal && <span id={refusalID} className="visually-hidden" aria-hidden="true">{refusal}</span>}
-        <span className={copied && !copyFromMenu ? "visually-hidden" : undefined} role="status">{copyStatus}</span>
+        <span className={copyFromMenu ? undefined : "visually-hidden"} role="status">{copyStatus}</span>
       </div>
       <span className="recipients"><span className="recipient-address" title={recipientNames}><span className="recipient-arrow" aria-hidden="true"><Icon name="arrowRight" /></span><span className="visually-hidden">{t("message.to")}</span><TruncatedText text={recipientNames || t("message.noRecipients")} /></span>
         {message.reply_by && <span className="reply-deadline">{t("message.replyBy", {deadline: formatReplyDeadline(message.reply_by, {now, timeZone})})}</span>}</span>

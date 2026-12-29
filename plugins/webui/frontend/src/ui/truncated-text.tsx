@@ -1,5 +1,5 @@
 import {memo, useLayoutEffect, useRef, useState} from "react";
-import {useCopyFeedback} from "../copy-feedback";
+import {useCopyFailureTooltip, useCopyFeedback} from "../copy-feedback";
 import {useT} from "../i18n";
 import {IconButton} from "./icon-button";
 
@@ -19,6 +19,7 @@ export const TruncatedText = memo(function TruncatedText({text, middle, filename
   const {outcome, copy} = useCopyFeedback(copyLabel ? text : undefined);
   const copied = outcome === "copied";
   const copyStatus = outcome ? t(copied ? "ui.copied" : "ui.copyFailed") : "";
+  const copyButton = useCopyFailureTooltip(outcome === "failed" ? copyStatus : "");
   const box = useRef<HTMLSpanElement>(null);
   const [fitted, setFitted] = useState<{text: string; label: string}>();
   const extensionStart = filename ? text.lastIndexOf(".") : -1;
@@ -63,8 +64,8 @@ export const TruncatedText = memo(function TruncatedText({text, middle, filename
       {parts.tail && <span className="ui-truncated-tail">{parts.tail}</span>}
       {filename && fitted?.text === text && <span className="ui-truncated-fitted" aria-hidden="true">{fitted.label}</span>}
     </span>
-    {copyLabel && <IconButton icon={copied ? "check" : "copy"} label={copyLabel} variant="ghost"
+    {copyLabel && <IconButton ref={copyButton} icon={copied ? "check" : "copy"} label={copyLabel} variant="ghost"
       data-tooltip={copied ? copyStatus : copyLabel} onClick={() => copy(text)} />}
-    {copyLabel && <span className={outcome === "failed" ? "ui-truncated-copy-failure" : "visually-hidden"} role="status">{copyStatus}</span>}
+    {copyLabel && <span className="visually-hidden" role="status">{copyStatus}</span>}
   </span>;
 });

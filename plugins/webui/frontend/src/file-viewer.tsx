@@ -1,7 +1,7 @@
 import {useEffect, useMemo, useRef, useState, type RefObject} from "react";
 import {attachmentLanguage, type PreviewKind} from "./attachment-kind";
 import {attachmentBytes} from "./bytes";
-import {useCopyFeedback} from "./copy-feedback";
+import {useCopyFailureTooltip, useCopyFeedback} from "./copy-feedback";
 import {highlightFile} from "./file-highlight";
 import {highlightByteLimit, previewByteLimit, readTextPreview, type TextPreview} from "./file-preview-text";
 import {IconButton} from "./icons";
@@ -31,6 +31,7 @@ export function FileViewer({name, kind, url, size, file, close, returnTo}: {
   const {outcome, copy} = useCopyFeedback(closing || url);
   const copied = outcome === "copied";
   const copyStatus = outcome ? t(copied ? "viewer.copied" : "message.codeCopyFailed") : "";
+  const copyButton = useCopyFailureTooltip(outcome === "failed" ? copyStatus : "");
   const mediaProbe = useRef<AbortController>(undefined);
   const language = markdown ? "markdown" : attachmentLanguage(name);
 
@@ -97,11 +98,11 @@ export function FileViewer({name, kind, url, size, file, close, returnTo}: {
       <Button variant="outline" aria-pressed={!source} onClick={() => setSource(false)}>{t("viewer.formatted")}</Button>
       <Button variant="outline" aria-pressed={source} onClick={() => setSource(true)}>{t("viewer.source")}</Button>
     </div>}
-    {textFile && <IconButton icon={copied ? "check" : "copy"} label={t("viewer.copy")} tooltip={copied ? copyStatus : undefined}
+    {textFile && <IconButton buttonRef={copyButton} icon={copied ? "check" : "copy"} label={t("viewer.copy")} tooltip={copied ? copyStatus : undefined}
       disabled={!shown} onClick={() => { if (shown) copy(shown.text); }}/>}
     <FileDownload name={name} url={url}/>
     <IconButton icon="close" label={t("viewer.close")} data-autofocus onClick={close}/>
-    {textFile && <span className={copied ? "visually-hidden" : "file-viewer-copy-status"} role="status">{copyStatus}</span>}
+    {textFile && <span className="visually-hidden" role="status">{copyStatus}</span>}
   </>}>
     <div className="file-viewer-backdrop" aria-hidden="true" onClick={close}/>
     <div className="file-viewer-body" data-media={!panel || undefined}>

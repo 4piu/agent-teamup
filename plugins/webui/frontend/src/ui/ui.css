@@ -115,8 +115,6 @@ details[open] > .ui-details-summary > .icon { transform: none; }
 
 /* TruncatedText */
 .ui-truncated{display:inline-flex;align-items:center;gap:var(--space-1);max-width:100%;min-width:0;vertical-align:bottom}
-.ui-truncated:has(>.ui-truncated-copy-failure){display:inline-grid;grid-template-columns:minmax(0,1fr) auto}
-.ui-truncated-copy-failure{grid-column:1/-1;white-space:normal;font-size:var(--text-sm);color:var(--error-ink)}
 .ui-truncated-text{display:inline-flex;min-width:0;max-width:100%}
 .ui-truncated-head{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ui-truncated-tail{flex:none;white-space:nowrap}
 .ui-truncated-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
