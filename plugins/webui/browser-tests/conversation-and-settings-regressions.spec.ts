@@ -112,7 +112,7 @@ for (const status of [404, 500] as const) {
     await expect(error).toBeVisible();
     const retry = error.getByRole("button", {name: "Retry", exact: true});
     await expect(retry).toBeVisible();
-    await request.post(`${mock}/test/afterIdleReport`, {data: {setting: {mode: "absent"}}});
+    await request.post(`${mock}/test/afterIdleReport`, {data: {setting: {mode: "unset"}}});
     await retry.click();
     await expect(panel.getByRole("combobox", {name: "After a restart", exact: true})).toHaveValue("last_state");
     await expect(error).toHaveCount(0);

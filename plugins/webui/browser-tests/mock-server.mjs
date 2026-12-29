@@ -674,7 +674,8 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     if (agentsAfterRestart.mode === "unavailable") return json(response, {error:{code:"config_unavailable"}}, 503, {"X-Teamup-Proxy-Admission":"not-sent"});
     if (agentsAfterRestart.mode === "404") return json(response, {error:{code:"not_found"}}, 404);
     const plugins = {};
-    if (agentsAfterRestart.mode !== "absent") {
+    if (agentsAfterRestart.mode === "unset") plugins["teamup.session-manager"] = {};
+    else if (agentsAfterRestart.mode !== "absent") {
       const value = agentsAfterRestart.mode === "invalid" ? agentsAfterRestart.stored
         : agentsAfterRestart.mode === "changed" ? agentsAfterRestart.current.value : agentsAfterRestart.value;
       plugins["teamup.session-manager"] = {restart_policy:{default:value}};

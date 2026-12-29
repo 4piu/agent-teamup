@@ -30,7 +30,7 @@ test("the restart policy value, an absent policy and a literal unknown value are
  await request.post(`${mock}/test/afterIdleReport`,{data:{setting:{mode:"valid",value:"off"}}});
  let panel=await settings(page);await expect(restartSelect(panel)).toHaveValue("off");
  // The room runs last_state when the setting is absent.
- await request.post(`${mock}/test/afterIdleReport`,{data:{setting:{mode:"absent"}}});
+ await request.post(`${mock}/test/afterIdleReport`,{data:{setting:{mode:"unset"}}});
  panel=await reopen(page);await expect(restartSelect(panel)).toHaveValue("last_state");
  // A value the select does not offer is shown literally, as a disabled placeholder, never as one of the three choices.
  await request.post(`${mock}/test/afterIdleReport`,{data:{setting:{mode:"valid",value:"fixture-custom-policy"}}});
@@ -76,7 +76,7 @@ for(const status of [404,500] as const){
   const panel=await settings(page);const error=panel.getByRole("alert").filter({hasText:"Couldn't load restart behavior"});
   await expect(error).toBeVisible();const retry=error.getByRole("button",{name:"Retry",exact:true});await expect(retry).toBeVisible();
   await expect(restartSelect(panel)).toHaveCount(0);
-  await request.post(`${mock}/test/afterIdleReport`,{data:{setting:{mode:"absent"}}});await retry.click();
+  await request.post(`${mock}/test/afterIdleReport`,{data:{setting:{mode:"unset"}}});await retry.click();
   await expect(restartSelect(panel)).toHaveValue("last_state");await expect(error).toHaveCount(0);
  });
 }
