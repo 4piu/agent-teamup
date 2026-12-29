@@ -101,13 +101,38 @@ class MCP:
         return result
 
 
+COMMANDS = [dict(name='usage', description='Show session usage', input=None),
+            dict(name='model', description='Switch the model', input=dict(hint='<model>')),
+            dict(name='slow', description='A local command that takes a while', input=None)]
+
+
 def prompt(req, connections):
     sid = req['params']['sessionId']
     text = '\n'.join(part.get('text', '') for part in req['params']['prompt'])
     cancel = threading.Event()
     active[sid] = cancel
-    record('prompt_started', session=sid)
+    record('prompt_started', session=sid, text=text)
+    typed = text.strip()
     try:
+        # A typed local command answers as streamed chunks, then the prompt ends; no history.
+        if typed.startswith('/usage'):
+            update(sid, dict(sessionUpdate='agent_message_chunk', content=dict(type='text', text='### Session\n')))
+            update(sid, dict(sessionUpdate='agent_message_chunk', content=dict(type='text', text='- Context: 0 / 1048576 tokens (0%)')))
+            time.sleep(0.3)
+            emit(dict(id=req['id'], result=dict(stopReason='end_turn')))
+            record('prompt_finished', session=sid)
+            return
+        if typed.startswith('/slow'):
+            time.sleep(8)
+            update(sid, dict(sessionUpdate='agent_message_chunk', content=dict(type='text', text='Done slowly.')))
+            emit(dict(id=req['id'], result=dict(stopReason='end_turn')))
+            record('prompt_finished', session=sid)
+            return
+        # ANTIGRAVITY_HOLD keeps the turn open until the file release appears beside this app, or a cancel.
+        if 'ANTIGRAVITY_HOLD' in text:
+            deadline = time.time() + 60
+            while time.time() < deadline and not cancel.is_set() and not (root / 'release').exists():
+                time.sleep(0.05)
         update(sid, dict(sessionUpdate='agent_message_chunk', content=dict(type='text', text='antigravity working')))
         if 'ANTIGRAVITY_CANCELLABLE' in text:
             update(sid, dict(sessionUpdate='tool_call', toolCallId='cancel-target', title='Sleep', kind='execute', status='in_progress'))
@@ -159,6 +184,7 @@ def acp():
         elif method == 'session/new':
             sid = str(uuid.uuid4())
             sessions(lambda values: values.update({sid: dict(cwd=p['cwd'], model='gemini-3.8-flash-low', updatedAt='2026-11-29T00:00:00Z')}))
+            update(sid, dict(sessionUpdate='available_commands_update', availableCommands=COMMANDS))
             value = dict(sessionId=sid, **catalog(sid))
             record('created', session=sid)
         elif method == 'session/load':
@@ -180,6 +206,7 @@ def acp():
                 # The host admits the managed link after Start returns. Native
                 # MCP startup must not hold up the ACP load answer.
                 threading.Thread(target=connect, daemon=True).start()
+            update(sid, dict(sessionUpdate='available_commands_update', availableCommands=COMMANDS))
             value = catalog(sid)
         elif method == 'session/set_model':
             sessions(lambda values: values[p['sessionId']].update(model=p['modelId']))
