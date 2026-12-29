@@ -38,6 +38,7 @@ import (
 )
 
 var sessionPath = regexp.MustCompile(`^/api/session/[^/]+$`)
+var commandPath = regexp.MustCompile(`^/api/session/[^/]+/command$`)
 var modelPath = regexp.MustCompile(`^/api/session/[^/]+/model$`)
 
 func main() {
@@ -150,6 +151,16 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		g.record("switch_model", map[string]any{"body": json.RawMessage(body)})
+	case r.Method == http.MethodPost && commandPath.MatchString(r.URL.Path):
+		// A typed command: recorded with its path and body; with intercept-command
+		// beside this executable it is answered 204 and the real server never runs it.
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		g.record("typed_command", map[string]any{"path": r.URL.Path, "body": json.RawMessage(body)})
+		if g.flag("intercept-command") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 	case r.Method == http.MethodGet && sessionPath.MatchString(r.URL.Path):
 		g.record("session_read", map[string]any{})
 		if g.flag("hold-get-once") {

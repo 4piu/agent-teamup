@@ -14,6 +14,7 @@ package followup
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -314,6 +316,21 @@ func TestHostfixAutocompactNeedsNoNativeCall(t *testing.T) {
 // hostfixOCInput is the loopback provider's reported input_tokens (JSON number text).
 var hostfixOCInput = "1"
 
+// The loopback provider records the body of every model request it gets, and
+// calls hostfixOCBlock (when set) before answering one, so a case can keep a
+// turn open.
+var (
+	hostfixOCMu     sync.Mutex
+	hostfixOCBodies []string
+	hostfixOCBlock  func()
+)
+
+func hostfixOCRequests() []string {
+	hostfixOCMu.Lock()
+	defer hostfixOCMu.Unlock()
+	return append([]string(nil), hostfixOCBodies...)
+}
+
 type hostfixOC struct {
 	*codexRoom
 	wrapper string
@@ -330,6 +347,14 @@ func hostfixOpenCodeRoom(t *testing.T) *hostfixOC {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = fmt.Fprint(w, `{"input_tokens":1}`)
 			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		hostfixOCMu.Lock()
+		hostfixOCBodies = append(hostfixOCBodies, string(body))
+		block := hostfixOCBlock
+		hostfixOCMu.Unlock()
+		if block != nil {
+			block()
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		for _, ev := range []struct{ kind, data string }{
