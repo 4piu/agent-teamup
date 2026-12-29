@@ -115,7 +115,7 @@ test("message actions are direct, ordered controls and Copy message copies the f
   const message = await loadFormattingMessage(page);
   await message.evaluate((element) => element.scrollIntoView({block: "start"}));
   const labels = await message.locator(".actions-anchor > button").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
-  expect(labels).toEqual(["Add reaction", "Reply", "Reply all", "Copy message"]);
+  expect(labels).toEqual(["Add reaction", "Bookmark", "Reply", "Reply all", "Copy message"]);
   await expect(message.getByRole("button", {name: "Message actions"})).toHaveCount(0);
   await message.getByRole("button", {name: "Copy message"}).click();
   await expect(message.locator(".actions-anchor").getByRole("status")).toHaveText("Message copied.");
@@ -183,7 +183,7 @@ test("on touch screens the message actions are one 44 px overflow button whose s
   const sheet = page.getByRole("dialog", {name: "Message actions", exact: true});
   await expect(sheet).toBeVisible();
   const items = sheet.getByRole("button");
-  await expect(items).toHaveText(["Reply", "Reply all", "Add reaction", "Copy text"]);
+  await expect(items).toHaveText(["Reply", "Reply all", "Add reaction", "Bookmark", "Copy text"]);
   // Each item leads with its icon, and there is no "Who has seen it" item.
   for (const item of await items.all()) expect(await item.evaluate((element) => element.firstElementChild?.tagName.toLowerCase())).toBe("svg");
   await expect(sheet.getByText(/seen it/i)).toHaveCount(0);

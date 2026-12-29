@@ -134,7 +134,7 @@ test("message actions remain ordered and contained in their row", async ({page})
   const actions = message.locator(".actions-anchor");
   // With a pointer the four actions sit in the header; on touch they are the one overflow button.
   expect(await actions.locator("> button").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label"))))
-    .toEqual(await touchDevice(page) ? ["Message actions"] : ["Add reaction", "Reply", "Reply all", "Copy message"]);
+    .toEqual(await touchDevice(page) ? ["Message actions"] : ["Add reaction", "Bookmark", "Reply", "Reply all", "Copy message"]);
   const rowBox = (await message.boundingBox())!;
   const actionsBox = (await actions.boundingBox())!;
   expect(actionsBox.x).toBeGreaterThanOrEqual(rowBox.x);

@@ -244,7 +244,7 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   if (await touchDevice(page)) {
     // On touch the archived message's sheet offers no Add reaction.
     await message.getByRole("button", {name: "Message actions", exact: true}).click();
-    await expect(page.getByRole("dialog", {name: "Message actions", exact: true}).getByRole("button")).toHaveText(["Reply", "Reply all", "Copy text"]);
+    await expect(page.getByRole("dialog", {name: "Message actions", exact: true}).getByRole("button")).toHaveText(["Reply", "Reply all", "Bookmark", "Copy text"]);
     await page.keyboard.press("Escape");
   } else await expect(message.getByRole("button", {name: "Add reaction", exact: true})).toHaveCount(0);
   await expect(message.getByRole("button", {name: "Retry", exact: true})).toBeDisabled();
