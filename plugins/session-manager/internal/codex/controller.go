@@ -1015,6 +1015,11 @@ func classifyRPCError(method string, effect bool, code int, message string) erro
 	if code == -32601 || code == -32602 {
 		definite = true
 	}
+	if method == "thread/start" && code == -32600 &&
+		strings.TrimSpace(message) == "failed to load configuration: invalid transport\nin `mcp_servers.teamup`" {
+		kind = ErrorMissingTeamupTransport
+		definite = true
+	}
 	if method == "thread/resume" && code == -32600 && (activeWriterBusy.MatchString(message) || message == "thread not found") {
 		definite = true
 		if activeWriterBusy.MatchString(message) {

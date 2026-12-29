@@ -837,6 +837,7 @@ func TestEffectRPCClassificationUsesOnlyPinnedRejections(t *testing.T) {
 	}{
 		{"thread/start", -32601, "method not found", ErrorRPC},
 		{"thread/start", -32602, "invalid params", ErrorRPC},
+		{"thread/start", -32600, "failed to load configuration: invalid transport\nin `mcp_servers.teamup`\n", ErrorMissingTeamupTransport},
 		{"thread/resume", -32600, "thread already has an active writer", ErrorBusy},
 		{"thread/resume", -32600, "thread 00000000-0000-7000-8000-000000000002 already has an active writer", ErrorBusy},
 		{"thread/resume", -32600, "thread not found", ErrorRPC},

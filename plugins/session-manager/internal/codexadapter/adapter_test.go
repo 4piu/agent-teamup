@@ -32,6 +32,8 @@ type fakeNative struct {
 	start                               codex.StartOptions
 	resume                              codex.ResumeOptions
 	startErr, turnErr, waitErr, readErr error
+	firstStartErr                       error
+	startConfigs                        []map[string]any
 	waitTurn                            *codex.Turn // the terminal turn Create waits for; completed when nil
 	resumeErr                           error
 	thread                              codex.Thread
@@ -47,6 +49,10 @@ func fake() *fakeNative {
 func (n *fakeNative) Start(_ context.Context, o codex.StartOptions) (codex.ControllerObservation, error) {
 	n.calls = append(n.calls, "start")
 	n.start = o
+	n.startConfigs = append(n.startConfigs, o.Config)
+	if len(n.startConfigs) == 1 && n.firstStartErr != nil {
+		return codex.ControllerObservation{}, n.firstStartErr
+	}
 	return codex.ControllerObservation{Thread: codex.Thread{ID: threadID}}, n.startErr
 }
 func (n *fakeNative) Resume(_ context.Context, o codex.ResumeOptions) (codex.ControllerObservation, error) {
@@ -131,12 +137,14 @@ func TestLandRules(t *testing.T) {
 	}
 }
 func TestCreatePersistsOnboardingAndRollsBackFailures(t *testing.T) {
-	for _, step := range []string{"success", "start", "turn", "wait", "timeout"} {
+	for _, step := range []string{"success", "missing teamup transport", "start", "turn", "wait", "timeout"} {
 		t.Run(step, func(t *testing.T) {
 			n := fake()
 			a := testAdapter(t, n)
 			failure := &codex.ControllerError{Message: "native refusal"}
 			switch step {
+			case "missing teamup transport":
+				n.firstStartErr = &codex.ControllerError{Kind: codex.ErrorMissingTeamupTransport, DefiniteNoEffect: true}
 			case "start":
 				n.startErr = failure
 			case "turn":
@@ -151,6 +159,8 @@ func TestCreatePersistsOnboardingAndRollsBackFailures(t *testing.T) {
 			subject, err := a.Create(context.Background(), "/folder", map[string]json.RawMessage{"sandbox": json.RawMessage(`"read-only"`), "base_instructions": json.RawMessage(`"instructions"`)}, "model", ptr("low"))
 			want := []string{"start", "turn", "wait", "close"}
 			switch step {
+			case "missing teamup transport":
+				want = []string{"start", "start", "turn", "wait", "close"}
 			case "start":
 				want = []string{"start", "close"}
 			case "turn":
@@ -161,10 +171,15 @@ func TestCreatePersistsOnboardingAndRollsBackFailures(t *testing.T) {
 			if !reflect.DeepEqual(n.calls, want) {
 				t.Fatalf("%v want %v", n.calls, want)
 			}
-			if raw, _ := json.Marshal(n.start.Config); string(raw) != `{"mcp_servers":{"teamup":{"enabled":false}}}` {
-				t.Fatalf("Create's thread/start config = %s, want the teamup server disabled", raw)
+			if raw, _ := json.Marshal(n.startConfigs[0]); string(raw) != `{"mcp_servers":{"teamup":{"enabled":false}}}` {
+				t.Fatalf("first thread/start config = %s, want only the disabled override", raw)
 			}
-			if step == "success" {
+			if step == "missing teamup transport" {
+				if raw, _ := json.Marshal(n.start.Config); string(raw) != `{"mcp_servers":{"teamup":{"command":"","enabled":false}}}` {
+					t.Fatalf("second thread/start config = %s, want a valid disabled stdio entry", raw)
+				}
+			}
+			if step == "success" || step == "missing teamup transport" {
 				if err != nil || subject.Namespace != "codex" || subject.Value != threadID {
 					t.Fatal(subject, err)
 				}

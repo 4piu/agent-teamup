@@ -24,11 +24,12 @@ func ValidThreadID(value string) bool { return canonicalID.MatchString(value) }
 type ErrorKind string
 
 const (
-	ErrorRPC       ErrorKind = "rpc"
-	ErrorBusy      ErrorKind = "busy"
-	ErrorTransport ErrorKind = "transport"
-	ErrorProtocol  ErrorKind = "protocol"
-	ErrorTimeout   ErrorKind = "timeout"
+	ErrorRPC                    ErrorKind = "rpc"
+	ErrorBusy                   ErrorKind = "busy"
+	ErrorMissingTeamupTransport ErrorKind = "missing_teamup_transport"
+	ErrorTransport              ErrorKind = "transport"
+	ErrorProtocol               ErrorKind = "protocol"
+	ErrorTimeout                ErrorKind = "timeout"
 )
 
 type ControllerError struct {
