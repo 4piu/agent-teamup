@@ -91,35 +91,58 @@ test("a bookmark refusal restores the state and shows its reason", async ({page,
   await expect(page.locator(".tooltip-layer").filter({hasText: reason})).toBeVisible();
 });
 
-test("three quick bookmark presses leave the last intent in the room", async ({page, room, agent}, info) => {
-  test.skip(info.project.name !== "desktop");
-  const snap = await openRoom(page, room);
-  const member = snap.caller.member_id!;
-  const id = await seedMessage(room, agent.handle, snap.channels.find(row => row.global)!.id, member, "Bookmark last intent");
-  await message(page, id).hover();
-  const writesForMessage = (url: URL) => routeID(url, id);
-  let release!: () => void;
-  const held = new Promise<void>(done => { release = done; });
-  const writes: string[] = [];
-  await page.route(writesForMessage, async route => {
-    writes.push(route.request().method());
-    await held;
-    await route.continue();
+for (const pressCount of [2, 3]) {
+  test(`${pressCount} quick bookmark presses leave the last intent in the room`, async ({page, room, agent}, info) => {
+    test.skip(info.project.name !== "desktop");
+    const snap = await openRoom(page, room);
+    const member = snap.caller.member_id!;
+    const id = await seedMessage(room, agent.handle, snap.channels.find(row => row.global)!.id, member, "Bookmark last intent");
+    await message(page, id).hover();
+    const writesForMessage = (url: URL) => routeID(url, id);
+    let release!: () => void;
+    const held = new Promise<void>(done => { release = done; });
+    const writes: string[] = [];
+    await page.route(writesForMessage, async route => {
+      writes.push(route.request().method());
+      await held;
+      await route.continue();
+    });
+    const saved = page.waitForResponse(response => writesForMessage(new URL(response.url())) && response.request().method() === "PUT");
+    const kept = pressCount === 3;
+    try {
+      await bookmark(page, id).click();
+      await expect.poll(() => writes).toEqual(["PUT"]);
+      await bookmark(page, id, true).click();
+      if (kept) await bookmark(page, id).click();
+      await expect(bookmark(page, id, kept)).toHaveAttribute("aria-pressed", String(kept));
+      expect(writes).toEqual(["PUT"]);
+    } catch (error) {
+      release();
+      throw error;
+    }
+
+    const settled = async (method: string, status: number) => {
+      const response = await page.waitForResponse(response =>
+        writesForMessage(new URL(response.url())) && response.request().method() === method);
+      expect(response.status()).toBe(status);
+      expect(await response.finished()).toBeNull();
+    };
+    const removed = kept ? undefined : settled("DELETE", 204);
+    release();
+    const added = await saved;
+    expect(added.status()).toBe(200);
+    expect(await added.finished()).toBeNull();
+    await removed;
+    // Opening the list exercises the same room after the response has been processed.
+    await openBookmarks(page);
+    if (kept) await expect(rows(page)).toHaveAttribute("data-bookmark-id", id);
+    else await expect(page.getByText("No bookmarks yet.")).toBeVisible();
+    const list = await page.request.get((await bookmarkURL(page, member)).href);
+    expect(list.ok()).toBe(true);
+    expect((await list.json()).bookmarks.map((entry: {message: {id: string}}) => entry.message.id)).toEqual(kept ? [id] : []);
+    expect(writes).toEqual(kept ? ["PUT"] : ["PUT", "DELETE"]);
   });
-  const saved = page.waitForResponse(response => writesForMessage(new URL(response.url())));
-  try {
-    await bookmark(page, id).click();
-    await expect.poll(() => writes).toEqual(["PUT"]);
-    await bookmark(page, id, true).click();
-    await bookmark(page, id).click();
-    await expect(bookmark(page, id, true)).toHaveAttribute("aria-pressed", "true");
-    expect(writes).toEqual(["PUT"]);
-  } finally { release(); }
-  expect((await saved).status()).toBe(200);
-  const list = await page.request.get((await bookmarkURL(page, member)).href);
-  expect(list.ok()).toBe(true);
-  expect((await list.json()).bookmarks.map((entry: {message: {id: string}}) => entry.message.id)).toEqual([id]);
-});
+}
 
 test("one bookmark updates channel and Bookmarks view in two other tabs within a second", async ({page, context, room, agent}, info) => {
   test.skip(info.project.name !== "desktop");
@@ -214,6 +237,33 @@ test("deleting a channel removes its bookmark without a list read", async ({page
   } finally {
     expect((await room.coreCall("DELETE", "/v1/session", undefined, handle)).status).toBe(204);
   }
+});
+
+test("a refused removal exposes its reason at the pointer and still opens the message", async ({page, room, agent}) => {
+  const {snapshot: snap, headers} = await openRoomForBookmarkWrites(page, room);
+  const member = snap.caller.member_id!;
+  const channel = snap.channels.find(row => row.global)!.id;
+  const id = await seedMessage(room, agent.handle, channel, member, "Bookmark refused removal");
+  const url = await bookmarkURL(page, member);
+  url.pathname += `/${id}`;
+  expect((await page.request.put(url.href, {headers})).status()).toBe(200);
+  await openBookmarks(page);
+  const row = rows(page).filter({hasText: "Bookmark refused removal"});
+  await expect(row).toHaveAttribute("data-bookmark-id", id);
+  await page.route(url => routeID(url, id), route => route.fulfill({
+    status: 500, json: {error: {code: "internal_error", message: "Bookmark removal refused"}},
+  }), {times: 1});
+  await row.getByRole("button", {name: "Remove bookmark", exact: true}).click();
+  const status = row.getByRole("status").filter({hasText: "Couldn't remove the bookmark."});
+  await expect(status).toHaveAttribute("title", "Something went wrong. Try again.");
+  await status.scrollIntoViewIfNeeded();
+  const box = await status.boundingBox();
+  expect(box).not.toBeNull();
+  const point = {x: box!.x + box!.width / 2, y: box!.y + box!.height / 2};
+  expect(await page.evaluate(({x, y}) =>
+    document.elementFromPoint(x, y)?.closest('[role="status"]')?.getAttribute("title"), point)).toBe("Something went wrong. Try again.");
+  await page.mouse.click(point.x, point.y);
+  await expect(message(page, id)).toBeInViewport();
 });
 
 test("touch places Bookmark after Add reaction and choosing it keeps the mark after the sheet closes", async ({page, room, agent}, info) => {
