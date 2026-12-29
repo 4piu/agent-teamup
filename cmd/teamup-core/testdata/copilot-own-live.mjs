@@ -44,30 +44,34 @@ function roster(wantAgent) {
   return { human: humans[0].id, agent: agents[0]?.id, global: globals[0].id };
 }
 
-function freeNamedModel(models, tokenBasedBilling) {
-  report("listed models", { models: models.map(({ id, billing, policy }) =>
-    ({ id, billing, policy: policy?.state })) });
-  const free = models.find(({ id, billing, policy }) => {
-    if (id === "auto" || !id || policy && policy.state !== "enabled") return false;
-    if (!tokenBasedBilling) return billing?.multiplier === 0;
-    const prices = billing?.tokenPrices;
-    if (prices?.inputPrice !== 0 || prices.outputPrice !== 0) return false;
-    const priceFields = Object.entries(prices).filter(([key]) => /Price/.test(key));
-    return priceFields.every(([, value]) => value === 0) && !prices.longContext;
-  });
-  assert(free, "no model without premium-request cost is offered");
-  return free.id;
-}
-
 async function quota() {
   const { quotaSnapshots } = await client.rpc.account.getQuota({});
-  return Object.fromEntries(Object.entries(quotaSnapshots).map(([name, value]) => [name, {
+  return Object.fromEntries(Object.entries(quotaSnapshots ?? {}).filter(([, value]) => value).map(([name, value]) => [name, {
+    included: value.entitlementRequests,
     used: value.usedRequests,
     overage: value.overage,
-    left: value.remainingPercentage,
+    leftPercent: value.remainingPercentage,
     reset: value.resetDate,
-    tokenBasedBilling: value.tokenBasedBilling,
   }]));
+}
+
+let remainingPrompts = 3;
+function requireIncludedRequests(snapshot) {
+  const premium = snapshot.premium_interactions;
+  const { included, used } = premium ?? {};
+  const remaining = Number.isSafeInteger(included) && included >= 0 &&
+    Number.isSafeInteger(used) && used >= 0 ? Math.max(0, included - used) : null;
+  const required = 2 * remainingPrompts;
+  report("included request check", { remaining, required, remainingPrompts });
+  if (remaining === null || remaining < required) {
+    throw new Error("waiting for included requests");
+  }
+}
+
+async function sendWithIncludedRequests(send) {
+  requireIncludedRequests(await quota());
+  remainingPrompts--;
+  return send();
 }
 
 const events = [];
@@ -154,19 +158,25 @@ try {
   assert((await client.getAuthStatus()).isAuthenticated, "installed Copilot sign-in unavailable");
   beforeQuota = await quota();
   report("quota before", beforeQuota);
-  const model = freeNamedModel(await client.listModels(), beforeQuota.premium_interactions?.tokenBasedBilling);
-  report("pinned model", { model });
-  if (core) await exerciseConnector(model);
+  const [model] = await client.listModels();
+  assert(model?.id, "Copilot did not list a model");
+  report("first listed model", { model: model.id });
+  requireIncludedRequests(beforeQuota);
+  if (core) await exerciseConnector(model.id);
 } finally {
   try {
     if (attempted) await cleanUpSession();
   } finally {
-    await stopRuntime();
+    try {
+      if (beforeQuota) await reportQuotaDelta();
+    } finally {
+      await stopRuntime();
+    }
   }
 }
 
 async function exerciseConnector(model) {
-  report("declared native turns", { turns: 3 });
+  report("declared native turns", { turns: remainingPrompts });
   const initial = roster(false);
   const config = {
     model,
@@ -191,18 +201,18 @@ async function exerciseConnector(model) {
   session.on(observe);
 
   const firstMarker = "copilot-smoke-first";
-  await session.sendAndWait(
+  await sendWithIncludedRequests(() => session.sendAndWait(
     'Call teamup_join exactly once with {"idempotency_key":"copilot-smoke-join"}. ' +
-    sendPrompt(initial, firstMarker), 35_000);
+    sendPrompt(initial, firstMarker), 35_000));
   expectTools(0, ["teamup_join", "teamup_send"]);
   const joined = roster(true);
   assert.deepEqual({ ...joined, agent: undefined }, initial);
   checkSend(firstMarker, joined);
 
   const mailMarker = `copilot-mail-${randomUUID()}`;
-  const { message } = room("send", "--channel", joined.global, "--to", joined.agent,
+  const { message } = await sendWithIncludedRequests(() => room("send", "--channel", joined.global, "--to", joined.agent,
     "--text", `In Copilot's visible native reply, repeat just this marker: ${mailMarker}`,
-    "--priority", "normal", "--idempotency-key", mailMarker);
+    "--priority", "normal", "--idempotency-key", mailMarker));
   assert(message.id);
   assert.equal(message.channel_id, joined.global);
   assert.equal(message.sender_member_id, joined.human);
@@ -216,7 +226,7 @@ async function exerciseConnector(model) {
   session.on(observe);
   const resumedFrom = events.length;
   const resumedMarker = "copilot-smoke-resumed";
-  await session.sendAndWait(sendPrompt(joined, resumedMarker, message.id), 35_000);
+  await sendWithIncludedRequests(() => session.sendAndWait(sendPrompt(joined, resumedMarker, message.id), 35_000));
   expectTools(resumedFrom, ["teamup_send"]);
   assert.deepEqual(roster(true), joined);
   checkSend(resumedMarker, joined, message.id);
@@ -230,6 +240,9 @@ async function cleanUpSession() {
   assert(!(await client.listSessions()).some(session => session.sessionId === id),
     `owned Copilot session ${id} is still listed`);
   report("owned native session absent after cleanup", { id, created });
+}
+
+async function reportQuotaDelta() {
   const after = await quota();
   report("quota after", after);
   const delta = Object.fromEntries(Object.keys(after).filter(name => beforeQuota[name]).map(name => [name, {
