@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/session"
 	"net/http"
@@ -22,6 +23,22 @@ func TestWorkerviewActivityHTTP(t *testing.T) {
 	if res := f.request(http.MethodPut, "/v1/hosts/self/workers/"+created.MemberID, report, host, nil); res.Code != 204 {
 		t.Fatalf("report: %d %s", res.Code, res.Body)
 	}
+	readWorker := func() json.RawMessage {
+		t.Helper()
+		res := f.request(http.MethodGet, "/v1/members/"+created.MemberID, "", operator, nil)
+		if res.Code != http.StatusOK {
+			t.Fatalf("member: %d %s", res.Code, res.Body)
+		}
+		var member struct {
+			Worker json.RawMessage `json:"worker"`
+		}
+		decodeResponse(t, res, &member)
+		assertContractSchema(t, "/components/schemas/Worker", member.Worker)
+		return member.Worker
+	}
+	if worker := readWorker(); !strings.Contains(string(worker), `"activity":null`) {
+		t.Fatalf("activity before update: %s", worker)
+	}
 	var before int
 	if err := f.store.DB().QueryRow(`SELECT count(*) FROM durable_events`).Scan(&before); err != nil {
 		t.Fatal(err)
@@ -30,9 +47,8 @@ func TestWorkerviewActivityHTTP(t *testing.T) {
 	if res := f.request(http.MethodPut, path, `{"text":"Running go test ./..."}`, host, nil); res.Code != 204 {
 		t.Fatalf("activity: %d %s", res.Code, res.Body)
 	}
-	res := f.request(http.MethodGet, "/v1/members/"+created.MemberID, "", operator, nil)
-	if !strings.Contains(res.Body.String(), `"activity":{"text":"Running go test ./...","since":`) {
-		t.Fatalf("projection: %s", res.Body)
+	if worker := readWorker(); !strings.Contains(string(worker), `"activity":{"text":"Running go test ./...","since":`) {
+		t.Fatalf("projection: %s", worker)
 	}
 	var after int
 	if err := f.store.DB().QueryRow(`SELECT count(*) FROM durable_events`).Scan(&after); err != nil || after != before {
