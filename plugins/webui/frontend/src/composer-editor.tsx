@@ -248,6 +248,20 @@ export function $moveRange(from: number, to: number, at: number, copy: boolean):
   $selectDraftOffset(moved.caret);
 }
 
+const caretKeys = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
+/** Whether a key moves the caret by itself (a modifier alone, a letter or Enter do not: they edit or do nothing). */
+export function isCaretKey(key: string): boolean { return caretKeys.has(key); }
+
+/** Whether an update changed how the text divides into lines: a paragraph or a line break was added or removed. */
+export function linesChanged(state: EditorState, previous: EditorState, dirtyLeaves: ReadonlySet<NodeKey>): boolean {
+  if (state.read(() => $getRoot().getChildrenSize()) !== previous.read(() => $getRoot().getChildrenSize())) return true;
+  for (const key of dirtyLeaves) {
+    const now = state.read(() => $isLineBreakNode($getNodeByKey(key))), before = previous.read(() => $isLineBreakNode($getNodeByKey(key)));
+    if (now !== before) return true;
+  }
+  return false;
+}
+
 /** Inserts text that arrives as one insertion at the caret, every line of it, as a paste does; aimed inside a chip, it goes to the chip's edge. */
 export function $insertWholeText(text: string): void {
   $ensureOutsideChip();
@@ -700,14 +714,22 @@ function useEditorSizing(editor: LexicalEditor, ref: React.RefObject<HTMLDivElem
         if (content) contentObserver?.observe(content);
       };
       observeContent();
-      // every caret change leaves the caret's line in view when the box scrolls. An edit reveals it at once, in the same task as the edit (a
-      // textarea did, and what reads the box right after the key sees it), and the read after the next frame settles anything that moved since.
+      // every caret change leaves the caret's line in view when the box scrolls, by the read after the next frame. What changes the lines
+      // (an Enter, a paste of lines, a deleted break) and a caret-moving key reveal it at once, in the same task, as a textarea did; typing
+      // within a line never reads the layout before the frame, and a key that moves nothing (Shift alone) leaves a scroll the hand made.
+      let revealed: {node: Node; offset: number} | undefined;
       const revealCaret = () => {
         const selection = element.ownerDocument.getSelection();
         const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
         if (!range || !element.contains(range.endContainer)) return;
+        revealed = {node: range.endContainer, offset: range.endOffset};
         const next = composerRangeInView(element, range);
         if (next !== element.scrollTop) element.scrollTop = next;
+      };
+      const caretMoved = () => {
+        const selection = element.ownerDocument.getSelection();
+        const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
+        return Boolean(range && element.contains(range.endContainer) && (revealed?.node !== range.endContainer || revealed.offset !== range.endOffset));
       };
       let following = 0;
       followCaret = () => {
@@ -718,20 +740,17 @@ function useEditorSizing(editor: LexicalEditor, ref: React.RefObject<HTMLDivElem
           revealCaret();
         });
       };
-      const removeUpdate = editor.registerUpdateListener(() => {
+      const removeUpdate = editor.registerUpdateListener(({editorState, prevEditorState, dirtyLeaves}) => {
         observeContent();
-        if (overflowing) {
-          if (!dragging && element.ownerDocument.activeElement === element) revealCaret();
-          followCaret();
-        }
-      });
-      const selectionMoved = () => {
-        if (overflowing && !dragging && element.ownerDocument.activeElement === element) revealCaret();
+        if (!overflowing) return;
+        if (!dragging && element.ownerDocument.activeElement === element && linesChanged(editorState, prevEditorState, dirtyLeaves)) revealCaret();
         followCaret();
+      });
+      element.ownerDocument.addEventListener("selectionchange", followCaret);
+      const keyReleased = (event: KeyboardEvent) => {
+        if (overflowing && !dragging && isCaretKey(event.key) && element.ownerDocument.activeElement === element && caretMoved()) revealCaret();
       };
-      element.ownerDocument.addEventListener("selectionchange", selectionMoved);
-      // a key's own caret move is done by its release, before anything reads the box
-      element.addEventListener("keyup", selectionMoved);
+      element.addEventListener("keyup", keyReleased);
       element.addEventListener("pointerdown", start);
       window.addEventListener("pointerup", finish);
       window.addEventListener("pointercancel", finish);
@@ -741,8 +760,8 @@ function useEditorSizing(editor: LexicalEditor, ref: React.RefObject<HTMLDivElem
         if (following) cancelAnimationFrame(following);
         if (resizing) cancelAnimationFrame(resizing);
         contentObserver?.disconnect(); removeUpdate();
-        element.ownerDocument.removeEventListener("selectionchange", selectionMoved);
-        element.removeEventListener("keyup", selectionMoved);
+        element.ownerDocument.removeEventListener("selectionchange", followCaret);
+        element.removeEventListener("keyup", keyReleased);
         element.removeEventListener("pointerdown", start);
         window.removeEventListener("pointerup", finish);
         window.removeEventListener("pointercancel", finish);

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {describe, expect, it} from "vitest";
 import {$getRoot, $getSelection, $isRangeSelection, createEditor, type LexicalEditor} from "lexical";
-import {$caretOffset, $chipNameBeforeEnder, $chipNameBeforeLineBreak, $chipTypedName, $createMentionNode, $isMentionNode, $triggerAtCaret, $writeLines, MentionNode, readEditorDraft, replaceWithChip, $insertWholeText} from "./composer-editor";
+import {$caretOffset, $chipNameBeforeEnder, $chipNameBeforeLineBreak, $chipTypedName, $createMentionNode, $isMentionNode, $triggerAtCaret, $writeLines, MentionNode, readEditorDraft, replaceWithChip, $insertWholeText, isCaretKey, linesChanged} from "./composer-editor";
 import {buildNameTable, draftToLines} from "./composer-chips";
 import type {DraftMention} from "./mentions";
 
@@ -152,5 +152,26 @@ describe("text inserted as one insertion", () => {
     expect(result.text.replace("x\ny", "")).toBe("Hi @PM there");
     expect(result.text).toMatch(/x\ny/);
     expect(result.mentions).toHaveLength(1);
+  });
+});
+
+describe("when the caret's line is revealed at once", () => {
+  const changed = (edit: () => void, editor: LexicalEditor) => {
+    let result = false;
+    const remove = editor.registerUpdateListener(({editorState, prevEditorState, dirtyLeaves}) => { result = linesChanged(editorState, prevEditorState, dirtyLeaves); });
+    editor.update(edit, {discrete: true});
+    remove();
+    return result;
+  };
+  it("does for a line break, a paragraph and the removal of a break, and not for typing within a line", () => {
+    const editor = editorWith("one\ntwo");
+    expect(changed(() => { $getRoot().selectEnd(); $getSelection()!.insertText("x"); }, editor)).toBe(false);
+    expect(changed(() => { $getRoot().selectEnd(); ($getSelection() as import("lexical").RangeSelection).insertLineBreak(); }, editor)).toBe(true);
+    expect(changed(() => { $getRoot().selectEnd(); ($getSelection() as import("lexical").RangeSelection).insertParagraph(); }, editor)).toBe(true);
+    expect(changed(() => { $getRoot().selectEnd(); ($getSelection() as import("lexical").RangeSelection).deleteCharacter(true); }, editor)).toBe(true);
+  });
+  it("does for a key that moves the caret and not for a modifier, a letter or Enter", () => {
+    for (const key of ["ArrowUp", "ArrowDown", "Home", "End", "PageUp"]) expect(isCaretKey(key)).toBe(true);
+    for (const key of ["Shift", "Control", "a", "Enter", "Escape"]) expect(isCaretKey(key)).toBe(false);
   });
 });
