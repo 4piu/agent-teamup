@@ -305,9 +305,22 @@ func TestExternalBookmarkHiddenRowsAreGoneBeforeThePurge(t *testing.T) {
 	for i := len(live) - 1; i >= 0; i-- {
 		want = append(want, live[i])
 	}
-	for _, limit := range []int{20, 1} {
-		if ids, _ := r.listAll(limit); strings.Join(ids, ",") != strings.Join(want, ",") {
-			t.Errorf("limit %d lists hidden rows or loses live ones: got %d rows, want %d live", limit, len(ids), len(want))
+	// Page sizes are part of the answer: filtering after the limit gives short
+	// pages, and a spurious cursor gives a trailing empty page.
+	ones := make([]int, len(live))
+	for i := range ones {
+		ones[i] = 1
+	}
+	for _, check := range []struct {
+		limit int
+		sizes string
+	}{{20, "[20 20 5]"}, {1, fmt.Sprint(ones)}} {
+		ids, sizes := r.listAll(check.limit)
+		if strings.Join(ids, ",") != strings.Join(want, ",") {
+			t.Errorf("limit %d lists hidden rows or loses live ones: got %d rows, want %d live", check.limit, len(ids), len(want))
+		}
+		if fmt.Sprint(sizes) != check.sizes {
+			t.Errorf("limit %d reads in pages %v, want %s", check.limit, sizes, check.sizes)
 		}
 	}
 	r.expect(http.MethodPut, r.bookmarks()+"/"+doomed[0], r.handle, nil, http.StatusNotFound)
