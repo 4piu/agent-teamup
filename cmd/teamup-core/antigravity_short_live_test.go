@@ -42,7 +42,7 @@ func openAntigravityShortApp(t *testing.T, gate string) antigravityShortApp {
 		model = antigravityShortModel
 	}
 	app := antigravityShortApp{binary: binary, model: model, env: os.Environ()}
-	_, err = app.checkModel()
+	err = app.checkModel()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,21 +50,21 @@ func openAntigravityShortApp(t *testing.T, gate string) antigravityShortApp {
 	return app
 }
 
-func (app antigravityShortApp) checkModel() (bool, error) {
+func (app antigravityShortApp) checkModel() error {
 	out, err := app.run("", 25*time.Second, "models")
 	output := strings.ToLower(string(out))
-	if strings.Contains(output, "not signed in") || strings.Contains(output, "not logged in") || strings.Contains(output, "not authenticated") {
-		return false, errors.New("agy is not signed in")
+	if strings.Contains(output, "not signed in") || strings.Contains(output, "not logged in") || strings.Contains(output, "not authenticated") || strings.Contains(output, "please sign in") {
+		return errors.New("agy is not signed in")
 	}
 	if err != nil {
-		return false, fmt.Errorf("agy models failed: %w", err)
+		return fmt.Errorf("agy models failed: %w", err)
 	}
 	for _, line := range strings.Split(string(out), "\n") {
 		if fields := strings.Fields(line); len(fields) > 0 && fields[0] == app.model {
-			return true, nil
+			return nil
 		}
 	}
-	return false, fmt.Errorf("agy models did not list %q", app.model)
+	return fmt.Errorf("agy models did not list %q", app.model)
 }
 
 func (app antigravityShortApp) run(dir string, timeout time.Duration, args ...string) ([]byte, error) {
@@ -117,6 +117,7 @@ func (app antigravityShortApp) prompt(t *testing.T, project, prompt string, resu
 type antigravityObservation struct {
 	Conversation string `json:"conversation"`
 	Root         string `json:"root"`
+	Send         bool   `json:"send"`
 	Refused      bool   `json:"not_joined"`
 }
 
@@ -229,7 +230,7 @@ func TestLiveAntigravityPersonRunSmoke(t *testing.T) {
 	}
 	var childSent bool
 	for _, event := range antigravityObservations(t, trace) {
-		if event.Conversation != "" && event.Conversation != root && event.Root == root {
+		if event.Send && event.Conversation != "" && event.Conversation != root && event.Root == root {
 			childSent = true
 			if event.Refused {
 				t.Fatalf("subagent %s reply refused: this Antigravity conversation has not joined the Teamup room", event.Conversation)

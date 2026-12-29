@@ -47,6 +47,7 @@ def requests():
                     "root": meta.get("antigravity.google/root_conversation_id", ""),
                 }
                 if params.get("name") == "send":
+                    event["send"] = True
                     pending[message.get("id")] = event
                 elif event["conversation"]:
                     record(event)

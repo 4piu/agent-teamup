@@ -1,0 +1,305 @@
+//go:build linux
+
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/google/uuid"
+)
+
+func TestLiveAntigravityManagedSmoke(t *testing.T) {
+	app := openAntigravityShortApp(t, "TEAMUP_RUN_ANTIGRAVITY_MANAGED_LIVE")
+	harness := newRuntimeHarness(t)
+	project := harness.newProject(t, "managed")
+	processes := filepath.Join(harness.root, "agy-processes")
+	launcher := app.managedLauncher(t, harness.root, processes)
+	var memberID, conversationID string
+	t.Cleanup(func() {
+		if conversationID == "" && memberID != "" {
+			conversationID, _ = antigravityManagedConversation(project, memberID)
+		}
+		if conversationID != "" && t.Failed() {
+			_, err := app.run(project, 20*time.Second, "conversations", "clean", "--yes", conversationID)
+			if err != nil {
+				t.Logf("native cleanup returned %v for %s; checking absence", err, conversationID)
+			}
+			app.checkConversationGone(t, project, conversationID)
+		}
+		antigravityCheckProcesses(t, processes, false)
+	})
+	harness.deferDown(t, project)
+	installAntigravityShortManager(t, harness, project, launcher)
+	harness.mustRun(t, project, "server", "ensure")
+	harness.mustRun(t, project, "plugin", "enable", "teamup.session-manager", "--json")
+	roster := antigravityShortRoster(t, harness, project)
+	var host string
+	antigravityWait(t, "a host offering "+app.model, 45*time.Second, func() bool {
+		hosts := antigravityDecode[struct {
+			Hosts []struct {
+				ID     string `json:"host_id"`
+				Report struct {
+					Adapters []struct {
+						ID        string `json:"adapter"`
+						Available bool   `json:"available"`
+						Models    []struct {
+							ID string `json:"model"`
+						} `json:"models"`
+					} `json:"adapters"`
+				} `json:"report"`
+			} `json:"hosts"`
+		}](t, harness.mustRun(t, project, "agent", "hosts", "--json"))
+		for _, candidate := range hosts.Hosts {
+			for _, adapter := range candidate.Report.Adapters {
+				if adapter.ID != "antigravity-acp" || !adapter.Available {
+					continue
+				}
+				for _, model := range adapter.Models {
+					if model.ID == app.model {
+						host = candidate.ID
+						return host != ""
+					}
+				}
+			}
+		}
+		return false
+	})
+
+	const name = "Antigravity smoke worker"
+	created := antigravityDecode[struct {
+		MemberID string `json:"member_id"`
+	}](t, harness.mustRun(t, project, "agent", "create", "--host", host, "--template", "antigravity",
+		"--folder", project, "--model", app.model, "--name", name, "--json"))
+	memberID = created.MemberID
+	if memberID == "" {
+		t.Fatal("agent create did not return its member ID")
+	}
+	roster.agentID = memberID
+	readAgent := func() antigravityManagedMember {
+		return antigravityReadManagedMember(t, harness, project, memberID)
+	}
+	antigravityWait(t, "managed agent running and online", 120*time.Second, func() bool {
+		member := readAgent()
+		if member.Name != name || member.Worker == nil || member.Worker.State != "running" || member.Presence != "online" {
+			return false
+		}
+		if member.Worker.Model != app.model {
+			t.Fatalf("worker model = %q, want %q", member.Worker.Model, app.model)
+		}
+		return true
+	})
+	var err error
+	conversationID, err = antigravityManagedConversation(project, memberID)
+	if err != nil {
+		t.Fatalf("read worker native conversation: %v", err)
+	}
+	t.Logf("worker %s running and online in native conversation %s", memberID, conversationID)
+
+	const reply = "ANTIGRAVITY_MANAGED_REPLY"
+	request := fmt.Sprintf("Read this Teamup message and use the Teamup send tool to reply to its message ID in the same channel and to the human sender. Use exactly %s as the reply text and agy-managed-smoke-reply as idempotency_key.", reply)
+	admitted := antigravityShortSend(t, harness, project, roster, request)
+	readHistory := func() []byte {
+		return []byte(harness.mustRun(t, project, "history", "--limit", "20", "--json"))
+	}
+	antigravityWait(t, "worker reply to "+admitted.ID, 120*time.Second, func() bool {
+		_, err := findLiveMessage(readHistory(), reply, memberID, roster.globalID, []string{roster.humanID}, &admitted.ID)
+		return err == nil
+	})
+	harness.mustRun(t, project, "agent", "stop", memberID, "--json")
+	antigravityWait(t, "managed agent stopped", 45*time.Second, func() bool {
+		member := readAgent()
+		return member.Worker != nil && member.Worker.State == "stopped"
+	})
+	if _, err := findLiveMessage(readHistory(), reply, memberID, roster.globalID, []string{roster.humanID}, &admitted.ID); err != nil {
+		t.Fatalf("worker reply after stop: %v", err)
+	}
+
+	harness.mustRun(t, project, "agent", "remove", memberID, "--conversation", "delete", "--yes", "--json")
+	antigravityWait(t, "managed agent removed", 45*time.Second, func() bool {
+		member := readAgent()
+		return member.ID == "" || member.Membership == "dismissed"
+	})
+	antigravityCheckProcesses(t, processes, true)
+	app.checkConversationGone(t, project, conversationID)
+}
+
+type antigravityManagedMember struct {
+	ID         string `json:"id"`
+	Name       string `json:"display_name"`
+	Presence   string `json:"presence"`
+	Membership string `json:"membership"`
+	Worker     *struct {
+		State string `json:"state"`
+		Model string `json:"model"`
+	} `json:"worker"`
+}
+
+func antigravityReadManagedMember(t *testing.T, harness *runtimeHarness, project, id string) antigravityManagedMember {
+	t.Helper()
+	page := antigravityDecode[struct {
+		Members []antigravityManagedMember `json:"members"`
+	}](t, harness.mustRun(t, project, "agent", "list", "--json"))
+	for _, member := range page.Members {
+		if member.ID == id {
+			return member
+		}
+	}
+	return antigravityManagedMember{}
+}
+
+func antigravityDecode[T any](t *testing.T, data string) T {
+	t.Helper()
+	var result T
+	if err := json.Unmarshal([]byte(data), &result); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func antigravityWait(t *testing.T, description string, timeout time.Duration, check func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); {
+		if check() {
+			return
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", description)
+}
+
+func antigravityManagedConversation(project, memberID string) (string, error) {
+	location := url.URL{Scheme: "file", Path: filepath.Join(project, ".teamup", "data", "room.sqlite3"), RawQuery: "mode=ro"}
+	db, err := sql.Open("sqlite", location.String())
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	var namespace, id string
+	if err := db.QueryRow("SELECT connector_namespace, connector_subject_value FROM agent_members WHERE member_id = ?", memberID).Scan(&namespace, &id); err != nil {
+		return "", err
+	}
+	if _, err := uuid.Parse(id); err != nil || namespace != "antigravity" {
+		return "", fmt.Errorf("member %s has invalid Antigravity conversation identity", memberID)
+	}
+	return id, nil
+}
+
+func (app antigravityShortApp) managedLauncher(t *testing.T, root, processes string) string {
+	t.Helper()
+	var script strings.Builder
+	script.WriteString("#!/bin/sh\nset -eu\numask 077\n")
+	// Record the process identity before exec. exec preserves it for agy.
+	script.WriteString("start=$(awk '{print $22}' /proc/$$/stat)\n")
+	fmt.Fprintf(&script, "printf '%%s %%s %%s\\n' \"$$\" \"$start\" \"${1:-none}\" >> %s\n", shellLiteral(processes))
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME", "DBUS_SESSION_BUS_ADDRESS"} {
+		present := false
+		for _, entry := range app.env {
+			if value, ok := strings.CutPrefix(entry, key+"="); ok {
+				fmt.Fprintf(&script, "export %s=%s\n", key, shellLiteral(value))
+				present = true
+				break
+			}
+		}
+		if !present {
+			fmt.Fprintf(&script, "unset %s\n", key)
+		}
+	}
+	fmt.Fprintf(&script, "exec %s \"$@\"\n", shellLiteral(app.binary))
+	launcher := filepath.Join(root, "agy")
+	if err := os.WriteFile(launcher, []byte(script.String()), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return launcher
+}
+
+func antigravityCheckProcesses(t *testing.T, path string, requireWorker bool) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if !requireWorker && errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	var worker bool
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		var pid int
+		var ticks uint64
+		var operation string
+		if _, err := fmt.Sscanf(line, "%d %d %s", &pid, &ticks, &operation); err != nil || pid <= 0 || ticks == 0 {
+			t.Errorf("invalid recorded agy process identity: %q", line)
+			continue
+		}
+		worker = worker || operation == "acp"
+		deadline := time.Now().Add(4 * time.Second)
+		for {
+			current, err := localruntime.ProcessStartTicks(pid)
+			if errors.Is(err, os.ErrNotExist) || (err == nil && current != ticks) {
+				t.Logf("agy %s process %d exited", operation, pid)
+				break
+			}
+			if err != nil || time.Now().After(deadline) {
+				t.Errorf("could not prove agy %s PID %d exited: %v", operation, pid, err)
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	if requireWorker && !worker {
+		t.Error("no managed agy ACP process was recorded")
+	}
+}
+
+func installAntigravityShortManager(t *testing.T, harness *runtimeHarness, project, launcher string) {
+	t.Helper()
+	source := "../../plugins/session-manager"
+	bundle := filepath.Join(harness.root, "manager")
+	if err := os.Mkdir(bundle, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"schemas", "config-defaults"} {
+		if err := os.CopyFS(filepath.Join(bundle, dir), os.DirFS(filepath.Join(source, dir))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"manifest.json", "THIRD_PARTY_NOTICES.txt"} {
+		data, err := os.ReadFile(filepath.Join(source, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bundle, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	build := exec.Command("go", "build", "-o", filepath.Join(bundle, "teamup-session-manager"), "./cmd/teamup-session-manager")
+	build.Dir = source
+	build.Env = append(harness.env, "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build scratch session manager: %v\n%s", err, out)
+	}
+	install := exec.Command(harness.entry, "install", bundle)
+	install.Dir, install.Env = project, harness.env
+	if out, err := install.CombinedOutput(); err != nil {
+		t.Fatalf("install scratch session manager: %v\n%s", err, out)
+	}
+	config, err := json.Marshal(map[string]string{"antigravity_binary": launcher, "claude_binary": "/bin/false",
+		"codex_binary": "/bin/false", "copilot_binary": "/bin/false", "opencode_binary": "/bin/false"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, ".teamup", "config", "plugin.session-manager.json"), config, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
