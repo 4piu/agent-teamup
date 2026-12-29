@@ -24,6 +24,16 @@ type versionCommand func(context.Context, []string) ([]byte, error)
 
 func runVersionCommand(ctx context.Context, args []string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	if errors.Is(cmd.Err, exec.ErrNotFound) {
+		// LookPath also returns ErrNotFound for matching files it cannot execute.
+		for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+			path := filepath.Join(dir, args[0])
+			if _, err := os.Lstat(path); err == nil {
+				return nil, fmt.Errorf("cannot execute %s", path)
+			}
+		}
+	}
+	isolateVersionCommand(cmd)
 	// A child of the version command can inherit its output pipes.
 	cmd.WaitDelay = 100 * time.Millisecond
 	return cmd.Output()

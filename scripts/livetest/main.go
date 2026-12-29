@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -365,6 +366,10 @@ func printExcluded(out io.Writer, excluded []row) {
 func runRows(out io.Writer, root, logDir string, selected []row, opts options, inherited []string, execute execFunc) (failedHarnesses map[string]bool, code int) {
 	turns, faulty := 0, false
 	for _, r := range selected {
+		if r.Turns > math.MaxInt-turns {
+			fmt.Fprintln(out, "live-test: declared turn estimate exceeds the largest supported total; refusing")
+			return nil, 2
+		}
 		turns += r.Turns
 		faulty = faulty || r.FaultInjection
 	}
