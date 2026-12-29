@@ -49,5 +49,7 @@ func (a *Adapter) Send(ctx context.Context, s adapter.Subject, text string) (ada
 	if err := a.native.SendCommand(ctx, s.Value, name, args); err != nil {
 		return adapter.SendResult{}, adapter.ConversationRefusal(err)
 	}
+	// The command is queued before the observer receives its start frame.
+	a.busy = true
 	return adapter.Sent(), nil
 }

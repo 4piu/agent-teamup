@@ -609,11 +609,11 @@ func (controller *Controller) request(ctx context.Context, method, path string, 
 }
 
 func (controller *Controller) requestBounded(ctx context.Context, method, path string, query url.Values, body any, output any, maximum int) error {
-	return controller.requestBoundedStatus(ctx, method, path, query, body, output, maximum, 0)
+	return controller.requestBoundedStatus(ctx, method, path, query, body, output, maximum, 0, false)
 }
 
 // expectedStatus zero preserves the general API's successful 2xx responses.
-func (controller *Controller) requestBoundedStatus(ctx context.Context, method, path string, query url.Values, body any, output any, maximum, expectedStatus int) error {
+func (controller *Controller) requestBoundedStatus(ctx context.Context, method, path string, query url.Values, body any, output any, maximum, expectedStatus int, readRefusal bool) error {
 	endpoint := *controller.baseURL
 	endpoint.Path = path
 	endpoint.RawQuery = query.Encode()
@@ -640,8 +640,13 @@ func (controller *Controller) requestBoundedStatus(ctx context.Context, method, 
 	}
 	defer response.Body.Close()
 	if (expectedStatus != 0 && response.StatusCode != expectedStatus) || response.StatusCode < 200 || response.StatusCode >= 300 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, int64(maximum)))
-		return &httpStatusError{status: response.StatusCode}
+		failure := &httpStatusError{status: response.StatusCode}
+		if readRefusal && response.StatusCode >= http.StatusBadRequest {
+			failure.message = commandRefusalMessage(response.Body)
+		} else {
+			_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, int64(maximum)))
+		}
+		return failure
 	}
 	if output == nil {
 		_, err = io.Copy(io.Discard, io.LimitReader(response.Body, int64(maximum)))
@@ -664,9 +669,15 @@ func (controller *Controller) requestBoundedStatus(ctx context.Context, method, 
 	return nil
 }
 
-type httpStatusError struct{ status int }
+type httpStatusError struct {
+	status  int
+	message string
+}
 
 func (failure *httpStatusError) Error() string {
+	if failure.message != "" {
+		return failure.message
+	}
 	return fmt.Sprintf("OpenCode API returned HTTP %d", failure.status)
 }
 

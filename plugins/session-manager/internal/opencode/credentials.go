@@ -11,7 +11,7 @@ import (
 // Credential values are deliberately left undecoded and never returned.
 func (controller *Controller) HasActiveCredential(ctx context.Context) (bool, error) {
 	var raw json.RawMessage
-	if err := controller.requestBoundedStatus(ctx, http.MethodGet, "/api/credential", nil, nil, &raw, maximumResponse, http.StatusOK); err != nil {
+	if err := controller.requestBoundedStatus(ctx, http.MethodGet, "/api/credential", nil, nil, &raw, maximumResponse, http.StatusOK, false); err != nil {
 		return false, err
 	}
 	var response struct {

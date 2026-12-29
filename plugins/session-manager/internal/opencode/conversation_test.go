@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -36,5 +37,26 @@ func TestConversationOpenCodeUsesCommandRoutes(t *testing.T) {
 	}
 	if want := map[string]string{"name": "explain", "text": "a  b", "delivery": "queue"}; !reflect.DeepEqual(received, want) {
 		t.Fatalf("command body = %v; want %v", received, want)
+	}
+}
+
+func TestConversationOpenCodePreservesNativeCommandRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, want string
+	}{
+		{"native refusal", `{"_tag":"InvalidRequestError","message":"Missing key\n  at [\"text\"]","kind":"Payload"}`, "Missing key\n  at [\"text\"]"},
+		{"empty message", `{"message":"  "}`, "OpenCode API returned HTTP 400"},
+		{"invalid body", `<html>Something went wrong</html>`, "OpenCode API returned HTTP 400"},
+		{"oversize body", `{"message":"` + strings.Repeat("x", 1<<20) + `"}`, "OpenCode API returned HTTP 400"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			controller := promptController(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, tc.body)
+			})
+			if err := controller.SendCommand(t.Context(), promptSession, "explain", "a"); err == nil || err.Error() != tc.want {
+				t.Fatalf("send = %v; want %q", err, tc.want)
+			}
+		})
 	}
 }

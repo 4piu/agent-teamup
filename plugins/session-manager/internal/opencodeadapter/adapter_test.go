@@ -48,6 +48,9 @@ type fakeNative struct {
 	reads     [][]opencode.ModelOption
 	readCalls int
 	readErr   error
+
+	commands   int
+	commandErr error
 }
 
 func newFake() *fakeNative {
@@ -420,5 +423,53 @@ func TestTemporaryDispositionReturnsByDeadlineWhileReaping(t *testing.T) {
 	})
 }
 
-func (*fakeNative) Commands(context.Context) ([]opencode.AppCommand, error)   { return nil, nil }
-func (*fakeNative) SendCommand(context.Context, string, string, string) error { return nil }
+func (*fakeNative) Commands(context.Context) ([]opencode.AppCommand, error) {
+	return []opencode.AppCommand{{Name: "explain"}}, nil
+}
+
+func (f *fakeNative) SendCommand(context.Context, string, string, string) error {
+	f.commands++
+	return f.commandErr
+}
+
+func TestConversationCommandReservesOpenCodeUntilCompletion(t *testing.T) {
+	f := newFake()
+	a := fakeAdapter(t, f)
+	ctx := t.Context()
+	subject := launch().Subject
+	events, err := a.Start(ctx, launch())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Stop(ctx, subject)
+	event(t, events, adapter.Idle)
+
+	f.commandErr = errors.New("The command could not be queued.")
+	var refusal *adapter.UserActionError
+	if _, err := a.Send(ctx, subject, "/explain first"); !errors.As(err, &refusal) || refusal.Text != f.commandErr.Error() {
+		t.Fatalf("native refusal = %v", err)
+	}
+	f.commandErr = nil
+	if got, err := a.Send(ctx, subject, "/explain first"); err != nil || got.Outcome != "sent" {
+		t.Fatalf("first command = %+v, %v", got, err)
+	}
+	// The command endpoint has answered, and the start frame is still held.
+	for _, text := range []string{"/explain second", "typed text"} {
+		if _, err := a.Send(ctx, subject, text); !errors.As(err, &refusal) || refusal.Text != "OpenCode is busy." {
+			t.Errorf("send %q before start frame = %v, want busy", text, err)
+		}
+	}
+	if err := a.Land(ctx, "another-landing", "landed text"); err == nil || err.Error() != "OpenCode is busy." {
+		t.Errorf("landing before start frame = %v, want busy", err)
+	}
+	if f.commands != 2 || f.prompts != 0 {
+		t.Errorf("native writes before completion: %d commands, %d prompts", f.commands, f.prompts)
+	}
+	f.events <- opencode.ExecutionEvent{Kind: opencode.EventStarted, SessionID: sid}
+	event(t, events, adapter.Busy)
+	f.events <- opencode.ExecutionEvent{Kind: opencode.EventSucceeded, SessionID: sid}
+	event(t, events, adapter.Idle)
+	if got, err := a.Send(ctx, subject, "/explain next"); err != nil || got.Outcome != "sent" {
+		t.Fatalf("send after completion = %+v, %v", got, err)
+	}
+}
