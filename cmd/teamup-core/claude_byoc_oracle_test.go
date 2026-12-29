@@ -77,7 +77,11 @@ type liveMessage struct {
 	ChannelID          string   `json:"channel_id"`
 	RecipientMemberIDs []string `json:"recipient_member_ids"`
 	ReplyToMessageID   *string  `json:"reply_to_message_id"`
-	Content            struct {
+	ReadState          []struct {
+		MemberID string          `json:"member_id"`
+		SeenAt   json.RawMessage `json:"seen_at"`
+	} `json:"read_state"`
+	Content struct {
 		Text string `json:"text"`
 	} `json:"content"`
 }

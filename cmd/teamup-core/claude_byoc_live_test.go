@@ -99,30 +99,18 @@ func TestLiveClaudeBYOCRoundTripAndResume(t *testing.T) {
 		"--text", "CLAUDE_BYOC_INBOX_REQUEST", "--priority", "normal",
 		"--idempotency-key", "claude-byoc-offline-normal", "--json")
 	var queued struct {
-		Message struct {
-			ID             string `json:"id"`
-			SenderMemberID string `json:"sender_member_id"`
-			ChannelID      string `json:"channel_id"`
-		} `json:"message"`
-		RecipientResults []struct {
-			MemberID      string  `json:"recipient_member_id"`
-			DeliveryID    *string `json:"delivery_id"`
-			Disposition   string  `json:"disposition"`
-			QueueLocation *string `json:"queue_location"`
-		} `json:"recipient_results"`
+		Message liveMessage `json:"message"`
 	}
 	if err = json.Unmarshal([]byte(queuedJSON), &queued); err != nil || queued.Message.ID == "" ||
 		queued.Message.SenderMemberID != attached.humanID || queued.Message.ChannelID != attached.globalID ||
-		len(queued.RecipientResults) != 1 ||
-		queued.RecipientResults[0].MemberID != attached.agentID || queued.RecipientResults[0].DeliveryID == nil ||
-		queued.RecipientResults[0].Disposition != "queued" || queued.RecipientResults[0].QueueLocation == nil ||
-		*queued.RecipientResults[0].QueueLocation != "teamup" {
-		t.Fatalf("Claude BYOC offline normal input was not durably queued from the known human in global: %s, %v", queuedJSON, err)
+		len(queued.Message.ReadState) != 1 || queued.Message.ReadState[0].MemberID != attached.agentID ||
+		string(queued.Message.ReadState[0].SeenAt) != "null" {
+		t.Fatalf("Claude BYOC offline normal input was not admitted from the known human in global with one unread agent: %s, %v", queuedJSON, err)
 	}
 	requestID := queued.Message.ID
 
 	second := runClaudeBYOCLive(t, claudeBinary, projectPath, claudeEnvironment, &createdNativeSessionID, false,
-		"Do not call join. Passing session_id from the latest 'Teamup session_id' line, call Teamup status, then read inbox. Find CLAUDE_BYOC_INBOX_REQUEST and acknowledge through its accepted sequence. Then reply to that exact message: call Teamup send in the same channel to its human sender with text exactly CLAUDE_BYOC_RESUME_REPLY, idempotency_key claude-byoc-resume-reply, and reply_to_message_id set to that message's ID. If every tool succeeds and native_subject equals this resumed Claude session, reply exactly CLAUDE_BYOC_RESUME_OK.",
+		"Do not call join. Passing session_id from the latest 'Teamup session_id' line, call Teamup status, then read inbox. Find CLAUDE_BYOC_INBOX_REQUEST and reply to that exact message: call Teamup send in the same channel to its human sender with text exactly CLAUDE_BYOC_RESUME_REPLY, idempotency_key claude-byoc-resume-reply, and reply_to_message_id set to that message's ID. If every tool succeeds, reply exactly CLAUDE_BYOC_RESUME_OK.",
 		"--resume", first.SessionID)
 	if countTool(second.Tools, "mcp__teamup__join") != 0 {
 		t.Fatalf("the resumed inbox turn called join: %v", second.Tools)
@@ -135,6 +123,14 @@ func TestLiveClaudeBYOCRoundTripAndResume(t *testing.T) {
 		t.Fatalf("resume changed the room member: before=%s after=%s", attached.agentID, resumed.agentID)
 	}
 	history = []byte(harness.mustRun(t, projectPath, "history", "--limit", "20", "--json"))
+	request, err := findLiveMessage(history, "CLAUDE_BYOC_INBOX_REQUEST", resumed.humanID, resumed.globalID, []string{resumed.agentID}, nil)
+	if err != nil || request.ID != requestID || len(request.ReadState) != 1 || request.ReadState[0].MemberID != resumed.agentID {
+		t.Fatalf("resumed inbox history does not contain the admitted request with the agent's read state: %v\n%s", err, history)
+	}
+	var seenAt string
+	if err := json.Unmarshal(request.ReadState[0].SeenAt, &seenAt); err != nil || seenAt == "" {
+		t.Fatalf("resumed agent did not read request %s: seen_at=%s, err=%v", requestID, request.ReadState[0].SeenAt, err)
+	}
 	if _, err := findLiveMessage(history, "CLAUDE_BYOC_RESUME_REPLY", resumed.agentID, resumed.globalID, []string{resumed.humanID}, &requestID); err != nil {
 		t.Fatalf("resumed Claude reply: %v\n%s", err, history)
 	}
@@ -144,6 +140,8 @@ func TestLiveClaudeBYOCRoundTripAndResume(t *testing.T) {
 	if !finalLineIs(second.Result, "CLAUDE_BYOC_RESUME_OK") {
 		t.Fatalf("resumed Claude result does not end with its marker: %q", second.Result)
 	}
+	t.Logf("offline request %s was admitted unread and seen at %s by agent %s after resuming session %s",
+		requestID, seenAt, resumed.agentID, second.SessionID)
 }
 
 // liveRosterAfterAttach requires exactly one BYOC agent and the same single
