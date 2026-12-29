@@ -28,6 +28,10 @@ const translated = (name: string) => {
   return [...new Set(values)];
 };
 const regexTerm = (value: string) => escape(value).replace(/\\\{\\\{\s*\w+\s*\\\}\\\}/g, ".+?");
+const exactRegexNames: Record<string, string[]> = {
+  "^More(?:, update available)?$": ["More", "More, update available"],
+  "^Settings(?:, update available)?$": ["Settings", "Settings, update available"],
+};
 const regexNames: Record<string, string[]> = {
   "^(Seen by|Sent)": ["Seen by", "Sent"],
   "Who has seen|Seen by": ["Who has seen this message", "Seen by"],
@@ -43,6 +47,11 @@ const regexNames: Record<string, string[]> = {
 
 function localize(name: string | RegExp) {
   if (name instanceof RegExp) {
+    const exactNames = exactRegexNames[name.source];
+    if (exactNames) {
+      const terms = exactNames.flatMap(value => translated(value)).map(escape);
+      return new RegExp(`^(?:${terms.join("|")})$`);
+    }
     if (name.source === "^Model: ") {
       const values = translated("Model");
       return new RegExp(`^(?:${values.map(escape).join("|")}): `);
