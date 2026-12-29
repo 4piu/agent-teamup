@@ -351,7 +351,7 @@ test("removing the asker withdraws their open questions", async ({page, request}
   await expect.poll(async () => (await stored(page)).filter((key) => key.startsWith("qa-draft:")).length).toBe(1);
   await request.post(`${mock}/test/qa-remove-asker`, {data: {message_id: "msg_q1"}});
   await expect(detail).toContainText("Withdrawn by Remote Boss.");
-  await expect(page.locator(".question-row-fact")).toContainText("no longer active");
+  await expect(rowOf(page, "msg_q1").locator(".question-row-header .question-row-fact").filter({hasText: "no longer active"})).toBeVisible();
   await expect(detail.getByRole("button", {name: "Submit answers", exact: true})).toHaveCount(0);
   await expect.poll(async () => (await stored(page)).filter((key) => key.startsWith("qa-draft:")).length).toBe(0);
 });
@@ -874,7 +874,7 @@ test("old answer paints without its source page and copies and searches plain co
   await expect(result).toHaveCount(1);
   await expect(result.locator("mark")).toHaveText("Answers");
   await watchAnswerFrames(page, oldAnswerID);
-  await result.locator(".question-row-header").click();
+  await result.locator(".ui-list-primary").click();
   await expectFirstAnswerFrame(page, oldAnswerID);
   await expect(answerRow(page, answerSourceID)).toHaveCount(0);
   const row = answerRow(page, oldAnswerID);
