@@ -2,6 +2,7 @@ package copilotadapter
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,48 @@ import (
 // session.error a few milliseconds around the result. A variable only so a
 // stress test of the landing cycle needn't spend it on every cycle.
 var logSettle = 200 * time.Millisecond
+
+// A local reply needs to reach the host before its request expires. Leave
+// time to publish the adapter's end event and relay the reply.
+const directTurnLogBudget = time.Second
+
+// judgeDirectTurn keeps the normal log classification when it is available.
+// A stalled file read never holds the conversation open. Only one such read
+// may be outstanding on the adapter, and it cannot publish a late turn event.
+func (a *Adapter) judgeDirectTurn(request context.Context, id string, judge func() adapter.Event) adapter.Event {
+	fallback := adapter.Event{Kind: adapter.Idle, RequestID: id, TraceNote: unreadableLogNote}
+	now := time.Now()
+	deadline := now.Add(directTurnLogBudget)
+	if hostDeadline, ok := request.Deadline(); ok && hostDeadline.After(now) {
+		if reserve := hostDeadline.Add(-directTurnLogBudget); reserve.Before(deadline) {
+			deadline = reserve
+		}
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
+	settled := time.NewTimer(logSettle)
+	defer settled.Stop()
+	select {
+	case <-ctx.Done():
+		return fallback
+	case <-settled.C:
+	}
+	if ctx.Err() != nil || !a.readingLog.CompareAndSwap(false, true) {
+		return fallback
+	}
+	ended := make(chan adapter.Event, 1)
+	go func() {
+		event := judge()
+		a.readingLog.Store(false)
+		ended <- event
+	}()
+	select {
+	case event := <-ended:
+		return event
+	case <-ctx.Done():
+		return fallback
+	}
+}
 
 // maximumTurnTrace bounds the lines kept for one refused turn:
 // the oldest are dropped first.

@@ -8,11 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/conversation"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/usagepoll"
 	"io"
 	"net"
 	"net/url"
@@ -21,7 +16,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/conversation"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/usagepoll"
 )
 
 type Native interface {
@@ -52,6 +54,7 @@ type Adapter struct {
 	cancel                  context.CancelFunc
 	observerDone, relayDone <-chan struct{}
 	turns                   sync.WaitGroup
+	readingLog              atomic.Bool
 	quota                   *usagepoll.Poller
 }
 
@@ -364,7 +367,10 @@ func (a *Adapter) land(ctx context.Context, requestID, prompt string, capture bo
 	if a.busy {
 		return nil, errors.New("Copilot is busy.")
 	}
-	mark := markLog(a.subject.Value)
+	var mark sessionLog
+	if !a.readingLog.Load() {
+		mark = markLog(a.subject.Value)
+	}
 	task, err := a.native.StartPrompt(ctx, a.subject.Value, prompt, acp.PromptOptions{CaptureReply: capture})
 	if err != nil {
 		return nil, err
@@ -409,8 +415,14 @@ func (a *Adapter) land(ctx context.Context, requestID, prompt string, capture bo
 		quota.Trigger()
 		var ended adapter.Event
 		if err == nil {
-			time.Sleep(logSettle)
-			ended = mark.judge(requestID)
+			if capture {
+				ended = a.judgeDirectTurn(ctx, requestID, func() adapter.Event {
+					return mark.judge(requestID)
+				})
+			} else {
+				time.Sleep(logSettle)
+				ended = mark.judge(requestID)
+			}
 		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
