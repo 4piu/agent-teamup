@@ -64,6 +64,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 
     const writes: Array<{key: string | undefined; body: {text: string}}> = [];
     const reply = "Worker status\n2 tasks ready";
+    const unavailable = "The project room did not return a response.";
     let release!: () => void;
     const held = new Promise<void>(resolve => { release = resolve; });
     await page.route(workerPath("conversation:send"), async route => {
@@ -76,10 +77,10 @@ for (const colorScheme of ["light", "dark"] as const) {
       }
       if (writes.length === 2) return route.fulfill({status: 422, json: {error: {code: "worker_refused", message: "The worker is busy."}}});
       if (writes.length === 3) return route.abort("failed");
-      if (writes.length === 5) return route.fulfill({
+      if (writes.length === 5 || writes.length === 7) return route.fulfill({
         status: 502,
-        headers: {"X-Teamup-Proxy-Admission": "unknown"},
-        json: {error: {code: "proxy_unavailable", message: "The room response was lost."}},
+        headers: {"X-Teamup-Proxy-Admission": writes.length === 5 ? "unknown" : "not-sent"},
+        json: {error: {code: "upstream_unavailable", message: unavailable}},
       });
       return route.fulfill({json: {outcome: "sent", reply: null}});
     });
@@ -100,13 +101,18 @@ for (const colorScheme of ["light", "dark"] as const) {
     await box.pressSequentially("ST");
     await expect(options).toHaveCount(2);
     await scan(".worker-input", "command suggestions");
-    const listBounds = (await suggestions.boundingBox())!;
-    const boxBounds = (await box.boundingBox())!;
-    if (page.viewportSize()!.width < 640) {
+    if (page.viewportSize()!.width <= 640) {
+      const listBounds = (await suggestions.boundingBox())!;
+      const boxBounds = (await box.boundingBox())!;
       const sendBounds = (await send.boundingBox())!;
+      const formBounds = (await form.boundingBox())!;
+      const gutter = await page.evaluate(() => 0.75 * parseFloat(getComputedStyle(document.documentElement).fontSize));
+      expect(Math.abs(listBounds.x - formBounds.x - gutter), "left suggestion gutter").toBeLessThanOrEqual(1);
+      expect(Math.abs(formBounds.x + formBounds.width - listBounds.x - listBounds.width - gutter), "right suggestion gutter").toBeLessThanOrEqual(1);
       expect(listBounds.y + listBounds.height).toBeLessThanOrEqual(boxBounds.y);
       expect(sendBounds.y).toBeLessThan(boxBounds.y + boxBounds.height);
       expect(sendBounds.y + sendBounds.height).toBeGreaterThan(boxBounds.y);
+      expect(sendBounds.x).toBeGreaterThanOrEqual(boxBounds.x + boxBounds.width);
     }
     await box.press("ArrowDown");
     await expect(options.nth(1)).toHaveAttribute("aria-selected", "true");
@@ -173,6 +179,21 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(writes).toHaveLength(6);
     expect(writes[4]).toEqual({key: expect.any(String), body: {text: "Keep this draft until admission is known"}});
     expect(writes[5]).toEqual(writes[4]);
-    expect(new Set([writes[0], writes[1], writes[2], writes[4]].map(write => write.key)).size).toBe(4);
+
+    const unsentDraft = "Send this draft again after refusal";
+    await box.fill(unsentDraft);
+    await send.click();
+    await expect(form.getByRole("alert")).toHaveText(unavailable);
+    await expect(box).toHaveValue(unsentDraft);
+    await expect(box).toBeEditable();
+    await expect(form.getByRole("button", {name: "Retry", exact: true})).toHaveCount(0);
+    await expect(send).toBeEnabled();
+    await send.click();
+    await expect(box).toHaveValue("");
+    await expect(form.getByRole("alert")).toHaveCount(0);
+    expect(writes).toHaveLength(8);
+    expect(writes[6]).toEqual({key: expect.any(String), body: {text: unsentDraft}});
+    expect(writes[7]).toEqual({key: expect.any(String), body: {text: unsentDraft}});
+    expect(new Set([writes[0], writes[1], writes[2], writes[4], writes[6], writes[7]].map(write => write.key)).size).toBe(6);
   });
 }
