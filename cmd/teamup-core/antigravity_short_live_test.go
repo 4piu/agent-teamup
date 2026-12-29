@@ -77,16 +77,17 @@ func (app antigravityShortApp) run(dir string, timeout time.Duration, args ...st
 	return command.CombinedOutput()
 }
 
-func (app antigravityShortApp) checkConversationGone(t *testing.T, project, id string) {
+func (app antigravityShortApp) checkConversationGone(t *testing.T, project, id string) bool {
 	t.Helper()
 	out, err := app.run(project, 20*time.Second, "conversations", "clean", "--dry-run", id)
 	var exit *exec.ExitError
 	want := fmt.Sprintf("Error: conversation %q not found", id)
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 || strings.TrimSpace(string(out)) != want {
 		t.Errorf("could not verify native conversation %s was removed: %v", id, err)
-		return
+		return false
 	}
 	t.Logf("native conversation absent: %s", id)
+	return true
 }
 
 type antigravityShortRun struct {
@@ -121,29 +122,28 @@ type antigravityObservation struct {
 	Refused      bool   `json:"not_joined"`
 }
 
-func antigravityObservations(t *testing.T, path string) []antigravityObservation {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		t.Logf("connector observations unavailable: %v", err)
-		return nil
-	}
+func antigravityObservations(path string) ([]antigravityObservation, error) {
+	data, readErr := os.ReadFile(path)
 	var events []antigravityObservation
+	observationErr := readErr
+	if readErr == nil && len(data) == 0 {
+		observationErr = errors.New("empty connector observations")
+	}
+	if len(data) > 0 && data[len(data)-1] != '\n' {
+		observationErr = errors.Join(observationErr, errors.New("unterminated connector observation"))
+	}
 	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
 		if line == "" {
 			continue
 		}
 		var event antigravityObservation
 		if err := json.Unmarshal([]byte(line), &event); err != nil {
-			t.Logf("invalid connector observation: %v", err)
+			observationErr = errors.Join(observationErr, fmt.Errorf("invalid connector observation: %w", err))
 			continue
 		}
 		events = append(events, event)
 	}
-	return events
+	return events, observationErr
 }
 
 func shellLiteral(value string) string {
@@ -176,8 +176,13 @@ func TestLiveAntigravityPersonRunSmoke(t *testing.T) {
 	trace := filepath.Join(harness.root, "connector.jsonl")
 	owned := map[string]bool{}
 	var root string
+	var promptAttempted bool
 	t.Cleanup(func() {
-		for _, event := range antigravityObservations(t, trace) {
+		events, err := antigravityObservations(trace)
+		if promptAttempted && err != nil {
+			t.Errorf("person-run native cleanup could not be fully verified: %v", err)
+		}
+		for _, event := range events {
 			if _, err := uuid.Parse(event.Conversation); err == nil && (event.Root == root || event.Conversation == root || root == "") {
 				owned[event.Conversation] = true
 			}
@@ -198,6 +203,7 @@ func TestLiveAntigravityPersonRunSmoke(t *testing.T) {
 	harness.mustRun(t, project, "server", "ensure")
 	initial := antigravityShortRoster(t, harness, project)
 
+	promptAttempted = true
 	root = app.prompt(t, project, "Call the Teamup join tool now with a new idempotency_key agy-smoke-join. Do not send a message or start a subagent. Stop after joining.", false, owned)
 	attached := liveRosterAfterAttach(t, harness, project, initial)
 	members := harness.mustRun(t, project, "members", "--json")
@@ -228,7 +234,11 @@ func TestLiveAntigravityPersonRunSmoke(t *testing.T) {
 	if resumed := app.prompt(t, project, prompt, true, owned); resumed != root {
 		t.Fatalf("resume changed the native conversation: %s -> %s", root, resumed)
 	}
-	for _, event := range antigravityObservations(t, trace) {
+	events, err := antigravityObservations(trace)
+	if err != nil {
+		t.Logf("connector observations incomplete: %v", err)
+	}
+	for _, event := range events {
 		if event.Send && event.Refused && event.Conversation != "" && event.Conversation != root && event.Root == root {
 			t.Logf("subagent %s reply refused: this Antigravity conversation has not joined the Teamup room", event.Conversation)
 		}
@@ -275,4 +285,29 @@ func antigravityShortSend(t *testing.T, harness *runtimeHarness, project string,
 		t.Fatalf("request admission did not identify the intended sender and channel: %v", err)
 	}
 	return result.Message
+}
+
+func TestAntigravityPersonObservationsRetainChildFromIncompleteTrace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "connector.jsonl")
+	if _, err := antigravityObservations(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("missing trace error = %v, want not exist", err)
+	}
+	const root = "81a4d875-76bb-4a05-a978-1a02ba6b162c"
+	const child = "bcb4b80e-c61e-4ab5-9031-d3c5f91a8257"
+	receipt := `{"conversation":"` + child + `","root":"` + root + `"}`
+	for _, tail := range []string{"", "\n{", "\n{\n"} {
+		if err := os.WriteFile(path, []byte(receipt+tail), 0600); err != nil {
+			t.Fatal(err)
+		}
+		events, err := antigravityObservations(path)
+		if err == nil || len(events) != 1 || events[0].Conversation != child || events[0].Root != root {
+			t.Errorf("trace with tail %q = %v, %v, want child and a read error", tail, events, err)
+		}
+	}
+	if err := os.WriteFile(path, []byte(receipt+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if events, err := antigravityObservations(path); err != nil || len(events) != 1 {
+		t.Errorf("complete trace = %v, %v, want one event and no error", events, err)
+	}
 }

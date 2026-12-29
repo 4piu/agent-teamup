@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -27,30 +29,17 @@ func TestLiveAntigravityManagedSmoke(t *testing.T) {
 	processes := filepath.Join(harness.root, "agy-processes")
 	creates := filepath.Join(harness.root, "agy-creates.jsonl")
 	launcher := app.managedLauncher(t, harness.root, project, processes, creates)
-	var conversationID string
+	var verifiedRemovedID string
 	var createAttempted bool
 	t.Cleanup(func() {
-		owned, err := antigravityCreatedConversations(creates)
-		if err != nil {
-			t.Errorf("managed native cleanup could not be fully verified: %v", err)
-		}
-		if conversationID != "" {
-			owned[conversationID] = true
-		}
-		if createAttempted && len(owned) == 0 && err == nil {
-			t.Error("managed native cleanup is unverified: the worker create was attempted but no native conversation ID was recorded")
-		}
-		for id := range owned {
-			if !t.Failed() && id == conversationID {
-				continue // The removal check already verified this ID.
-			}
-			if !t.Failed() {
-				t.Errorf("managed test created an unexpected extra native conversation %s", id)
-			}
+		err := antigravityCleanupCreatedConversations(creates, verifiedRemovedID, createAttempted, func(id string) {
 			if _, err := app.run(project, 20*time.Second, "conversations", "clean", "--yes", id); err != nil {
 				t.Logf("native cleanup returned %v for %s; checking absence", err, id)
 			}
 			app.checkConversationGone(t, project, id)
+		})
+		if err != nil {
+			t.Errorf("managed native cleanup could not be fully verified: %v", err)
 		}
 		antigravityCheckProcesses(t, processes, false)
 	})
@@ -115,14 +104,12 @@ func TestLiveAntigravityManagedSmoke(t *testing.T) {
 		}
 		return true
 	})
-	var err error
-	conversationID, err = antigravityManagedConversation(project, memberID)
+	conversationID, err := antigravityManagedConversation(project, memberID)
 	if err != nil {
 		t.Fatalf("read worker native conversation: %v", err)
 	}
-	owned, err := antigravityCreatedConversations(creates)
-	if err != nil || len(owned) != 1 || !owned[conversationID] {
-		t.Fatalf("native create receipt did not identify the worker conversation %s: %v", conversationID, err)
+	if err := antigravityVerifyManagedConversation(creates, conversationID); err != nil {
+		t.Fatal(err)
 	}
 	t.Logf("worker %s running and online in native conversation %s", memberID, conversationID)
 
@@ -151,7 +138,9 @@ func TestLiveAntigravityManagedSmoke(t *testing.T) {
 		return member.ID == "" || member.Membership == "dismissed"
 	})
 	antigravityCheckProcesses(t, processes, true)
-	app.checkConversationGone(t, project, conversationID)
+	if app.checkConversationGone(t, project, conversationID) {
+		verifiedRemovedID = conversationID
+	}
 }
 
 type antigravityManagedMember struct {
@@ -213,6 +202,34 @@ func antigravityManagedConversation(project, memberID string) (string, error) {
 		return "", fmt.Errorf("member %s has invalid Antigravity conversation identity", memberID)
 	}
 	return id, nil
+}
+
+func antigravityVerifyManagedConversation(path, boundID string) error {
+	owned, err := antigravityCreatedConversations(path)
+	if err != nil {
+		return fmt.Errorf("verify native create receipt for worker conversation %s: %w", boundID, err)
+	}
+	if len(owned) != 1 || !owned[boundID] {
+		return fmt.Errorf("native create receipt did not identify the worker conversation %s", boundID)
+	}
+	return nil
+}
+
+func antigravityCleanupCreatedConversations(path, verifiedRemovedID string, createAttempted bool, purge func(string)) error {
+	owned, err := antigravityCreatedConversations(path)
+	if createAttempted && len(owned) == 0 && err == nil {
+		return errors.New("the worker create was attempted but no native conversation ID was recorded")
+	}
+	for id := range owned {
+		if id == verifiedRemovedID {
+			continue
+		}
+		if verifiedRemovedID != "" {
+			err = errors.Join(err, fmt.Errorf("worker created an unexpected extra native conversation %s", id))
+		}
+		purge(id)
+	}
+	return err
 }
 
 func antigravityCreatedConversations(path string) (map[string]bool, error) {
@@ -397,4 +414,75 @@ func TestAntigravityCreateObservationsPreserveKnownIDsWhenCleanupIsUnverified(t 
 		!strings.Contains(err.Error(), "unverified native create response for request 10:3") {
 		t.Errorf("cleanup diagnostics = %v, want both unverified requests", err)
 	}
+}
+
+func TestAntigravityManagedCleanupPurgesReceiptInsteadOfMismatchedBinding(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "creates.jsonl")
+	const captured = "81a4d875-76bb-4a05-a978-1a02ba6b162c"
+	const bound = "bcb4b80e-c61e-4ab5-9031-d3c5f91a8257"
+	receipts := `{"request":"10:1"}` + "\n" +
+		`{"request":"10:1","conversation":"` + captured + `"}` + "\n"
+	if err := os.WriteFile(path, []byte(receipts), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := antigravityVerifyManagedConversation(path, bound); err == nil {
+		t.Fatal("room binding with a different native ID was accepted")
+	}
+	var purged []string
+	if err := antigravityCleanupCreatedConversations(path, "", true, func(id string) {
+		purged = append(purged, id)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(purged, []string{captured}) {
+		t.Errorf("cleanup called with %v, want only %s", purged, captured)
+	}
+}
+
+func TestAntigravityACPObserverPreservesNativeExitWithInputOpen(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 is required for the ACP observer")
+	}
+	root := t.TempDir()
+	native := filepath.Join(root, "fake-agy")
+	creates := filepath.Join(root, "creates.jsonl")
+	processes := filepath.Join(root, "processes")
+	const conversation = "81a4d875-76bb-4a05-a978-1a02ba6b162c"
+	const response = `{"jsonrpc":"2.0","id":1,"result":{"sessionId":"` + conversation + `"}}`
+	script := "#!/bin/sh\nread -r request || exit 8\nprintf '%s\\n' '" + response + "'\nexit 7\n"
+	if err := os.WriteFile(native, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, python, "testdata/antigravity-acp-observer.py", native, root, creates, processes)
+	input, err := command.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	request, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": map[string]string{"cwd": root},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Leave the writer open until after the observer has exited.
+	if _, err := input.Write(append(request, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	output, err := command.Output()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 7 {
+		t.Fatalf("observer exit = %v, want native exit 7", err)
+	}
+	if string(output) != response+"\n" {
+		t.Errorf("forwarded response = %q, want %q", output, response+"\n")
+	}
+	owned, err := antigravityCreatedConversations(creates)
+	if err != nil || len(owned) != 1 || !owned[conversation] {
+		t.Errorf("create receipts = %v, %v, want only %s", owned, err, conversation)
+	}
+	antigravityCheckProcesses(t, processes, true)
 }
