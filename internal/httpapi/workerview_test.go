@@ -1,16 +1,18 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/4piu/agent-teamup/internal/chat"
-	"github.com/4piu/agent-teamup/internal/session"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/session"
 )
 
 // The activity update is a live projection, never a durable report.
@@ -195,5 +197,22 @@ func TestWorkerviewAnswerErrorSchema(t *testing.T) {
 		if err := decodeWorkerviewBody(request, &answer, "answer", 256<<10); err == nil {
 			t.Fatalf("accepted %s", body)
 		}
+	}
+}
+
+func TestConversationAnswerKeepsNativeRefusalText(t *testing.T) {
+	refusal := strings.Repeat("line\n", 600)
+	body, err := json.Marshal(chat.ConversationAnswer{Error: &chat.ConversationReadError{Code: "worker_refused", Text: refusal}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	var answer chat.ConversationAnswer
+	if err := decodeConversationAnswer(req, &answer); err != nil {
+		t.Fatal(err)
+	}
+	if answer.Error == nil || answer.Error.Text != refusal {
+		t.Fatal("the native refusal text changed")
 	}
 }

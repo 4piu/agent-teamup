@@ -419,3 +419,6 @@ func TestTemporaryDispositionReturnsByDeadlineWhileReaping(t *testing.T) {
 		}
 	})
 }
+
+func (*fakeNative) Commands(context.Context) ([]opencode.AppCommand, error)   { return nil, nil }
+func (*fakeNative) SendCommand(context.Context, string, string, string) error { return nil }

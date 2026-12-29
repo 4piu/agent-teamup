@@ -144,8 +144,9 @@ type actorReply struct {
 	err  error
 }
 type actorInput struct {
-	event ActorEvent
-	reply chan actorReply
+	conversation *conversationInput
+	event        ActorEvent
+	reply        chan actorReply
 }
 
 type Actor struct {
@@ -213,8 +214,9 @@ type Actor struct {
 	launchedBy string
 	// queued holds the landings the app accepted but hasn't taken into a
 	// turn. Only the actor goroutine touches it.
-	queued           map[string]bool
-	autocompactRange *adapter.AutocompactRange
+	conversationSends map[string]*conversationReceipt
+	queued            map[string]bool
+	autocompactRange  *adapter.AutocompactRange
 }
 
 func NewActor(ctx context.Context, s *HostStore, member string, app adapter.Adapter, room HostRoom, options ActorOptions) (*Actor, error) {
@@ -448,6 +450,13 @@ func (a *Actor) run(ctx context.Context) {
 			a.inboxMu.Unlock()
 			if more {
 				a.signalInput()
+			}
+			if input.conversation != nil {
+				a.handleConversation(ctx, input.conversation)
+				if a.operation == nil && len(a.queue) > 0 {
+					a.signalInput()
+				}
+				continue
 			}
 			err := a.handle(ctx, input.event)
 			if err == nil {

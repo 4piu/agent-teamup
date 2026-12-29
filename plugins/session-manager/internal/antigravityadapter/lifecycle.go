@@ -304,20 +304,25 @@ func (a *Adapter) Attach(_ context.Context, l adapter.Launch) (<-chan adapter.Ev
 
 // Land sends a prompt to the managed conversation.
 func (a *Adapter) Land(ctx context.Context, requestID, prompt string) error {
+	_, err := a.land(ctx, requestID, prompt, false)
+	return err
+}
+
+func (a *Adapter) land(ctx context.Context, requestID, prompt string, capture bool) (*acp.PromptTask, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.runningLocked() {
-		return errors.New(textNotRunning)
+		return nil, errors.New(textNotRunning)
 	}
 	if a.busy {
-		return errors.New(textBusy)
+		return nil, errors.New(textBusy)
 	}
 	a.frames.reset()
 	a.setRequest(requestID)
-	task, err := a.native.StartPrompt(ctx, a.subject.Value, prompt, acp.PromptOptions{})
+	task, err := a.native.StartPrompt(ctx, a.subject.Value, prompt, acp.PromptOptions{CaptureReply: capture})
 	if err != nil {
 		a.setRequest("")
-		return err
+		return nil, err
 	}
 	a.busy = true
 	publish, n, poller, frames := a.publish, a.native, a.poller, a.frames
@@ -366,7 +371,7 @@ func (a *Adapter) Land(ctx context.Context, requestID, prompt string) error {
 			poller.Trigger()
 		}
 	}()
-	return nil
+	return task, nil
 }
 
 // A prompt that ended in a JSON-RPC error is a usage

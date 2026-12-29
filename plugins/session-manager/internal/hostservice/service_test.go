@@ -768,3 +768,10 @@ func TestStreamOpeningCountsAsAWakeOfEachKind(t *testing.T) {
 func (*serviceApp) History(context.Context, adapter.Subject, string, adapter.HistoryQuery) (adapter.HistoryPage, error) {
 	return adapter.HistoryPage{}, adapter.ErrUnsupported
 }
+
+func (*serviceApp) Commands(context.Context, adapter.Subject) ([]adapter.AppCommand, error) {
+	return nil, nil
+}
+func (*serviceApp) Send(context.Context, adapter.Subject, string) (adapter.SendResult, error) {
+	return adapter.Sent(), nil
+}

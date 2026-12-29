@@ -304,6 +304,8 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/hosts/self/workers/{member_id}", server.putWorkerReport)
 	mux.HandleFunc("PUT /v1/hosts/self/workers/{member_id}/activity", server.putWorkerActivity)
 	mux.HandleFunc("GET /v1/workers/{member_id}/conversation", server.roomReadAuthenticated(server.getWorkerConversation))
+	mux.HandleFunc("GET /v1/workers/{member_id}/app-commands", server.roomReadAuthenticated(server.getWorkerAppCommands))
+	mux.HandleFunc("POST /v1/workers/{member_id}/conversation:send", server.authenticated(server.sendWorkerConversation))
 	mux.HandleFunc("GET /v1/hosts/self/conversation-reads", server.pollConversationReads)
 	mux.HandleFunc("POST /v1/hosts/self/conversation-reads/{read_id}", server.answerConversationRead)
 	mux.HandleFunc("POST /v1/activity", server.postActivity)

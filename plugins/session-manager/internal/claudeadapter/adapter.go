@@ -29,6 +29,7 @@ const Namespace = "claude-code-session-v1"
 var ErrConversationUnavailable = errors.New("The conversation can't be opened. Clear it to start a new one, or remove the worker.")
 
 type Native interface {
+	Commands(context.Context) ([]adapter.AppCommand, error)
 	ListModels(context.Context) ([]claude.ModelOption, error)
 	GetAppliedSettings(context.Context) (claude.AppliedSettings, error)
 	ApplyModelSettings(context.Context, string, *string) (claude.AppliedSettings, error)

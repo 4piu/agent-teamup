@@ -11,6 +11,10 @@ import (
 // PromptTask retains one native turn after individual callers stop waiting.
 // All mutable fields are protected by its controller's mutex.
 type PromptTask struct {
+	captureReply       bool
+	reply              string
+	replyTruncated     bool
+	finishedAt         time.Time
 	controller         *Controller
 	sessionID          string
 	id                 int64
@@ -50,7 +54,7 @@ func (controller *Controller) StartPrompt(ctx context.Context, sessionID, text s
 	if err != nil || len(encoded)+1 > maximumLine {
 		return nil, &ControllerError{Kind: ErrorProtocol, Operation: "session/prompt", Message: "prompt exceeds ACP frame size limit", DefiniteNoEffect: true, Cause: err}
 	}
-	task := &PromptTask{controller: controller, sessionID: sessionID, id: controller.nextID, responses: make(chan response, 1), done: make(chan struct{}), retired: make(chan struct{}), started: make(chan struct{})}
+	task := &PromptTask{captureReply: options.CaptureReply, controller: controller, sessionID: sessionID, id: controller.nextID, responses: make(chan response, 1), done: make(chan struct{}), retired: make(chan struct{}), started: make(chan struct{})}
 	controller.nextID++
 	controller.pending[task.id] = task.responses
 	controller.tasks[sessionID] = task
@@ -251,6 +255,7 @@ func (task *PromptTask) finishLocked(result PromptResult, err error, settled boo
 		return
 	}
 	task.result, task.err, task.finished, task.settled = result, err, true, settled
+	task.finishedAt = time.Now()
 	if task.deadline != nil {
 		task.deadline.Stop()
 	}

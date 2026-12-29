@@ -30,6 +30,8 @@ func (systemClock) Now() time.Time { return time.Now() }
 type Repository struct {
 	conversationReads          map[string]*pendingConversationRead
 	conversationWake           chan struct{}
+	conversationSends          map[string]*conversationSend
+	lateConversationSends      map[string]*pendingConversationRead
 	store                      *storage.Store
 	sessions                   *session.Manager
 	clock                      Clock
@@ -377,6 +379,10 @@ func (r *Repository) appendActivity(
 	actor Actor,
 	action, targetType, targetID string,
 ) error {
+	return r.appendActivityDetails(ctx, tx, actor, action, targetType, targetID, "succeeded", "{}")
+}
+
+func (r *Repository) appendActivityDetails(ctx context.Context, tx *sql.Tx, actor Actor, action, targetType, targetID, outcome, summary string) error {
 	activityID, err := r.generateID("act")
 	if err != nil {
 		return err
@@ -391,8 +397,8 @@ func (r *Repository) appendActivity(
 	_, err = tx.ExecContext(ctx, `INSERT INTO activity_records(
 activity_id, occurred_at_us, actor_role, actor_member_id, action,
 target_type, target_id, outcome, summary_json
-) VALUES(?, ?, ?, ?, ?, ?, ?, 'succeeded', '{}')`,
-		activityID, r.now().UnixMicro(), role, memberID, action, targetType, targetID,
+) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		activityID, r.now().UnixMicro(), role, memberID, action, targetType, targetID, outcome, summary,
 	)
 	if err != nil {
 		return fmt.Errorf("append %s activity: %w", action, err)

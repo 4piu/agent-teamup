@@ -42,6 +42,7 @@ const (
 
 // Native is the part of the shared ACP controller the adapter uses.
 type Native interface {
+	Commands(string) []adapter.AppCommand
 	Initialize(context.Context) (acp.Capabilities, error)
 	NewSession(context.Context, string, []acp.MCPServer) (acp.Session, error)
 	LoadSessionStdio(context.Context, string, string, []acp.StdioMCPServer) (acp.Session, error)

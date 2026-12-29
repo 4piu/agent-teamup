@@ -4,13 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log"
+	"sync"
+	"time"
+
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/conversation"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/worker"
-	"log"
-	"sync"
-	"time"
 )
 
 type conversationClient interface {
@@ -18,11 +19,18 @@ type conversationClient interface {
 	AnswerConversation(context.Context, string, teamup.ConversationAnswer) error
 }
 
-// conversationLoop owns one outstanding poll. Reads bypass the worker actors
-// entirely: a database snapshot, a short-lived adapter and a bounded goroutine.
-func conversationLoop(ctx context.Context, room conversationClient, store *worker.HostStore, factories map[string]Factory) {
+// conversationLoop owns one outstanding poll. History uses a database snapshot
+// and a short-lived adapter, while input uses the running worker's actor.
+func conversationLoop(ctx context.Context, room conversationClient, store *worker.HostStore, factories map[string]Factory, host *worker.Host) {
 	serveConversationReads(ctx, room, func(ctx context.Context, read teamup.ConversationRead) teamup.ConversationAnswer {
-		return readConversation(ctx, store, factories, read)
+		switch read.Op {
+		case "commands", "send":
+			return host.ConversationInput(ctx, read)
+		case "read":
+			return readConversation(ctx, store, factories, read)
+		default:
+			return teamup.ConversationAnswer{Error: &teamup.ConversationError{Code: "input_invalid", Text: "Unknown conversation operation."}}
+		}
 	}, 8*time.Second)
 }
 
@@ -62,7 +70,16 @@ func serveConversationReads(ctx context.Context, room conversationClient, readOn
 				case <-bounded.Done():
 				}
 				if bounded.Err() != nil || !time.Now().Before(deadline) {
-					answer = teamup.ConversationAnswer{Error: &teamup.ConversationError{Code: "conversation_unreadable", Text: "Reading the conversation took too long. Try again."}}
+					switch read.Op {
+					case "send":
+						// A send might have taken effect. Let the room report
+						// an unconfirmed send so Retry uses the original key.
+						return
+					case "commands":
+						answer = teamup.ConversationAnswer{Error: &teamup.ConversationError{Code: "worker_refused", Text: "Reading the app's commands took too long. Try again."}}
+					default:
+						answer = teamup.ConversationAnswer{Error: &teamup.ConversationError{Code: "conversation_unreadable", Text: "Reading the conversation took too long. Try again."}}
+					}
 				}
 				cancel()
 				if ctx.Err() != nil {

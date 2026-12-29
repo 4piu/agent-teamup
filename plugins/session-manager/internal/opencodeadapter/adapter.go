@@ -24,6 +24,8 @@ var eventOpenTimeout = 10 * time.Second
 var errEventOpen = errors.New("OpenCode's event stream didn't open.")
 
 type Native interface {
+	Commands(context.Context) ([]opencode.AppCommand, error)
+	SendCommand(context.Context, string, string, string) error
 	Messages(context.Context, string, string, int) (opencode.MessagePage, error)
 	CreateSession(context.Context, opencode.CreateOptions) (opencode.Session, error)
 	GetSession(context.Context, string) (opencode.Session, error)

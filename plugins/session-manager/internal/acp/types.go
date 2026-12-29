@@ -143,6 +143,8 @@ type PromptResult struct {
 }
 
 type PromptOptions struct {
+	// CaptureReply keeps just the text from this prompt's streamed reply.
+	CaptureReply bool
 	// Timeout requests cancellation after this task duration; zero has no limit.
 	Timeout time.Duration
 }

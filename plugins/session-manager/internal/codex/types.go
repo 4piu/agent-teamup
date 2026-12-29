@@ -62,6 +62,7 @@ type Thread struct {
 	CWD             string          `json:"cwd"`
 	Model           *string         `json:"model"`
 	ReasoningEffort *string         `json:"reasoningEffort"`
+	DaybreakEnabled *bool           `json:"daybreakEnabled"`
 	Source          string          `json:"source"`
 	ParentThreadID  *string         `json:"parentThreadId"`
 	Status          ThreadStatus    `json:"status"`

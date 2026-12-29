@@ -151,6 +151,8 @@ func CandidateLimit(configured int) int {
 }
 
 type Adapter interface {
+	Commands(context.Context, Subject) ([]AppCommand, error)
+	Send(context.Context, Subject, string) (SendResult, error)
 	History(context.Context, Subject, string, HistoryQuery) (HistoryPage, error)
 	ID() string
 	Capabilities(ctx context.Context) (Capabilities, error)

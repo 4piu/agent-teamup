@@ -355,3 +355,5 @@ func TestClaudeTurnNoteReachesTheEvent(t *testing.T) {
 		}
 	}
 }
+
+func (*fakeNative) Commands(context.Context) ([]adapter.AppCommand, error) { return nil, nil }

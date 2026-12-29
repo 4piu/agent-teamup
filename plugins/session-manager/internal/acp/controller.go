@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"io"
 	"net/url"
 	"os/exec"
@@ -17,6 +16,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 )
 
 const (
@@ -63,6 +65,7 @@ type Controller struct {
 	terminal          error
 	faulted           chan struct{}
 	tasks             map[string]*PromptTask
+	commands          map[string][]adapter.AppCommand
 	cancellationGrace time.Duration
 	cleanupOnce       sync.Once
 	cleanupDone       chan struct{}
@@ -842,19 +845,33 @@ func (controller *Controller) recordUpdate(value json.RawMessage) {
 			controller.update(append(json.RawMessage(nil), value...))
 		}
 	}()
-	if len(value) == 0 || len(value) > 256<<10 {
+	if len(value) == 0 {
 		return
+	}
+	var frame conversationUpdate
+	decoded := json.Unmarshal(value, &frame) == nil
+	if !decoded && len(value) <= 256<<10 {
+		// Prompt start depends on the envelope even if its specific update
+		// is not a catalog or a text chunk we understand.
+		var header struct {
+			SessionID string `json:"sessionId"`
+		}
+		if json.Unmarshal(value, &header) == nil {
+			frame.SessionID = header.SessionID
+		}
 	}
 	controller.mu.Lock()
 	defer controller.mu.Unlock()
-	var header struct {
-		SessionID string `json:"sessionId"`
+	task := controller.tasks[frame.SessionID]
+	if decoded {
+		controller.captureConversationUpdateLocked(frame, task)
 	}
-	if json.Unmarshal(value, &header) == nil {
-		if task := controller.tasks[header.SessionID]; task != nil && task.submitted && !task.startedClosed {
-			task.startedClosed = true
-			close(task.started)
-		}
+	if task != nil && task.submitted && !task.startedClosed && len(value) <= 256<<10 {
+		task.startedClosed = true
+		close(task.started)
+	}
+	if len(value) > 256<<10 {
+		return
 	}
 	for (len(controller.updates) >= 256 || controller.updateSize+len(value) > 1<<20) && len(controller.updates) > 0 {
 		controller.updateSize -= len(controller.updates[0])

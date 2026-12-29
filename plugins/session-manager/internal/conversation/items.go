@@ -72,9 +72,33 @@ func hiddenClaude(text string) bool {
 	return false
 }
 
+// Claude records local commands and project command markers in either tag order.
+var claudeCommandName = regexp.MustCompile(`<command-name>(/[^<>\s]+)</command-name>`)
+var claudeCommandArgs = regexp.MustCompile(`(?s)<command-args>(.*?)</command-args>`)
+
+func claudePrompt(text string) (string, bool) {
+	if !hiddenClaude(text) {
+		return text, true
+	}
+	if (!strings.HasPrefix(text, "<command-name>") && !strings.HasPrefix(text, "<command-message>")) ||
+		!strings.Contains(text, "</command-message>") {
+		return "", false
+	}
+	name := claudeCommandName.FindStringSubmatch(text)
+	if name == nil {
+		return "", false
+	}
+	if args := claudeCommandArgs.FindStringSubmatch(text); args != nil && args[1] != "" {
+		return name[1] + " " + args[1], true
+	}
+	return name[1], true
+}
+
 func parseRecord(app string, raw []byte, offset int64) []adapter.HistoryItem {
 	var f struct {
 		Type             string `json:"type"`
+		Subtype          string `json:"subtype"`
+		Content          string `json:"content"`
 		UUID             string `json:"uuid"`
 		ID               string `json:"id"`
 		Timestamp        string `json:"timestamp"`
@@ -118,6 +142,12 @@ func parseRecord(app string, raw []byte, offset int64) []adapter.HistoryItem {
 		if f.IsCompactSummary {
 			return []adapter.HistoryItem{TextItem(id, "gap", "The conversation was compacted.")}
 		}
+		if f.Type == "system" && f.Subtype == "local_command" {
+			text := strings.TrimPrefix(f.Content, "<local-command-stdout>")
+			text = strings.TrimSuffix(text, "</local-command-stdout>")
+			items = append(items, TextItem(id, "reply", text))
+			break
+		}
 		if f.Type != "assistant" && f.Type != "user" {
 			return nil
 		}
@@ -129,8 +159,7 @@ func parseRecord(app string, raw []byte, offset int64) []adapter.HistoryItem {
 		}
 		if json.Unmarshal(f.Message.Content, &blocks) != nil {
 			if f.Type == "user" && !f.IsMeta {
-				text := valueText(f.Message.Content)
-				if !hiddenClaude(text) {
+				if text, show := claudePrompt(valueText(f.Message.Content)); show {
 					items = append(items, TextItem(id, "prompt", text))
 				}
 			}
@@ -158,8 +187,10 @@ func parseRecord(app string, raw []byte, offset int64) []adapter.HistoryItem {
 					items = append(items, resultItem(b.ToolUseID, b.Content, b.IsError))
 				}
 			}
-			if len(prompt) > 0 && !hiddenClaude(strings.Join(prompt, "\n")) {
-				items = append(items, TextItem(id, "prompt", strings.Join(prompt, "\n")))
+			if len(prompt) > 0 {
+				if text, show := claudePrompt(strings.Join(prompt, "\n")); show {
+					items = append(items, TextItem(id, "prompt", text))
+				}
 			}
 		}
 	case "codex":

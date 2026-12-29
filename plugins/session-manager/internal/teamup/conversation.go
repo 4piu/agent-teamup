@@ -12,6 +12,9 @@ import (
 type ConversationRead struct {
 	ReadID   string `json:"read_id"`
 	MemberID string `json:"member_id"`
+	Op       string `json:"op"`
+	Text     string `json:"text,omitempty"`
+	SendKey  string `json:"send_key,omitempty"`
 	Before   string `json:"before,omitempty"`
 	After    string `json:"after,omitempty"`
 }
@@ -20,8 +23,10 @@ type ConversationError struct {
 	Text string `json:"text"`
 }
 type ConversationAnswer struct {
-	Page  *adapter.HistoryPage `json:"page,omitempty"`
-	Error *ConversationError   `json:"error,omitempty"`
+	Page     *adapter.HistoryPage  `json:"page,omitempty"`
+	Commands *[]adapter.AppCommand `json:"commands,omitempty"`
+	Sent     *adapter.SendResult   `json:"sent,omitempty"`
+	Error    *ConversationError    `json:"error,omitempty"`
 }
 
 func (c *Client) PutWorkerActivity(ctx context.Context, member string, text *string) error {

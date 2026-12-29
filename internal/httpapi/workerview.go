@@ -57,6 +57,40 @@ func (server *Server) getWorkerConversation(w http.ResponseWriter, r *http.Reque
 	}
 	writeJSON(w, 200, page)
 }
+func (server *Server) getWorkerAppCommands(w http.ResponseWriter, r *http.Request, _ session.Session, actor chat.Actor) {
+	w.Header().Set("Cache-Control", "no-store")
+	commands, err := server.repository.WorkerAppCommands(r.Context(), actor, r.PathValue("member_id"))
+	if err != nil {
+		writeWorkerError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"commands": commands})
+}
+
+func (server *Server) sendWorkerConversation(w http.ResponseWriter, r *http.Request, _ session.Session, actor chat.Actor) {
+	w.Header().Set("Cache-Control", "no-store")
+	var body struct {
+		Text string `json:"text"`
+	}
+	err := decodeStrictLimit(r, &body, messageRequestBodyBytes)
+	keys := r.Header.Values("Idempotency-Key")
+	key := ""
+	if len(keys) == 1 {
+		key = keys[0]
+	}
+	result, err := server.repository.SendWorkerConversation(r.Context(), actor, r.PathValue("member_id"), key, body.Text, err != nil || r.URL.RawQuery != "")
+	if err != nil {
+		var size *chat.ErrMessageTooLarge
+		if errors.As(err, &size) {
+			writeError(w, mapError(err))
+		} else {
+			writeWorkerError(w, err)
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 func parseConversationQuery(r *http.Request) (chat.ConversationQuery, error) {
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	query := chat.ConversationQuery{}
@@ -100,7 +134,7 @@ func (server *Server) answerConversationRead(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var body chat.ConversationAnswer
-	if err := decodeWorkerviewBody(r, &body, "answer", 256<<10); err != nil {
+	if err := decodeConversationAnswer(r, &body); err != nil {
 		workerviewBodyError(w, err)
 		return
 	}
@@ -111,11 +145,36 @@ func (server *Server) answerConversationRead(w http.ResponseWriter, r *http.Requ
 	w.WriteHeader(204)
 }
 
+func decodeConversationAnswer(r *http.Request, body *chat.ConversationAnswer) error {
+	var raw json.RawMessage
+	if err := decodeStrictLimit(r, &raw, 5<<20); err != nil {
+		return err
+	}
+	if len(raw) > 256<<10 {
+		// Catalogs and escaped input replies can exceed the history bound.
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil || len(fields) != 1 {
+			return errBodyTooLarge
+		}
+		if fields["commands"] == nil && fields["sent"] == nil {
+			var refusal chat.ConversationReadError
+			if json.Unmarshal(fields["error"], &refusal) != nil || refusal.Code != "worker_refused" {
+				return errBodyTooLarge
+			}
+		}
+	}
+	return validateWorkerviewBody(raw, body, "answer")
+}
+
 func decodeWorkerviewBody(r *http.Request, target any, name string, maximum int64) error {
 	var raw json.RawMessage
 	if err := decodeStrictLimit(r, &raw, maximum); err != nil {
 		return err
 	}
+	return validateWorkerviewBody(raw, target, name)
+}
+
+func validateWorkerviewBody(raw json.RawMessage, target any, name string) error {
 	schemas, err := workerviewSchemas()
 	if err != nil {
 		return err

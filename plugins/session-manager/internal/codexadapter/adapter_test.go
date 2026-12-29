@@ -433,3 +433,67 @@ func TestTemporaryDispositionReturnsByDeadlineWhileReaping(t *testing.T) {
 		}
 	})
 }
+
+type conversationNative struct {
+	*fakeNative
+	reviewed string
+}
+
+func (n *conversationNative) ReviewChanges(_ context.Context, id string) error {
+	n.reviewed = id
+	return nil
+}
+func (n *conversationNative) SetDaybreak(_ context.Context, id string, enabled bool) error {
+	if id != n.thread.ID {
+		return errors.New("wrong thread")
+	}
+	n.thread.DaybreakEnabled = &enabled
+	return nil
+}
+
+func TestConversationCodexCommandsUseCurrentThread(t *testing.T) {
+	native := &conversationNative{fakeNative: fake()}
+	native.thread.Model = ptr("example")
+	native.thread.ReasoningEffort = ptr("low")
+	subject := adapter.Subject{Namespace: "codex", Value: threadID}
+	app := &Adapter{native: native, subject: subject, activeTurn: turnID}
+	ctx := context.Background()
+
+	commands, err := app.Commands(ctx, subject)
+	if err != nil || len(commands) != 5 {
+		t.Fatalf("commands = %v, %v", commands, err)
+	}
+	for i, name := range []string{"status", "model", "compact", "review", "daybreak"} {
+		if command := commands[i]; command.Name != name || command.Turn == nil || *command.Turn != (i == 2 || i == 3) {
+			t.Fatalf("command %d = %+v", i, command)
+		}
+	}
+	done := func(text, want string) {
+		t.Helper()
+		got, err := app.Send(ctx, subject, text)
+		if err != nil || got.Outcome != "done" || got.Reply == nil || *got.Reply != want {
+			t.Fatalf("%q = %+v, %v; want %q", text, got, err, want)
+		}
+	}
+	done("/status", "Model example · effort low · Daybreak off · idle")
+	done("/daybreak on", "Daybreak is on.")
+	done("/status", "Model example · effort low · Daybreak on · idle")
+	done("/daybreak off", "Daybreak is off.")
+	for text, want := range map[string]string{
+		"/review":        "Codex is busy.",
+		"/compact":       "Codex is busy.",
+		"/diff":          "Codex doesn't run /diff from here.",
+		"/model missing": "Codex doesn't offer the model missing. Choose one of the models it lists.",
+	} {
+		var refused *adapter.UserActionError
+		_, err := app.Send(ctx, subject, text)
+		if !errors.As(err, &refused) || refused.Text != want {
+			t.Fatalf("%q = %v; want %q", text, err, want)
+		}
+	}
+	app.activeTurn = ""
+	got, err := app.Send(ctx, subject, "/review")
+	if err != nil || got.Outcome != "sent" || got.Reply != nil || native.reviewed != threadID {
+		t.Fatalf("review = %+v, %v, thread %q", got, err, native.reviewed)
+	}
+}

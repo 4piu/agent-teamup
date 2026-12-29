@@ -25,6 +25,7 @@ import (
 )
 
 type Native interface {
+	Commands(string) []adapter.AppCommand
 	Initialize(context.Context) (acp.Capabilities, error)
 	NewSession(context.Context, string, []acp.MCPServer) (acp.Session, error)
 	LoadSession(context.Context, string, string, []acp.MCPServer) (acp.Session, error)
@@ -350,18 +351,23 @@ func (a *Adapter) Attach(_ context.Context, l adapter.Launch) (<-chan adapter.Ev
 	return nil, errors.New("Copilot is not running.")
 }
 func (a *Adapter) Land(ctx context.Context, requestID, prompt string) error {
+	_, err := a.land(ctx, requestID, prompt, false)
+	return err
+}
+
+func (a *Adapter) land(ctx context.Context, requestID, prompt string, capture bool) (*acp.PromptTask, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.runningLocked() {
-		return errors.New("Copilot is not running.")
+		return nil, errors.New("Copilot is not running.")
 	}
 	if a.busy {
-		return errors.New("Copilot is busy.")
+		return nil, errors.New("Copilot is busy.")
 	}
 	mark := markLog(a.subject.Value)
-	task, err := a.native.StartPrompt(ctx, a.subject.Value, prompt, acp.PromptOptions{})
+	task, err := a.native.StartPrompt(ctx, a.subject.Value, prompt, acp.PromptOptions{CaptureReply: capture})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	a.busy = true
 	a.publish(adapter.Event{Kind: adapter.Busy})
@@ -406,7 +412,7 @@ func (a *Adapter) Land(ctx context.Context, requestID, prompt string) error {
 			publish(ended)
 		}
 	}()
-	return nil
+	return task, nil
 }
 func (a *Adapter) AbortTurn(ctx context.Context, _ adapter.Subject) error {
 	a.mu.Lock()

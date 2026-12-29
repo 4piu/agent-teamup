@@ -24,6 +24,8 @@ import (
 var ErrConversationUnavailable = errors.New("The conversation can't be opened. Clear it to start a new one, or remove the worker.")
 
 type Native interface {
+	ReviewChanges(context.Context, string) error
+	SetDaybreak(context.Context, string, bool) error
 	SignedOut(context.Context) (bool, error)
 	ListModels(context.Context) ([]codex.ModelOption, error)
 	ListThreads(context.Context, string, *string) (codex.ThreadListPage, error)

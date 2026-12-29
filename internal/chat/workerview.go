@@ -34,13 +34,19 @@ type ConversationQuery struct {
 type ConversationRead struct {
 	ReadID              string `json:"read_id"`
 	MemberID            string `json:"member_id"`
+	Op                  string `json:"op"`
+	Text                string `json:"text,omitempty"`
+	SendKey             string `json:"send_key,omitempty"`
 	Before              string `json:"before,omitempty"`
 	After               string `json:"after,omitempty"`
 	BeforeSet, AfterSet bool   `json:"-"`
 }
 
 func (r ConversationRead) MarshalJSON() ([]byte, error) {
-	value := map[string]any{"read_id": r.ReadID, "member_id": r.MemberID}
+	value := map[string]any{"read_id": r.ReadID, "member_id": r.MemberID, "op": r.Op}
+	if r.Op == "send" {
+		value["text"], value["send_key"] = r.Text, r.SendKey
+	}
 	if r.BeforeSet || r.Before != "" {
 		value["before"] = r.Before
 	}
@@ -75,8 +81,10 @@ type ConversationTool struct {
 	OutputBytes int    `json:"output_bytes"`
 }
 type ConversationAnswer struct {
-	Page  *ConversationPage      `json:"page,omitempty"`
-	Error *ConversationReadError `json:"error,omitempty"`
+	Page     *ConversationPage       `json:"page,omitempty"`
+	Commands *[]AppCommand           `json:"commands,omitempty"`
+	Sent     *ConversationSendResult `json:"sent,omitempty"`
+	Error    *ConversationReadError  `json:"error,omitempty"`
 }
 type ConversationReadError struct {
 	Code string `json:"code"`
@@ -90,6 +98,8 @@ type pendingConversationRead struct {
 	handed                  bool
 	done                    chan struct{}
 	page                    ConversationPage
+	answer                  ConversationAnswer
+	send                    *conversationSend
 	err                     error
 	timer                   LiveTimer
 }
@@ -189,6 +199,7 @@ func (r *Repository) wakeConversationHostsLocked() {
 }
 func (r *Repository) expireConversationReadsLocked() {
 	now := r.clock.Now()
+	r.expireConversationSendsLocked(now)
 	for _, p := range r.conversationReads {
 		if !now.Before(p.expiresAt) {
 			r.timeoutConversationReadLocked(p)
@@ -196,6 +207,18 @@ func (r *Repository) expireConversationReadsLocked() {
 	}
 }
 func (r *Repository) timeoutConversationReadLocked(p *pendingConversationRead) {
+	if r.conversationReads[p.read.ReadID] != p {
+		return
+	}
+	if p.send != nil {
+		p.send.expiresAt = r.clock.Now().Add(conversationSendMemory)
+	}
+	if p.send != nil && p.handed {
+		if r.lateConversationSends == nil {
+			r.lateConversationSends = make(map[string]*pendingConversationRead)
+		}
+		r.lateConversationSends[p.read.ReadID] = p
+	}
 	r.finishConversationReadLocked(p, ConversationPage{}, workerError(504, "host_no_answer", fmt.Sprintf("%s's machine didn't answer in time. Try again.", p.name)))
 }
 func (r *Repository) finishConversationReadLocked(pending *pendingConversationRead, page ConversationPage, err error) {
@@ -205,6 +228,12 @@ func (r *Repository) finishConversationReadLocked(pending *pendingConversationRe
 	delete(r.conversationReads, pending.read.ReadID)
 	if pending.timer != nil {
 		pending.timer.Stop()
+	}
+	if pending.send != nil && pending.send.pending == pending {
+		pending.send.pending = nil
+		if pending.send.expiresAt.IsZero() {
+			pending.send.expiresAt = r.clock.Now().Add(conversationSendMemory)
+		}
 	}
 	pending.page, pending.err = page, err
 	close(pending.done)
@@ -254,10 +283,18 @@ func (r *Repository) beginConversationReadLocked(ctx context.Context, actor Acto
 	if sessionID == "" {
 		return nil, workerError(409, "host_not_connected", fmt.Sprintf("The machine running %s isn't connected.", member.DisplayName))
 	}
+	read := ConversationRead{Op: "read", MemberID: memberID, Before: before, After: after, BeforeSet: beforeSet, AfterSet: afterSet}
+	return r.enqueueConversationLocked(read, hostID, sessionID, member.DisplayName, nil)
+}
+
+func (r *Repository) enqueueConversationLocked(read ConversationRead, hostID, sessionID, name string, send *conversationSend) (*pendingConversationRead, error) {
 	r.ensureConversationRelayLocked()
 	r.expireConversationReadsLocked()
 	for _, pending := range r.conversationReads {
-		if pending.read.MemberID == memberID && pending.read.Before == before && pending.read.After == after && pending.read.BeforeSet == beforeSet && pending.read.AfterSet == afterSet && pending.sessionID == sessionID {
+		if pending.read.Op == read.Op && pending.sessionID == sessionID &&
+			pending.read.MemberID == read.MemberID && pending.read.SendKey == read.SendKey &&
+			pending.read.Before == read.Before && pending.read.After == read.After &&
+			pending.read.BeforeSet == read.BeforeSet && pending.read.AfterSet == read.AfterSet {
 			return pending, nil
 		}
 	}
@@ -268,8 +305,12 @@ func (r *Repository) beginConversationReadLocked(ctx context.Context, actor Acto
 	if err != nil {
 		return nil, err
 	}
-	pending := &pendingConversationRead{read: ConversationRead{ReadID: id, MemberID: memberID, Before: before, After: after, BeforeSet: beforeSet, AfterSet: afterSet}, hostID: hostID, sessionID: sessionID, name: member.DisplayName, done: make(chan struct{}), expiresAt: r.clock.Now().Add(10 * time.Second)}
+	read.ReadID = id
+	pending := &pendingConversationRead{read: read, hostID: hostID, sessionID: sessionID, name: name, send: send, done: make(chan struct{}), expiresAt: r.clock.Now().Add(10 * time.Second)}
 	r.conversationReads[id] = pending
+	if send != nil {
+		send.pending = pending
+	}
 	pending.timer = r.live.config.AfterFunc(10*time.Second, func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -314,6 +355,7 @@ func (r *Repository) takeConversationReadsLocked(ctx context.Context, actor Acto
 		if p.hostID == host.HostID && p.sessionID == actor.SessionID && !p.handed {
 			p.handed = true
 			reads = append(reads, p.read)
+			p.read.Text = ""
 		}
 	}
 	return reads, r.conversationWake, nil
@@ -321,7 +363,7 @@ func (r *Repository) takeConversationReadsLocked(ctx context.Context, actor Acto
 func (r *Repository) AnswerConversationRead(ctx context.Context, actor Actor, host HostRef, readID string, answer ConversationAnswer) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	tx, err := r.store.DB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := r.store.DB().BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -331,11 +373,17 @@ func (r *Repository) AnswerConversationRead(ctx context.Context, actor Actor, ho
 	}
 	r.expireConversationReadsLocked()
 	p := r.conversationReads[readID]
+	if p == nil {
+		p = r.lateConversationSends[readID]
+	}
 	if p == nil || p.hostID != host.HostID || p.sessionID != actor.SessionID || !p.handed {
 		return workerError(404, "not_found", "No such conversation read.")
 	}
-	if (answer.Page == nil) == (answer.Error == nil) {
+	if !answer.validFor(p.read.Op) {
 		return workerError(400, "input_invalid", "body is invalid")
+	}
+	if p.read.Op != "read" {
+		return r.finishConversationInputLocked(ctx, tx, p, answer)
 	}
 	if answer.Error != nil {
 		if answer.Error.Code == "input_invalid" {

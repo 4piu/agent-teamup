@@ -267,7 +267,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 	if conversationRoom != nil {
 		historyCtx, stopHistory := context.WithCancel(ctx)
 		historyDone := make(chan struct{})
-		go func() { defer close(historyDone); conversationLoop(historyCtx, conversationRoom, s, factories) }()
+		go func() { defer close(historyDone); conversationLoop(historyCtx, conversationRoom, s, factories, host) }()
 		defer func() { stopHistory(); <-historyDone }()
 	}
 	if err = host.Startup(ctx, service.LaunchPurpose, current.Load().RestartDefault(), service.ServerStartedAtUS); err != nil {

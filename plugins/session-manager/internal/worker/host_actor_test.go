@@ -1055,3 +1055,10 @@ func (r *actorRoom) PutWorkerActivity(_ context.Context, _ string, text *string)
 	r.activities = append(r.activities, text)
 	return nil
 }
+
+func (*actorApp) Commands(context.Context, adapter.Subject) ([]adapter.AppCommand, error) {
+	return nil, nil
+}
+func (*actorApp) Send(context.Context, adapter.Subject, string) (adapter.SendResult, error) {
+	return adapter.Sent(), nil
+}

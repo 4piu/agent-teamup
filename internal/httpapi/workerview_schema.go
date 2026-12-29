@@ -36,11 +36,9 @@ const workerviewSchemaDocument = `{
             "page"
           ]
         },
-        {
-          "required": [
-            "error"
-          ]
-        }
+        {"required": ["commands"]},
+        {"required": ["sent"]},
+        {"required": ["error"]}
       ],
       "properties": {
         "page": {
@@ -159,6 +157,30 @@ const workerviewSchemaDocument = `{
             }
           }
         },
+        "commands": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "description", "hint", "turn"],
+            "properties": {
+              "name": {"type": "string", "minLength": 1, "maxLength": 128},
+              "description": {"type": "string", "maxLength": 1024},
+              "hint": {"type": "string", "maxLength": 256},
+              "turn": {"type": ["boolean", "null"]}
+            }
+          }
+        },
+        "sent": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["outcome", "reply"],
+          "properties": {
+            "outcome": {"enum": ["sent", "done"]},
+            "reply": {"type": ["string", "null"], "maxLength": 65536}
+          }
+        },
         "error": {
           "type": "object",
           "additionalProperties": false,
@@ -171,15 +193,18 @@ const workerviewSchemaDocument = `{
               "type": "string",
               "enum": [
                 "input_invalid",
-                "conversation_unreadable"
+                "conversation_unreadable",
+                "worker_refused"
               ]
             },
             "text": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 500
+              "maxLength": 65536
             }
-          }
+          },
+          "if": {"properties": {"code": {"const": "worker_refused"}}},
+          "else": {"properties": {"text": {"maxLength": 500}}}
         }
       }
     }

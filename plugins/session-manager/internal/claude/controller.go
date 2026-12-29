@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"io"
 	"math"
 	"os"
@@ -41,7 +42,8 @@ type delivery struct {
 }
 
 type Controller struct {
-	cmd *nativeprocess.Command
+	commands []adapter.AppCommand
+	cmd      *nativeprocess.Command
 	// turn is the record of the turn in progress (limit.go), guarded by mu.
 	turn  turnRecord
 	stdin io.WriteCloser
