@@ -92,7 +92,7 @@ func TestSelectedEntrypointFromUnboundSibling(t *testing.T) {
 			if app.app == "opencode" {
 				subject = "ses_managedroot12345678901234"
 			}
-			rep = host.call(http.MethodPut, "/v1/hosts/self/workers/"+c.MemberID, map[string]any{"adapter": app.adapter, "state": "starting", "sub_state": nil, "reason": nil, "model": model, "effort": effort, "context": nil, "limits": []any{}, "resumes_at": nil, "background_tasks": 0, "recovering_since": nil, "autocompact": "auto", "rebind": map[string]any{"command_id": c.Command.CommandID, "subject": map[string]any{"namespace": app.namespace, "value": subject}}})
+			rep = host.call(http.MethodPut, "/v1/hosts/self/workers/"+c.MemberID, map[string]any{"adapter": app.adapter, "state": "starting", "sub_state": nil, "reason": nil, "model": model, "effort": effort, "context": nil, "limits": []any{}, "resumes_at": nil, "background_tasks": 0, "app_process": nil, "recovering_since": nil, "autocompact": "auto", "rebind": map[string]any{"command_id": c.Command.CommandID, "subject": map[string]any{"namespace": app.namespace, "value": subject}}})
 			if rep.Status != 204 {
 				t.Fatalf("subject precondition: %d %s", rep.Status, rep.Body)
 			}

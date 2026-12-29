@@ -149,8 +149,14 @@ func TestStorageRoute(t *testing.T) {
 		Warn  int64 `json:"attachments_warn_bytes"`
 	}
 	_ = json.Unmarshal(r.Body, &typed)
-	if r.Status != http.StatusOK || len(raw) != 2 || typed.Bytes != want || typed.Warn != 5368709120 {
-		t.Errorf("operator read: %d %s; want exactly {attachments_bytes %d, attachments_warn_bytes 5368709120}", r.Status, r.Body, want)
+	if r.Status != http.StatusOK || len(raw) != 3 || raw["parts"] == nil || typed.Bytes != want || typed.Warn != 5368709120 {
+		t.Errorf("operator read: %d %s; want exactly {attachments_bytes %d, attachments_warn_bytes 5368709120, parts}", r.Status, r.Body, want)
+	}
+	var parts map[string]struct {
+		Bytes *int64 `json:"bytes"`
+	}
+	if err := json.Unmarshal(raw["parts"], &parts); err != nil || len(parts) != 5 || parts["attachments"].Bytes == nil || *parts["attachments"].Bytes != want {
+		t.Errorf("parts: %v %s; want database, attachments, logs, programs and other, with attachments %d bytes", err, raw["parts"], want)
 	}
 	// An agent session is refused with the shared envelope.
 	f.enroll("attachment-owner-agent", "Attachment Owner")

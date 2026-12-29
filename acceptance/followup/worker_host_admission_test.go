@@ -628,7 +628,7 @@ func TestWorkerHostWorkerAdapterField(t *testing.T) {
 	c := r.create("handoff-worker")
 	rep := r.host.call(http.MethodPut, "/v1/hosts/self/workers/"+c.MemberID, map[string]any{
 		"adapter": "claude-stream-json", "state": "running", "sub_state": "idle", "reason": nil, "model": managedModel, "effort": "medium",
-		"context": nil, "limits": []any{}, "resumes_at": nil, "background_tasks": 0, "recovering_since": nil, "autocompact": "auto",
+		"context": nil, "limits": []any{}, "resumes_at": nil, "background_tasks": 0, "app_process": nil, "recovering_since": nil, "autocompact": "auto",
 	})
 	if rep.Status != http.StatusNoContent {
 		t.Fatalf("worker report = %d %s, want 204", rep.Status, rep.Body)

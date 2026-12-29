@@ -88,7 +88,7 @@ func TestWorkerHostHostOffline(t *testing.T) {
 	r.completeCreate(c)
 	rep := r.host.call(http.MethodPut, "/v1/hosts/self/workers/"+c.MemberID, map[string]any{
 		"adapter": "claude-stream-json", "state": "running", "sub_state": "idle", "reason": nil, "model": managedModel, "effort": "medium",
-		"context": nil, "limits": []any{}, "resumes_at": nil, "background_tasks": 0, "recovering_since": nil, "autocompact": "auto",
+		"context": nil, "limits": []any{}, "resumes_at": nil, "background_tasks": 0, "app_process": nil, "recovering_since": nil, "autocompact": "auto",
 	})
 	if rep.Status != http.StatusNoContent {
 		t.Fatalf("worker report = %d %s", rep.Status, rep.Body)
@@ -144,7 +144,7 @@ func (r *managedRoom) reportRunning(h *fakeHost, member string) {
 	r.f.t.Helper()
 	rep := h.call(http.MethodPut, "/v1/hosts/self/workers/"+member, map[string]any{
 		"adapter": "claude-stream-json", "state": "running", "sub_state": "idle", "reason": nil, "model": managedModel, "effort": "medium",
-		"context": nil, "limits": []any{}, "resumes_at": nil, "background_tasks": 0, "recovering_since": nil, "autocompact": "auto",
+		"context": nil, "limits": []any{}, "resumes_at": nil, "background_tasks": 0, "app_process": nil, "recovering_since": nil, "autocompact": "auto",
 	})
 	if rep.Status != http.StatusNoContent {
 		r.f.t.Fatalf("worker report from %s = %d %s, want 204", h.pluginID, rep.Status, rep.Body)
@@ -309,7 +309,7 @@ func TestWorkerHostWorkerObject(t *testing.T) {
 	for _, ctx := range []map[string]any{{"used_tokens": 12000, "window_tokens": 200000}, {"used_tokens": 500, "window_tokens": nil}} {
 		rep := r.host.call(http.MethodPut, "/v1/hosts/self/workers/"+c.MemberID, map[string]any{
 			"adapter": "claude-stream-json", "state": "running", "sub_state": "idle", "reason": nil, "model": managedModel, "effort": "medium",
-			"context": ctx, "limits": []any{}, "resumes_at": nil, "background_tasks": 0, "recovering_since": nil, "autocompact": "auto",
+			"context": ctx, "limits": []any{}, "resumes_at": nil, "background_tasks": 0, "app_process": nil, "recovering_since": nil, "autocompact": "auto",
 		})
 		if rep.Status != http.StatusNoContent {
 			t.Fatalf("worker report with context = %d %s", rep.Status, rep.Body)
