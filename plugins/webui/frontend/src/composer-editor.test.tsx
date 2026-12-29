@@ -141,17 +141,19 @@ describe("text inserted as one insertion", () => {
     editor.update(() => { $getRoot().selectEnd(); $insertWholeText("a\nb\nc"); }, {discrete: true});
     expect(draft(editor).text).toBe("abca\nb\nc");
   });
-  it("keeps every line of it when the caret is in a chip's text, placing it at the chip's edge", () => {
-    const editor = editorWith("Hi @PM there", [{start: 3, length: 3, kind: "member", id: "pm"}]);
-    editor.update(() => {
-      const chip = $getRoot().getAllTextNodes().find($isMentionNode)!;
-      chip.select(1, 1);
-      $insertWholeText("x\ny");
-    }, {discrete: true});
-    const result = draft(editor);
-    expect(result.text.replace("x\ny", "")).toBe("Hi @PM there");
-    expect(result.text).toMatch(/x\ny/);
-    expect(result.mentions).toHaveLength(1);
+  it("places it at the nearer edge of a chip it is aimed inside, keeping every line and the chip's span", () => {
+    const mentions: DraftMention[] = [{start: 3, length: 3, kind: "member", id: "pm"}];
+    const insertAt = (offset: number) => {
+      const editor = editorWith("Hi @PM there", mentions);
+      editor.update(() => {
+        $getRoot().getAllTextNodes().find($isMentionNode)!.select(offset, offset);
+        $insertWholeText("x\ny");
+      }, {discrete: true});
+      return draft(editor);
+    };
+    // the chip is "@PM": inside it, a caret nearer its start goes before it, one nearer its end goes after it
+    expect(insertAt(1)).toEqual({text: "Hi x\ny@PM there", mentions: [{start: 6, length: 3, kind: "member", id: "pm"}]});
+    expect(insertAt(2)).toEqual({text: "Hi @PMx\ny there", mentions});
   });
 });
 
