@@ -335,6 +335,8 @@ for (const view of ['For you', 'Mentions', 'Questions', 'Open the reply'])
                     const q = await room.coreCall<any>('GET', `/v1/messages/${m.id}`, undefined, h);
                     target = q.body.question_batch.reply_message_id;
                     expect(target).toBeTruthy();
+                    await page.getByRole('button', { name: 'Answered', exact: true }).click();
+                    await page.locator(`[data-question-id="${m.id}"] .question-row-header`).click();
                     click = () => page.getByRole('button', { name: 'Open the reply', exact: true }).click();
                 }
                 else
