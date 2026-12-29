@@ -161,12 +161,11 @@ func TestConversationInputManagedOpenCode(t *testing.T) {
 	if replay := send("oc-plain-1", "typed hello opencode"); replay.Status != plainRes.Status || !ciJSONEqual(string(replay.Body), string(plainRes.Body)) {
 		t.Errorf("the replay answers the same: %d %s vs %d %s", replay.Status, replay.Body, plainRes.Status, plainRes.Body)
 	}
-	time.Sleep(time.Second)
-	if afterReplay := allWrites(); afterReplay != beforeReplay {
-		t.Errorf("a replay writes nothing to the app: %d writes became %d", beforeReplay, afterReplay)
-	}
 	r.f.waitFor(30*time.Second, func() bool { return ended() == 2 }, "the typed text's turn to end")
 	r.waitIdle(m, 60*time.Second)
+	if afterReplay := allWrites(); afterReplay != beforeReplay {
+		t.Errorf("a replay writes nothing to the app, through the turn's end: %d writes became %d", beforeReplay, afterReplay)
+	}
 	if prompts := writes(promptPath); len(prompts) != 1 || prompts[0]["text"] != "typed hello opencode" {
 		t.Errorf("one key is one write to %s carrying exactly the typed text: %v", promptPath, prompts)
 	}

@@ -237,6 +237,19 @@ func TestConversationInputManagedClaude(t *testing.T) {
 		}
 		return false
 	}, "the normal message's landing started")
+	// Exactly one start, of that batch, through that sequence.
+	starts := 0
+	for _, line := range h.batchLines(c.MemberID) {
+		if strings.Contains(line, " land_started ") {
+			starts++
+			if !strings.Contains(line, " land_started "+batch+", delivered through "+seq) {
+				t.Errorf("the one landing start is of the normal message's batch %s through %s: %s", batch, seq, line)
+			}
+		}
+	}
+	if starts != 1 {
+		t.Errorf("exactly one landing start, got %d", starts)
+	}
 	// Every read and landing record is of that one batch, and none is dropped.
 	for _, line := range h.batchLines(c.MemberID) {
 		if !strings.Contains(line, batch) || strings.Contains(line, " land_dropped ") {

@@ -145,12 +145,6 @@ func TestConversationInputManagedAntigravity(t *testing.T) {
 	if usage.Status != http.StatusOK || done.Outcome != "done" || done.Reply == nil || *done.Reply != "### Session\n- Context: 0 / 1048576 tokens (0%)" || took > 5*time.Second {
 		t.Errorf("/usage answers done with the joined chunks within the wait: %d %s after %s", usage.Status, usage.Body, took)
 	}
-	if again, _ := send("agy-usage-1", "/usage"); string(again.Body) != string(usage.Body) {
-		t.Errorf("the replay answers the same body: %s vs %s", again.Body, usage.Body)
-	}
-	if n := agyCount(t, fakeDir, "/usage"); n != 1 {
-		t.Errorf("one key is one prompt, the app saw %d", n)
-	}
 
 	// The next send follows the answer at once: the worker takes input again as soon as `done` returns.
 	// A command still running after 5 s answers sent.
@@ -159,6 +153,12 @@ func TestConversationInputManagedAntigravity(t *testing.T) {
 		t.Errorf("a command still running after 5 s answers sent after about 5 s: %d %s after %s", slow.Status, slow.Body, took)
 	}
 	f.waitFor(30*time.Second, idle, "Antigravity idle after the slow command")
+	if again, _ := send("agy-usage-1", "/usage"); string(again.Body) != string(usage.Body) {
+		t.Errorf("the replay answers the same body: %s vs %s", again.Body, usage.Body)
+	}
+	if n := agyCount(t, fakeDir, "/usage"); n != 1 {
+		t.Errorf("one key is one prompt, the app saw %d", n)
+	}
 
 	// Plain text never waits.
 	plain, took := send("agy-plain-1", "typed hello agy")
