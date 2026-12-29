@@ -59,7 +59,8 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 .channels-section { padding-top: var(--space-3); }
 .channel-button { width: 100%; text-align: start; border: 0; border-radius: var(--radius-md); background: transparent; color: inherit; cursor: pointer; font-size: var(--text-sm); line-height: var(--leading-sm); }
 .personal-views .channel-button:focus-visible { background: var(--row-hover); }
-.personal-views .channel-button > .icon { width: 16px; height: 16px; margin-inline-end: var(--space-2); color: var(--muted-foreground); }
+.personal-views .channel-button { gap: var(--space-2); }
+.personal-views .channel-button > .icon { width: 16px; height: 16px; color: var(--muted-foreground); }
 .personal-views .channel-button[aria-current="page"] > .icon { color: var(--foreground); }
 .personal-views .channel-button[data-current="true"] { background: var(--primary-soft); color: var(--primary-ink); font-weight: 600; }
 .channel-button > span { display: flex; align-items: center; gap: var(--space-1_5); min-width: 0; }
