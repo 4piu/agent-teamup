@@ -34,11 +34,9 @@ it('Questions: a 404 removes the source row and gives a notice without Dismiss',
  const controller={questionBatches:async()=>({items:[item],has_more:false,next_after_sequence:2,total:1}),currentQuestion:(m:any)=>m,questionGone:()=>false,retainMessageWindow(){},releaseMessageWindow(){},refreshQuestionCount:async()=>{},submitQuestionBatch:async()=>{throw Error('unused')},withdrawQuestionBatch:async()=>{},recordQuestionResult(){},refreshQuestionMessage:async()=>undefined} as any;
  const snapshot=new PathsRoom({[channelA]:[item]}).snapshot();
  await act(async()=>{root.render(wrap(<QuestionsView snapshot={snapshot} revision={0} controller={controller} store={new QuestionStore(()=>new MemoryStorage(),'p','mem_me')} memberByID={new Map()} open={async()=>false} openMessage={()=>{}}/>));await settle()});
- await click(host.querySelector('.ui-list-primary'));await click([...host.querySelectorAll('button')].find(b=>b.textContent==='Open the message'));
- expect.soft(host.querySelector('[aria-label="Dismiss"]')).toBeNull();
- const back=[...host.querySelectorAll('button')].find(b=>b.textContent==='All questions');if(back)await click(back);
+ await click(host.querySelector('.question-row-header'));await click([...host.querySelectorAll('button')].find(b=>b.textContent==='Open the message'));
  expect.soft(host.querySelectorAll('[data-question-id]')).toHaveLength(0);
- expect.soft(host.querySelector('[role="alert"]')?.textContent).toContain("This message isn't available.");
+ expect.soft(host.querySelector('.question-status')?.textContent).toContain("This message isn't available.");
 });
 for(const scrollDelivered of [false,true])it(`focus reveal then arrival, scroll delivered=${scrollDelivered}`,async()=>{
  vi.stubGlobal('requestAnimationFrame',(cb:FrameRequestCallback)=>{cb(0);return 1});

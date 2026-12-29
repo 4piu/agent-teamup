@@ -35,14 +35,14 @@ async function questions(open:(m:any)=>Promise<any>){
  return items;
 }
 it('question-detail Open the message reports failure beside the control and retries the same target',async()=>{
- let fail=true;const open=vi.fn(async()=>{if(fail)throw Error('HTTP 500');return true});const items=await questions(open);await click(host.querySelector(`[data-question-id="${items[0].id}"] .ui-list-primary`));await click(button('Open the message'));expect(host.textContent).toContain("Couldn't open the message.");fail=false;await click(button('Retry'));expect(open).toHaveBeenCalledTimes(2);expect(open.mock.calls.map(call=>(call as any)[0].id)).toEqual([items[0].id,items[0].id]);expect(host.textContent).not.toContain("Couldn't open the message.");
+ let fail=true;const open=vi.fn(async()=>{if(fail)throw Error('HTTP 500');return true});const items=await questions(open);await click(host.querySelector(`[data-question-id="${items[0].id}"] .question-row-header`));await click(button('Open the message'));expect(host.textContent).toContain("Couldn't open the message.");fail=false;await click(button('Retry'));expect(open).toHaveBeenCalledTimes(2);expect(open.mock.calls.map(call=>(call as any)[0].id)).toEqual([items[0].id,items[0].id]);expect(host.textContent).not.toContain("Couldn't open the message.");
 });
 it('leaving a detail with an already visible failure clears Retry for the next question',async()=>{
- const open=vi.fn(async()=>{throw Error('HTTP 500')});const items=await questions(open);await click(host.querySelector(`[data-question-id="${items[0].id}"] .ui-list-primary`));await click(button('Open the message'));expect(button('Retry')).toBeTruthy();await click(button('All questions'));await click(host.querySelector(`[data-question-id="${items[1].id}"] .ui-list-primary`));expect(button('Retry')).toBeUndefined();
+ const open=vi.fn(async()=>{throw Error('HTTP 500')});const items=await questions(open);await click(host.querySelector(`[data-question-id="${items[0].id}"] .question-row-header`));await click(button('Open the message'));expect(button('Retry')).toBeTruthy();await click(host.querySelector(`[data-question-id="${items[1].id}"] .question-row-header`));expect(button('Retry')).toBeUndefined();
 });
 it('an older detail failure cannot put a Retry for question one under question two',async()=>{
  const pending=deferred<boolean>();const calls:string[]=[];const open=vi.fn((m:any)=>{calls.push(m.id);return calls.length===1?pending.promise:Promise.resolve(true)});const items=await questions(open);
- await click(host.querySelector(`[data-question-id="${items[0].id}"] .ui-list-primary`));await click(button('Open the message'));await click(button('All questions'));await click(host.querySelector(`[data-question-id="${items[1].id}"] .ui-list-primary`));
+ await click(host.querySelector(`[data-question-id="${items[0].id}"] .question-row-header`));await click(button('Open the message'));await click(host.querySelector(`[data-question-id="${items[1].id}"] .question-row-header`));
  await act(async()=>{pending.reject(Error('late HTTP 500'));await settle(60)});
  expect.soft(host.textContent).not.toContain("Couldn't open the message.");const retry=button('Retry');expect.soft(retry).toBeUndefined();if(retry){await click(retry);expect(calls.at(-1)).toBe(items[1].id)}
 });
@@ -72,7 +72,7 @@ it('the real App propagates an answered-detail reply open failure and Retry repe
  const {room,controller}=await started();try{
  const question=message(45,channelB,{question_batch:batch({answerer_member_id:'mem_me',state:'answered',answers:[],closed_by_member_id:'mem_me',closed_at:'2026-01-01T00:01:00Z',reply_status:'sent',reply_message_id:'msg_chn_b_50'})});room.extra.set('/api/v1/members/mem_me/question-batches?',path=>({items:path.includes('state=answered')?[question]:[],has_more:false,total:path.includes('state=answered')?null:0,next_before_sequence:45,next_after_sequence:0}));
  await act(async()=>{root.render(<BrowserStorageProvider store={new BrowserPreferenceStore({projectID:'review-b3',publicPrefix:'/test/'})}><App controller={controller}/></BrowserStorageProvider>);await settle(60)});
- await click([...host.querySelectorAll('button')].find(b=>/^Questions/.test(b.textContent??''))!);await click(button('Answered'));await click(host.querySelector(`[data-question-id="${question.id}"] .ui-list-primary`));
+ await click([...host.querySelectorAll('button')].find(b=>/^Questions/.test(b.textContent??''))!);await click(button('Answered'));await click(host.querySelector(`[data-question-id="${question.id}"] .question-row-header`));
  const before=controller.current().messages.map(m=>m.id);room.failing.set('/api/v1/messages?channel_id=chn_b&at_or_before_sequence',500);
  await click(button('Open the reply'));expect(controller.current().selectedChannelID).toBe(channelA);expect(controller.current().messages.map(m=>m.id)).toEqual(before);expect(host.textContent).toContain("Couldn't open the message.");expect(button('Open the reply')).toBeTruthy();
  const mark=room.requests.length;await click(host.querySelector('.question-outcome .open-failure-retry'));expect(room.since(mark).filter(p=>p.startsWith('/api/v1/messages'))).toHaveLength(3);expect(controller.current().selectedChannelID).toBe(channelB);expect(host.querySelector('#messages-heading')?.textContent).toBe('# b');

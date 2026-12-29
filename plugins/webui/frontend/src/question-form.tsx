@@ -1,6 +1,6 @@
 import {useOpenFailure} from "./open-failure";
 import {useT} from "./i18n";
-import {useEffect, useId, useReducer, useRef, useState} from "react";
+import {useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type TextareaHTMLAttributes} from "react";
 import {Icon, IconButton} from "./icons";
 import {answerOf, answerPayload, choose, classifyQuestionFailure, cleanupClosed, clearSelection, firstMissing, isBlank, questionCount, retryPending,
   setText, submitAnswers, type AnswersPayload, type QuestionActions, type QuestionCloseAction, type QuestionDraft, type QuestionStore, type SubmitOutcome} from "./question-batch";
@@ -28,6 +28,8 @@ export interface QuestionFormProps {
   variant: "inline" | "detail";
   openMessage: (messageID: string, channelID: string) => unknown;
   onDismissed?: () => void;
+  /** Called once a submit has been accepted; an uncertain outcome is not an answer. */
+  onAnswered?: () => void;
 }
 
 type Notice = {tone: "error" | "warning"; text: Text};
@@ -47,7 +49,7 @@ const stateLabel = (t: (key: string) => string, batch: QuestionBatch) => batch.s
  * submits except an explicit Submit; a lost response is retried only as
  * itself.
  */
-export function QuestionForm({message, viewerID, channelArchived, names, controller, store, variant, openMessage, onDismissed}: QuestionFormProps) {
+export function QuestionForm({message, viewerID, channelArchived, names, controller, store, variant, openMessage, onDismissed, onAnswered}: QuestionFormProps) {
   const t = useT();
   const [replyGone, setReplyGone] = useState(false);
   const replyOpen = useOpenFailure(`${message.id}:${message.question_batch?.reply_message_id ?? ""}`);
@@ -75,7 +77,7 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
   const dismissKey = answering ? store.pendingClose(message.id, "dismiss")?.key : undefined;
 
   const report = (outcome: SubmitOutcome | undefined) => {
-    if (!outcome || outcome.kind === "answered" || outcome.kind === "uncertain") { setNotice(undefined); return; }
+    if (!outcome || outcome.kind === "answered" || outcome.kind === "uncertain") { setNotice(undefined); if (outcome?.kind === "answered") onAnswered?.(); return; }
     if (outcome.kind === "refused") setNotice({tone: "error", text: outcome.message});
     else if (outcome.kind === "gone") setNotice({tone: "error", text: words("question.deletedWithChannel")});
     else setNotice({tone: "warning", text: words(outcome.state === "dismissed" ? "question.notSavedDismissed" : outcome.state === "withdrawn" ? "question.notSavedWithdrawn" : "question.notSavedAnswered")});
@@ -209,12 +211,49 @@ function AnswerForm({formID, batch, draft, update}: {formID: string; batch: Ques
         </label>)}
         {!question.multi_select && answer.choice_ids.length > 0 &&
           <Button variant="outline" size="sm" type="button" className="question-clear" onClick={() => update(clearSelection(draft, question))}>{t("question.clearSelection")}</Button>}
-        <Textarea className="ui-input ui-textarea question-text" id={question.choices.length === 0 ? first : undefined} rows={2} value={answer.text}
+        <GrowingTextarea className="ui-input ui-textarea question-text" id={question.choices.length === 0 ? first : undefined} rows={2} value={answer.text}
           aria-label={question.choices.length === 0 ? t("question.answerTo", {number: index + 1}) : t("question.ownAnswerTo", {number: index + 1})}
           placeholder={question.choices.length === 0 ? t("question.answer") : t("question.ownAnswer")} onChange={(event) => update(setText(draft, question, event.target.value))} />
       </fieldset>;
     })}
   </form>;
+}
+
+/** Lines the own-answer box starts at, and the most it grows to before it scrolls. */
+export const answerBoxLines = {min: 2, max: 12};
+
+/**
+ * A text box that is two lines tall when short, grows with its text line by line up to twelve lines, then scrolls inside. It shrinks
+ * when text is removed, never below two lines. The width is the form's; only the height is set here.
+ */
+export function GrowingTextarea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const fit = () => {
+    const box = ref.current;
+    if (!box) return;
+    const style = getComputedStyle(box);
+    const line = Number.parseFloat(style.lineHeight) || (Number.parseFloat(style.fontSize) || 14) * 1.45;
+    const frame = (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0);
+    const edge = style.boxSizing === "border-box" ? (Number.parseFloat(style.borderTopWidth) || 0) + (Number.parseFloat(style.borderBottomWidth) || 0) : 0;
+    const pad = style.boxSizing === "border-box" ? frame + edge : 0;
+    const least = line * answerBoxLines.min + pad, most = line * answerBoxLines.max + pad;
+    box.style.height = "auto";
+    const wanted = box.scrollHeight + (style.boxSizing === "border-box" ? edge : -frame);
+    const height = Math.min(Math.max(wanted, least), most);
+    box.style.height = `${height}px`;
+    box.style.overflowY = wanted > most + 0.5 ? "auto" : "hidden";
+  };
+  useLayoutEffect(fit, [props.value]);
+  // A change of width rewraps the text, so the lines are counted again.
+  useEffect(() => {
+    const box = ref.current;
+    if (!box || typeof ResizeObserver === "undefined") return;
+    let width = box.getBoundingClientRect().width;
+    const observer = new ResizeObserver(() => { const next = box.getBoundingClientRect().width; if (next !== width) { width = next; fit(); } });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, []);
+  return <Textarea {...props} ref={ref} rows={answerBoxLines.min} />;
 }
 
 /** The questions with given answers (submitted, or a frozen submission), read-only. */

@@ -146,7 +146,7 @@ it.each([
     currentQuestion: (message: Message) => message.id !== closed ? message : {...message, question_batch: batch({state: "dismissed", sequence: 90})},
     recordQuestionResult: (id: string) => { closed = id; },
   };
-  const row = (sequence: number) => host.querySelector<HTMLElement>(`[data-question-id="msg_${sequence}"] .ui-list-primary`);
+  const row = (sequence: number) => host.querySelector<HTMLElement>(`[data-question-id="msg_${sequence}"] .question-row-header`);
   await act(async () => root.render(<BrowserResources base="/test/" tabID={"a".repeat(32)} loadID={"b".repeat(32)}>
     <QuestionsView snapshot={snapshot} revision={0} controller={controller} store={storeFor()} memberByID={new Map()}
       open={async () => true} openMessage={() => {}} />
@@ -156,8 +156,9 @@ it.each([
   await click(control("Dismiss"));
   expect(row(selected)).toBeNull();
   if (next === null) {
-    const status = host.querySelector('[role="status"]');
-    expect(status?.textContent).toBe("No questions waiting for you.");
+    expect(host.textContent).toContain("No questions waiting for you.");
+    const status = host.querySelector(".question-status");
+    expect(status?.textContent).toBe("Questions from mem_peer dismissed.");
     expect(document.activeElement).toBe(status);
   } else {
     expect(document.activeElement).toBe(row(next));

@@ -8,9 +8,10 @@ import {PagingError, ScrollMore} from "./scroll-more";
 import type {Member, Message, QuestionBatchPage, RoomSnapshot} from "./types";
 import {MentionMarkdown,MentionPreview} from "./mentions";
 import type {RoomController} from "./state";
-import {Alert, Badge, Button, ListRow, Time, TruncatedText, usePhone} from "./ui";
+import {Alert, Badge, Button, Time, usePhone} from "./ui";
+import {Icon} from "./icons";
 import {failureShown} from "./failure";
-import {joinFirstPage, slideShift, trimFarEnd} from "./first-page-merge";
+import {joinFirstPage, scrollParent, slideShift, trimFarEnd} from "./first-page-merge";
 import {t, useT} from "./i18n";
 import {say, type Text} from "./words";
 
@@ -127,15 +128,14 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Text>();
   const [notice, setNotice] = useState<string>();
-  const [selected, setSelected] = useState<Message>();
+  // The one open row. Its message is kept so the row stays put when a read no longer lists it.
+  const [openID, setOpenID] = useState<string>();
+  const held = useRef<Message>(undefined);
+  const anchor = useRef<{id: string; top: number}>(undefined);
   const current = useRef<Results>(undefined);
   const latest = useRef(0);
-  const back = useRef<string>(undefined);
-  const dismissedAt = useRef<number>(undefined);
-  const selectedID = useRef<string>(undefined);
-  useLayoutEffect(() => { selectedID.current = selected?.id; }, [selected?.id]);
-  const listStatus = useRef<HTMLParagraphElement>(null);
-  const detailHeading = useRef<HTMLHeadingElement>(null);
+  const closedAt = useRef<number>(undefined);
+  const status = useRef<HTMLParagraphElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
   const slid = useRef<{scroller: HTMLElement; shift: number}>(undefined);
   const headDropped = useRef(false);
@@ -144,7 +144,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   useLayoutEffect(() => { const slide = slid.current; slid.current = undefined; if (slide) slide.scroller.scrollTop -= slide.shift; }, [results]);
   const viewerID = snapshot.caller.member_id ?? "";
   const windowOwner=useRef(Symbol("questions"));
-  useEffect(()=>{controller.retainMessageWindow(windowOwner.current,[...(results?.items??[]),...(selected?[selected]:[])]);},[controller,results,selected]);
+  useEffect(()=>{controller.retainMessageWindow(windowOwner.current,[...(results?.items??[]),...(openID&&held.current?[held.current]:[])]);},[controller,results,openID]);
   useEffect(()=>()=>controller.releaseMessageWindow(windowOwner.current),[controller]);
 
   const pageOf = (page: QuestionBatchPage): Results => ({items: page.items, next: tab === "answered" ? page.next_before_sequence ?? 0 : page.next_after_sequence ?? 0, hasMore: page.has_more, total: page.total ?? 0});
@@ -178,31 +178,44 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   useEffect(() => {
     const fresh = started.current?.tab !== tab || started.current?.controller !== controller;
     started.current = {tab, controller};
+    if (fresh) { held.current = undefined; setOpenID(undefined); }
     void run(fresh ? "first" : "refresh");
     // A newer read owns the list; an older page still in flight is dropped.
     return () => { latest.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revision, tab, controller]);
-  useEffect(() => { if (selected) detailHeading.current?.focus(); }, [selected?.id]);
-  useEffect(() => {
-    if (selected || !back.current) return;
-    const id = back.current; back.current = undefined;
-    listRef.current?.querySelector<HTMLElement>(`[data-question-id="${CSS.escape(id)}"] .ui-list-primary`)?.focus();
-  }, [selected, results]);
 
+  // Opening a row closes the one before it: the activated header keeps its place, and the panel is brought into view.
+  useLayoutEffect(() => {
+    const at = anchor.current; anchor.current = undefined;
+    if (!at || openID !== at.id) return;
+    const row = listRef.current?.querySelector(`[data-question-id="${CSS.escape(at.id)}"]`);
+    const header = row?.querySelector<HTMLElement>(".question-row-header");
+    const scroller = scrollParent(listRef.current);
+    if (!header || !scroller) return;
+    const moved = header.getBoundingClientRect().top - at.top;
+    if (Math.abs(moved) >= 0.5) scroller.scrollTop += moved;
+    const panel = row?.querySelector<HTMLElement>(".question-row-panel");
+    if (!panel) return;
+    const view = scroller.getBoundingClientRect();
+    const below = panel.getBoundingClientRect().bottom - view.bottom;
+    if (below > 0) scroller.scrollTop += Math.min(below, Math.max(0, header.getBoundingClientRect().top - view.top));
+  }, [openID]);
+
+  // After the person's own submit or dismissal the row has left: focus goes to the next header, the previous one, or the status line.
   useEffect(() => {
-    if (selected || dismissedAt.current === undefined) return;
-    const sequence = dismissedAt.current;
-    const rows = (results?.items ?? []).filter((item) => controller.currentQuestion(item).question_batch?.state === "open");
+    if (openID || closedAt.current === undefined) return;
+    const sequence = closedAt.current;
+    const rows = (results?.items ?? []).map((item) => controller.currentQuestion(item)).filter((item) => item.question_batch?.state === "open");
     const next = rows.find((item) => item.accepted_sequence > sequence) ?? rows.at(-1);
     const target = next
-      ? listRef.current?.querySelector<HTMLElement>(`[data-question-id="${CSS.escape(next.id)}"] .ui-list-primary`)
-      : listStatus.current;
+      ? listRef.current?.querySelector<HTMLElement>(`[data-question-id="${CSS.escape(next.id)}"] .question-row-header`)
+      : status.current;
     if (target) {
-      dismissedAt.current = undefined;
+      closedAt.current = undefined;
       target.focus();
     }
-  }, [selected, results, controller, revision]);
+  }, [openID, results, controller, revision]);
 
   const name = (id: string) => memberByID.get(id)?.display_name ?? id;
   const channelName = (id: string) => snapshot.channels.find((channel) => channel.id === id)?.name;
@@ -210,57 +223,41 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
     const channel = snapshot.channels.find((item) => item.id === id);
     return Boolean(channel && (channel.status === "archived" || channel.archived_at));
   };
-  const detailOpen = useOpenFailure(selected?.id ?? "");
-  // A message that is gone leaves the list; the reader returns to it with a notice.
+  const close = () => { held.current = undefined; setOpenID(undefined); };
+  // A message that is gone leaves the list with a notice.
   const gone = (message: Message) => {
     goneIDs.current.add(message.id);
     if (current.current) { current.current = {...current.current, items: current.current.items.filter(item => item.id !== message.id)}; setResults(current.current); }
-    setSelected(undefined); setNotice(t("questionsView.gone"));
+    close(); setNotice(t("questionsView.gone"));
+  };
+  // The person closed the set from its open row: it leaves, with a confirmation.
+  const finished = (message: Message, text: string) => {
+    if (openID !== message.id) return;
+    closedAt.current = message.accepted_sequence;
+    close(); setNotice(text);
+  };
+  const toggle = (message: Message, header: HTMLElement) => {
+    setNotice(undefined);
+    if (openID === message.id) { close(); return; }
+    anchor.current = {id: message.id, top: header.getBoundingClientRect().top};
+    held.current = message; setOpenID(message.id);
   };
   const switchTab = (next: Tab) => {
     if (next === tab) return;
     setNotice(undefined);
-    dismissedAt.current = undefined;
-    current.current = undefined; setResults(undefined); setSelected(undefined); setTab(next);
+    closedAt.current = undefined;
+    current.current = undefined; setResults(undefined); close(); setTab(next);
   };
 
-  if (selected) {
-    const message = controller.currentQuestion(selected);
-    const asker = memberByID.get(message.sender_member_id);
-    return <section className="questions-view question-detail messages-region" aria-labelledby="question-detail-heading">
-      {headingControls ? createPortal(<span className="question-detail-heading-spacer" aria-hidden="true" />, headingControls) : null}
-      <div className="question-detail-bar">
-        <Button variant="link" type="button" className="question-link" onClick={() => { back.current = selected.id; setSelected(undefined); }}>{t("questionsView.all")}</Button>
-      </div>
-      <article className="question-detail-card">
-        <header className="question-detail-head">
-          <Avatar memberID={message.sender_member_id} size={24} />
-          <h3 id="question-detail-heading" ref={detailHeading} tabIndex={-1} className="question-detail-heading">
-            <bdi dir="auto">{name(message.sender_member_id)}</bdi>{asker?.membership === "dismissed" && <span className="question-inactive"> · {t("questionsView.inactive")}</span>}</h3>
-          <p className="question-detail-meta"><span dir="auto"># {channelName(message.channel_id) ?? t("questionsView.deletedChannel")}</span> · <Time value={message.created_at} /></p>
-          <div className="question-detail-open">
-            <Button variant="link" type="button" className="question-link" onClick={() => { setNotice(undefined); detailOpen.run(async () => { if (await open(message) === false) gone(message); }); }}>{t("questionsView.openMessage")}</Button>
-            {detailOpen.failed && <span className="question-open-failure">{detailOpen.retry}</span>}
-          </div>
-        </header>
-        {controller.questionGone(message.id) ? <p className="question-notice result-failure" role="status">{t("questionsView.deleted")}</p> : <>
-          <ClampedMessage key={message.id}>{message.mentions?.length?<MentionMarkdown message={message} members={memberByID} channels={snapshot.channels} selfID={viewerID} controller={controller as RoomController} onChannel={onChannel}/>:message.content.text}</ClampedMessage>
-          <div className="question-detail-questions">
-            <QuestionForm message={message} viewerID={viewerID} channelArchived={archived(message.channel_id)} names={name} controller={controller}
-              store={store} variant="detail" openMessage={openMessage} onDismissed={() => {
-                if (selectedID.current !== message.id) return;
-                dismissedAt.current = message.accepted_sequence;
-                setSelected(undefined);
-              }} />
-          </div>
-        </>}
-      </article>
-    </section>;
-  }
-
-  const items = results?.items.map((item) => controller.currentQuestion(item))
-    // The open list follows terminal truth at once, before its next read.
-    .filter((item) => tab !== "open" || item.question_batch?.state === "open");
+  const listed = results?.items.map((item) => controller.currentQuestion(item))
+    // The open list follows terminal truth at once, before its next read; the open row stays until it closes.
+    .filter((item) => tab !== "open" || item.question_batch?.state === "open" || item.id === openID);
+  // A row no read lists any more keeps its place by sequence until it closes.
+  const keptRow = openID && held.current?.id === openID && listed && !listed.some((item) => item.id === openID) ? controller.currentQuestion(held.current) : undefined;
+  const items = keptRow && listed ? (() => {
+    const at = listed.findIndex((item) => tab === "answered" ? item.accepted_sequence < keptRow.accepted_sequence : item.accepted_sequence > keptRow.accepted_sequence);
+    return at < 0 ? [...listed, keptRow] : [...listed.slice(0, at), keptRow, ...listed.slice(at)];
+  })() : listed;
   const controls = <div className="segmented" role="group" aria-label={questionsSwitchName(phone)}>
       <Button variant={tab === "open" ? "default" : "outline"} size="sm" type="button" aria-pressed={tab === "open"} onClick={() => switchTab("open")}>{t("questionsView.needsAnswer")}
         {tab === "open" && (results?.total ?? 0) > 0 && <Badge className="question-count-badge" count tone="accent" aria-label={t("questionsView.waiting", {count: results!.total})}>{results!.total}</Badge>}</Button>
@@ -268,19 +265,75 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
     </div>;
   return <section className="questions-view messages-region" aria-label={t("questionsView.title")} aria-busy={busy}>
     {headingControls === undefined ? controls : headingControls ? createPortal(controls, headingControls) : null}
-    {notice && <p className="question-notice result-failure" role="alert"><span>{notice}</span></p>}
-    {items?.length === 0 && !error && <p className="empty" role="status" ref={listStatus} tabIndex={-1}>{tab === "open" ? t("questionsView.noneOpen") : t("questionsView.noneAnswered")}</p>}
-    {items && items.length > 0 && <ol className="question-rows ui-list" ref={listRef}>
+    {notice && <p className="question-status" role="status" ref={status} tabIndex={-1}>{notice}</p>}
+    {items?.length === 0 && !error && <p className="empty" role="status">{tab === "open" ? t("questionsView.noneOpen") : t("questionsView.noneAnswered")}</p>}
+    {items && items.length > 0 && <ol className="question-rows" ref={listRef}>
       {items.map((message) => {
         const asker = memberByID.get(message.sender_member_id);
-        const body=message.mentions?.length?<MentionPreview interactive={false} message={message} limit={120} members={memberByID} channels={snapshot.channels} selfID={viewerID} controller={controller as RoomController} onChannel={onChannel}/>:excerpt(message);
-        return <ListRow key={message.id} className="question-row" dataAttributes={{"data-question-id":message.id}} media={<Avatar memberID={message.sender_member_id} size={24}/>} title={name(message.sender_member_id)}
-          meta={<>{asker?.membership === "dismissed"&&<span>{t("questionsView.inactive")}</span>}<TruncatedText text={`# ${channelName(message.channel_id)??t("questionsView.deletedChannel")}`}/></>}
-          time={<Time value={message.created_at}/>} summary={excerpt(message)} body={body} footer={questionCount(message.question_batch?.questions.length??0)} onActivate={()=>setSelected(message)}/>;
+        const isOpen = message.id === openID;
+        const preview = message.mentions?.length ? <MentionPreview interactive={false} message={message} limit={120} members={memberByID} channels={snapshot.channels} selfID={viewerID} controller={controller as RoomController} onChannel={onChannel}/> : excerpt(message);
+        return <QuestionRow key={message.id} message={message} asker={name(message.sender_member_id)} inactive={asker?.membership === "dismissed"}
+          channel={`# ${channelName(message.channel_id) ?? t("questionsView.deletedChannel")}`} preview={preview} open={isOpen} onToggle={toggle}>
+          <QuestionPanel message={message} viewerID={viewerID} archived={archived(message.channel_id)} names={name} controller={controller} store={store}
+            members={memberByID} channels={snapshot.channels} open={open} openMessage={openMessage} onChannel={onChannel} onGone={gone}
+            onAnswered={() => finished(message, t("questionsView.answersSent", {asker: name(message.sender_member_id)}))}
+            onDismissed={() => finished(message, t("questionsView.dismissed", {asker: name(message.sender_member_id)}))} />
+        </QuestionRow>;
       })}
     </ol>}
     {error ? <Alert tone="error" title={t("questionsView.loadFailed")} detail={say(error)} action={{label:t("questionsView.retry"),onClick:()=>void run(results ? "refresh" : "first")}} />
       : results?.hasMore && <ScrollMore cursor={results.next} enabled={!busy} load={() => void run("more")} label={busy ? t("questionsView.loading") : t("questionsView.more")} />}
     {!results && !error && <p className="empty" role="status">{t("questionsView.loading")}</p>}
   </section>;
+}
+
+/** One set: a two-line header that opens and closes its panel in place. The panel is built only while open. */
+function QuestionRow({message, asker, inactive, channel, preview, open, onToggle, children}: {
+  message: Message; asker: string; inactive: boolean; channel: string; preview: ReactNode; open: boolean;
+  onToggle: (message: Message, header: HTMLElement) => void; children: ReactNode;
+}) {
+  const t = useT();
+  const id = useId();
+  return <li className="question-row" data-question-id={message.id} data-open={open || undefined}>
+    <button type="button" className="question-row-header" id={`${id}-header`} aria-expanded={open} aria-controls={`${id}-panel`}
+      onClick={(event) => onToggle(message, event.currentTarget)}>
+      <Avatar memberID={message.sender_member_id} size={24} />
+      <span className="question-row-line">
+        <bdi className="question-row-name" dir="auto">{asker}</bdi>
+        <span className="question-row-meta">
+          <span className="question-row-channel" dir="auto">{channel}</span>
+          {inactive && <span className="question-row-fact"> · {t("questionsView.inactive")}</span>}
+          <span className="question-row-fact"> · {questionCount(message.question_batch?.questions.length ?? 0)}</span>
+        </span>
+      </span>
+      <span className="question-row-time"><Time value={message.created_at} /></span>
+      <span className="question-row-chevron" aria-hidden="true"><Icon name={open ? "caret-down" : "chevronRight"} /></span>
+      {!open && <span className="question-row-excerpt" dir="auto">{preview}</span>}
+    </button>
+    {open && <div className="question-row-panel" role="region" id={`${id}-panel`} aria-labelledby={`${id}-header`}>{children}</div>}
+  </li>;
+}
+
+/** An open row's contents: the way to the message, the asker's message, and the answer form. */
+function QuestionPanel({message, viewerID, archived, names, controller, store, members, channels, open, openMessage, onChannel, onGone, onAnswered, onDismissed}: {
+  message: Message; viewerID: string; archived: boolean; names: (id: string) => string; controller: QuestionsController; store: QuestionStore;
+  members: Map<string, Member>; channels: RoomSnapshot["channels"];
+  open: (message: Message) => Promise<boolean | undefined>; openMessage: (messageID: string, channelID: string) => unknown; onChannel?: (id: string) => void;
+  onGone: (message: Message) => void; onAnswered: () => void; onDismissed: () => void;
+}) {
+  const t = useT();
+  const opening = useOpenFailure(message.id);
+  return <>
+    <div className="question-detail-open">
+      <Button variant="link" type="button" className="question-link" onClick={() => opening.run(async () => { if (await open(message) === false) onGone(message); })}>{t("questionsView.openMessage")}</Button>
+      {opening.failed && <span className="question-open-failure">{opening.retry}</span>}
+    </div>
+    {controller.questionGone(message.id) ? <p className="question-notice result-failure" role="status">{t("questionsView.deleted")}</p> : <>
+      <ClampedMessage key={message.id}>{message.mentions?.length ? <MentionMarkdown message={message} members={members} channels={channels} selfID={viewerID} controller={controller as RoomController} onChannel={onChannel}/> : message.content.text}</ClampedMessage>
+      <div className="question-detail-questions">
+        <QuestionForm message={message} viewerID={viewerID} channelArchived={archived} names={names} controller={controller}
+          store={store} variant="detail" openMessage={openMessage} onAnswered={onAnswered} onDismissed={onDismissed} />
+      </div>
+    </>}
+  </>;
 }

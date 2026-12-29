@@ -1290,7 +1290,6 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 .plugin-source h3 { font-size: var(--text-base); line-height: var(--leading-base); }
 
 /* remaining list and detail surfaces use the shared page rhythm. */
-.question-detail-heading-spacer { display: block; width: 0; height: var(--control-height); }
 .banner-search .search-results { margin-bottom: 0; gap: 0; }
 .details-panel section.attachment-list { margin-block-start: 0; }
 .runtime-group-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
