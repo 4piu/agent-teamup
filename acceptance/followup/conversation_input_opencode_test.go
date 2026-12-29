@@ -13,18 +13,15 @@ import (
 )
 
 // Typing into a managed OpenCode conversation through the real session manager
-// host and the real OpenCode server behind the recording relay. A typed command
-// is answered by the relay (intercept-command) and a turn's end can be withheld
-// (hold-succeeded), so no command runs and no model is called.
+// host and the real OpenCode server behind the recording relay, which records every
+// write and can withhold a turn's end (hold-succeeded). The commands run for real
+// against the loopback model stub.
 //
 // Run: FU_BINARY=<core> FU_EXPECTED_SHA256=<sha> FU_SCRATCH=/tmp/tf \
 //   go test -tags 'acceptance managedagents' -count=1 -timeout 30m -run '^TestConversationInputManagedOpenCode' -v ./acceptance/followup
 
 func TestConversationInputManagedOpenCode(t *testing.T) {
 	r := hostfixOpenCodeRoom(t)
-	if err := os.WriteFile(filepath.Join(r.wrapper, "intercept-command"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	// A command of the user's own config the app lists by its file's description:
 	// the host starts the app without its project config.
 	config := ""
@@ -94,22 +91,6 @@ func TestConversationInputManagedOpenCode(t *testing.T) {
 		t.Errorf("OpenCode's own /init is listed: %+v", list)
 	}
 
-	// An unlisted command is refused and reaches nothing.
-	ciRefusal(t, "an unlisted command", send("oc-command-2", "/nosuch"), http.StatusUnprocessableEntity, "worker_refused", "OpenCode doesn't run /nosuch from here.")
-	if n := len(typedCommands(r.wrapper)); n != 0 {
-		t.Errorf("a refused command reaches nothing: the command route was called %d times", n)
-	}
-
-	// Plain text is one prompt to the app's session, once per key.
-	prompts := func(contains string) int {
-		n := 0
-		for _, rec := range gateRecords(r.wrapper) {
-			if rec.str("event") == "request" && strings.HasSuffix(rec.str("path"), "/prompt") && strings.Contains(rec.str("body"), contains) {
-				n++
-			}
-		}
-		return n
-	}
 	ended := func() int {
 		n := 0
 		for _, rec := range gateRecords(r.wrapper) {
@@ -119,38 +100,7 @@ func TestConversationInputManagedOpenCode(t *testing.T) {
 		}
 		return n
 	}
-	if res := send("oc-plain-1", "typed hello opencode"); res.Status != http.StatusOK || ciCompact(string(res.Body)) != `{"outcome":"sent","reply":null}` {
-		t.Fatalf("plain text answers sent: %d %s", res.Status, res.Body)
-	}
-	r.f.waitFor(30*time.Second, func() bool { return prompts("typed hello opencode") == 1 }, "the app to get the typed text")
-	send("oc-plain-1", "typed hello opencode")
-	r.f.waitFor(30*time.Second, func() bool { return ended() == 1 }, "the typed text's turn to end")
-	r.waitIdle(m, 60*time.Second)
-	if n := prompts("typed hello opencode"); n != 1 {
-		t.Errorf("one key is one prompt, the app got %d", n)
-	}
-
-	// A turn is open (its end is withheld): text is refused and nothing reaches the app.
-	if err := os.WriteFile(filepath.Join(r.wrapper, "hold-succeeded"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	r.f.waitFor(30*time.Second, func() bool { return ended() == 1 }, "no other turn running")
-	res, settled, _ := ciSettled(t, func(key string) apiResult { return send(key, "keep going") }, "oc-long", "OpenCode")
-	t.Logf("OpenCode took input again %s after the worker read idle", settled)
-	if res.Status != http.StatusOK {
-		t.Fatalf("starting a long turn: %d %s", res.Status, res.Body)
-	}
-	r.f.waitFor(30*time.Second, func() bool { return prompts("keep going") == 1 }, "the long turn's prompt")
-	ciRefusal(t, "text while a turn runs", send("oc-busy-1", "typed while busy"), http.StatusUnprocessableEntity, "worker_refused", "OpenCode is busy.")
-	time.Sleep(time.Second)
-	if n := prompts("typed while busy"); n != 0 {
-		t.Errorf("a refused send writes nothing to the app: %d prompts", n)
-	}
-	_ = os.Remove(filepath.Join(r.wrapper, "hold-succeeded"))
-	r.waitIdle(m, 60*time.Second)
-
-	// Last, because the relay answers the command itself and the app never reports a turn for it:
-	// a listed command goes through the app's command route.
+	// A listed command goes through the app's command route and runs to its end.
 	if res := send("oc-command-1", "/typed-probe some args"); res.Status != http.StatusOK || !strings.Contains(string(res.Body), `"sent"`) {
 		t.Fatalf("a listed command answers sent: %d %s", res.Status, res.Body)
 	}
@@ -169,6 +119,54 @@ func TestConversationInputManagedOpenCode(t *testing.T) {
 	if posted["name"] != "typed-probe" || posted["text"] != "some args" || posted["delivery"] != "queue" || len(posted) != 3 {
 		t.Errorf("the command is posted as {name, text, delivery: queue}: %s", body)
 	}
+	r.f.waitFor(60*time.Second, func() bool { return ended() == 1 }, "the command's turn to end")
+	r.waitIdle(m, 60*time.Second)
+
+	// An unlisted command is refused and reaches nothing.
+	ciRefusal(t, "an unlisted command", send("oc-command-2", "/nosuch"), http.StatusUnprocessableEntity, "worker_refused", "OpenCode doesn't run /nosuch from here.")
+	if n := len(typedCommands(r.wrapper)); n != 1 {
+		t.Errorf("a refused command reaches nothing: the command route was called %d times, want only the listed command's 1", n)
+	}
+
+	// Plain text is one prompt to the app's session, once per key.
+	prompts := func(contains string) int {
+		n := 0
+		for _, rec := range gateRecords(r.wrapper) {
+			if rec.str("event") == "request" && strings.HasSuffix(rec.str("path"), "/prompt") && strings.Contains(rec.str("body"), contains) {
+				n++
+			}
+		}
+		return n
+	}
+	if res := send("oc-plain-1", "typed hello opencode"); res.Status != http.StatusOK || ciCompact(string(res.Body)) != `{"outcome":"sent","reply":null}` {
+		t.Fatalf("plain text answers sent: %d %s", res.Status, res.Body)
+	}
+	r.f.waitFor(30*time.Second, func() bool { return prompts("typed hello opencode") == 1 }, "the app to get the typed text")
+	send("oc-plain-1", "typed hello opencode")
+	r.f.waitFor(30*time.Second, func() bool { return ended() == 2 }, "the typed text's turn to end")
+	r.waitIdle(m, 60*time.Second)
+	if n := prompts("typed hello opencode"); n != 1 {
+		t.Errorf("one key is one prompt, the app got %d", n)
+	}
+
+	// A turn is open (its end is withheld): text is refused and nothing reaches the app.
+	if err := os.WriteFile(filepath.Join(r.wrapper, "hold-succeeded"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.f.waitFor(30*time.Second, func() bool { return ended() == 2 }, "no other turn running")
+	res, settled, _ := ciSettled(t, func(key string) apiResult { return send(key, "keep going") }, "oc-long", "OpenCode")
+	t.Logf("OpenCode took input again %s after the worker read idle", settled)
+	if res.Status != http.StatusOK {
+		t.Fatalf("starting a long turn: %d %s", res.Status, res.Body)
+	}
+	r.f.waitFor(30*time.Second, func() bool { return prompts("keep going") == 1 }, "the long turn's prompt")
+	ciRefusal(t, "text while a turn runs", send("oc-busy-1", "typed while busy"), http.StatusUnprocessableEntity, "worker_refused", "OpenCode is busy.")
+	time.Sleep(time.Second)
+	if n := prompts("typed while busy"); n != 0 {
+		t.Errorf("a refused send writes nothing to the app: %d prompts", n)
+	}
+	_ = os.Remove(filepath.Join(r.wrapper, "hold-succeeded"))
+	r.waitIdle(m, 60*time.Second)
 }
 
 func typedCommands(dir string) []gateRecord {

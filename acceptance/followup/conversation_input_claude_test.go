@@ -186,4 +186,80 @@ func TestConversationInputManagedClaude(t *testing.T) {
 	if got := ciCount(t, db, "SELECT count(*) FROM messages"); got != messages {
 		t.Errorf("messages %d -> %d: typing writes no message", messages, got)
 	}
+
+	// Delivery isolation: typed input emitted no landing; a normal message still
+	// lands with its own receipt, and that is the only landing the connector traces.
+	h.f.waitFor(60*time.Second, func() bool { st, sub, _ := h.workerStates(c.MemberID); return st == "running" && sub == "idle" }, "the long turn to end")
+	var cfg struct {
+		Revision string `json:"revision"`
+	}
+	h.f.do(http.MethodGet, "/v1/config", h.owner, nil).decode(t, &cfg)
+	if put := h.f.do(http.MethodPut, "/v1/config/settings", h.owner, map[string]any{"expected_revision": cfg.Revision, "values": map[string]any{"normal_delay_ms": 0}}); put.Status != http.StatusOK {
+		t.Fatalf("fixture precondition: normal_delay_ms 0: %d %s", put.Status, put.Body)
+	}
+	landsBefore := h.landLines(c.MemberID)
+	if len(landsBefore) != 0 {
+		t.Errorf("typed input emitted landing frames to the connector: %v", landsBefore)
+	}
+	channel := h.f.channelID(h.owner)
+	mail := h.f.post(h.f.sender(), channel, c.MemberID, "a normal message after typing", nil)
+	h.f.waitFor(60*time.Second, func() bool { return h.seenBy(mail.ID, c.MemberID) }, "the normal message to get its receipt from the worker")
+	h.f.waitFor(30*time.Second, func() bool { return len(h.landLines(c.MemberID)) > 0 }, "the normal message's landing in the connector trace")
+	started := 0
+	for _, line := range h.landLines(c.MemberID) {
+		if strings.Contains(line, " land_started ") {
+			started++
+		}
+	}
+	if started != 1 {
+		t.Errorf("the connector traces one landing, for the normal message: %v", h.landLines(c.MemberID))
+	}
+}
+
+func (h *managedRealHost) workerStates(member string) (state, sub string, doc map[string]json.RawMessage) {
+	var m struct {
+		Worker map[string]json.RawMessage `json:"worker"`
+	}
+	h.f.do(http.MethodGet, "/v1/members/"+member, h.owner, nil).decode(h.f.t, &m)
+	_ = json.Unmarshal(m.Worker["state"], &state)
+	_ = json.Unmarshal(m.Worker["sub_state"], &sub)
+	return state, sub, m.Worker
+}
+
+// landLines are the connector trace's landing lines of one worker.
+func (h *managedRealHost) landLines(member string) []string {
+	raw, _ := os.ReadFile(filepath.Join(h.f.teamup(), "logs", "connectors", member+".trace"))
+	var out []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.Contains(line, " land_") {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+// seenBy reports whether the member has seen the message.
+func (h *managedRealHost) seenBy(messageID, member string) bool {
+	res := h.f.do(http.MethodGet, "/v1/messages/"+messageID, h.owner, nil)
+	var doc struct {
+		ReadState []struct {
+			MemberID string  `json:"member_id"`
+			SeenAt   *string `json:"seen_at"`
+		} `json:"read_state"`
+		Message struct {
+			ReadState []struct {
+				MemberID string  `json:"member_id"`
+				SeenAt   *string `json:"seen_at"`
+			} `json:"read_state"`
+		} `json:"message"`
+	}
+	if res.Status != http.StatusOK || json.Unmarshal(res.Body, &doc) != nil {
+		return false
+	}
+	for _, s := range append(doc.ReadState, doc.Message.ReadState...) {
+		if s.MemberID == member && s.SeenAt != nil {
+			return true
+		}
+	}
+	return false
 }

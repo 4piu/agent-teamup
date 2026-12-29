@@ -176,14 +176,13 @@ func TestConversationInputRefusals(t *testing.T) {
 		details["limit"] != float64(16384) || details["size"] != float64(16385) {
 		t.Errorf("one byte over max_message_bytes: want 400 invalid_request with setting, limit 16384, size 16385; got %d %s", over.Status, over.Body)
 	}
-	if exact := send("exact-1", strings.Repeat("x", 16384)); exact.Status == http.StatusBadRequest {
-		t.Errorf("text of exactly max_message_bytes is not too large: %d %s", exact.Status, exact.Body)
-	}
 
 	// The worker isn't running.
 	const notRunning = "typing-worker isn't running. Start it to send it a message."
 	expectRefusal(t, "send to a worker that isn't running", send("idle-1", "hi"), http.StatusConflict, "worker_not_running", notRunning)
 	expectRefusal(t, "commands of a worker that isn't running", list(c.MemberID), http.StatusConflict, "worker_not_running", notRunning)
+	// Text of exactly max_message_bytes passes the size check and meets the next one.
+	expectRefusal(t, "text of exactly max_message_bytes", send("exact-1", strings.Repeat("x", 16384)), http.StatusConflict, "worker_not_running", notRunning)
 
 	// A running worker whose host has gone: host_not_connected.
 	r.reportRunning(r.host, c.MemberID)
