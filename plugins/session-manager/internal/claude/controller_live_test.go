@@ -192,7 +192,7 @@ func TestLiveExactResume(t *testing.T) {
 	}
 	workspace := privateDir(t)
 	t.Cleanup(func() {
-		command := exec.Command(binary, "project", "purge", "--yes", workspace)
+		command := exec.Command(binary, "purge", "--yes", workspace)
 		if output, purgeErr := command.CombinedOutput(); purgeErr != nil {
 			t.Errorf("purge disposable Claude project: %v (%s)", purgeErr, output)
 		}
@@ -274,7 +274,7 @@ func TestLiveExactResumeAfterWorkspaceMove(t *testing.T) {
 			}
 			t.Cleanup(func() {
 				for _, directory := range []string{before, after} {
-					command := exec.Command(binary, "project", "purge", "--yes", directory)
+					command := exec.Command(binary, "purge", "--yes", directory)
 					if output, purgeErr := command.CombinedOutput(); purgeErr != nil && !strings.Contains(string(output), "No Claude Code project state found") {
 						t.Errorf("purge disposable Claude project %q: %v (%s)", directory, purgeErr, output)
 					}

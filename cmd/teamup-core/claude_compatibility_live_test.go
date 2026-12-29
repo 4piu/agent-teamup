@@ -57,7 +57,7 @@ func TestLiveClaudeTmuxCompatibilityDelivery(t *testing.T) {
 		kill := exec.Command(tmuxBinary, "-L", serverName, "kill-server")
 		kill.Env = claudeEnvironment
 		_, _ = kill.CombinedOutput()
-		purge := exec.Command(claudeBinary, "project", "purge", "--yes", projectPath)
+		purge := exec.Command(claudeBinary, "purge", "--yes", projectPath)
 		purge.Env = claudeEnvironment
 		_, _ = purge.CombinedOutput()
 	})

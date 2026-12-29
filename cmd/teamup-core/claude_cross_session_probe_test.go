@@ -86,7 +86,7 @@ func TestProbeClaudeDirectCrossSessionSocketReceipt(t *testing.T) {
 		remove := exec.Command(claudeBinary, "rm", handle)
 		remove.Env = claudeEnvironment
 		_, _ = remove.CombinedOutput()
-		purge := exec.Command(claudeBinary, "project", "purge", "--yes", root)
+		purge := exec.Command(claudeBinary, "purge", "--yes", root)
 		purge.Env = claudeEnvironment
 		_, _ = purge.CombinedOutput()
 	})

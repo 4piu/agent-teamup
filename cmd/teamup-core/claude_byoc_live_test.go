@@ -28,7 +28,7 @@ func TestLiveClaudeBYOCRoundTripAndResume(t *testing.T) {
 	t.Cleanup(func() {
 		cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancelCleanup()
-		purge := exec.CommandContext(cleanupCtx, claudeBinary, "project", "purge", "--yes", projectPath)
+		purge := exec.CommandContext(cleanupCtx, claudeBinary, "purge", "--yes", projectPath)
 		purge.Env = claudeEnvironment
 		if purgeErr := purge.Run(); purgeErr != nil {
 			retained := harness.root + ".cleanup-failed"
@@ -41,6 +41,7 @@ func TestLiveClaudeBYOCRoundTripAndResume(t *testing.T) {
 	})
 	harness.deferDown(t, projectPath)
 	installClaudeConnector(t, harness, projectPath)
+	harness.mustRun(t, projectPath, "server", "ensure")
 
 	// Teamup's own records are the oracle; model text is checked last.
 	initial, err := decodeLiveRoster(

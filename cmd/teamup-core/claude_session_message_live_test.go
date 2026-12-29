@@ -67,7 +67,7 @@ func TestLiveClaudeNativeSessionMessageDelivery(t *testing.T) {
 	var handle string
 	launchAttempted := false
 	t.Cleanup(func() {
-		commands := [][]string{{"project", "purge", "--yes", projectPath}}
+		commands := [][]string{{"purge", "--yes", projectPath}}
 		if handle != "" {
 			commands = append([][]string{{"stop", handle}, {"rm", handle}}, commands...)
 		}
