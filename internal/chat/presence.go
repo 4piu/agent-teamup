@@ -197,7 +197,7 @@ func (r *Repository) lookupSessionLocked(ctx context.Context, credential session
 	}
 	if err := r.validateDurableSessionLocked(ctx, snapshot); err != nil {
 		if revoked, revokeErr := r.sessions.RevokeID(snapshot.ID); revokeErr == nil {
-			r.agentSessions.ended(revoked, endedByFence)
+			r.agentSessions.ended(revoked, endedByRevokedAccess)
 			r.pendingTerminals[revoked.ID] = revoked
 			if persistErr := r.flushPendingTerminals(ctx); persistErr != nil {
 				r.live.cancelSession(snapshot.ID)

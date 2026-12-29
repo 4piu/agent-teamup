@@ -172,7 +172,7 @@ func (r *Repository) Heartbeat(ctx context.Context, credential session.Credentia
 		var revoked session.Session
 		var revokeErr error
 		if revoked, revokeErr = r.sessions.Revoke(credential); revokeErr == nil {
-			r.agentSessions.ended(revoked, endedByFence)
+			r.agentSessions.ended(revoked, endedByRevokedAccess)
 			r.pendingTerminals[revoked.ID] = revoked
 			_ = r.flushPendingTerminals(ctx)
 		}

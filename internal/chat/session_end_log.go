@@ -106,11 +106,11 @@ func (l *agentSessionLog) flush(force bool) {
 }
 
 const (
-	endedByConnector = "its connector closed it"
-	endedByLease     = "its lease expired"
-	endedByNewer     = "a new connection replaced it"
-	endedByDismissal = "the member was dismissed"
-	endedByLeaving   = "the member left"
-	endedByShutdown  = "the room stopped"
-	endedByFence     = "its access was revoked"
+	endedByConnector     = "its connector closed it"
+	endedByLease         = "its lease expired"
+	endedByNewer         = "a new connection replaced it"
+	endedByDismissal     = "the member was dismissed"
+	endedByLeaving       = "the member left"
+	endedByShutdown      = "the room stopped"
+	endedByRevokedAccess = "its access was revoked"
 )

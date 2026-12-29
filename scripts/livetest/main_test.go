@@ -3,10 +3,13 @@ package main
 import (
 	"bytes"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -28,19 +31,97 @@ func manifestRows(t *testing.T) []row {
 	return rows
 }
 
-func isHarnessGate(key string) bool {
-	if _, skip := nonHarnessGates[key]; skip {
-		return false
-	}
-	return strings.HasPrefix(key, "TEAMUP_RUN_") || strings.HasSuffix(key, "_LIVE")
+func TestMain(m *testing.M) {
+	testenv.ScrubHostHarness()
+	os.Exit(m.Run())
 }
 
-var (
-	testFuncPattern = regexp.MustCompile(`(?m)^func (Test[A-Za-z0-9_]*)\(t \*testing\.T\)`)
-	getenvLiteral   = regexp.MustCompile(`Getenv\("(TEAMUP_[A-Z0-9_]+)"\)`)
-	getenvConstant  = regexp.MustCompile(`Getenv\(([a-zA-Z][A-Za-z0-9]*)\)`)
-	stringConstant  = regexp.MustCompile(`(?m)^(?:const )?\s*([a-zA-Z][A-Za-z0-9]*)\s*=\s*"(TEAMUP_[A-Z0-9_]+)"`)
-)
+func liveGatesInTestFile(path string, source any) (map[string]string, error) {
+	file, err := parser.ParseFile(token.NewFileSet(), path, source, 0)
+	if err != nil {
+		return nil, err
+	}
+	gates := map[string]string{}
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || !strings.HasPrefix(fn.Name.Name, "Test") || fn.Body == nil || fn.Type.Params.NumFields() != 1 {
+			continue
+		}
+		pointer, ok := fn.Type.Params.List[0].Type.(*ast.StarExpr)
+		if !ok {
+			continue
+		}
+		selector, ok := pointer.X.(*ast.SelectorExpr)
+		if !ok || selector.Sel.Name != "T" {
+			continue
+		}
+		for node := range ast.Preorder(fn.Body) {
+			var key string
+			switch node := node.(type) {
+			case *ast.BasicLit:
+				key = harnessGateLiteral(node)
+			case *ast.CallExpr:
+				if name, ok := node.Fun.(*ast.SelectorExpr); ok && name.Sel.Name == "Getenv" && len(node.Args) == 1 {
+					key = namedHarnessGate(node.Args[0])
+				}
+			}
+			if key != "" {
+				gates[fn.Name.Name] = key
+				break
+			}
+		}
+	}
+	return gates, nil
+}
+
+func harnessGateLiteral(literal *ast.BasicLit) string {
+	if literal.Kind != token.STRING {
+		return ""
+	}
+	key, err := strconv.Unquote(literal.Value)
+	if _, excluded := nonHarnessGates[key]; err == nil && !excluded && liveGatePattern.MatchString(key) {
+		return key
+	}
+	return ""
+}
+
+func namedHarnessGate(arg ast.Expr) string {
+	id, ok := arg.(*ast.Ident)
+	if !ok || id.Obj == nil {
+		return ""
+	}
+	if spec, ok := id.Obj.Decl.(*ast.ValueSpec); ok {
+		for index, name := range spec.Names {
+			if name.Name == id.Name && index < len(spec.Values) {
+				if literal, ok := spec.Values[index].(*ast.BasicLit); ok {
+					return harnessGateLiteral(literal)
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func TestLiveGateScanIgnoresNonGateStringsAndComments(t *testing.T) {
+	gates, err := liveGatesInTestFile("fixture_test.go", `package fixture
+import "testing"
+
+func TestOrdinary(t *testing.T) {
+	t.Log("TEAMUP_EXAMPLE_LIVE_MODEL", "IS_LIVE", "TEAMUP_RUN_PLUGIN_RELEASE_CONFORMANCE")
+	// t.Log("TEAMUP_RUN_COMMENT_LIVE")
+}
+
+func helper(t *testing.T) {
+	t.Log("TEAMUP_RUN_HELPER_LIVE")
+}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gates) != 0 {
+		t.Fatalf("found unexpected gates: %v", gates)
+	}
+}
 
 // Every live-gated test in the repository has exactly one manifest row, and
 // every row names a test function that exists in its package.
@@ -64,37 +145,13 @@ func TestManifestCoversEveryLiveGatedTest(t *testing.T) {
 		if !strings.HasSuffix(path, "_test.go") || strings.Contains(path, filepath.Join("scripts", "livetest")) {
 			return nil
 		}
-		data, err := os.ReadFile(path)
+		fileGates, err := liveGatesInTestFile(path, nil)
 		if err != nil {
 			return err
 		}
-		constants := map[string]string{}
-		for _, match := range stringConstant.FindAllStringSubmatch(string(data), -1) {
-			constants[match[1]] = match[2]
-		}
-		functions := testFuncPattern.FindAllStringSubmatchIndex(string(data), -1)
-		for index, match := range functions {
-			end := len(data)
-			if index+1 < len(functions) {
-				end = functions[index+1][0]
-			}
-			body, name := string(data[match[0]:end]), string(data[match[2]:match[3]])
-			var keys []string
-			for _, found := range getenvLiteral.FindAllStringSubmatch(body, -1) {
-				keys = append(keys, found[1])
-			}
-			for _, found := range getenvConstant.FindAllStringSubmatch(body, -1) {
-				if value, ok := constants[found[1]]; ok {
-					keys = append(keys, value)
-				}
-			}
-			for _, key := range keys {
-				if isHarnessGate(key) {
-					relative, _ := filepath.Rel(root, filepath.Dir(path))
-					gated[filepath.ToSlash(relative)+":"+name] = key
-					break
-				}
-			}
+		relative, _ := filepath.Rel(root, filepath.Dir(path))
+		for name, key := range fileGates {
+			gated[filepath.ToSlash(relative)+":"+name] = key
 		}
 		return nil
 	})
