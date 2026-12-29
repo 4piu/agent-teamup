@@ -8,7 +8,7 @@ import (
 )
 
 // A page of messages reads what each message carries (recipients, attachments,
-// receipts, reactions, question batches and their answers, mentions) with one
+// receipts, reactions, question batches and their answers, bookmarks, mentions) with one
 // statement per kind for the whole page, so the cost doesn't depend on how many
 // messages it holds. The message IDs travel as one JSON array
 // argument, so every statement's text is the same for every page size.
@@ -72,8 +72,8 @@ func loadMessagesByID(ctx context.Context, database queryer, viewer string, ids 
 	return messages, nil
 }
 
-// enrichMessagePage fills the lookups of every message on the page: six
-// statements in all, whatever the page holds.
+// enrichMessagePage fills the lookups of every message on the page with
+// a fixed number of statements.
 func enrichMessagePage(ctx context.Context, database queryer, viewer string, messages []Message) error {
 	if len(messages) == 0 {
 		return nil
@@ -102,6 +102,9 @@ func enrichMessagePage(ctx context.Context, database queryer, viewer string, mes
 		return err
 	}
 	if err := loadPageQuestionBatches(ctx, database, ids, byID); err != nil {
+		return err
+	}
+	if err := loadPageBookmarks(ctx, database, viewer, ids, byID); err != nil {
 		return err
 	}
 	return loadPageMentions(ctx, database, ids, byID)

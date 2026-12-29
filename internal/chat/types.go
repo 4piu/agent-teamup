@@ -338,6 +338,8 @@ type Message struct {
 	// ReadState has one item per recipient, in RecipientIDs order. It is nil
 	// for a message admitted before read tracking began ("not tracked").
 	ReadState []ReadState
+	// Bookmarked belongs to the member reading this message.
+	Bookmarked bool
 	// Attachments are the message's files in send order.
 	Attachments []Attachment
 	// SearchExcerpt is set only in search results.

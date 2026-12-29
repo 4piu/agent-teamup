@@ -534,10 +534,13 @@ type bridgeMessageCreateRequest struct {
 	ExternalActor      externalActorRequest `json:"external_actor"`
 }
 
-type messageDocument = messagewire.Message
+type messageDocument struct {
+	messagewire.Message
+	Bookmarked bool `json:"bookmarked"`
+}
 
 func messageToDocument(value chat.Message) messageDocument {
-	return value.Document()
+	return messageDocument{Message: value.Document(), Bookmarked: value.Bookmarked}
 }
 
 func (server *Server) createMessage(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {

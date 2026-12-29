@@ -233,8 +233,8 @@ func memberPageIDs(messages []Message) (string, []any, map[string]*Message) {
 	return strings.TrimSuffix(strings.Repeat("?,", len(messages)), ","), args, byID
 }
 
-// Six page-batched loads follow the six loadMessage enrichers. No loader can
-// remove or reorder an envelope, nor does the summary call any of them.
+// Enrichment fills the same fields as a single-message read without
+// removing or reordering any envelopes.
 func enrichMemberMessages(ctx context.Context, db queryer, viewer string, messages []Message) error {
 	if len(messages) == 0 {
 		return nil
@@ -250,7 +250,10 @@ func enrichMemberMessages(ctx context.Context, db queryer, viewer string, messag
 			if err != nil {
 				return err
 			}
-			return loadPageQuestionBatches(ctx, db, ids, byID)
+			if err := loadPageQuestionBatches(ctx, db, ids, byID); err != nil {
+				return err
+			}
+			return loadPageBookmarks(ctx, db, viewer, ids, byID)
 		},
 		loadMemberMentions,
 	}

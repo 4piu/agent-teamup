@@ -38,6 +38,7 @@ var public = map[string]Resource{
 	"member.session.detached":         {Type: "member", IDPrefix: "mem"},
 	"member.updated":                  {Type: "member", IDPrefix: "mem"},
 	"message.accepted":                {Type: "message", IDPrefix: "msg"},
+	"message.bookmark.updated":        {Type: "message", IDPrefix: "msg"},
 	"message.mentions.updated":        {Type: "message", IDPrefix: "msg"},
 	"message.question_batch.updated":  {Type: "message", IDPrefix: "msg"},
 	"message.reactions.updated":       {Type: "message", IDPrefix: "msg"},

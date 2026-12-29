@@ -87,7 +87,7 @@ WHEN e.event_type='channel.instructions.updated' THEN EXISTS(
  AND (viewer.kind='human' OR vc.is_global=1 OR EXISTS(SELECT 1 FROM channel_cohort_members cm WHERE cm.channel_id=vc.channel_id AND cm.member_id=?)))
 ELSE 1 END,
 EXISTS(SELECT 1 FROM message_recipients ar WHERE ar.message_id=e.affected_entity_id AND ar.recipient_member_id=?),
-(e.event_type<>'channel.deleted' AND EXISTS(SELECT 1 FROM channel_deletions cd WHERE
+(e.event_type NOT IN ('channel.deleted','message.bookmark.updated') AND EXISTS(SELECT 1 FROM channel_deletions cd WHERE
 (e.affected_entity_type='channel' AND e.affected_entity_id=cd.channel_id) OR
 (e.affected_entity_type='message' AND EXISTS(SELECT 1 FROM messages dm WHERE dm.message_id=e.affected_entity_id AND dm.channel_id=cd.channel_id))))
 FROM (
@@ -256,6 +256,8 @@ func projectPublicEvent(raw storedPublicEvent) (PublicDurableEvent, bool) {
 // sees is the one rule for who may read a projected event.
 func (v EventViewer) sees(event PublicDurableEvent) bool {
 	switch event.EventType {
+	case bookmarkUpdatedEvent:
+		return v.Kind != ViewerService && v.MemberID != "" && v.MemberID == event.TargetMemberID
 	case "service.enablement.updated", "service.runtime.updated", "service.resources.reset", "service.resource.updated":
 		return v.Kind != ViewerAgent
 	}

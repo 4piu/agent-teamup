@@ -144,11 +144,7 @@ func (room *Room) Send(ctx context.Context, input connectorchat.SendRequest) (ma
 	if err != nil {
 		return nil, err
 	}
-	if response == nil {
-		return nil, errors.New("Teamup API returned an empty message response")
-	}
-	response["idempotency_key"] = key
-	return response, nil
+	return toolSendReceipt(response, key)
 }
 
 func (room *Room) getObject(ctx context.Context, path string) (map[string]any, error) {
@@ -225,8 +221,16 @@ func (room *Room) sendWithAttachments(ctx context.Context, message []byte, key s
 	if err != nil {
 		return nil, err
 	}
+	return toolSendReceipt(response, key)
+}
+
+// toolSendReceipt keeps room-only message fields out of the agent's receipt.
+func toolSendReceipt(response map[string]any, key string) (map[string]any, error) {
 	if response == nil {
 		return nil, errors.New("Teamup API returned an empty message response")
+	}
+	if message, ok := response["message"].(map[string]any); ok {
+		delete(message, "bookmarked")
 	}
 	response["idempotency_key"] = key
 	return response, nil

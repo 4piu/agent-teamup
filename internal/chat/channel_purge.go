@@ -239,6 +239,9 @@ func (r *Repository) purgeChannel(ctx context.Context, id string) error {
 		if err := r.updateDeleteReferences(ctx, ids, args); err != nil {
 			return err
 		}
+		if err := r.deleteRows(ctx, "message_bookmarks", "member_id,message_id", "message_id IN ("+ids+")", args); err != nil {
+			return err
+		}
 		if err := r.deleteChannelEvents(ctx, "affected_entity_type='message' AND affected_entity_id IN ("+ids+")", args); err != nil {
 			return err
 		}

@@ -60,7 +60,8 @@
       "question_batch": null,
       "question_batch_answer": null,
       "mentions": [],
-      "regarding_message_id": null
+      "regarding_message_id": null,
+      "bookmarked": false
     },
     "idempotency_replayed": false
   },
@@ -93,7 +94,8 @@
     "question_batch": null,
     "question_batch_answer": null,
     "mentions": [],
-    "regarding_message_id": null
+    "regarding_message_id": null,
+    "bookmarked": false
   },
   "inbox_page": {
     "messages": [],
