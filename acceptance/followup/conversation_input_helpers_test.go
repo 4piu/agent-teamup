@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -88,5 +89,27 @@ func ciRefusal(t *testing.T, what string, res apiResult, status int, code, messa
 	_ = json.Unmarshal(res.Body, &e)
 	if res.Status != status || e.Error.Code != code || (message != "" && e.Error.Message != message) {
 		t.Errorf("%s: want %d %s %q, got %d %s %q", what, status, code, message, res.Status, e.Error.Code, e.Error.Message)
+	}
+}
+
+// ciCompact is a JSON body without its spaces and line ends.
+func ciCompact(body string) string {
+	return strings.NewReplacer(" ", "", "\n", "").Replace(body)
+}
+
+// ciSettled sends with a new key each try until the answer is not "<app> is busy.",
+// for up to 10 s: a turn that has just ended is reported idle a moment before the
+// host takes input again. It returns the answer, how long the app stayed busy and
+// how long the last try took.
+func ciSettled(t *testing.T, send func(key string) apiResult, base, app string) (res apiResult, busyFor, lastTook time.Duration) {
+	t.Helper()
+	begin := time.Now()
+	for try := 0; ; try++ {
+		at := time.Now()
+		res = send(fmt.Sprintf("%s-try-%d", base, try))
+		if !strings.Contains(string(res.Body), app+" is busy.") || time.Since(begin) > 10*time.Second {
+			return res, at.Sub(begin), time.Since(at)
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 }

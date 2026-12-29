@@ -78,9 +78,11 @@ func TestConversationInputManagedCopilot(t *testing.T) {
 		t.Errorf("one key is one prompt, the app saw %d", n)
 	}
 
+	r.waitIdle(m, 30*time.Second)
 	// A command still running after 5 s answers sent; the reply then arrives in the conversation.
-	slow, took := send("cp-slow-1", "/slow")
-	if slow.Status != http.StatusOK || !strings.Contains(strings.ReplaceAll(string(slow.Body), " ", ""), `"outcome":"sent"`) {
+	slow, settled, took := ciSettled(t, func(key string) apiResult { r, _ := send(key, "/slow"); return r }, "cp-slow", "Copilot")
+	t.Logf("Copilot took input again %s after the worker read idle", settled)
+	if slow.Status != http.StatusOK || !strings.Contains(ciCompact(string(slow.Body)), `"outcome":"sent"`) {
 		t.Errorf("a command still running after 5 s answers sent: %d %s", slow.Status, slow.Body)
 	}
 	if took < 4*time.Second || took > 9*time.Second {
@@ -91,7 +93,7 @@ func TestConversationInputManagedCopilot(t *testing.T) {
 
 	// Plain text never waits: it is one prompt.
 	plain, took := send("cp-plain-1", "typed hello copilot")
-	if plain.Status != http.StatusOK || strings.ReplaceAll(string(plain.Body), " ", "") != `{"outcome":"sent","reply":null}` || took > 4*time.Second {
+	if plain.Status != http.StatusOK || ciCompact(string(plain.Body)) != `{"outcome":"sent","reply":null}` || took > 4*time.Second {
 		t.Fatalf("plain text answers sent at once: %d %s after %s", plain.Status, plain.Body, took)
 	}
 	if prompts := r.waitPrompt(id, "typed hello copilot", true, 60*time.Second); len(prompts) != 1 {

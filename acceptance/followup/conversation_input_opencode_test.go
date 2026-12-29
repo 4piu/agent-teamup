@@ -8,34 +8,35 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
 
 // Typing into a managed OpenCode conversation through the real session manager
-// host, the real OpenCode server behind the recording relay, and a loopback
-// model provider. A typed command is answered by the relay (intercept-command),
-// so no command runs and no model is called.
+// host and the real OpenCode server behind the recording relay. A typed command
+// is answered by the relay (intercept-command) and a turn's end can be withheld
+// (hold-succeeded), so no command runs and no model is called.
 //
 // Run: FU_BINARY=<core> FU_EXPECTED_SHA256=<sha> FU_SCRATCH=/tmp/tf \
 //   go test -tags 'acceptance managedagents' -count=1 -timeout 30m -run '^TestConversationInputManagedOpenCode' -v ./acceptance/followup
 
 func TestConversationInputManagedOpenCode(t *testing.T) {
-	hostfixOCMu.Lock()
-	hostfixOCBodies, hostfixOCBlock = nil, nil
-	hostfixOCMu.Unlock()
-	t.Cleanup(func() {
-		hostfixOCMu.Lock()
-		hostfixOCBlock = nil
-		hostfixOCMu.Unlock()
-	})
 	r := hostfixOpenCodeRoom(t)
 	if err := os.WriteFile(filepath.Join(r.wrapper, "intercept-command"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// A project command the app lists by its file's own description.
-	commands := filepath.Join(r.work, ".opencode", "command")
+	// A command of the user's own config the app lists by its file's description:
+	// the host starts the app without its project config.
+	config := ""
+	for _, kv := range r.f.env {
+		if v, ok := strings.CutPrefix(kv, "XDG_CONFIG_HOME="); ok {
+			config = v
+		}
+	}
+	if config == "" {
+		t.Fatalf("fixture precondition: the fixture's XDG_CONFIG_HOME")
+	}
+	commands := filepath.Join(config, "opencode", "command")
 	if err := os.MkdirAll(commands, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +79,7 @@ func TestConversationInputManagedOpenCode(t *testing.T) {
 			}
 		}
 		return false
-	}, "OpenCode to list the project command")
+	}, "OpenCode to list the configured command")
 	var sawInit bool
 	for _, c := range list {
 		if c.Turn != nil || c.Hint != "" || c.Description == "" {
@@ -86,14 +87,70 @@ func TestConversationInputManagedOpenCode(t *testing.T) {
 		}
 		sawInit = sawInit || c.Name == "init"
 		if c.Name == "typed-probe" && c.Description != probeText {
-			t.Errorf("the project command carries its file's description %q, got %q", probeText, c.Description)
+			t.Errorf("the configured command carries its file's description %q, got %q", probeText, c.Description)
 		}
 	}
 	if !sawInit {
 		t.Errorf("OpenCode's own /init is listed: %+v", list)
 	}
 
-	// A listed command goes through the app's command route; an unlisted one is refused.
+	// An unlisted command is refused and reaches nothing.
+	ciRefusal(t, "an unlisted command", send("oc-command-2", "/nosuch"), http.StatusUnprocessableEntity, "worker_refused", "OpenCode doesn't run /nosuch from here.")
+	if n := len(typedCommands(r.wrapper)); n != 0 {
+		t.Errorf("a refused command reaches nothing: the command route was called %d times", n)
+	}
+
+	// Plain text is one prompt to the app's session, once per key.
+	prompts := func(contains string) int {
+		n := 0
+		for _, rec := range gateRecords(r.wrapper) {
+			if rec.str("event") == "request" && strings.HasSuffix(rec.str("path"), "/prompt") && strings.Contains(rec.str("body"), contains) {
+				n++
+			}
+		}
+		return n
+	}
+	ended := func() int {
+		n := 0
+		for _, rec := range gateRecords(r.wrapper) {
+			if rec.str("event") == "sse_frame" && strings.Contains(rec.str("frame"), "session.execution.succeeded") {
+				n++
+			}
+		}
+		return n
+	}
+	if res := send("oc-plain-1", "typed hello opencode"); res.Status != http.StatusOK || ciCompact(string(res.Body)) != `{"outcome":"sent","reply":null}` {
+		t.Fatalf("plain text answers sent: %d %s", res.Status, res.Body)
+	}
+	r.f.waitFor(30*time.Second, func() bool { return prompts("typed hello opencode") == 1 }, "the app to get the typed text")
+	send("oc-plain-1", "typed hello opencode")
+	r.f.waitFor(30*time.Second, func() bool { return ended() == 1 }, "the typed text's turn to end")
+	r.waitIdle(m, 60*time.Second)
+	if n := prompts("typed hello opencode"); n != 1 {
+		t.Errorf("one key is one prompt, the app got %d", n)
+	}
+
+	// A turn is open (its end is withheld): text is refused and nothing reaches the app.
+	if err := os.WriteFile(filepath.Join(r.wrapper, "hold-succeeded"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.f.waitFor(30*time.Second, func() bool { return ended() == 1 }, "no other turn running")
+	res, settled, _ := ciSettled(t, func(key string) apiResult { return send(key, "keep going") }, "oc-long", "OpenCode")
+	t.Logf("OpenCode took input again %s after the worker read idle", settled)
+	if res.Status != http.StatusOK {
+		t.Fatalf("starting a long turn: %d %s", res.Status, res.Body)
+	}
+	r.f.waitFor(30*time.Second, func() bool { return prompts("keep going") == 1 }, "the long turn's prompt")
+	ciRefusal(t, "text while a turn runs", send("oc-busy-1", "typed while busy"), http.StatusUnprocessableEntity, "worker_refused", "OpenCode is busy.")
+	time.Sleep(time.Second)
+	if n := prompts("typed while busy"); n != 0 {
+		t.Errorf("a refused send writes nothing to the app: %d prompts", n)
+	}
+	_ = os.Remove(filepath.Join(r.wrapper, "hold-succeeded"))
+	r.waitIdle(m, 60*time.Second)
+
+	// Last, because the relay answers the command itself and the app never reports a turn for it:
+	// a listed command goes through the app's command route.
 	if res := send("oc-command-1", "/typed-probe some args"); res.Status != http.StatusOK || !strings.Contains(string(res.Body), `"sent"`) {
 		t.Fatalf("a listed command answers sent: %d %s", res.Status, res.Body)
 	}
@@ -112,53 +169,6 @@ func TestConversationInputManagedOpenCode(t *testing.T) {
 	if posted["name"] != "typed-probe" || posted["text"] != "some args" || posted["delivery"] != "queue" || len(posted) != 3 {
 		t.Errorf("the command is posted as {name, text, delivery: queue}: %s", body)
 	}
-	ciRefusal(t, "an unlisted command", send("oc-command-2", "/nosuch"), http.StatusUnprocessableEntity, "worker_refused", "OpenCode doesn't run /nosuch from here.")
-	if n := len(typedCommands(r.wrapper)); n != 1 {
-		t.Errorf("a refused command reaches nothing: the command route was called %d times", n)
-	}
-
-	// Plain text is one user input, once per key.
-	if res := send("oc-plain-1", "typed hello opencode"); res.Status != http.StatusOK || strings.ReplaceAll(string(res.Body), " ", "") != `{"outcome":"sent","reply":null}` {
-		t.Fatalf("plain text answers sent: %d %s", res.Status, res.Body)
-	}
-	countModel := func(contains string) int {
-		n := 0
-		for _, b := range hostfixOCRequests() {
-			if strings.Contains(b, contains) {
-				n++
-			}
-		}
-		return n
-	}
-	r.f.waitFor(60*time.Second, func() bool { return countModel("typed hello opencode") == 1 }, "the model to get the typed text")
-	send("oc-plain-1", "typed hello opencode")
-	r.waitIdle(m, 60*time.Second)
-	if n := countModel("typed hello opencode"); n != 1 {
-		t.Errorf("one key is one model request, got %d", n)
-	}
-
-	// A turn is open: text is refused and nothing reaches the app.
-	var once sync.Once
-	release := make(chan struct{})
-	hostfixOCMu.Lock()
-	hostfixOCBlock = func() {
-		if countModel("keep going") > 0 {
-			<-release
-		}
-	}
-	hostfixOCMu.Unlock()
-	defer once.Do(func() { close(release) })
-	if res := send("oc-long-1", "keep going"); res.Status != http.StatusOK {
-		t.Fatalf("starting a long turn: %d %s", res.Status, res.Body)
-	}
-	r.f.waitFor(60*time.Second, func() bool { return countModel("keep going") == 1 }, "the long turn to reach the model")
-	before := len(hostfixOCRequests())
-	ciRefusal(t, "text while a turn runs", send("oc-busy-1", "typed while busy"), http.StatusUnprocessableEntity, "worker_refused", "OpenCode is busy.")
-	time.Sleep(2 * time.Second)
-	if after := len(hostfixOCRequests()); after != before || countModel("typed while busy") != 0 {
-		t.Errorf("a refused send writes nothing to the app: %d model requests became %d", before, after)
-	}
-	once.Do(func() { close(release) })
 }
 
 func typedCommands(dir string) []gateRecord {

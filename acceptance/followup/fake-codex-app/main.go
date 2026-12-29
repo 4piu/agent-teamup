@@ -256,6 +256,11 @@ func serve(conn net.Conn, dir string) {
 				record(dir, m.Method, m.Params)
 				a, _ := json.Marshal(map[string]any{"id": json.RawMessage(m.ID), "result": map[string]any{}})
 				_ = send(a)
+				var p struct {
+					ThreadID string `json:"threadId"`
+				}
+				_ = json.Unmarshal(m.Params, &p)
+				go workTurn(dir, send, p.ThreadID, "compact-turn-"+string(m.ID))
 				continue
 			case "review/start":
 				record(dir, m.Method, m.Params)
@@ -266,6 +271,7 @@ func serve(conn net.Conn, dir string) {
 				a, _ := json.Marshal(map[string]any{"id": json.RawMessage(m.ID), "result": map[string]any{
 					"turn": map[string]any{"id": "review-turn", "status": "inProgress", "items": []any{}, "error": nil}, "reviewThreadId": p.ThreadID}})
 				_ = send(a)
+				go workTurn(dir, send, p.ThreadID, "review-turn")
 				continue
 			case "account/rateLimits/read":
 				if _, err := os.Stat(filepath.Join(dir, "usage-signedout")); err == nil {
@@ -503,4 +509,18 @@ func withDaybreak(dir, threadID string, answer []byte) []byte {
 		return answer
 	}
 	return out
+}
+
+// workTurn is a turn the app starts on its own for a command (compaction, review):
+// it starts, then completes shortly after, as turn notifications.
+func workTurn(dir string, send func([]byte) error, threadID, id string) {
+	note := func(method, status string) {
+		raw, _ := json.Marshal(map[string]any{"method": method, "params": map[string]any{"threadId": threadID, "turn": map[string]any{"id": id, "status": status, "items": []any{}}}})
+		_ = send(raw)
+	}
+	time.Sleep(50 * time.Millisecond)
+	note("turn/started", "inProgress")
+	time.Sleep(300 * time.Millisecond)
+	note("turn/completed", "completed")
+	record(dir, "synthetic/turn_completed", json.RawMessage(`{"turn":"`+id+`"}`))
 }

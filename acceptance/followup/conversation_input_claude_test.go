@@ -133,7 +133,7 @@ func TestConversationInputManagedClaude(t *testing.T) {
 
 	// Plain text is one user input, once per key, and never a room delivery.
 	sent := h.ciSend(t, c.MemberID, "claude-plain-1", "hello from the box")
-	if sent.Status != http.StatusOK || strings.ReplaceAll(string(sent.Body), " ", "") != `{"outcome":"sent","reply":null}` {
+	if sent.Status != http.StatusOK || ciCompact(string(sent.Body)) != `{"outcome":"sent","reply":null}` {
 		t.Fatalf("plain text answers sent: %d %s", sent.Status, sent.Body)
 	}
 	h.f.waitFor(20*time.Second, func() bool { return h.countFrames("hello from the box") == 1 }, "the app to take the typed text")

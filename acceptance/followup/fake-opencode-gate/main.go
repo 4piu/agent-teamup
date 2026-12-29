@@ -31,6 +31,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -38,6 +39,7 @@ import (
 )
 
 var sessionPath = regexp.MustCompile(`^/api/session/[^/]+$`)
+var createdRE = regexp.MustCompile(`"created":(\d+)`)
 var commandPath = regexp.MustCompile(`^/api/session/[^/]+/command$`)
 var modelPath = regexp.MustCompile(`^/api/session/[^/]+/model$`)
 
@@ -118,6 +120,15 @@ func (g *gate) flag(name string) bool {
 	return err == nil
 }
 
+// flagTime is when the flag file was made, in Unix milliseconds (0 when absent).
+func (g *gate) flagTime(name string) int64 {
+	info, err := os.Stat(filepath.Join(g.dir, name))
+	if err != nil {
+		return 0
+	}
+	return info.ModTime().UnixMilli()
+}
+
 func (g *gate) record(kind string, fields map[string]any) {
 	fields["event"] = kind
 	fields["at"] = time.Now().UTC().Format(time.RFC3339Nano)
@@ -133,6 +144,15 @@ func (g *gate) record(kind string, fields map[string]any) {
 }
 
 func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		// Every write the host makes, kept with its path and the start of its body.
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if len(body) > 600 {
+			body = body[:600]
+		}
+		g.record("request", map[string]any{"method": r.Method, "path": r.URL.Path, "body": string(body)})
+	}
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/api/experimental/usage/limits":
 		// the model-free usage read is answered from usage-limits.json
@@ -202,6 +222,15 @@ func (s *sseTap) Read(p []byte) (int, error) {
 		s.buf = s.buf[i+1:]
 		if rest, ok := strings.CutPrefix(line, "data:"); ok && (strings.Contains(rest, "session.execution.") || strings.Contains(rest, "session.step.failed")) {
 			s.g.record("sse_frame", map[string]any{"frame": strings.TrimSpace(rest)})
+			// While hold-succeeded exists beside this executable, a turn's end is withheld
+			// from the host, so the turn reads as still running.
+			// Only a frame created after the file did is withheld, so a replayed earlier one passes.
+			if m := createdRE.FindStringSubmatch(rest); m != nil && strings.Contains(rest, "session.execution.succeeded") {
+				created, _ := strconv.ParseInt(m[1], 10, 64)
+				for s.g.flag("hold-succeeded") && s.g.flagTime("hold-succeeded") <= created {
+					time.Sleep(50 * time.Millisecond)
+				}
+			}
 		}
 	}
 	return n, err

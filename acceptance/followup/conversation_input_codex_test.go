@@ -123,7 +123,7 @@ func TestConversationInputManagedCodex(t *testing.T) {
 	}
 
 	// Plain text to an idle worker is one turn.
-	if res := r.ciSend(t, "codex-plain-1", m, "typed hello"); res.Status != http.StatusOK || strings.ReplaceAll(string(res.Body), " ", "") != `{"outcome":"sent","reply":null}` {
+	if res := r.ciSend(t, "codex-plain-1", m, "typed hello"); res.Status != http.StatusOK || ciCompact(string(res.Body)) != `{"outcome":"sent","reply":null}` {
 		t.Fatalf("plain text answers sent: %d %s", res.Status, res.Body)
 	}
 	r.f.waitFor(30*time.Second, func() bool { return r.turnStarts("typed hello") == 1 }, "the app to take the typed text as a turn")
@@ -164,13 +164,16 @@ func TestConversationInputManagedCodex(t *testing.T) {
 	if n := len(r.appCalls("thread/compact/start")); n != 1 {
 		t.Errorf("/compact asks the app to compact once, asked %d times", n)
 	}
+	r.f.waitFor(30*time.Second, func() bool { return len(r.appCalls("synthetic/turn_completed")) == 1 }, "the compaction turn to end")
+	r.waitIdle(m, 30*time.Second)
 	if res := r.ciSend(t, "codex-review-1", m, "/review"); res.Status != http.StatusOK || !strings.Contains(string(res.Body), `"sent"`) {
 		t.Errorf("/review answers sent: %d %s", res.Status, res.Body)
 	}
 	if calls := r.appCalls("review/start"); len(calls) != 1 || !strings.Contains(string(calls[0]), `"uncommittedChanges"`) || !strings.Contains(string(calls[0]), `"inline"`) {
 		t.Errorf("/review starts an inline review of the uncommitted changes: %s", calls)
 	}
-	r.waitIdle(m, 60*time.Second)
+	r.f.waitFor(30*time.Second, func() bool { return len(r.appCalls("synthetic/turn_completed")) == 2 }, "the review turn to end")
+	r.waitIdle(m, 30*time.Second)
 
 	// A turn is open: text is refused and nothing is written to the app; the
 	// commands answered at once still run.
