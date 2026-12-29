@@ -494,8 +494,10 @@ test("a Dismiss whose reply was lost before it committed survives a reload and i
   await expect(page.getByText("Dismissed by you.")).toBeVisible();
   const sent = await posts(request, "dismiss");
   expect(sent.map((entry) => entry.outcome)).toEqual(["dropped", "committed"]);
+  expect(sent[0].key).toBeTruthy();
   expect(sent[1].key).toBe(sent[0].key);
-  expect(sent[1].body).toBe("{}");
+  expect(sent.map((entry) => entry.body)).toEqual(["{}", "{}"]);
+  expect(sent.map((entry) => entry.message_id)).toEqual(["msg_d1", "msg_d1"]);
   expect(await stored(page)).toEqual([]);
 });
 
