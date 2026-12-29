@@ -13,7 +13,8 @@ export class BookmarkMutations {
   private readonly pending = new Map<string, PendingBookmark>();
   private readonly listeners = new Set<() => void>();
   private version = 0;
-  failure?: BookmarkFailure;
+  private confirmedWrites = 0;
+  private readonly failures = new Map<string, BookmarkFailure>();
 
   constructor(private readonly transport: RoomTransport, private readonly confirm: (id: string, bookmarked: boolean) => void) {}
 
@@ -22,6 +23,8 @@ export class BookmarkMutations {
     return () => { this.listeners.delete(listener); };
   };
   revision = () => this.version;
+  confirmedRevision = () => this.confirmedWrites;
+  failureFor = (id: string) => this.failures.get(id);
   desired = (id: string) => this.pending.get(id)?.desired;
 
   private notify() {
@@ -31,7 +34,7 @@ export class BookmarkMutations {
 
   async toggle(memberID: string, message: Pick<Message, "id" | "bookmarked">) {
     const id = message.id;
-    this.failure = undefined;
+    this.failures.delete(id);
     const running = this.pending.get(id);
     if (running) {
       running.desired = !running.desired;
@@ -49,10 +52,11 @@ export class BookmarkMutations {
         try {
           await this.transport.fetchJSON(`${bookmarkPath(memberID)}/${encodeURIComponent(id)}`, {method: adding ? "PUT" : "DELETE"});
           pending.confirmed = adding;
+          this.confirmedWrites++;
           this.confirm(id, adding);
         } catch (error) {
-          this.failure = {id, action: error instanceof HTTPError && error.status === 404 ? "unavailable" : adding ? "add" : "remove",
-            reason: failureShown(error)};
+          this.failures.set(id, {id, action: error instanceof HTTPError && error.status === 404 ? "unavailable" : adding ? "add" : "remove",
+            reason: failureShown(error)});
           break;
         }
       }

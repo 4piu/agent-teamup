@@ -8,7 +8,7 @@ const emptySubscribe = () => () => {};
 
 export function useBookmark(store: BookmarkMutations | undefined, id: string, bookmarked: boolean) {
   const pressed = useSyncExternalStore(store?.subscribe ?? emptySubscribe, () => store?.desired(id) ?? bookmarked, () => bookmarked);
-  const failure = useSyncExternalStore(store?.subscribe ?? emptySubscribe, () => store?.failure?.id === id ? store.failure : undefined, () => undefined);
+  const failure = useSyncExternalStore(store?.subscribe ?? emptySubscribe, () => store?.failureFor(id), () => undefined);
   return {pressed, failure};
 }
 

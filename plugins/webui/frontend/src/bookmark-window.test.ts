@@ -59,7 +59,7 @@ describe("bookmark writes", () => {
       const item = message(1);
       await store.toggle("member", item);
       expect(store.desired(item.id)).toBeUndefined();
-      expect(store.failure).toMatchObject({id: item.id, action});
+      expect(store.failureFor(item.id)).toMatchObject({id: item.id, action});
       expect(confirm).not.toHaveBeenCalled();
     } finally { warning.mockRestore(); }
   });

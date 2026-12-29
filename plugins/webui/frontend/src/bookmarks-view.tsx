@@ -32,6 +32,8 @@ function useBookmarkWindow(controller: RoomController, memberID: string, refresh
     if (older && (reading.current || !base?.next_before)) return;
     if (!older && reading.current === "first") { again.current = true; return; }
     const request = ++generation.current;
+    const confirmedRevision = controller.bookmarks.confirmedRevision();
+    const supersededByWrite = () => controller.bookmarks.confirmedRevision() !== confirmedRevision;
     reading.current = older ? "older" : "first";
     setBusy(true);
     setError(undefined);
@@ -40,19 +42,20 @@ function useBookmarkWindow(controller: RoomController, memberID: string, refresh
       const result = await readBookmarkWindow(async before => {
         const answer = await controller.readBookmarks(memberID, before);
         fetched.push(...answer.bookmarks.map(row => row.message));
-        // If a newer read superseded this one, do not start its second page.
-        return generation.current === request ? answer : {...answer, next_before: null};
+        // An obsolete read cannot supply a second cursor or update the message cache.
+        return generation.current === request && !supersededByWrite() ? answer : {...answer, next_before: null};
       }, base, older);
-      if (request !== generation.current) return;
+      if (request !== generation.current || supersededByWrite()) return;
       publish(result);
       controller.acceptBookmarkMessages(fetched);
     } catch (cause) {
-      if (request === generation.current) setError({reason: failureShown(cause), older});
+      if (request === generation.current && !supersededByWrite()) setError({reason: failureShown(cause), older});
     } finally {
       if (generation.current === request) {
         reading.current = undefined;
         setBusy(false);
         if (again.current) { again.current = false; void run(); }
+        else if (supersededByWrite()) void run(older);
       }
     }
   }, [controller, memberID, publish]);
@@ -120,7 +123,10 @@ export function BookmarksView({snapshot, memberID, controller, memberByID, refre
     </ol>
     <p className="field-note" role="status" tabIndex={-1} ref={status}>{busy ? t("forYou.loading") : page && rows.length === 0 ? t("bookmarks.empty") : ""}</p>
     {goneNotice && <p className="field-note" role="alert">{t("forYou.gone")}</p>}
-    <BookmarkNotice className="field-note" failure={page?.bookmarks.some(row => row.message.id === mutations.failure?.id) ? mutations.failure : undefined} />
+    {rows.map(({message}) => {
+      const failure = mutations.failureFor(message.id);
+      return failure && <BookmarkNotice key={message.id} className="field-note" failure={failure} />;
+    })}
     {error && <Alert tone="error" title={t("bookmarks.loadFailed")} detail={say(error.reason)} action={{label: t("forYou.retry"), onClick: () => void read(error.older)}} />}
     {page?.next_before && <Button variant="outline" type="button" className="load-older" disabled={busy} onClick={() => void read(true)}>
       {busy ? t("forYou.loading") : t("bookmarks.older")}

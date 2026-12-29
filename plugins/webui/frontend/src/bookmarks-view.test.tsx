@@ -32,6 +32,9 @@ async function mount() {
     ({bookmarks: messages.map(message => ({message, bookmarked_at: message.created_at})), next_before});
   const snapshot = new PathsRoom({[channelA]: items}).snapshot();
   const known = new Map<string, Message>();
+  const acceptBookmarkMessages = vi.fn((messages: Message[]) => {
+    for (const message of messages) known.set(message.id, message);
+  });
   const readBookmarks = vi.fn().mockResolvedValueOnce(rows(items, "opaque")).mockResolvedValueOnce(rows([message(1)]));
   const fetchJSON = vi.fn().mockResolvedValue(undefined);
   let announce!: (channel?: string) => void;
@@ -40,14 +43,14 @@ async function mount() {
   });
   const controller = {
     bookmarks, readBookmarks, knownMessage: (id: string) => known.get(id),
-    acceptBookmarkMessages: (messages: Message[]) => { for (const message of messages) known.set(message.id, message); },
+    acceptBookmarkMessages,
     subscribeBookmarkEvents: (fn: typeof announce) => { announce = fn; return () => {}; },
     retainMessageWindow() {}, releaseMessageWindow() {},
   } as unknown as RoomController;
   const open = vi.fn().mockResolvedValue(true);
   await act(async () => root.render(<BookmarksView controller={controller} snapshot={snapshot} memberID={snapshot.caller.member_id!}
     memberByID={new Map()} open={open} onChannel={() => {}} />));
-  return {items, open, readBookmarks, fetchJSON, announce};
+  return {items, rows, open, readBookmarks, fetchJSON, announce, known, acceptBookmarkMessages};
 }
 
 const primary = () => [...host.querySelectorAll<HTMLButtonElement>(".ui-list-primary")];
@@ -80,6 +83,63 @@ it("removes immediately, focuses the next row, and restores a refused removal", 
   await click(remove()[0]);
   expect(primary()).toHaveLength(0);
   expect(document.activeElement?.textContent).toBe("No bookmarks yet.");
+});
+
+it("discards a list read started before a confirmed removal and accepts a later re-bookmark", async () => {
+  const {items, rows, readBookmarks, announce, known, acceptBookmarkMessages} = await mount();
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const [removed, kept] = items;
+  const oldPage = rows(items);
+  let releaseOld!: (page: typeof oldPage) => void;
+  let rejectNew!: (error: Error) => void;
+  readBookmarks.mockReset()
+    .mockReturnValueOnce(new Promise(resolve => { releaseOld = resolve; }))
+    .mockReturnValueOnce(new Promise((_, reject) => { rejectNew = reject; }));
+  acceptBookmarkMessages.mockClear();
+  await act(async () => announce());
+  await click(remove()[0]);
+  expect(primary()).toHaveLength(1);
+  expect(known.get(removed.id)?.bookmarked).toBe(false);
+
+  await act(async () => announce());
+  await act(async () => releaseOld(oldPage));
+  expect(primary()).toHaveLength(1);
+  expect(acceptBookmarkMessages).not.toHaveBeenCalled();
+  expect(known.get(removed.id)?.bookmarked).toBe(false);
+  expect(readBookmarks).toHaveBeenCalledTimes(2);
+
+  await act(async () => rejectNew(new HTTPError(500)));
+  expect(primary()).toHaveLength(1);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("Couldn't load bookmarks.");
+
+  readBookmarks.mockResolvedValueOnce(rows([removed, kept]));
+  await act(async () => announce());
+  expect(primary()).toHaveLength(2);
+  expect(known.get(removed.id)?.bookmarked).toBe(true);
+});
+
+it("reports both overlapping refusals and clears only the one retried", async () => {
+  const {fetchJSON} = await mount();
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  let refuseFirst!: (error: Error) => void;
+  let refuseSecond!: (error: Error) => void;
+  fetchJSON.mockReturnValueOnce(new Promise((_, reject) => { refuseFirst = reject; }))
+    .mockReturnValueOnce(new Promise((_, reject) => { refuseSecond = reject; }));
+  await click(remove()[0]);
+  await click(remove()[0]);
+  expect(primary()).toHaveLength(0);
+
+  await act(async () => {
+    refuseFirst(new HTTPError(403));
+    refuseSecond(new HTTPError(500));
+  });
+  expect(primary()).toHaveLength(2);
+  const reasons = () => [...host.querySelectorAll('[role="status"][title]')].map(node => node.getAttribute("title"));
+  expect(reasons()).toEqual(["The room didn't accept this from this browser. Reload the page.", "Something went wrong. Try again."]);
+
+  await click(remove()[0]);
+  expect(primary()).toHaveLength(1);
+  expect(reasons()).toEqual(["Something went wrong. Try again."]);
 });
 
 it("drops a deleted channel without reading a page", async () => {
