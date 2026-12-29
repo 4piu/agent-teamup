@@ -231,7 +231,7 @@ func TestConversationInputManagedClaude(t *testing.T) {
 	}, "the connector's read of the normal message")
 	h.f.waitFor(30*time.Second, func() bool {
 		for _, line := range h.batchLines(c.MemberID) {
-			if strings.Contains(line, " land_started "+batch+", delivered through "+seq) {
+			if strings.Contains(line, " land_started "+batch+", delivered through ") && strings.HasSuffix(line, " delivered through "+seq) {
 				return true
 			}
 		}
@@ -242,7 +242,7 @@ func TestConversationInputManagedClaude(t *testing.T) {
 	for _, line := range h.batchLines(c.MemberID) {
 		if strings.Contains(line, " land_started ") {
 			starts++
-			if !strings.Contains(line, " land_started "+batch+", delivered through "+seq) {
+			if !(strings.Contains(line, " land_started "+batch+", delivered through ") && strings.HasSuffix(line, " delivered through "+seq)) {
 				t.Errorf("the one landing start is of the normal message's batch %s through %s: %s", batch, seq, line)
 			}
 		}
