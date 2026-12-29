@@ -189,7 +189,7 @@ function TurnFailureDetail({detail}: {detail: string}) {
   const status = outcome ? t(copied ? "ui.copied" : "ui.copyFailed") : "";
   const button = useCopyFailureTooltip(outcome === "failed" ? status : "");
   return <InfoTip kind="info" label="" name={t("memberCard.turnFailed")} interactive>
-    <p className="turn-failure-detail" dir="auto">{detail}</p>
+    <p className="turn-failure-detail" dir="auto" tabIndex={0}>{detail}</p>
     <IconButton ref={button} icon={copied ? "check" : "copy"} label={t("memberCard.copyDetail")} variant="ghost" data-tooltip={copied ? status : t("memberCard.copyDetail")} onClick={() => copy(detail)} />
     <span className="visually-hidden" role="status">{status}</span>
   </InfoTip>;

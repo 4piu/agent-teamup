@@ -170,6 +170,18 @@ describe("InfoTip with a control in its bubble", () => {
     expect(document.activeElement).toBe(icon());
     expect(icon().getAttribute("aria-expanded")).toBe("true");
   });
+  it("Tab walks a scrollable text then the button, and Shift+Tab walks back to the icon", async () => {
+    await act(async () => root.render(<InfoTip kind="info" label="" name="Why" interactive><p id="text" tabIndex={0}>Text</p><button id="inside">Copy</button></InfoTip>));
+    await act(async () => icon().click());
+    await act(async () => { tab(icon()); });
+    expect(document.activeElement?.id).toBe("text");
+    await act(async () => { tab(document.activeElement!); });
+    expect(document.activeElement?.id).toBe("inside");
+    await act(async () => { tab(document.activeElement!, true); });
+    expect(document.activeElement?.id).toBe("text");
+    await act(async () => { tab(document.activeElement!, true); });
+    expect(document.activeElement).toBe(icon());
+  });
   it("an ordinary text bubble still closes on Tab and takes no Tab stop", async () => {
     await act(async () => root.render(<InfoTip kind="info" label="Idle timeout">Stops an unused room.</InfoTip>));
     await act(async () => icon().click());

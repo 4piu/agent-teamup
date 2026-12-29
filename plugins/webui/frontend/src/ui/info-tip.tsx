@@ -44,8 +44,12 @@ export function InfoTip({kind, label, name: given, interactive = false, children
     <div id={id} className="grid gap-2" onKeyDown={interactive ? (event) => {
       // Escape inside the bubble closes it and gives focus back to the icon without opening it again.
       if (event.key === "Escape") { event.preventDefault(); closedAt.current = performance.now(); change(false); trigger.current?.focus(); return; }
-      // Shift+Tab from the first control goes back to the icon, and the bubble stays open.
-      if (event.key === "Tab" && event.shiftKey && event.target === event.currentTarget.querySelector(firstControl)) { event.preventDefault(); trigger.current?.focus(); }
+      // Tab moves between the bubble's controls by hand, as the bubble is in a portal; Shift+Tab from the first returns to the icon.
+      if (event.key === "Tab") {
+        const controls = [...event.currentTarget.querySelectorAll<HTMLElement>(firstControl)], at = controls.indexOf(event.target as HTMLElement);
+        const next = event.shiftKey ? (at === 0 ? trigger.current : controls[at - 1]) : controls[at + 1];
+        if (at >= 0 && next) { event.preventDefault(); next.focus(); }
+      }
     } : undefined}>{children}</div>
   </Popover>;
 }
