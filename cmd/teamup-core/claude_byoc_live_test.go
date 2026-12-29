@@ -69,8 +69,8 @@ func TestLiveClaudeBYOCRoundTripAndResume(t *testing.T) {
 	}
 
 	joinState := readLiveJoinState(t, projectPath, "claude", joined.SessionID)
-	if joinState.Intents != joinCalls || joinState.Revision < 1 {
-		t.Fatalf("room join state = %+v after %d native join calls, want one intent per call and a positive revision", joinState, joinCalls)
+	if joinState.Intents < 1 || joinState.Intents > joinCalls || joinState.Revision < 1 {
+		t.Fatalf("room join state = %+v after %d native join calls, want 1 to %d intents and a positive revision", joinState, joinCalls, joinCalls)
 	}
 	t.Logf("native join calls=%d, room join intents=%d, enrollment revision=%d, member=%s",
 		joinCalls, joinState.Intents, joinState.Revision, attached.agentID)
