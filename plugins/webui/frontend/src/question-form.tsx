@@ -153,9 +153,9 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
         <span>{summary}</span><Badge className="question-state" data-state={batch.state}>{stateLabel(t, batch)}</Badge><span className="question-summary-chevron" aria-hidden="true"><Icon name={expanded ? "caret-down" : "chevronRight"} /></span></Button>
       <div id={bodyID} hidden={!expanded}>
         <ReadOnlyQuestions batch={batch} answers={batch.answers} />
-        {outcome}{withdrawControls}{batch.state !== "dismissed" && noticeLine}
+        {outcome}{withdrawControls}{open && noticeLine}
       </div>
-      {batch.state === "dismissed" && noticeLine}
+      {!open && noticeLine}
       {confirm}
     </section>;
   }

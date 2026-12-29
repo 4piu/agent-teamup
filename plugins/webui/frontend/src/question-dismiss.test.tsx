@@ -99,22 +99,23 @@ it("a submit refused because the set was dismissed shows the dismissed-specific 
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("Your answers were not saved: these questions were already dismissed.");
 });
 
-it("a dismissal refusal stays visible when the read-back collapses the inline card", async () => {
-  const message = item(1);
-  const store = storeFor();
-  const closed = new HTTPError(409, {error: {code: "question_batch_closed", details: {state: "dismissed", sequence: 90}}});
-  const controller: QuestionController = {...baseline, dismissQuestionBatch: vi.fn().mockRejectedValue(closed), recordQuestionResult: vi.fn()};
-  const render = (current: Message) => act(async () => root.render(<QuestionForm message={current} viewerID="mem_human"
-    names={id => id} channelArchived={false} controller={controller} store={store} variant="inline" openMessage={() => {}} />));
-  await render(message);
-  await click(control("Dismiss questions"));
-  await click(control("Dismiss"));
-  expect(store.pendingClose(message.id, "dismiss")).toBeUndefined();
-  await render({...message, question_batch: batch({state: "dismissed", sequence: 90, closed_by_member_id: "mem_human"})});
-  const notice = host.querySelector('[role="alert"]');
-  expect(notice?.textContent).toContain("These questions were already dismissed.");
-  expect(notice?.closest("[hidden]")).toBeNull();
-});
+it.each(["answered", "withdrawn", "dismissed"] as const)(
+  "a dismissal refusal stays visible when the read-back collapses the inline card as %s", async state => {
+    const message = item(1);
+    const store = storeFor();
+    const closed = new HTTPError(409, {error: {code: "question_batch_closed", details: {state, sequence: 90}}});
+    const controller: QuestionController = {...baseline, dismissQuestionBatch: vi.fn().mockRejectedValue(closed), recordQuestionResult: vi.fn()};
+    const render = (current: Message) => act(async () => root.render(<QuestionForm message={current} viewerID="mem_human"
+      names={id => id} channelArchived={false} controller={controller} store={store} variant="inline" openMessage={() => {}} />));
+    await render(message);
+    await click(control("Dismiss questions"));
+    await click(control("Dismiss"));
+    expect(store.pendingClose(message.id, "dismiss")).toBeUndefined();
+    await render({...message, question_batch: batch({state, sequence: 90, closed_by_member_id: "mem_human"})});
+    const notice = host.querySelector('[role="alert"]');
+    expect(notice?.textContent).toContain(`These questions were already ${state}.`);
+    expect(notice?.closest("[hidden]")).toBeNull();
+  });
 
 it("a terminal read clears the persisted dismissal without replay", async () => {
   const message = item(1);
