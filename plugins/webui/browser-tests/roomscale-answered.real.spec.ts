@@ -84,9 +84,14 @@ test.beforeAll(async () => {
   mkdirSync(project); mkdirSync(binaryDirectory); mkdirSync(bundle);
   manager = join(binaryDirectory, "teamup");
   const core = join(binaryDirectory, "teamup-core");
-  run("go", ["build", "-o", manager, "./cmd/teamup"], repositoryRoot);
-  run("go", ["build", "-o", core, "./cmd/teamup-core"], repositoryRoot);
-  run("go", ["build", "-o", join(bundle, "teamup-webui"), "./cmd/teamup-webui"], pluginRoot);
+  const build = (name: string, target: string, packagePath: string, cwd: string) => {
+    const binary = process.env[`TEAMUP_REAL_BROWSER_${name}_BIN`];
+    if (binary) copyFileSync(binary, target);
+    else run("go", ["build", "-o", target, packagePath], cwd);
+  };
+  build("MANAGER", manager, "./cmd/teamup", repositoryRoot);
+  build("CORE", core, "./cmd/teamup-core", repositoryRoot);
+  build("WEBUI", join(bundle, "teamup-webui"), "./cmd/teamup-webui", pluginRoot);
   copyFileSync(join(pluginRoot, "manifest.json"), join(bundle, "manifest.json"));
   copyFileSync(join(pluginRoot, "THIRD_PARTY_NOTICES.txt"), join(bundle, "THIRD_PARTY_NOTICES.txt"));
   for (const dir of ["schemas", "config-defaults"]) cpSync(join(pluginRoot, dir), join(bundle, dir), {recursive: true}); // the packaged settings schema and defaults
