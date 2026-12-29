@@ -227,7 +227,8 @@ func TestChangedRefusesOverBudget(t *testing.T) {
 func TestChangedRefusesOverflowingTurnTotal(t *testing.T) {
 	f := newChangedFixture(t, "")
 	f.rows[0].Turns = math.MaxInt
-	f.run(2, nil, "declared turn estimate exceeds")
+	total := fmt.Sprint(uint64(math.MaxInt) + 3)
+	f.run(2, nil, "Selected 2 rows; declared turn estimate "+total, "TestClaude", "TestCodex", "declared turns "+total+" exceed --max-turns 8; refusing")
 	if _, err := os.Stat(f.opts.State); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("state exists or is inaccessible: %v", err)
 	}

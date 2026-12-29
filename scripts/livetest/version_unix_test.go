@@ -37,6 +37,32 @@ func TestVersionCommandTimeoutStopsWrapperChild(t *testing.T) {
 	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		t.Fatalf("wrapper returned before the deadline: %v", ctx.Err())
 	}
+	assertVersionChildStopped(t, pidFile)
+}
+
+func TestVersionCommandDrainTimeoutStopsWrapperChild(t *testing.T) {
+	for _, status := range []string{"0", "7"} {
+		t.Run("exit-"+status, func(t *testing.T) {
+			pidFile := filepath.Join(t.TempDir(), "child.pid")
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			start := time.Now()
+			_, err := runVersionCommand(ctx, []string{"/bin/sh", "-c", `sleep 60 & printf '%s\n' "$!" > "$1"; printf '1.2.3\n'; exit "$2"`, "version-test-app", pidFile, status})
+			elapsed := time.Since(start)
+			assertVersionChildStopped(t, pidFile)
+			if !errors.Is(err, exec.ErrWaitDelay) || elapsed >= 2*time.Second {
+				t.Fatalf("wrapper output drain returned %v after %s", err, elapsed)
+			}
+			var exitErr *exec.ExitError
+			if status != "0" && (!errors.As(err, &exitErr) || exitErr.ExitCode() != 7) {
+				t.Fatalf("wrapper exit status lost: %v", err)
+			}
+		})
+	}
+}
+
+func assertVersionChildStopped(t *testing.T, pidFile string) {
+	t.Helper()
 	data, err := os.ReadFile(pidFile)
 	if err != nil {
 		t.Fatal(err)

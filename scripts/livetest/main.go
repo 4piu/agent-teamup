@@ -12,7 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"math"
+	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -364,16 +364,13 @@ func printExcluded(out io.Writer, excluded []row) {
 }
 
 func runRows(out io.Writer, root, logDir string, selected []row, opts options, inherited []string, execute execFunc) (failedHarnesses map[string]bool, code int) {
-	turns, faulty := 0, false
+	var turns, estimate big.Int
+	faulty := false
 	for _, r := range selected {
-		if r.Turns > math.MaxInt-turns {
-			fmt.Fprintln(out, "live-test: declared turn estimate exceeds the largest supported total; refusing")
-			return nil, 2
-		}
-		turns += r.Turns
+		turns.Add(&turns, estimate.SetInt64(int64(r.Turns)))
 		faulty = faulty || r.FaultInjection
 	}
-	fmt.Fprintf(out, "Selected %d rows; declared turn estimate %d (an estimate, not an enforced spend cap).\n", len(selected), turns)
+	fmt.Fprintf(out, "Selected %d rows; declared turn estimate %d (an estimate, not an enforced spend cap).\n", len(selected), &turns)
 	for _, r := range selected {
 		env, overrides := rowEnvironment(inherited, r)
 		fault := ""
@@ -408,8 +405,8 @@ func runRows(out io.Writer, root, logDir string, selected []row, opts options, i
 		fmt.Fprintf(out, "  %-10s %-8s turns=%d model=%s%s\n    (cd %s && %s go %s)\n", r.Harness, r.Tier, r.Turns, model, fault,
 			r.Module, strings.Join(gateAssignments(env, r), " "), strings.Join(testArgs(r, opts.Timeout), " "))
 	}
-	if turns > opts.MaxTurns {
-		fmt.Fprintf(out, "live-test: declared turns %d exceed --max-turns %d; refusing\n", turns, opts.MaxTurns)
+	if turns.Cmp(estimate.SetInt64(int64(opts.MaxTurns))) > 0 {
+		fmt.Fprintf(out, "live-test: declared turns %d exceed --max-turns %d; refusing\n", &turns, opts.MaxTurns)
 		return nil, 2
 	}
 	if faulty && !opts.Yes {

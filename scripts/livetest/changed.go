@@ -34,9 +34,42 @@ func runVersionCommand(ctx context.Context, args []string) ([]byte, error) {
 		}
 	}
 	isolateVersionCommand(cmd)
-	// A child of the version command can inherit its output pipes.
-	cmd.WaitDelay = 100 * time.Millisecond
-	return cmd.Output()
+	// Own stdout separately so Wait reports the wrapper's exit even when a
+	// descendant still holds the pipe. The drain has its own cleanup path.
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	cmd.Stdout = writer
+	err = cmd.Start()
+	_ = writer.Close()
+	if err != nil {
+		return nil, err
+	}
+
+	var output []byte
+	var readErr error
+	drained := make(chan struct{})
+	go func() {
+		output, readErr = io.ReadAll(reader)
+		close(drained)
+	}()
+	waitErr := cmd.Wait()
+	timer := time.NewTimer(100 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-drained:
+		return output, errors.Join(waitErr, readErr)
+	case <-timer.C:
+		stopErr := cmd.Cancel()
+		if errors.Is(stopErr, os.ErrProcessDone) {
+			stopErr = nil
+		}
+		_ = reader.Close()
+		<-drained
+		return nil, errors.Join(waitErr, exec.ErrWaitDelay, stopErr)
+	}
 }
 
 func readVersion(command []string, execute versionCommand) (string, error) {
