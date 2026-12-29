@@ -7,6 +7,7 @@ import {t, useT} from "./i18n";
 import {say, words, type Text} from "./words";
 
 export type AgentsAfterRestartState =
+  | {kind: "absent"}
   | {kind: "loading"}
   | {kind: "value"; value: unknown; revision: string; saving: boolean; notice?: {tone: "info" | "error"; text: Text}}
   | {kind: "error"; message: Text};
@@ -17,7 +18,8 @@ const restartChoices = () => [
   {value: "off", label: t("agentsAfterRestart.off")},
 ] as const;
 
-const pluginPath = "/api/v1/config/plugins/teamup.session-manager";
+const pluginID = "teamup.session-manager";
+const pluginPath = `/api/v1/config/plugins/${pluginID}`;
 
 /**
  * The room's agents-after-restart setting: its value is read from the page's one configuration document
@@ -31,9 +33,10 @@ export class AgentsAfterRestartStore {
   constructor(private transport: RoomTransport, private config: ConfigSettingsStore) {}
   current(): AgentsAfterRestartState {
     const view = this.config.current(), config = view.document;
+    if (config && !Object.hasOwn(config.plugins ?? {}, pluginID)) return {kind: "absent"};
     if (view.error) return {kind: "error", message: view.error};
     if (!config) return {kind: "loading"};
-    const plugin = config.plugins?.["teamup.session-manager"];
+    const plugin = config.plugins[pluginID];
     const policy = plugin && typeof plugin === "object" && !Array.isArray(plugin) ? (plugin as Record<string, unknown>).restart_policy : undefined;
     const value = policy && typeof policy === "object" && !Array.isArray(policy) ? (policy as Record<string, unknown>).default : undefined;
     // The room runs `last_state` when the setting is absent.
@@ -76,6 +79,7 @@ export function AgentsAfterRestartControl({store}: {store: AgentsAfterRestartSto
   const t = useT();
   const [state, setState] = useState(() => store.current());
   useEffect(() => store.subscribe(setState), [store]);
+  if (state.kind === "absent") return null;
   const known = state.kind === "value" && restartChoices().some((choice) => choice.value === state.value);
   return <FormRow label={t("agentsAfterRestart.label")} htmlFor="agents-after-restart">
     {state.kind === "loading" && <p role="status">{t("agentsAfterRestart.loading")}</p>}

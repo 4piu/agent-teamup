@@ -47,7 +47,14 @@ describe("the agents-after-restart select", () => {
     finish({}); answers.push(policy("off", "r2"));
     await saving.catch(() => undefined);
   });
-  it.each([{}, {plugins: {}}, document({}), document({restart_policy: {}}), document({restart_policy: null})])("shows what the room runs when the setting is absent, %j", async (config) => {
+  it.each([{}, {plugins: {}}, {plugins: {"teamup.webui": {}}}])("omits the restart row without the Agent manager section, %j", async (config) => {
+    const wire = transport([{revision: "r1", entries: [], ...config}]);
+    const store = build(wire); await store.load();
+    expect(markup(store)).toBe("");
+    await store.save("off");
+    expect(wire.fetchJSON).toHaveBeenCalledTimes(1);
+  });
+  it.each([document({}), document({restart_policy: {}}), document({restart_policy: null})])("shows what the room runs when the setting is absent, %j", async (config) => {
     const store = build(transport([config])); await store.load();
     expect(markup(store)).toMatch(/<option value="last_state" selected="">/);
   });

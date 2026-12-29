@@ -39,6 +39,28 @@ it("two Markdown tables keep keyboard scrolling without repeated regions",()=>{
  expect(node.querySelectorAll(".table-scroll")).toHaveLength(2);
  for(const table of node.querySelectorAll(".table-scroll")){expect(table.getAttribute("tabindex")).toBe("0");expect(table.hasAttribute("role")).toBe(false);expect(table.hasAttribute("aria-label")).toBe(false);}
 });
+it("the mounted restart row follows shared reads that remove and restore Agent manager", async () => {
+  const configured = (revision: string, choice: string) => ({
+    revision, entries: [], plugins: {"teamup.session-manager": {restart_policy: {default: choice}}},
+  });
+  const fetchJSON = vi.fn()
+    .mockResolvedValueOnce(configured("r1", "on"))
+    .mockResolvedValueOnce({revision: "r2", entries: [], plugins: {}})
+    .mockResolvedValueOnce(configured("r3", "off"));
+  const wire = {fetchJSON} as unknown as RoomTransport;
+  const config = new ConfigSettingsStore(wire);
+  await config.load();
+  await mount(<AgentsAfterRestartControl store={new AgentsAfterRestartStore(wire, config)} />);
+  const select = () => host.querySelector<HTMLSelectElement>("select");
+  expect(select()?.value).toBe("on");
+  expect(select()?.labels?.[0]?.textContent).toBe("After a restart");
+
+  await act(async () => config.load());
+  expect(host.innerHTML).toBe("");
+
+  await act(async () => config.load());
+  expect(select()?.value).toBe("off");
+});
 it("restart read error offers Retry",async()=>{
  const wire={fetchJSON:async()=>{throw new Error("offline");}} as never;
  const config=new ConfigSettingsStore(wire),store=new AgentsAfterRestartStore(wire,config);
