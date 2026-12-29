@@ -34,6 +34,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -157,6 +158,8 @@ func serve(conn net.Conn, dir string) {
 			_ = mcpProc.Wait()
 		}
 	}()
+	var rmu sync.Mutex
+	reads := map[string]string{} // thread/read request ID -> thread
 	var wmu sync.Mutex
 	send := func(payload []byte) error {
 		wmu.Lock()
@@ -198,7 +201,17 @@ func serve(conn net.Conn, dir string) {
 					}(spec)
 				}
 			}
-			if send(append([]byte(nil), sc.Bytes()...)) != nil {
+			outgoing := append([]byte(nil), sc.Bytes()...)
+			if len(out.ID) > 0 {
+				rmu.Lock()
+				threadID, isRead := reads[string(out.ID)]
+				delete(reads, string(out.ID))
+				rmu.Unlock()
+				if isRead {
+					outgoing = withDaybreak(dir, threadID, outgoing)
+				}
+			}
+			if send(outgoing) != nil {
 				return
 			}
 		}
@@ -225,6 +238,35 @@ func serve(conn net.Conn, dir string) {
 				a, _ := json.Marshal(map[string]any{"id": json.RawMessage(m.ID), "result": map[string]any{}})
 				_ = send(a)
 				continue
+			case "thread/metadata/update":
+				// Daybreak is kept per thread beside this executable; the next thread/read shows it.
+				record(dir, m.Method, m.Params)
+				var p struct {
+					ThreadID        string `json:"threadId"`
+					DaybreakEnabled *bool  `json:"daybreakEnabled"`
+				}
+				_ = json.Unmarshal(m.Params, &p)
+				if p.ThreadID != "" && p.DaybreakEnabled != nil {
+					_ = os.WriteFile(filepath.Join(dir, "daybreak-"+p.ThreadID), []byte(strconv.FormatBool(*p.DaybreakEnabled)), 0o600)
+				}
+				a, _ := json.Marshal(map[string]any{"id": json.RawMessage(m.ID), "result": map[string]any{}})
+				_ = send(a)
+				continue
+			case "thread/compact/start":
+				record(dir, m.Method, m.Params)
+				a, _ := json.Marshal(map[string]any{"id": json.RawMessage(m.ID), "result": map[string]any{}})
+				_ = send(a)
+				continue
+			case "review/start":
+				record(dir, m.Method, m.Params)
+				var p struct {
+					ThreadID string `json:"threadId"`
+				}
+				_ = json.Unmarshal(m.Params, &p)
+				a, _ := json.Marshal(map[string]any{"id": json.RawMessage(m.ID), "result": map[string]any{
+					"turn": map[string]any{"id": "review-turn", "status": "inProgress", "items": []any{}, "error": nil}, "reviewThreadId": p.ThreadID}})
+				_ = send(a)
+				continue
 			case "account/rateLimits/read":
 				if _, err := os.Stat(filepath.Join(dir, "usage-signedout")); err == nil {
 					a, _ := json.Marshal(map[string]any{"id": json.RawMessage(m.ID), "error": map[string]any{"code": -32600, "message": "codex account authentication required to read rate limits"}})
@@ -239,6 +281,15 @@ func serve(conn net.Conn, dir string) {
 				_ = send(a)
 				continue
 			}
+		}
+		if len(m.ID) > 0 && m.Method == "thread/read" {
+			var p struct {
+				ThreadID string `json:"threadId"`
+			}
+			_ = json.Unmarshal(m.Params, &p)
+			rmu.Lock()
+			reads[string(m.ID)] = p.ThreadID
+			rmu.Unlock()
 		}
 		if len(m.ID) > 0 && m.Method == "thread/resume" {
 			if stripped, spec := stripMCP(msg); spec != nil {
@@ -424,3 +475,32 @@ func runMCP(dir string, spec *mcpSpec) (*exec.Cmd, func()) {
 }
 
 func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
+
+// withDaybreak adds the thread's daybreakEnabled to a thread/read answer: null
+// until a thread/metadata/update set it, as the recorded app answered.
+func withDaybreak(dir, threadID string, answer []byte) []byte {
+	var doc map[string]json.RawMessage
+	if json.Unmarshal(answer, &doc) != nil {
+		return answer
+	}
+	var result map[string]json.RawMessage
+	if json.Unmarshal(doc["result"], &result) != nil {
+		return answer
+	}
+	var thread map[string]json.RawMessage
+	if json.Unmarshal(result["thread"], &thread) != nil {
+		return answer
+	}
+	value := json.RawMessage("null")
+	if raw, err := os.ReadFile(filepath.Join(dir, "daybreak-"+threadID)); err == nil {
+		value = json.RawMessage(strings.TrimSpace(string(raw)))
+	}
+	thread["daybreakEnabled"] = value
+	result["thread"], _ = json.Marshal(thread)
+	doc["result"], _ = json.Marshal(result)
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return answer
+	}
+	return out
+}

@@ -7,10 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -27,42 +24,11 @@ import (
 //
 // Run: go test -tags 'acceptance workerhost' -count=1 -timeout 30m -run '^TestConversationInput' -v ./acceptance/followup
 
-type ciReply struct {
-	res apiResult
-	err error
+func (r *managedRoom) ciRequest(method, path, key string, body any) ciReply {
+	return ciCall(r.f, r.owner, method, path, key, body)
 }
 
-// ciRequest sends one request as the operator with an exact Idempotency-Key
-// (none when key is empty) and waits up to 30 s, so a room's 10 s wait ends
-// first. It is safe to call from a goroutine.
-func (r *managedRoom) ciRequest(method, path, key string, body any) ciReply {
-	socket := r.f.socket()
-	if socket == "" {
-		return ciReply{err: fmt.Errorf("no running room")}
-	}
-	transport := r.f.transport(socket)
-	defer transport.CloseIdleConnections()
-	var data []byte
-	if body != nil {
-		data, _ = json.Marshal(body)
-	}
-	req, err := http.NewRequest(method, "http://teamup.local"+path, bytes.NewReader(data))
-	if err != nil {
-		return ciReply{err: err}
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "TeamupSession "+r.owner)
-	if key != "" {
-		req.Header.Set("Idempotency-Key", key)
-	}
-	response, err := (&http.Client{Transport: transport, Timeout: 30 * time.Second}).Do(req)
-	if err != nil {
-		return ciReply{err: err}
-	}
-	defer response.Body.Close()
-	out, err := io.ReadAll(response.Body)
-	return ciReply{res: apiResult{Status: response.StatusCode, Body: out}, err: err}
-}
+func (r *managedRoom) ciDB(t *testing.T) *sql.DB { return ciOpenDB(t, r.f) }
 
 // ciAsync starts a request and returns the channel its answer arrives on.
 func (r *managedRoom) ciAsync(method, path, key string, body any) <-chan ciReply {
@@ -84,9 +50,6 @@ func (r *managedRoom) ciWait(t *testing.T, what string, ch <-chan ciReply) apiRe
 		return apiResult{}
 	}
 }
-
-func ciSendPath(member string) string     { return "/v1/workers/" + member + "/conversation:send" }
-func ciCommandsPath(member string) string { return "/v1/workers/" + member + "/app-commands" }
 
 type ciRead struct {
 	ReadID   string `json:"read_id"`
@@ -148,25 +111,6 @@ func (r *managedRoom) ciRunning(t *testing.T, name string) managedCreated {
 	r.completeCreate(c)
 	r.reportRunning(r.host, c.MemberID)
 	return c
-}
-
-func (r *managedRoom) ciDB(t *testing.T) *sql.DB {
-	t.Helper()
-	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: filepath.Join(r.f.teamup(), "data/room.sqlite3"), RawQuery: "mode=ro&_pragma=busy_timeout(10000)"}).String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	return db
-}
-
-func ciCount(t *testing.T, db *sql.DB, query string, args ...any) int {
-	t.Helper()
-	var n int
-	if err := db.QueryRow(query, args...).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	return n
 }
 
 func ciErrorBody(t *testing.T, res apiResult) (code, message string, details map[string]any) {
