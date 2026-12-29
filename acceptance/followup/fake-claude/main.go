@@ -184,6 +184,10 @@ func main() {
 			}
 			var resp any
 			switch req.Subtype {
+			case "initialize":
+				// A resumed stream answers initialize with its command
+				// list before any turn. records/initialize-commands.json replaces the default.
+				resp = map[string]any{"commands": initializeCommands(records)}
 			case "list_models":
 				resp = map[string]any{"models": []map[string]any{
 					{"value": "sonnet", "resolvedModel": "claude-sonnet-5-5", "displayName": "Sonnet", "supportsEffort": true, "supportedEffortLevels": []string{"low", "medium", "high"}},
@@ -408,6 +412,9 @@ func (t *turns) native() {
 }
 
 func (t *turns) turn(f landed, cancel chan struct{}) {
+	if t.typedCommand(f) {
+		return
+	}
 	// Claude says it took the prompt into a turn.
 	emit(map[string]any{"type": "command_lifecycle", "state": "started", "command_uuid": f.uuid, "session_id": t.session})
 	if strings.Contains(f.text, "(WORKERVIEW)") {
