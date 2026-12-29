@@ -10,6 +10,10 @@ import (
 
 func TestStopTaskKeepsClaudeQueuedLandingBusy(t *testing.T) {
 	a, log := runningLandingActor(t, &landApp{actorApp: &actorApp{}})
+	failed := mustEvent(t, a, appEvent(adapter.Event{Kind: adapter.Idle, Failed: true, Err: errors.New("first turn failed")}))
+	if failed.Worker.Reason == nil {
+		t.Fatal("failed turn did not set a reason")
+	}
 	mustEvent(t, a, landing("current"))
 	mustEvent(t, a, appEvent(adapter.Event{Kind: adapter.Busy}))
 	mustEvent(t, a, appEvent(adapter.Event{Kind: adapter.Taken, RequestID: "current"}))
@@ -17,6 +21,9 @@ func TestStopTaskKeepsClaudeQueuedLandingBusy(t *testing.T) {
 	v := mustEvent(t, a, appEvent(adapter.Event{Kind: adapter.Idle}))
 	if v.Worker.State != "running" || value(v.Worker.SubState) != "busy" {
 		t.Fatalf("stopped turn overtook queued landing: %+v", v.Worker)
+	}
+	if v.Worker.Reason != nil || v.Worker.reasonDetail != nil {
+		t.Fatal("successful turn kept the previous failure while the next landing was queued")
 	}
 	v = mustEvent(t, a, appEvent(adapter.Event{Kind: adapter.Taken, RequestID: "next"}))
 	if value(v.Worker.SubState) != "busy" {

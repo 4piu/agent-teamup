@@ -101,6 +101,11 @@ func modelCommand(id, model string) teamup.HostCommand {
 
 func TestNextModelWaitsWithoutOperationAndCommitsPairBeforeIdle(t *testing.T) {
 	a, s, n, r := nextModelFixture(t)
+	failed := mustEvent(t, a, appEvent(adapter.Event{Kind: adapter.Idle, Failed: true, Err: errors.New("first turn failed")}))
+	if failed.Worker.Reason == nil {
+		t.Fatal("failed turn did not set a reason")
+	}
+	mustEvent(t, a, appEvent(adapter.Event{Kind: adapter.Busy}))
 	c := modelCommand("change", "second")
 	v := mustEvent(t, a, ActorEvent{Command: &c})
 	if v.OperationID != "" || len(n.sets) != 0 || n.reads != 1 {
@@ -117,6 +122,9 @@ func TestNextModelWaitsWithoutOperationAndCommitsPairBeforeIdle(t *testing.T) {
 	if n.reads != 1 {
 		t.Fatal("duplicate revalidated")
 	}
+	r.mu.Lock()
+	beforeIdle := len(r.reports)
+	r.mu.Unlock()
 	v = mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Idle}})
 	if value(v.Worker.Model) != "second" || value(v.Worker.SubState) != "idle" || n.model != "second" {
 		t.Fatalf("did not apply at turn end: %+v", v)
@@ -126,10 +134,14 @@ func TestNextModelWaitsWithoutOperationAndCommitsPairBeforeIdle(t *testing.T) {
 	if r.results[c.ID].Outcome != "done" {
 		t.Fatal(r.results)
 	}
-	for _, report := range r.reports {
+	for _, report := range r.reports[beforeIdle:] {
 		if value(report.SubState) == "idle" && value(report.Model) != "second" {
 			t.Fatal("old model reported idle", report)
 		}
+	}
+	report := r.reports[len(r.reports)-1]
+	if report.Reason != nil || report.ReasonDetail != nil {
+		t.Fatal("successful turn kept the previous failure after the model was confirmed")
 	}
 }
 

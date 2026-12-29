@@ -296,11 +296,16 @@ func (a *Actor) remoteStep(ctx context.Context, index int) (bool, error) {
 		return false, a.beginUndo(ctx, text)
 	case roomCommitFinish:
 		if step.Step == "report_running" {
-			// The exact commit body may have been queued while the app kept
-			// working. Once committed, publish any newer background count.
+			// The app may have finished a turn or changed its background
+			// work while the exact commit report was pending.
 			var submitted teamup.WorkerReport
-			if json.Unmarshal(saved.Request, &submitted) == nil && submitted.BackgroundTasks != a.workerReport().BackgroundTasks {
-				a.report(ctx)
+			if json.Unmarshal(saved.Request, &submitted) == nil {
+				current := a.workerReport()
+				if submitted.BackgroundTasks != current.BackgroundTasks ||
+					value(submitted.Reason) != value(current.Reason) ||
+					value(submitted.ReasonDetail) != value(current.ReasonDetail) {
+					a.report(ctx)
+				}
 			}
 		}
 		return false, nil

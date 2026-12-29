@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
 const failedReason = "Codex's last turn failed."
@@ -89,6 +90,55 @@ func TestFailedTurnReportsBoundedDetailsAndClearsOnStop(t *testing.T) {
 				t.Fatalf("stopped report retained the failure: %+v", report)
 			}
 		})
+	}
+}
+
+func TestFailedTurnReportedAfterCreateCommitRetry(t *testing.T) {
+	a, store, _, room := actorFixture(t, sampleWorker())
+	mustEvent(t, a, ActorEvent{Command: ptrCommand(cmd("create", "create"))})
+	room.mu.Lock()
+	room.reportErr = &teamup.ResponseError{Status: 503}
+	room.mu.Unlock()
+	join := ActorEvent{Connector: &ConnectorState{Nonce: "nonce", RoomJoined: true, Reachable: true}}
+	var refusal *teamup.ResponseError
+	if _, err := a.Handle(t.Context(), join); !errors.As(err, &refusal) || refusal.Status != 503 {
+		t.Fatalf("want a pending Create report after a 503, got %v", err)
+	}
+	const detail = "native failure while Create was pending"
+	mustEvent(t, a, appEvent(adapter.Event{Kind: adapter.Idle, Failed: true, Err: errors.New(detail)}))
+	op, err := store.loadOperation(t.Context(), "member")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := op.Steps[len(op.Steps)-1]
+	if pending.Step != "report_running" || pending.Status != "pending" || pending.Request == nil ||
+		!strings.Contains(pending.Request.Body, `"reason_detail":null`) {
+		t.Fatalf("unexpected running report in journal: %+v", pending)
+	}
+
+	// Another unavailable response must leave the in-memory failure intact.
+	if _, err := a.Handle(t.Context(), ActorEvent{Connected: true}); !errors.As(err, &refusal) || refusal.Status != 503 {
+		t.Fatalf("want another pending retry, got %v", err)
+	}
+	room.mu.Lock()
+	beforeRetry := len(room.reports)
+	room.reportErr = nil
+	room.mu.Unlock()
+	mustEvent(t, a, ActorEvent{Connected: true})
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if room.results["create"].Outcome != "done" {
+		t.Fatalf("Create did not finish: %+v", room.results["create"])
+	}
+	if room.rawBodies[beforeRetry] != pending.Request.Body {
+		t.Fatal("Create did not replay the exact saved running report")
+	}
+	if len(room.reports) != beforeRetry+2 {
+		t.Fatalf("got %d reports after reconnect, want the exact retry and the current observation", len(room.reports)-beforeRetry)
+	}
+	report := room.reports[beforeRetry+1]
+	if value(report.Reason) != "Claude Code's last turn failed." || value(report.ReasonDetail) != detail {
+		t.Fatalf("fresh report lost the failure: %+v", report)
 	}
 }
 

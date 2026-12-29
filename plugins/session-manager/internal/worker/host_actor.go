@@ -457,6 +457,12 @@ func (a *Actor) run(ctx context.Context) {
 			a.backgroundError = nil
 			if err != nil { // Never keep a speculative in-memory write after failed SQL.
 				if w, e := a.store.loadWorker(ctx, a.worker.MemberID); e == nil {
+					// A retry error can reload the same turn failure. Its detail
+					// belongs to this actor and is absent from the stored row.
+					if w.State == a.worker.State && value(w.Reason) == value(a.worker.Reason) &&
+						value(w.LaunchNonce) == value(a.worker.LaunchNonce) {
+						w.reasonDetail = a.worker.reasonDetail
+					}
 					a.worker = w
 				}
 				if op, e := a.store.loadOperation(ctx, a.worker.MemberID); e == nil {
@@ -1137,41 +1143,26 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 	if e.Kind == adapter.Idle && a.lostLinkNonce != "" && a.lostLinkNonce == value(a.worker.LaunchNonce) {
 		return a.handleAppEvent(ctx, adapter.Event{Kind: adapter.Exited}, true)
 	}
-	// Claude's stopped result precedes the next queued landing's Taken. Its
-	// Idle ends that turn, not the worker's pending native work.
-	if e.Kind == adapter.Idle && a.app.ID() == "claude-stream-json" && len(a.queued) > 0 {
-		// The result still ends a turn for same-account peers.
-		// Its queued landing keeps only this worker busy.
-		if a.worker.State == "running" && a.accountFree != nil {
-			a.accountFree()
-		}
-		return nil
-	}
 	if e.Kind == adapter.Idle || e.Kind == adapter.Busy {
-		if a.worker.State != "running" && e.Kind != adapter.Busy {
+		if e.Kind == adapter.Idle && a.worker.State != "running" {
 			return nil
 		}
-		if e.Kind == adapter.Idle && a.waitingModel != nil && a.operation == nil {
-			// Keep the room busy until the validated change has completed. Its
-			// managed link cannot deliver the next message before then.
-			c := *a.waitingModel
-			if err := a.startCommand(ctx, c); err != nil {
-				return err
-			}
-			a.waitingModel = nil
-			a.applyingModel = &c
-			if a.accountFree != nil {
-				a.accountFree()
-			}
-			return nil
-		}
-		sub := "idle"
-		if e.Kind == adapter.Busy {
-			sub = "busy"
-		}
+		// A Claude result precedes the next queued landing's Taken. That
+		// landing, or a model change due at Idle, keeps delivery fenced.
+		queuedLanding := e.Kind == adapter.Idle && a.app.ID() == "claude-stream-json" && len(a.queued) > 0
+		changeModel := e.Kind == adapter.Idle && !queuedLanding && a.waitingModel != nil && a.operation == nil
+		holdBusy := queuedLanding || changeModel
+
 		w := cloneWorker(a.worker)
-		w.State = "running"
-		w.SubState = &sub
+		if !holdBusy {
+			w.State = "running"
+			if e.Kind == adapter.Busy {
+				w.SubState = stringPtr("busy")
+			} else {
+				w.SubState = stringPtr("idle")
+			}
+			w.RecoveringSinceUS = nil
+		}
 		w.Reason = nil
 		switch {
 		case e.Kind == adapter.Idle && e.Failed:
@@ -1181,11 +1172,20 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 		case e.Kind == adapter.Busy && a.worker.State == "running" && value(a.worker.Reason) == a.failedTurnReason():
 			w.Reason = a.worker.Reason
 		}
-		w.RecoveringSinceUS = nil
-		if err := a.write(ctx, w, a.operation); err != nil {
-			return err
+		if !holdBusy || reportStateChanged(a.worker, w) {
+			if err := a.write(ctx, w, a.operation); err != nil {
+				return err
+			}
 		}
-		// A native self-start can complete without a preceding Busy callback.
+		if changeModel {
+			c := *a.waitingModel
+			if err := a.startCommand(ctx, c); err != nil {
+				return err
+			}
+			a.waitingModel = nil
+			a.applyingModel = &c
+		}
+		// The result still frees same-account peers, even if this worker stays busy.
 		if e.Kind == adapter.Idle && a.accountFree != nil {
 			a.accountFree()
 		}
