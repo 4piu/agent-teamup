@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -43,7 +44,20 @@ func TestConversationInputRealAntigravity(t *testing.T) {
 	}
 	f.env = env
 	f.installSessionManager()
-	section, _ := json.Marshal(map[string]any{"antigravity_binary": agy, "claude_binary": "/bin/false", "codex_binary": "/bin/false", "copilot_binary": "/bin/false", "opencode_binary": "/bin/false"})
+	// The recorder copies the app's ACP stream unchanged into a file beside it: the
+	// app's own record of each prompt and of how its turn ended.
+	wrap := filepath.Join(f.root, "agywrap")
+	if err := os.MkdirAll(wrap, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.goBuildTagged(".", filepath.Join(wrap, "agy"), "./acceptance/followup/copilot-acp-tee", "acceptance")
+	tee := filepath.Join(wrap, "acp.jsonl")
+	for name, value := range map[string]string{"tee.real": agy, "tee.log": tee} {
+		if err := os.WriteFile(filepath.Join(wrap, name), []byte(value), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	section, _ := json.Marshal(map[string]any{"antigravity_binary": filepath.Join(wrap, "agy"), "claude_binary": "/bin/false", "codex_binary": "/bin/false", "copilot_binary": "/bin/false", "opencode_binary": "/bin/false"})
 	f.writeCfg(sessionManagerSettings, string(section))
 	f.writeCfg("templates.json", `{"antigravity":{"adapter":"antigravity-acp","sandbox":"danger-full-access"}}`)
 	f.up()
@@ -119,5 +133,11 @@ func TestConversationInputRealAntigravity(t *testing.T) {
 	idle(120 * time.Second)
 	t.Logf("fixture chooses the listed Antigravity model %q", model)
 	record := map[string]any{"app": "antigravity", "model": model}
-	realInputRound(t, f, owner, c.MemberID, "antigravity", "usage", true, idle, record)
+	session := func() string {
+		for _, p := range realACPPrompts(tee) {
+			return p.Session
+		}
+		return ""
+	}
+	realInputRound(t, f, owner, c.MemberID, "antigravity", "usage", "done", acpNative(t, f, tee, session), idle, record)
 }

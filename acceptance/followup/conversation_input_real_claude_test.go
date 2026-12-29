@@ -85,5 +85,50 @@ func TestConversationInputRealClaude(t *testing.T) {
 	}
 	idle(120 * time.Second)
 	record := map[string]any{"app": "claude", "model": "haiku"}
-	realInputRound(t, f, h.owner, c.MemberID, "claude", "usage", false, idle, record)
+	// Claude Code's own record is the conversation it keeps: the typed prompt, then
+	// its reply. A local command keeps the prompt and its own output as the reply.
+	seen := func(text string, kind string) map[string]any {
+		begin := time.Now()
+		h.waitItemWithin(t, c.MemberID, "prompt", text, 120*time.Second)
+		items := h.waitReplyAfter(t, c.MemberID, text, 120*time.Second)
+		return map[string]any{"native_prompt": text, "native_reply": items, "native_end_ms": time.Since(begin).Milliseconds(), "kind": kind}
+	}
+	native := realNative{
+		plain:   func(text string) map[string]any { return seen(text, "turn") },
+		command: func(name string) map[string]any { return seen("/"+name, "local") },
+	}
+	realInputRound(t, f, h.owner, c.MemberID, "claude", "usage", "sent", native, idle, record)
+}
+
+// waitItemWithin waits for a history item of the kind reading exactly text.
+func (h *managedRealHost) waitItemWithin(t *testing.T, member, kind, text string, within time.Duration) {
+	t.Helper()
+	h.f.waitFor(within, func() bool {
+		for _, item := range h.conversationItems(t, member) {
+			if item.Kind == kind && strings.TrimSpace(item.Text) == text {
+				return true
+			}
+		}
+		return false
+	}, "a "+kind+" item reading "+text)
+}
+
+// waitReplyAfter waits for a non-empty reply item after the last prompt reading text.
+func (h *managedRealHost) waitReplyAfter(t *testing.T, member, text string, within time.Duration) string {
+	t.Helper()
+	var reply string
+	h.f.waitFor(within, func() bool {
+		after := false
+		reply = ""
+		for _, item := range h.conversationItems(t, member) {
+			switch {
+			case item.Kind == "prompt":
+				after = strings.TrimSpace(item.Text) == text
+			case after && item.Kind == "reply" && strings.TrimSpace(item.Text) != "":
+				reply = strings.TrimSpace(item.Text)
+			}
+		}
+		return reply != ""
+	}, "a reply after the prompt "+text)
+	return reply
 }
