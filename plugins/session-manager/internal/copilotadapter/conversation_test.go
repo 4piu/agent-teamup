@@ -86,3 +86,32 @@ func TestConversationCopilotStalledLogFallsBackBeforeHostDeadline(t *testing.T) 
 		}
 	})
 }
+
+func TestConversationCopilotStalledLogPreservesHostReplyTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		app := &Adapter{}
+		ctx, cancel := context.WithTimeout(t.Context(), 1400*time.Millisecond)
+		defer cancel()
+		started := make(chan struct{})
+		release := make(chan struct{})
+		defer close(release)
+
+		start := time.Now()
+		got := app.judgeDirectTurn(ctx, "local-command", func() adapter.Event {
+			close(started)
+			<-release
+			return adapter.Event{Kind: adapter.Limited}
+		})
+		select {
+		case <-started:
+		default:
+			t.Fatal("the log read never started")
+		}
+		if got.Kind != adapter.Idle || got.TraceNote != unreadableLogNote || got.RequestID != "local-command" {
+			t.Fatalf("log fallback = %+v", got)
+		}
+		if elapsed := time.Since(start); elapsed != 400*time.Millisecond {
+			t.Fatalf("fallback took %v, want 400ms to leave 1s for the host reply", elapsed)
+		}
+	})
+}
