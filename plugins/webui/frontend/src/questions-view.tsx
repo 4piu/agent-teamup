@@ -233,9 +233,9 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   const gone = (message: Message) => {
     goneIDs.current.add(message.id);
     if (current.current) { current.current = {...current.current, items: current.current.items.filter(item => item.id !== message.id)}; setResults(current.current); }
-    if (mine !== visit.current) return;
+    // The row leaves in whatever visit it is open again; only the notice belongs to the visit that asked.
     if (openRef.current === message.id) close();
-    setNotice(t("questionsView.gone"));
+    if (mine === visit.current) setNotice(t("questionsView.gone"));
   };
   // The person closed the set from its open row: it leaves, with a confirmation.
   const finished = (message: Message, text: string) => {

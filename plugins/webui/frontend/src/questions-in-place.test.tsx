@@ -227,3 +227,18 @@ it("a missing message found after the person changed tab shows no notice on the 
   await act(async () => release(false));
   expect(host.querySelector(".question-status")).toBeNull();
 });
+
+it("a missing message found in an earlier visit still removes the row when it is open again", async () => {
+  let release!: (found: boolean) => void;
+  await render([1, 2], {open: () => new Promise<boolean>((resolve) => { release = resolve; })});
+  await click(header(1));
+  await click(button("Open the message"));
+  await click(button("Answered"));
+  await click(button("Needs your answer"));
+  await click(header(1));
+  await click(header(2));
+  await click(header(1));
+  await act(async () => release(false));
+  expect(host.querySelector('[data-question-id="msg_1"]')).toBeNull();
+  expect(host.querySelector(".question-status")).toBeNull();
+});
