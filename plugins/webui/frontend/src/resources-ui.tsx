@@ -4,10 +4,14 @@ import {t} from "./i18n";
 import {cpuText} from "./resource-format";
 import {storagePartNames, type ResourceDiagnostics, type ResourceGroup, type StorageDiagnostics} from "./runtime";
 import {say, type Text} from "./words";
-import {Alert} from "./ui";
-import {formatTime} from "./time-format";
+import {Alert, Time} from "./ui";
 import type {Member, PluginStatus} from "./types";
 
+/** "Measured <time>" in the page's language, the time in the shared format with its full date as the title. */
+function MeasuredAt({value}: {value: string}) {
+  const [before, after] = t("resources.measuredAt", {time: "\u0001"}).split("\u0001");
+  return <>{before}<Time value={value}/>{after}</>;
+}
 const agentManagerID = "teamup.session-manager";
 const partKeys = {database: "resources.disk.database", attachments: "resources.disk.attachments", logs: "resources.disk.logs", programs: "resources.disk.programs", other: "resources.disk.other"} as const;
 
@@ -55,7 +59,7 @@ export function ResourcesSection({storage, resources, error, plugins, members, p
       <thead><tr><th scope="col">{t("resources.name")}</th><th scope="col" className="resources-number">{t("resources.cpuColumn")}</th><th scope="col" className="resources-number">{t("resources.memoryColumn")}</th></tr></thead>
       <tbody>{processRows(resources.groups, plugins, members, pluginName)}</tbody></table>}
     <p className="resources-note">{t("resources.notIncluded")}</p>
-    {resources && !error && <p className="resources-note">{t("resources.measuredAt", {time: formatTime(resources.measured_at)})}</p>}
+    {resources && !error && <p className="resources-note"><MeasuredAt value={resources.measured_at}/></p>}
   </section>;
 }
 

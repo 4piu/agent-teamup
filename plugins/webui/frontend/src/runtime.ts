@@ -107,6 +107,7 @@ export class RuntimeController {
     private listeners = new Set<(state: RuntimeView) => void>();
     private generation = 0;
     private request = 0;
+    private resourceRequest = 0;
     private releaseRequest = 0;
     private knownSeq = 0;
     private holders = 0;
@@ -258,11 +259,12 @@ export class RuntimeController {
         if (!this.state.open || this.stopped) return;
         const generation = this.generation, request = ++this.request;
         const readStorage = this.storageHolders > 0;
-        this.patch({ loading: true, error: undefined, storageError: undefined, resourcesError: undefined });
-        const [plugins, storage, resources] = await Promise.allSettled([
+        this.patch({ loading: true, error: undefined, storageError: undefined });
+        // The process sample takes a moment; its answer lands on its own and never holds up the rest.
+        if (readStorage) void this.refreshResources(generation);
+        const [plugins, storage] = await Promise.allSettled([
             this.transport.fetchJSON<{plugins: PluginStatus[]}>("/api/v1/plugins"),
-            readStorage ? this.readStorage() : Promise.resolve(undefined),
-            readStorage ? this.readResources() : Promise.resolve(undefined)
+            readStorage ? this.readStorage() : Promise.resolve(undefined)
         ]);
         if (generation !== this.generation || request !== this.request || this.stopped) return;
         const next: Partial<RuntimeView> = {loading: false};
@@ -274,8 +276,6 @@ export class RuntimeController {
         if (readStorage && this.storageHolders > 0) {
             if (storage.status === "fulfilled") next.storage = storage.value;
             else { next.storage = undefined; next.storageError = failureShown(storage.reason); }
-            if (resources.status === "fulfilled") next.resources = resources.value;
-            else { next.resources = undefined; next.resourcesError = failureShown(resources.reason); }
         }
         this.patch(next);
     }
@@ -288,10 +288,20 @@ export class RuntimeController {
         const parts = value.parts as Partial<StorageDiagnostics["parts"]> | undefined;
         for (const name of storagePartNames) {
             const part = parts?.[name] as {bytes?: unknown; error?: unknown} | undefined;
-            if (!part || !(Number.isSafeInteger(part.bytes) && (part.bytes as number) >= 0 || typeof part.error === "string" && part.error))
+            const counted = part && "bytes" in part && !("error" in part) && Number.isSafeInteger(part.bytes) && (part.bytes as number) >= 0;
+            const failed = part && "error" in part && !("bytes" in part) && typeof part.error === "string" && part.error !== "";
+            if (!counted && !failed)
                 throw new Error("The room returned invalid storage diagnostics.");
         }
         return value;
+    }
+    private async refreshResources(generation: number) {
+        const request = ++this.resourceRequest;
+        this.patch({resourcesError: undefined});
+        const [value] = await Promise.allSettled([this.readResources()]);
+        if (generation !== this.generation || request !== this.resourceRequest || this.stopped || this.storageHolders === 0) return;
+        if (value.status === "fulfilled") this.patch({resources: value.value});
+        else this.patch({resources: undefined, resourcesError: failureShown(value.reason)});
     }
     private async readResources(): Promise<ResourceDiagnostics> {
         return validResources(await this.transport.fetchJSON<ResourceDiagnostics>("/api/v1/diagnostics/resources"));

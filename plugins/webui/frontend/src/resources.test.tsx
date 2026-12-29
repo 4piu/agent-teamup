@@ -183,3 +183,40 @@ it("an answer arriving after the card closed is dropped", async () => {
   await act(async () => finish({measured_at: "2026-12-29T10:42:00Z", sample_ms: 500, groups: [worker("mem_a", "measured", {cpu_percent: 1, memory_bytes: 1024, processes: 1})]}));
   expect(probe()).toBe("hidden");
 });
+it("a held process sample does not hold up Disk, the attachment notice or the storage cadence", async () => {
+  const s = setup([room]);
+  let finish!: (value: unknown) => void;
+  const original = s.fetchJSON.getMockImplementation()!;
+  s.fetchJSON.mockImplementation(async path => path === "/api/v1/diagnostics/resources" ? new Promise(resolve => { finish = resolve; }) : original(path));
+  await act(async () => root.render(<RuntimeSections controller={s.controller} part="diagnostics"/>));
+  expect(shown().querySelector(".resources-disk")).not.toBeNull();
+  expect(s.runtime.current().loading).toBe(false);
+  expect(s.timers).toHaveLength(1);
+  const storageReads = () => s.fetchJSON.mock.calls.filter(([path]) => path === "/api/v1/diagnostics/storage").length;
+  await act(async () => s.timers.shift()!());
+  expect(storageReads()).toBe(2);
+  await act(async () => finish({measured_at: "2026-12-29T10:42:00Z", sample_ms: 500, groups: [room]}));
+  expect(shown().querySelector(".resources-processes")).not.toBeNull();
+});
+it("a storage part carrying both forms is a failed storage read and Processes still render", async () => {
+  const s = setup([room]);
+  s.setParts({...parts, database: {bytes: "invalid", error: "read failed"}});
+  await act(async () => root.render(<RuntimeSections controller={s.controller} part="diagnostics"/>));
+  expect(s.runtime.current().storageError).toBeDefined();
+  expect(shown().querySelector(".resources-processes")).not.toBeNull();
+});
+it("worker names follow the live roster", async () => {
+  const s = setup([room, worker("mem_new", "measured", {cpu_percent: 1, memory_bytes: 1024, processes: 1})]);
+  const current = s.controller.current() as unknown as {live?: unknown};
+  current.live = {members: [{id: "mem_new", display_name: "Newly Added"}]};
+  await act(async () => root.render(<RuntimeSections controller={s.controller} part="diagnostics"/>));
+  expect(rowsOf(shown().querySelector(".resources-processes")!).map(row => row[0])).toContain("Newly Added");
+});
+it("the measured time is a time element with the full date as its title", async () => {
+  const s = setup([room]);
+  await act(async () => root.render(<RuntimeSections controller={s.controller} part="diagnostics"/>));
+  const time = shown().querySelector("time")!;
+  expect(time.getAttribute("datetime")).toBe("2026-12-29T10:42:00.000Z");
+  expect(time.getAttribute("title")).toContain("2026");
+  expect(shown().textContent).toContain("Measured ");
+});
