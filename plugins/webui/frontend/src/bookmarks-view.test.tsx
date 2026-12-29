@@ -119,7 +119,7 @@ it("discards a list read started before a confirmed removal and accepts a later 
 });
 
 it("reports both overlapping refusals and clears only the one retried", async () => {
-  const {items, fetchJSON} = await mount();
+  const {items, fetchJSON, open} = await mount();
   vi.spyOn(console, "warn").mockImplementation(() => {});
   let refuseFirst!: (error: Error) => void;
   let refuseSecond!: (error: Error) => void;
@@ -144,6 +144,8 @@ it("reports both overlapping refusals and clears only the one retried", async ()
     {row: items[0].id, text: "Couldn't remove the bookmark.", reason: "The room didn't accept this from this browser. Reload the page."},
     secondNotice,
   ]);
+  await click(host.querySelector<HTMLElement>(".ui-list-footer [role=status]")!);
+  expect(open).toHaveBeenCalledExactlyOnceWith(items[0]);
 
   await click(remove()[0]);
   expect(primary()).toHaveLength(1);

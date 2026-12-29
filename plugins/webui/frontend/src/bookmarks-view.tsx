@@ -115,10 +115,11 @@ export function BookmarksView({snapshot, memberID, controller, memberByID, refre
       {rows.map(({message}, index) => {
         const failure = mutations.failureFor(message.id);
         const openNotice = footer(message);
+        const openRow = () => void activate(message);
         return <PersonalMessageRow key={message.id} message={message} snapshot={snapshot} controller={controller} memberByID={memberByID}
-          onChannel={onChannel} onActivate={() => void activate(message)} dataAttributes={{"data-bookmark-id": message.id}}
+          onChannel={onChannel} onActivate={openRow} dataAttributes={{"data-bookmark-id": message.id}}
           primaryButtonRef={button => { if (button) rowButtons.current.set(message.id, button); else rowButtons.current.delete(message.id); }}
-          footer={failure ? <>{openNotice}<BookmarkNotice className="field-note" failure={failure} /></> : openNotice}
+          footer={failure ? <>{openNotice}<BookmarkNotice failure={failure} onClick={openRow} /></> : openNotice}
           trailing={<BookmarkButton pressed onClick={() => {
             focusAfterRemoval.current = [...rows.slice(index + 1), ...rows.slice(0, index).reverse()].map(row => row.message.id);
             void mutations.toggle(memberID, {...message, bookmarked: true});

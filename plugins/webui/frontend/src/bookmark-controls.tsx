@@ -23,9 +23,9 @@ export function bookmarkFailureKey(failure: BookmarkFailure) {
   return failure.action === "add" ? "bookmarks.addFailed" : "bookmarks.removeFailed";
 }
 
-export function BookmarkNotice({failure, className}: {failure?: BookmarkFailure; className?: string}) {
+export function BookmarkNotice({failure, onClick}: {failure: BookmarkFailure; onClick: () => void}) {
   const t = useT();
-  return <span className={className} role="status" title={failure ? say(failure.reason) : undefined}>
-    {failure && t(bookmarkFailureKey(failure))}
+  return <span className="field-note" role="status" title={say(failure.reason)} onClick={onClick}>
+    {t(bookmarkFailureKey(failure))}
   </span>;
 }
