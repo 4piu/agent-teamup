@@ -829,6 +829,7 @@ func TestProfileSandboxMustBeExplicitAndNativeSettingsMayBeOmitted(t *testing.T)
 }
 
 func TestEffectRPCClassificationUsesOnlyPinnedRejections(t *testing.T) {
+	const missingTeamupTransport = "failed to load configuration: invalid transport\nin `mcp_servers.teamup`\n"
 	for _, test := range []struct {
 		method  string
 		code    int
@@ -837,7 +838,7 @@ func TestEffectRPCClassificationUsesOnlyPinnedRejections(t *testing.T) {
 	}{
 		{"thread/start", -32601, "method not found", ErrorRPC},
 		{"thread/start", -32602, "invalid params", ErrorRPC},
-		{"thread/start", -32600, "failed to load configuration: invalid transport\nin `mcp_servers.teamup`\n", ErrorMissingTeamupTransport},
+		{"thread/start", -32600, missingTeamupTransport, ErrorMissingTeamupTransport},
 		{"thread/resume", -32600, "thread already has an active writer", ErrorBusy},
 		{"thread/resume", -32600, "thread 00000000-0000-7000-8000-000000000002 already has an active writer", ErrorBusy},
 		{"thread/resume", -32600, "thread not found", ErrorRPC},
@@ -849,10 +850,23 @@ func TestEffectRPCClassificationUsesOnlyPinnedRejections(t *testing.T) {
 			t.Fatalf("known rejection %+v classified as %+v", test, err)
 		}
 	}
-	for _, message := range []string{"thread already has an active writer elsewhere", "thread not-a-uuid already has an active writer", "thread 00000000-0000-7000-8000-000000000002 already has an active writer now", "transient provider error"} {
-		err, ok := AsControllerError(classifyRPCError("thread/resume", true, -32600, message))
+	for _, test := range []struct {
+		method  string
+		code    int
+		message string
+	}{
+		{"thread/resume", -32600, "thread already has an active writer elsewhere"},
+		{"thread/resume", -32600, "thread not-a-uuid already has an active writer"},
+		{"thread/resume", -32600, "thread 00000000-0000-7000-8000-000000000002 already has an active writer now"},
+		{"thread/resume", -32600, "transient provider error"},
+		{"thread/start", -32600, "failed to load configuration: invalid transport\nin `mcp_servers.other`\n"},
+		{"thread/start", -32600, missingTeamupTransport + "Additional diagnostics"},
+		{"thread/start", -32603, missingTeamupTransport},
+		{"thread/resume", -32600, missingTeamupTransport},
+	} {
+		err, ok := AsControllerError(classifyRPCError(test.method, true, test.code, test.message))
 		if !ok || err.DefiniteNoEffect || !err.OutcomeUnknown || err.Kind != ErrorRPC {
-			t.Fatalf("unpinned rejection %q classified as %+v", message, err)
+			t.Errorf("unpinned rejection %+v classified as %+v", test, err)
 		}
 	}
 }
