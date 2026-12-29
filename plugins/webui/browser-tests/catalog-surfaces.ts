@@ -1,3 +1,4 @@
+import {readFileSync} from "node:fs";
 import {openPhoneSearch} from "./phone-controls";
 import {openSettings as openRoomSettings} from "./phone-controls";
 import {settleSeen} from "./seen-helpers";
@@ -201,7 +202,12 @@ export const surfaces: Surface[] = [
     });
     const panel = dialog(page, "Settings");
     const disk = panel.getByRole("table", {name: "Disk", exact: true});
-    await expect(disk.getByRole("rowheader")).toHaveText(["Messages database", "Attachments", "Logs", "Programs", "Other", "Total"]);
+    const language = await page.locator("html").getAttribute("lang");
+    expect(["ar", "en", "es", "fr", "ru", "zh"]).toContain(language);
+    const catalog = JSON.parse(readFileSync(new URL(`../frontend/src/locales/${language}.json`, import.meta.url), "utf8")) as Record<string, string>;
+    const diskLabels = ["database", "attachments", "logs", "programs", "other", "total"]
+      .map(part => catalog[`resources.disk.${part}`]);
+    await expect(disk.getByRole("rowheader")).toHaveText(diskLabels);
     await expect(panel.getByRole("table", {name: "Processes", exact: true}).getByRole("rowheader", {name: "Room server"})).toBeVisible();
     await expect(panel.getByRole("alert")).toHaveCount(0);
   }},

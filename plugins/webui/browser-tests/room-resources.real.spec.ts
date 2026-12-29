@@ -92,7 +92,8 @@ test("Diagnostics keeps its disk reads independent of process sampling", async (
       json: {error: {code: "resources_unavailable", message: "Couldn't measure processes: fixture failure.", details: {}}},
     }));
     await settings.getByRole("button", {name: "Refresh runtime", exact: true}).click();
-    await expect(settings.getByRole("alert")).toBeVisible();
+    const resources = settings.getByRole("region", {name: "Resources", exact: true});
+    await expect(resources.getByRole("alert")).toHaveText("Something went wrong. Try again.");
     await expect(processes).toHaveCount(0);
     await expect(disk).toBeVisible();
     expect(reads).toHaveLength(3);
