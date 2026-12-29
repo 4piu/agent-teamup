@@ -6,7 +6,7 @@ import {questionCount, type QuestionStore} from "./question-batch";
 import {QuestionForm, type QuestionController} from "./question-form";
 import {PagingError, ScrollMore} from "./scroll-more";
 import type {Member, Message, QuestionBatchPage, RoomSnapshot} from "./types";
-import {MentionMarkdown,MentionPreview} from "./mentions";
+import {MentionMarkdown} from "./mentions";
 import type {RoomController} from "./state";
 import {Alert, Badge, Button, Time, usePhone} from "./ui";
 import {Icon} from "./icons";
@@ -131,6 +131,8 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   // The one open row. Its message is kept so the row stays put when a read no longer lists it.
   const [openID, setOpenID] = useState<string>();
   const held = useRef<Message>(undefined);
+  // The row open now, read by responses that arrive late: they act on their own row, and close another only if it is still the open one.
+  const openRef = useRef<string>(undefined);
   const anchor = useRef<{id: string; top: number}>(undefined);
   const current = useRef<Results>(undefined);
   const latest = useRef(0);
@@ -178,7 +180,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   useEffect(() => {
     const fresh = started.current?.tab !== tab || started.current?.controller !== controller;
     started.current = {tab, controller};
-    if (fresh) { held.current = undefined; setOpenID(undefined); }
+    if (fresh) { held.current = undefined; openRef.current = undefined; setOpenID(undefined); }
     void run(fresh ? "first" : "refresh");
     // A newer read owns the list; an older page still in flight is dropped.
     return () => { latest.current++; };
@@ -223,24 +225,26 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
     const channel = snapshot.channels.find((item) => item.id === id);
     return Boolean(channel && (channel.status === "archived" || channel.archived_at));
   };
-  const close = () => { held.current = undefined; setOpenID(undefined); };
+  const close = () => { held.current = undefined; openRef.current = undefined; setOpenID(undefined); };
   // A message that is gone leaves the list with a notice.
   const gone = (message: Message) => {
     goneIDs.current.add(message.id);
     if (current.current) { current.current = {...current.current, items: current.current.items.filter(item => item.id !== message.id)}; setResults(current.current); }
-    close(); setNotice(t("questionsView.gone"));
+    if (openRef.current === message.id) close();
+    setNotice(t("questionsView.gone"));
   };
   // The person closed the set from its open row: it leaves, with a confirmation.
   const finished = (message: Message, text: string) => {
-    if (openID !== message.id) return;
+    setNotice(text);
+    if (openRef.current !== message.id) return;
     closedAt.current = message.accepted_sequence;
-    close(); setNotice(text);
+    close();
   };
   const toggle = (message: Message, header: HTMLElement) => {
     setNotice(undefined);
     if (openID === message.id) { close(); return; }
     anchor.current = {id: message.id, top: header.getBoundingClientRect().top};
-    held.current = message; setOpenID(message.id);
+    held.current = message; openRef.current = message.id; setOpenID(message.id);
   };
   const switchTab = (next: Tab) => {
     if (next === tab) return;
@@ -258,6 +262,12 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
     const at = listed.findIndex((item) => tab === "answered" ? item.accepted_sequence < keptRow.accepted_sequence : item.accepted_sequence > keptRow.accepted_sequence);
     return at < 0 ? [...listed, keptRow] : [...listed.slice(0, at), keptRow, ...listed.slice(at)];
   })() : listed;
+  // The open row counts toward the cap: the row at the far end makes room for it.
+  if (items && items.length > questionRowLimit) {
+    let far = items.length - 1;
+    while (far > 0 && items[far].id === openID) far--;
+    items.splice(far, 1);
+  }
   const controls = <div className="segmented" role="group" aria-label={questionsSwitchName(phone)}>
       <Button variant={tab === "open" ? "default" : "outline"} size="sm" type="button" aria-pressed={tab === "open"} onClick={() => switchTab("open")}>{t("questionsView.needsAnswer")}
         {tab === "open" && (results?.total ?? 0) > 0 && <Badge className="question-count-badge" count tone="accent" aria-label={t("questionsView.waiting", {count: results!.total})}>{results!.total}</Badge>}</Button>
@@ -271,9 +281,8 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
       {items.map((message) => {
         const asker = memberByID.get(message.sender_member_id);
         const isOpen = message.id === openID;
-        const preview = message.mentions?.length ? <MentionPreview interactive={false} message={message} limit={120} members={memberByID} channels={snapshot.channels} selfID={viewerID} controller={controller as RoomController} onChannel={onChannel}/> : excerpt(message);
         return <QuestionRow key={message.id} message={message} asker={name(message.sender_member_id)} inactive={asker?.membership === "dismissed"}
-          channel={`# ${channelName(message.channel_id) ?? t("questionsView.deletedChannel")}`} preview={preview} open={isOpen} onToggle={toggle}>
+          channel={`# ${channelName(message.channel_id) ?? t("questionsView.deletedChannel")}`} preview={excerpt(message)} open={isOpen} onToggle={toggle}>
           <QuestionPanel message={message} viewerID={viewerID} archived={archived(message.channel_id)} names={name} controller={controller} store={store}
             members={memberByID} channels={snapshot.channels} open={open} openMessage={openMessage} onChannel={onChannel} onGone={gone}
             onAnswered={() => finished(message, t("questionsView.answersSent", {asker: name(message.sender_member_id)}))}

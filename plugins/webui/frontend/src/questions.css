@@ -58,7 +58,7 @@
 .question-row-excerpt { grid-column: 2 / 5; min-width: 0; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* The open row's panel is part of the row: the message, then the form, from under the name to the gutter. */
-.question-row-panel { display: grid; gap: var(--space-2_5); min-width: 0; padding: var(--space-1) var(--gutter) var(--space-4) calc(var(--gutter) + 24px + var(--space-2_5)); }
+.question-row-panel { display: grid; gap: var(--space-2_5); min-width: 0; padding-block: var(--space-1) var(--space-4); padding-inline: calc(var(--gutter) + 24px + var(--space-2_5)) var(--gutter); }
 @media (max-width: 640px) { .question-row-panel { padding-inline-start: var(--gutter); } }
 .question-detail-open { display: flex; flex-wrap: wrap; gap: var(--space-1); }
 .question-detail-message { display: grid; gap: var(--space-1); justify-items: start; }

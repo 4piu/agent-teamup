@@ -39,10 +39,11 @@ const click = async (element: HTMLElement | null | undefined) => { expect(elemen
 const button = (text: string) => [...host.querySelectorAll("button")].find((candidate) => candidate.textContent === text);
 
 /** Renders the view over rows in `state`; `closed` ids read as terminal through currentQuestion, as the room's copy does. */
-async function render(sequences: number[]) {
+async function render(sequences: number[], options: {open?: () => Promise<boolean>; submit?: () => Promise<QuestionBatchResult>; mention?: boolean} = {}) {
   const items = sequences.map(item);
+  const members = new Map<string, never>();
   const closed = new Map<string, Message["question_batch"]>();
-  const submitQuestionBatch = vi.fn(async (): Promise<QuestionBatchResult> => ({message_id: "", state: "answered", sequence: 90}));
+  const submitQuestionBatch = vi.fn(options.submit ?? (async (): Promise<QuestionBatchResult> => ({message_id: "", state: "answered", sequence: 90})));
   const controller = {
     submitQuestionBatch, withdrawQuestionBatch: vi.fn(), dismissQuestionBatch: vi.fn(), refreshQuestionMessage: vi.fn(async () => undefined),
     async refreshQuestionCount() {}, retainMessageWindow() {}, releaseMessageWindow() {}, questionGone: () => false,
@@ -52,11 +53,11 @@ async function render(sequences: number[]) {
   };
   const store = new QuestionStore(() => storage, "prj_test", "mem_human");
   const view = (revision: number) => <BrowserResources base="/test/" tabID={"a".repeat(32)} loadID={"b".repeat(32)}>
-    <QuestionsView snapshot={snapshot} revision={revision} controller={controller as never} store={store} memberByID={new Map()}
-      open={async () => true} openMessage={() => {}} />
+    <QuestionsView snapshot={snapshot} revision={revision} controller={controller as never} store={store} memberByID={members}
+      open={options.open ?? (async () => true)} openMessage={() => {}} />
   </BrowserResources>;
   await act(async () => root.render(view(0)));
-  return {controller, closed, submitQuestionBatch, rerender: (revision: number) => act(async () => root.render(view(revision)))};
+  return {items, controller, closed, submitQuestionBatch, rerender: (revision: number) => act(async () => root.render(view(revision)))};
 }
 
 it("a closed row is one header button that names its panel and is collapsed", async () => {
@@ -147,4 +148,61 @@ it("the own-answer box starts at two lines, grows to twelve, then scrolls, and s
   expect(box().style.overflowY).toBe("auto");
   lines = 1; await show("a");
   expect(box().style.height).toBe("50px");
+});
+
+const answerAll = async () => {
+  await click(host.querySelector<HTMLInputElement>('input[name$="q0-choice"]'));
+  await click(host.querySelector<HTMLInputElement>('input[name$="q1-choice"]'));
+  const last = [...host.querySelectorAll("textarea")].at(-1)!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(last, "Done");
+    last.dispatchEvent(new Event("input", {bubbles: true}));
+  });
+};
+
+it("a submit answered after another row was opened leaves its own row and keeps the open one", async () => {
+  let release!: (result: QuestionBatchResult) => void;
+  const view = await render([1, 2], {submit: () => new Promise((resolve) => { release = resolve; })});
+  await click(header(1));
+  await answerAll();
+  await click(button("Submit answers"));
+  await click(header(2));
+  header(2).focus();
+  await act(async () => release({message_id: "msg_1", state: "answered", sequence: 90}));
+  expect(view.submitQuestionBatch).toHaveBeenCalledTimes(1);
+  expect(header(2).getAttribute("aria-expanded")).toBe("true");
+  expect(host.querySelector('[data-question-id="msg_1"]')).toBeNull();
+  expect(document.activeElement).toBe(header(2));
+});
+
+it("a missing message found after another row was opened removes its own row and keeps the open one", async () => {
+  let release!: (found: boolean) => void;
+  await render([1, 2], {open: () => new Promise<boolean>((resolve) => { release = resolve; })});
+  await click(header(1));
+  await click(button("Open the message"));
+  await click(header(2));
+  await act(async () => release(false));
+  expect(header(2).getAttribute("aria-expanded")).toBe("true");
+  expect(host.querySelector('[data-question-id="msg_1"]')).toBeNull();
+  expect(host.querySelector(".question-status")?.textContent).toBe("This message isn't available.");
+});
+
+it("an open row counts toward the 300-row cap", async () => {
+  const sequences = Array.from({length: 300}, (_, index) => index + 1);
+  const view = await render(sequences);
+  await click(header(1));
+  view.closed.set("msg_1", batch({state: "withdrawn", sequence: 40, closed_by_member_id: "mem_peer"}));
+  view.items.shift();
+  view.items.push(item(301));
+  await view.rerender(1);
+  expect(host.querySelectorAll(".question-row")).toHaveLength(300);
+  expect(header(1).getAttribute("aria-expanded")).toBe("true");
+});
+
+it("a closed row's excerpt is the first question in quotes, also when the message has mentions", async () => {
+  const view = await render([1]);
+  expect(header(1).querySelector(".question-row-excerpt")?.textContent).toBe("“Which default?”");
+  view.items[0].mentions = [{text: "@x", member_id: "mem_peer", start: 0, end: 2}] as never;
+  await view.rerender(1);
+  expect(header(1).querySelector(".question-row-excerpt")?.textContent).toBe("“Which default?”");
 });
