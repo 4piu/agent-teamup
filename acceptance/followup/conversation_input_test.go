@@ -181,7 +181,7 @@ func TestConversationInputRefusals(t *testing.T) {
 	// and carries the host's refusal with its text. The room decides nothing on the
 	// worker's state; the text of exactly max_message_bytes passes the size check
 	// and reaches the host whole.
-	const notRunning = "typing-worker isn't running. Start it to send it a message."
+	const notRunning = "This agent isn't running. Start it to send it a message."
 	stopped := func(what string, call func() <-chan ciReply, wantOp string, wantBytes int) {
 		t.Helper()
 		pending := call()

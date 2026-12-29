@@ -322,7 +322,7 @@ func TestConversationInputManagedClaudeStopped(t *testing.T) {
 		t.Fatalf("stop ends done: %+v", got)
 	}
 	h.waitState(c.MemberID, "stopped", 30*time.Second)
-	const notRunning = "stopped-claude isn't running. Start it to send it a message."
+	const notRunning = "This agent isn't running. Start it to send it a message."
 	room := &managedRoom{f: h.f, owner: h.owner}
 	send := room.ciRequest(http.MethodPost, ciSendPath(c.MemberID), "stopped-1", map[string]any{"text": "hi"})
 	if send.err != nil {
