@@ -176,7 +176,7 @@
   },
   {
     "file": "markdown.ts",
-    "text": "\"><svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"9\" y=\"9\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M5 15V6a2 2 0 012-2h8\"/></svg></button><span class=\"code-copy-status\" role=\"status\"></span>",
+    "text": "\"><svg class=\"icon\" data-icon=\"copy\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"9\" y=\"9\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M5 15V6a2 2 0 012-2h8\"/></svg><svg class=\"icon\" data-icon=\"check\" hidden viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5 12l4 4L19 6\"/></svg></button><span class=\"code-copy-status visually-hidden\" role=\"status\"></span>",
     "reason": "HTML markup built by the renderer; its texts are keyed"
   },
   {
