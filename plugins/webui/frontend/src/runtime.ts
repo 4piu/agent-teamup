@@ -4,10 +4,26 @@ import { HTTPError, TransportResponseLostError, type RoomTransport } from "./tra
 import { failureShown, OwnWording } from "./failure";
 import { t } from "./i18n";
 import { words, type Text } from "./words";
+export type StoragePart = {bytes: number} | {error: string};
+export const storagePartNames = ["database", "attachments", "logs", "programs", "other"] as const;
 export interface StorageDiagnostics {
     attachments_bytes: number;
     attachments_warn_bytes: number;
+    parts: Record<typeof storagePartNames[number], StoragePart>;
 }
+export interface ResourceGroup {
+    kind: "room" | "plugin" | "worker";
+    plugin_id?: string;
+    member_id?: string;
+    state: "measured" | "not_running" | "unavailable";
+    reason?: string;
+    cpu_percent?: number;
+    memory_bytes?: number;
+    processes?: number;
+}
+export interface ResourceDiagnostics { measured_at: string; sample_ms: number; groups: ResourceGroup[] }
+/** how often the page measures again while a place that shows resources is open. */
+export const resourceInterval = 30000;
 export interface PluginRelease { plugin_id: string; newest_version: string; versions: string[] }
 export interface PluginReleases { releases_state: "available" | "none" | "unreachable"; plugins: PluginRelease[] }
 // newerRelease: Semantic Versioning 2.0 precedence, so a dev
@@ -69,11 +85,21 @@ export interface RuntimeView {
     error?: Text;
     storage?: StorageDiagnostics;
     storageError?: Text;
+    resources?: ResourceDiagnostics;
+    resourcesError?: Text;
     plugins: PluginStatus[];
     pluginPending: Record<string, string>;
     /** The latest answers behind the update dot; a failed read leaves them undefined. */
     knownReleases?: PluginReleases;
     knownPlugins?: {plugin_id: string; observed_version?: string}[];
+}
+function validResources(value: ResourceDiagnostics | undefined): ResourceDiagnostics {
+    if (!value || typeof value.measured_at !== "string" || !Array.isArray(value.groups)) throw new Error("The room returned invalid resource diagnostics.");
+    for (const group of value.groups) {
+        if (!group || !["room", "plugin", "worker"].includes(group.kind) || !["measured", "not_running", "unavailable"].includes(group.state)) throw new Error("The room returned invalid resource diagnostics.");
+        if (group.state === "measured" && (!Number.isFinite(group.cpu_percent) || !Number.isSafeInteger(group.memory_bytes))) throw new Error("The room returned invalid resource diagnostics.");
+    }
+    return value;
 }
 /** Plugin administration only. Worker control belongs to WorkerCommands. */
 export class RuntimeController {
@@ -232,10 +258,11 @@ export class RuntimeController {
         if (!this.state.open || this.stopped) return;
         const generation = this.generation, request = ++this.request;
         const readStorage = this.storageHolders > 0;
-        this.patch({ loading: true, error: undefined, storageError: undefined });
-        const [plugins, storage] = await Promise.allSettled([
+        this.patch({ loading: true, error: undefined, storageError: undefined, resourcesError: undefined });
+        const [plugins, storage, resources] = await Promise.allSettled([
             this.transport.fetchJSON<{plugins: PluginStatus[]}>("/api/v1/plugins"),
-            readStorage ? this.readStorage() : Promise.resolve(undefined)
+            readStorage ? this.readStorage() : Promise.resolve(undefined),
+            readStorage ? this.readResources() : Promise.resolve(undefined)
         ]);
         if (generation !== this.generation || request !== this.request || this.stopped) return;
         const next: Partial<RuntimeView> = {loading: false};
@@ -247,6 +274,8 @@ export class RuntimeController {
         if (readStorage && this.storageHolders > 0) {
             if (storage.status === "fulfilled") next.storage = storage.value;
             else { next.storage = undefined; next.storageError = failureShown(storage.reason); }
+            if (resources.status === "fulfilled") next.resources = resources.value;
+            else { next.resources = undefined; next.resourcesError = failureShown(resources.reason); }
         }
         this.patch(next);
     }
@@ -256,7 +285,34 @@ export class RuntimeController {
             !Number.isSafeInteger(value.attachments_warn_bytes) || value.attachments_warn_bytes < 1048576) {
             throw new Error("The room returned invalid storage diagnostics.");
         }
+        const parts = value.parts as Partial<StorageDiagnostics["parts"]> | undefined;
+        for (const name of storagePartNames) {
+            const part = parts?.[name] as {bytes?: unknown; error?: unknown} | undefined;
+            if (!part || !(Number.isSafeInteger(part.bytes) && (part.bytes as number) >= 0 || typeof part.error === "string" && part.error))
+                throw new Error("The room returned invalid storage diagnostics.");
+        }
         return value;
+    }
+    private async readResources(): Promise<ResourceDiagnostics> {
+        return validResources(await this.transport.fetchJSON<ResourceDiagnostics>("/api/v1/diagnostics/resources"));
+    }
+    /**
+     * Measures once now and every 30 seconds until released, for a place that shows one worker's resources.
+     * Each answer goes to `onRead`; a failed read gives undefined, and an answer after release is dropped.
+     */
+    watchResources(onRead: (resources: ResourceDiagnostics | undefined) => void) {
+        if (this.stopped) return () => {};
+        let live = true, timer: number | undefined;
+        const read = async () => {
+            timer = undefined;
+            let value: ResourceDiagnostics | undefined;
+            try { value = await this.readResources(); } catch { value = undefined; }
+            if (!live || this.stopped) return;
+            onRead(value);
+            timer = this.transport.later(() => void read(), resourceInterval);
+        };
+        void read();
+        return () => { live = false; if (timer !== undefined) this.transport.cancelLater(timer); };
     }
     async pluginEnable(plugin: PluginStatus): Promise<void> {
         if (plugin.component_kind === "client")

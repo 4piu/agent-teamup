@@ -16,6 +16,8 @@ import {fullTime, formatResumeTime, formatTime} from "./time-format";
 import type {LimitResumePolicy, Member, RuntimeLimitWindow, WorkerHost, WorkerCommand} from "./types";
 import {Alert, Badge, Button, IconButton, Time, TruncatedText, useNarrow} from "./ui";
 import {formattingLocale, t, useT} from "./i18n";
+import {useWorkerResources} from "./resources-ui";
+import {workerResourcesText} from "./resource-format";
 
 /** A translated sentence with a React node inside it: the template is rendered with a marker where the node goes. */
 function withSlot(key: string, node: ReactNode): ReactNode {
@@ -55,6 +57,8 @@ export function BoundMemberCard({member, controller, titleID, onClose, onAction,
   const operator = room.snapshot?.caller.role === "operator";
   const project = useSyncExternalStore(useCallback(listener => controller.project.subscribe(listener), [controller]), useCallback(() => controller.project.current(), [controller]), useCallback(() => controller.project.current(), [controller]));
   const offers = cardOffers(member, operator, workers.hostsLoaded, workers.hosts);
+  const measured = useWorkerResources(controller.runtime, member.id, part !== "header" && operator && isManaged(member));
+  const resources = measured && measured.cpu_percent !== undefined && measured.memory_bytes !== undefined ? workerResourcesText(measured.cpu_percent, measured.memory_bytes) : undefined;
   const messaging = useMessageFromCard();
   const canMessage = Boolean(onAction && messaging?.canMessage(member.id));
   const retry = operator && ownerLimitHold(member);
@@ -70,7 +74,7 @@ export function BoundMemberCard({member, controller, titleID, onClose, onAction,
   const pending = newestPendingCommand(workers.openCommands, member.id);
   return <>{part !== "rest" && <MemberCardHeader member={member} limitResume={project.limitResume} pending={pending?.command} hosts={workers.hostsLoaded ? workers.hosts : undefined} titleID={titleID} onClose={onClose} />}
     {part !== "header" && <>{pending && <PendingWorkerStatus item={pending} busy={member.worker?.state === "running" && member.worker.sub_state === "busy"}/>}{isManaged(member) && <WorkerCardResult member={member} controller={controller}/>}
-      <MemberCardBody member={member} managerOffline={workers.hostsLoaded && hostOffline(member, workers.hosts)} changes={{[t("memberCard.fact.model")]: offers.model ? change("model") : undefined, [t("memberCard.fact.autocompact")]: offers.autocompact ? change("autocompact") : undefined}}/>
+      <MemberCardBody member={member} resources={resources} managerOffline={workers.hostsLoaded && hostOffline(member, workers.hosts)} changes={{[t("memberCard.fact.model")]: offers.model ? change("model") : undefined, [t("memberCard.fact.autocompact")]: offers.autocompact ? change("autocompact") : undefined}}/>
       {retryError && <Alert tone="error" title={say(retryError)}/>}
       {retry && <div className="member-card-footer"><Button size="sm" disabled={retrying} onClick={()=>void tryNow()}>{t("member.tryNow")}</Button></div>}
       {(offers.conversation || offers.commands || canMessage) && <div className="member-card-footer">
@@ -226,12 +230,13 @@ export function autocompactFact(value: "auto" | number | null): string | undefin
 type Fact = {label: string; value: React.ReactNode; historical?: boolean; role?: "note"};
 
 /** What shows under the header: the one note about earlier sessions, then the facts it describes. */
-export function MemberCardBody({member, formatTime: render, changes = {}, managerOffline = false}: {member: Member; managerOffline?: boolean; formatTime?: (value: string) => ReactNode; changes?: Record<string, (() => void) | undefined>}) {
+export function MemberCardBody({member, formatTime: render, changes = {}, managerOffline = false, resources}: {member: Member; managerOffline?: boolean; resources?: string; formatTime?: (value: string) => ReactNode; changes?: Record<string, (() => void) | undefined>}) {
   const t = useT();
   const modelLabel = t("memberCard.fact.model");
   const hidden = managerOffline ? [modelLabel, t("memberCard.fact.usage"), t("memberCard.fact.limits"), t("memberCard.fact.subagents")] : [];
   const facts = memberFacts(member, render ?? ((value) => <Time value={value} />)).filter(fact => !hidden.includes(fact.label));
   for (const [label,edit] of Object.entries(changes)) if (edit && !facts.some(fact => fact.label === label)) facts.splice(label === modelLabel ? 0 : facts[0]?.label === modelLabel ? 1 : 0, 0, {label, value: t("memberCard.notReported")});
+  if (resources) facts.push({label: t("memberCard.fact.resources"), value: resources});
   const note = sessionNote(member, facts);
   return <>{note && <p className="member-card-note">{note}</p>}<dl className="member-facts ui-fact-list">{facts.map(fact => <div key={fact.label} className="fact" data-historical={fact.historical || undefined} role={fact.role}><dt>{fact.label}</dt><dd data-short={typeof fact.value === "string" && fact.value.length <= 20 ? "" : undefined}>{changes[fact.label] ? <Button variant="ghost" className="member-value-button ui-text-action" aria-label={t("memberCard.factAria", {label: fact.label, value: fact.value})} aria-haspopup="dialog" data-tooltip={fact.label === modelLabel ? t("memberCard.changeModel") : t("memberCard.changeAutocompact")} title={String(fact.value)} onClick={changes[fact.label]}><span dir={fact.label === modelLabel ? "auto" : undefined}>{fact.value}</span><Icon name="caret-down"/></Button> : fact.label === modelLabel ? <bdi dir="auto">{fact.value}</bdi> : fact.value}</dd></div>)}</dl></>;
 }

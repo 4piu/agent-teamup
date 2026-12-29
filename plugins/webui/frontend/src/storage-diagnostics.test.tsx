@@ -21,9 +21,10 @@ function setup(){
  const timers:Array<()=>void>=[];
  const fetchJSON=vi.fn(async(path:string):Promise<unknown>=>{
   if(path==="/api/v1/plugins")return {plugins:[]};
+  if(path==="/api/v1/diagnostics/resources")return {measured_at:new Date().toISOString(),sample_ms:500,groups:[{kind:"room",state:"measured",cpu_percent:1,memory_bytes:1,processes:1}]};
   if(path==="/api/v1/diagnostics/storage"){
    if(failure)throw new HTTPError(500,{error:{code:"storage_unavailable",message:"private disk detail",details:{}}});
-   return {attachments_bytes:bytes,attachments_warn_bytes:threshold};
+   return {attachments_bytes:bytes,attachments_warn_bytes:threshold,parts:{database:{bytes:1},attachments:{bytes},logs:{bytes:1},programs:{bytes:1},other:{bytes:1}}};
   }
   throw new Error(`Unexpected route ${path}`);
  });
@@ -69,7 +70,7 @@ it("SCALEDISK: Plugins reads no storage and closing Diagnostics rejects its late
  s.fetchJSON.mockImplementation(async path=>path==='/api/v1/diagnostics/storage'?new Promise(resolve=>{finish=resolve;}):{plugins:[]});
  await act(async()=>root.render(<RuntimeSections controller={s.controller} part="diagnostics"/>));
  expect(finish).toBeTypeOf('function');await act(async()=>root.render(<RuntimeSections controller={s.controller} part="plugins"/>));
- await act(async()=>finish({attachments_bytes:20*1024**3,attachments_warn_bytes:5*1024**3}));
+ await act(async()=>finish({attachments_bytes:20*1024**3,attachments_warn_bytes:5*1024**3,parts:{database:{bytes:1},attachments:{bytes:1},logs:{bytes:1},programs:{bytes:1},other:{bytes:1}}}));
  expect(host.textContent).not.toContain('Attachments use');expect(s.runtime.current().loading).toBe(false);
 });
 
