@@ -932,7 +932,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
           {pending.state === "uncertain" && <Button variant="outline" type="button" onClick={() => void retryMessage(channelID)}>{t("app.retry")}</Button>}
         </div>)}
       </div>}
-      <div className="conversation-heading">
+      <div className="conversation-heading" data-view={view}>
         <h2 id="messages-heading" ref={messagesHeadingRef} tabIndex={-1} className={phone && view === "questions" ? "visually-hidden" : undefined}><TruncatedText text={view === "for-you" ? t("app.forYou") : view === "mentions" ? t("app.mentions") : view === "questions" ? t("app.questions") : view === "bookmarks" ? t("bookmarks.label") : selected ? selected.kind === "private_mail" ? "Teamup" : `# ${selected.name}` : t("app.messages")} /></h2>
         {view !== "channel" && <div className="conversation-heading-controls" ref={setHeadingControls} />}
         {view === "channel" && selected && <IconButton buttonRef={channelDetailsButtonRef} icon="edit" label={permissions?.roomAdministration ? t("app.editChannel") : t("app.channelDetails")} aria-haspopup="dialog" onClick={() => { setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: selected.id}); }} />}

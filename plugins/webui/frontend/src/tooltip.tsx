@@ -3,11 +3,22 @@ import {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {motionOn} from "./motion";
 
 interface Tip { text: string; rect: DOMRect }
-const copyFailureEvent = "copy-failure-tooltip";
+const actionFailureEvent = "action-failure-tooltip";
 const tooltipClass = "tooltip-layer fixed z-tooltip w-max max-w-72 whitespace-pre-line rounded-md bg-tooltip px-2 py-1 text-sm leading-sm font-medium text-tooltip-foreground pointer-events-none shadow-md";
 
-export function showCopyFailure(anchor: HTMLElement, text: string) {
-  document.dispatchEvent(new CustomEvent(copyFailureEvent, {detail: {anchor, text}}));
+export function showActionFailure(anchor: HTMLElement, text: string) {
+  document.dispatchEvent(new CustomEvent(actionFailureEvent, {detail: {anchor, text}}));
+}
+
+export function useActionFailureTooltip(text: string) {
+  const button = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const anchor = button.current;
+    if (!text || !anchor) return;
+    showActionFailure(anchor, text);
+    return () => showActionFailure(anchor, "");
+  }, [text]);
+  return button;
 }
 
 function placeTooltip(anchor: DOMRect, box: HTMLElement) {
@@ -19,7 +30,7 @@ function placeTooltip(anchor: DOMRect, box: HTMLElement) {
   return {left, top};
 }
 
-function CopyFailureTooltip({anchor, text}: {anchor: HTMLElement; text: string}) {
+function ActionFailureTooltip({anchor, text}: {anchor: HTMLElement; text: string}) {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     let visible = true;
@@ -123,7 +134,7 @@ export function TooltipLayer() {
     const pressMove = (event: PointerEvent) => { if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancelPress(); };
     const click = (event: MouseEvent) => { if (swallow) { swallow = false; event.preventDefault(); event.stopPropagation(); } };
     const menu = (event: Event) => { if (target(event.target)?.dataset.tooltipPress) event.preventDefault(); };
-    document.addEventListener(copyFailureEvent, showFailure);
+    document.addEventListener(actionFailureEvent, showFailure);
     document.addEventListener("pointerover", over);
     document.addEventListener("pointermove", move);
     document.addEventListener("pointerout", out);
@@ -139,7 +150,7 @@ export function TooltipLayer() {
     window.addEventListener("scroll", hide, true);
     window.addEventListener("resize", hide);
     return () => {
-      document.removeEventListener(copyFailureEvent, showFailure);
+      document.removeEventListener(actionFailureEvent, showFailure);
       document.removeEventListener("pointerover", over);
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerout", out);
@@ -181,6 +192,6 @@ export function TooltipLayer() {
   return <>
     {shown && <div ref={box} data-closing={tip ? undefined : ""} onAnimationEnd={() => { if (!tip) doneLeaving(); }} className={tooltipClass} aria-hidden="true"
       style={position ? {left: position.left, top: position.top} : {left: 0, top: 0, visibility: "hidden"}}>{shown.text}</div>}
-    {failures.map(({anchor, text, id}) => <CopyFailureTooltip key={id} anchor={anchor} text={text} />)}
+    {failures.map(({anchor, text, id}) => <ActionFailureTooltip key={id} anchor={anchor} text={text} />)}
   </>;
 }

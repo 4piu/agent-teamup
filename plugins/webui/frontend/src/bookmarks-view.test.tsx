@@ -3,6 +3,8 @@ import {act} from "react";
 import {createRoot, type Root} from "react-dom/client";
 import {afterEach, beforeEach, expect, it, vi} from "vitest";
 import {BookmarkMutations} from "./bookmark-mutations";
+import {MessageRow} from "./message-row";
+import {TooltipLayer} from "./tooltip";
 import {BookmarksView} from "./bookmarks-view";
 import {channelA, message, PathsRoom} from "./paths-fixture";
 import type {RoomController} from "./state";
@@ -85,4 +87,28 @@ it("drops a deleted channel without reading a page", async () => {
   await act(async () => announce(channelA));
   expect(primary()).toHaveLength(0);
   expect(readBookmarks).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  {bookmarked: false, label: "Bookmark", method: "PUT", feedback: "Couldn't bookmark the message."},
+  {bookmarked: true, label: "Remove bookmark", method: "DELETE", feedback: "Couldn't remove the bookmark."},
+])("shows a refused $method at the message action and announces the reason", async ({bookmarked, label, method, feedback}) => {
+  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const item = {...message(3), bookmarked};
+  const fetchJSON = vi.fn().mockRejectedValue(new HTTPError(403));
+  const bookmarks = new BookmarkMutations({fetchJSON} as unknown as RoomTransport, () => {});
+  const controller = {bookmarks} as RoomController;
+
+  await act(async () => root.render(<><TooltipLayer /><MessageRow message={item} senderName="Sender" recipientNames=""
+    continued={false} receipts={null} composeLocked={false} onReply={() => {}}
+    reactionController={controller} bookmarkMemberID="mem_reader" /></>));
+  const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  await click(button);
+
+  expect(fetchJSON).toHaveBeenCalledWith(`/api/v1/members/mem_reader/bookmarks/${item.id}`, {method});
+  expect(button.getAttribute("aria-pressed")).toBe(String(bookmarked));
+  expect(host.querySelector(".tooltip-layer")?.textContent).toBe(feedback);
+  expect(host.querySelector('[role="status"].visually-hidden')?.textContent)
+    .toBe(`${feedback} The room didn't accept this from this browser. Reload the page.`);
 });

@@ -12,15 +12,20 @@ export function useBookmark(store: BookmarkMutations | undefined, id: string, bo
   return {pressed, failure};
 }
 
-export function BookmarkButton({pressed, className, ...button}: {pressed: boolean} & Pick<ComponentProps<typeof IconButton>, "className" | "onClick">) {
+export function BookmarkButton({pressed, className, ...button}: {pressed: boolean} & Pick<ComponentProps<typeof IconButton>, "buttonRef" | "className" | "onClick">) {
   const t = useT();
   return <IconButton {...button} icon="bookmark" label={t(pressed ? "bookmarks.remove" : "bookmarks.add")} aria-pressed={pressed}
     className={[className, pressed && "bookmark-selected"].filter(Boolean).join(" ")} />;
 }
 
+export function bookmarkFailureKey(failure: BookmarkFailure) {
+  if (failure.action === "unavailable") return "forYou.gone";
+  return failure.action === "add" ? "bookmarks.addFailed" : "bookmarks.removeFailed";
+}
+
 export function BookmarkNotice({failure, className}: {failure?: BookmarkFailure; className?: string}) {
   const t = useT();
   return <span className={className} role="status" title={failure ? say(failure.reason) : undefined}>
-    {failure && t(failure.action === "unavailable" ? "forYou.gone" : failure.action === "add" ? "bookmarks.addFailed" : "bookmarks.removeFailed")}
+    {failure && t(bookmarkFailureKey(failure))}
   </span>;
 }

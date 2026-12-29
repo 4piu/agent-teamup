@@ -1,7 +1,7 @@
 import {useCallback, useLayoutEffect, useRef, type MouseEvent} from "react";
 import {createCopyFeedback} from "./copy-feedback";
 import {t} from "./i18n";
-import {showCopyFailure} from "./tooltip";
+import {showActionFailure} from "./tooltip";
 
 export function useMarkdownCopy(html: string, copiedKey: string, failedKey: string) {
   const controls = useRef(new Map<HTMLButtonElement, ReturnType<typeof createCopyFeedback>>());
@@ -10,7 +10,7 @@ export function useMarkdownCopy(html: string, copiedKey: string, failedKey: stri
     return () => {
       for (const [button, feedback] of active) {
         feedback.cancel();
-        showCopyFailure(button, "");
+        showActionFailure(button, "");
       }
       active.clear();
     };
@@ -36,7 +36,7 @@ export function useMarkdownCopy(html: string, copiedKey: string, failedKey: stri
         copy.toggleAttribute("hidden", copied);
         check.toggleAttribute("hidden", !copied);
         button.dataset.tooltip = copied ? text : label;
-        if (failed || outcome === "failed") showCopyFailure(button, outcome === "failed" ? text : "");
+        if (failed || outcome === "failed") showActionFailure(button, outcome === "failed" ? text : "");
         failed = outcome === "failed";
         status.textContent = text;
       });
