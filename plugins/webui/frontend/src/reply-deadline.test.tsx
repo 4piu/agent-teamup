@@ -41,7 +41,7 @@ describe("reply deadline presentation", () => {
     const markup = renderToStaticMarkup(<ReadReceipts message={message} memberByID={names} />);
     // Both recipients have seen it (one replied); the late one is counted overdue, never as unseen.
     expect(markup).toContain('aria-label="Seen by 2 · 1 overdue; show who"');
-    const agent = {dismissed: false, kind: "agent" as const, isSender: false, withdrawn: false};
+    const agent = {dismissed: false, kind: "agent" as const, isSender: false};
     expect(recipientLabel(message.read_state![0], agent)).toEqual({main: "Seen", badge: "Overdue"});
     expect(recipientLabel(message.read_state![1], agent)).toEqual({main: "Replied"});
   });
@@ -65,7 +65,7 @@ describe("reply deadline presentation", () => {
     const timed = {...message, read_state: [{member_id: "late", owes_reply: true, seen_at: null, reply_state: null, replied_at: null}]} satisfies Message;
     const members = new Map([["late", {kind: "agent", display_name: "Late recipient"}]]) as never;
     expect(renderToStaticMarkup(<ReadReceipts message={timed} memberByID={members} />)).toContain('aria-label="Sent; show who"');
-    expect(recipientLabel(timed.read_state[0], {dismissed: false, kind: "agent", isSender: false, withdrawn: false})).toEqual({main: "Sent"});
+    expect(recipientLabel(timed.read_state[0], {dismissed: false, kind: "agent", isSender: false})).toEqual({main: "Sent"});
   });
 
   it("never installs a deadline timer or changes state when local time crosses reply_by", async () => {

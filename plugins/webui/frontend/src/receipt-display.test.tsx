@@ -42,7 +42,7 @@ const agent = (name: string, extra: Partial<Member> = {}) => ({display_name: nam
 const entry = (member_id: string, extra: Partial<NonNullable<Message["read_state"]>[number]> = {}) => ({member_id, owes_reply:true, seen_at: null, reply_state: null, replied_at: null, ...extra});
 
 describe("per-recipient labels", () => {
-  const who = {dismissed: false, kind: "agent" as const, isSender: false, withdrawn: false};
+  const who = {dismissed: false, kind: "agent" as const, isSender: false};
   it("follows the decision table for every row", () => {
     expect(recipientLabel(entry("a", {seen_at: at}), {...who, dismissed: true})).toEqual({main: "Removed"});
     expect(recipientLabel(entry("a", {reply_state: "reminded"}), {...who, dismissed: true})).toEqual({main: "Removed"});
@@ -53,9 +53,10 @@ describe("per-recipient labels", () => {
     expect(recipientLabel(entry("a"), who)).toEqual({main: "Sent"});
     expect(recipientLabel(undefined, who)).toEqual({main: "Sent"});
   });
-  it("shows Withdrawn instead of Overdue, and Overdue only for agents", () => {
-    expect(recipientLabel(entry("a", {reply_state: "reminded"}), {...who, withdrawn: true})).toEqual({main: "Sent", badge: "Withdrawn"});
-    expect(recipientLabel(entry("a", {seen_at: at}), {...who, withdrawn: true})).toEqual({main: "Seen", badge: "Withdrawn"});
+  it("shows the question closure instead of Overdue, and Overdue only for agents", () => {
+    expect(recipientLabel(entry("a", {reply_state: "reminded", seen_at: at}), {...who, questionClosed: "dismissed"})).toEqual({main: "Seen", badge: "Dismissed"});
+    expect(recipientLabel(entry("a", {reply_state: "reminded"}), {...who, questionClosed: "withdrawn"})).toEqual({main: "Sent", badge: "Withdrawn"});
+    expect(recipientLabel(entry("a", {seen_at: at}), {...who, questionClosed: "withdrawn"})).toEqual({main: "Seen", badge: "Withdrawn"});
     expect(recipientLabel(entry("a", {reply_state: "reminded"}), {...who, kind: "human"})).toEqual({main: "Sent"});
   });
   it("lists one row per recipient, in recipient order, each with its labels", () => {
@@ -64,7 +65,7 @@ describe("per-recipient labels", () => {
       {id: "b", label: recipientLabel(entry("b", {seen_at: at, reply_state: "reminded"}), who), at},
       {id: "a", label: recipientLabel(entry("a", {reply_state: "replied", replied_at: at}), who), at},
       {id: "c", label: recipientLabel(entry("c", {reply_state: "notified"}), who)},
-      {id: "d", label: recipientLabel(entry("d", {reply_state: "reminded"}), {...who, withdrawn: true})}];
+      {id: "d", label: recipientLabel(entry("d", {reply_state: "reminded"}), {...who, questionClosed: "withdrawn"})}];
     const markup = renderToStaticMarkup(<ReceiptList rows={rows} memberByID={names} />);
     const items = [...markup.matchAll(/<li>(.*?)<\/li>/g)].map(match => match[1].replace(/<time[^>]*>.*?<\/time>/g, "TIME").replace(/<[^>]*>/g, "|").replace(/\|+/g, "|").replace(/^\||\|$/g, ""));
     expect(items).toEqual(["Member b|Seen · TIME|Overdue", "Member a|Replied · TIME", "Member c|Sent|Overdue", "Member d|Sent|Withdrawn"]);
@@ -78,7 +79,7 @@ describe("the list keeps removed recipients", () => {
     const markup = renderToStaticMarkup(<ReadReceipts message={value} memberByID={names} />);
     expect(markup).toContain('aria-label="Seen by Ann; show who"');
     expect(markup).toContain("a removed member: Removed");
-    const rows = [{id: "gone", label: recipientLabel(value.read_state![0], {dismissed: true, isSender: false, withdrawn: false})}];
+    const rows = [{id: "gone", label: recipientLabel(value.read_state![0], {dismissed: true, isSender: false})}];
     expect(renderToStaticMarkup(<ReceiptList rows={rows} memberByID={names} />)).toContain("Removed");
   });
 });
@@ -130,7 +131,7 @@ describe("REPLYFROM owing rows", () => {
  it("does not mark a copied recipient Overdue", () => {
   const copied = {...entry("a", {reply_state:"reminded"}), owes_reply:false};
   const owing = {...copied, owes_reply:true};
-  const who = {dismissed:false, kind:"agent" as const, isSender:false, withdrawn:false};
+  const who = {dismissed:false, kind:"agent" as const, isSender:false};
   expect(recipientLabel(copied, who)).toEqual({main:"Sent"});
   expect(recipientLabel(owing, who)).toEqual({main:"Sent",badge:"Overdue"});
  });

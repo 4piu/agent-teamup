@@ -138,6 +138,7 @@ var pageCalls = [][2]string{
 	{"DELETE", "/v1/messages/x1/reactions"},
 	{"POST", "/v1/messages/x1/question-batch:submit"},
 	{"POST", "/v1/messages/x1/question-batch:withdraw"},
+	{"POST", "/v1/messages/x1/question-batch:dismiss"},
 	{"GET", "/v1/members/x1"},
 	{"PATCH", "/v1/members/x1"},
 	{"POST", "/v1/members/x1:dismiss"},

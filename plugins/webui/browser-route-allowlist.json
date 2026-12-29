@@ -60,6 +60,7 @@
     ["DELETE", "/v1/messages/{}/reactions"],
     ["POST", "/v1/messages/{}/question-batch:submit"],
     ["POST", "/v1/messages/{}/question-batch:withdraw"],
+    ["POST", "/v1/messages/{}/question-batch:dismiss"],
     ["POST", "/v1/session:use"],
     ["GET", "/v1/plugins"],
     ["GET", "/v1/plugins/{}"],

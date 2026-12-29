@@ -3,7 +3,7 @@ import {useT} from "./i18n";
 import {useEffect, useId, useReducer, useRef, useState} from "react";
 import {Icon, IconButton} from "./icons";
 import {answerOf, answerPayload, choose, classifyQuestionFailure, cleanupClosed, clearSelection, firstMissing, isBlank, questionCount, retryPending,
-  setText, submitAnswers, type AnswersPayload, type QuestionActions, type QuestionDraft, type QuestionStore, type SubmitOutcome} from "./question-batch";
+  setText, submitAnswers, type AnswersPayload, type QuestionActions, type QuestionCloseAction, type QuestionDraft, type QuestionStore, type SubmitOutcome} from "./question-batch";
 import type {Message, QuestionAnswer, QuestionBatch, QuestionBatchResult} from "./types";
 import {Badge, Button, Dialog, Input, Textarea} from "./ui";
 import {Presence} from "./presence";
@@ -11,6 +11,7 @@ import {say, words, type Text} from "./words";
 
 /** What the form needs from the room controller. */
 export interface QuestionController extends QuestionActions {
+  dismissQuestionBatch(messageID: string, key: string): Promise<QuestionBatchResult>;
   withdrawQuestionBatch(messageID: string, key: string): Promise<QuestionBatchResult>;
 }
 
@@ -26,6 +27,7 @@ export interface QuestionFormProps {
   /** Inline on the message, or the Questions detail. */
   variant: "inline" | "detail";
   openMessage: (messageID: string, channelID: string) => unknown;
+  onDismissed?: () => void;
 }
 
 type Notice = {tone: "error" | "warning"; text: Text};
@@ -36,7 +38,7 @@ function useStore(store: QuestionStore): void {
   useEffect(() => store.subscribe(bump), [store]);
 }
 
-const stateLabel = (t: (key: string) => string, batch: QuestionBatch) => batch.state === "open" ? t("question.stateWaiting") : batch.state === "withdrawn" ? t("question.stateWithdrawn") : batch.state === "answered" ? t("question.stateAnswered") : batch.state;
+const stateLabel = (t: (key: string) => string, batch: QuestionBatch) => batch.state === "open" ? t("question.stateWaiting") : batch.state === "withdrawn" ? t("question.stateWithdrawn") : batch.state === "answered" ? t("question.stateAnswered") : t("question.stateDismissed");
 
 /**
  * One batch of questions, inline on its message or in the Questions detail,
@@ -45,7 +47,7 @@ const stateLabel = (t: (key: string) => string, batch: QuestionBatch) => batch.s
  * submits except an explicit Submit; a lost response is retried only as
  * itself.
  */
-export function QuestionForm({message, viewerID, channelArchived, names, controller, store, variant, openMessage}: QuestionFormProps) {
+export function QuestionForm({message, viewerID, channelArchived, names, controller, store, variant, openMessage, onDismissed}: QuestionFormProps) {
   const t = useT();
   const [replyGone, setReplyGone] = useState(false);
   const replyOpen = useOpenFailure(`${message.id}:${message.question_batch?.reply_message_id ?? ""}`);
@@ -55,12 +57,11 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
   const [sending, setSending] = useState(false);
   const busy = useRef(false);
   const [notice, setNotice] = useState<Notice>();
-  const [confirmWithdraw, setConfirmWithdraw] = useState(false);
-  const [withdrawing, setWithdrawing] = useState(false);
+  const [confirmClose, setConfirmClose] = useState<QuestionCloseAction>();
+  const [closing, setClosing] = useState(false);
   const batch = message.question_batch;
   const answerer = batch?.answerer_member_id === viewerID;
-  // Terminal cleanup: a closed or answered batch takes its draft, records and
-  // any uncertain Withdraw with it, whoever is looking.
+  // A terminal copy ends drafts and pending actions for this batch.
   useEffect(() => { cleanupClosed(store, message.id, batch); }, [store, message.id, batch?.state, batch?.sequence]);
   if (!batch) return null;
 
@@ -70,14 +71,14 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
   const pending = answering ? store.pending(message.id) : [];
   const draft = store.draft(message.id);
   const keepsAfterReload = store.persistent;
-  // An uncertain Withdraw survives a reload: only its exact retry is offered.
-  const withdrawKey = asker && open ? store.pendingWithdraw(message.id)?.key : undefined;
+  const withdrawKey = asker && open ? store.pendingClose(message.id, "withdraw")?.key : undefined;
+  const dismissKey = answering ? store.pendingClose(message.id, "dismiss")?.key : undefined;
 
   const report = (outcome: SubmitOutcome | undefined) => {
     if (!outcome || outcome.kind === "answered" || outcome.kind === "uncertain") { setNotice(undefined); return; }
     if (outcome.kind === "refused") setNotice({tone: "error", text: outcome.message});
     else if (outcome.kind === "gone") setNotice({tone: "error", text: words("question.deletedWithChannel")});
-    else setNotice({tone: "warning", text: words(outcome.state === "withdrawn" ? "question.notSavedWithdrawn" : "question.notSavedAnswered")});
+    else setNotice({tone: "warning", text: words(outcome.state === "dismissed" ? "question.notSavedDismissed" : outcome.state === "withdrawn" ? "question.notSavedWithdrawn" : "question.notSavedAnswered")});
   };
   const run = async (send: () => Promise<SubmitOutcome | undefined>) => {
     if (busy.current) return;
@@ -85,6 +86,7 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
     try { report(await send()); } finally { busy.current = false; setSending(false); }
   };
   const submit = () => {
+    if (store.pendingClose(message.id, "dismiss")) return;
     const missing = firstMissing(batch, draft);
     if (missing !== undefined) {
       setNotice({tone: "error", text: words("question.needsAnswer", {number: missing + 1})});
@@ -93,21 +95,26 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
     }
     void run(() => submitAnswers(store, controller, message.id, answerPayload(batch, draft)));
   };
-  const withdraw = async (key: string) => {
-    setWithdrawing(true); setNotice(undefined);
+  const closeBatch = async (action: QuestionCloseAction) => {
+    if (busy.current || (action === "dismiss" && store.pending(message.id).length > 0)) return;
+    busy.current = true; setClosing(true); setNotice(undefined);
+    const key = (store.pendingClose(message.id, action) ?? store.addPendingClose(message.id, action)).key;
     try {
-      const result = await controller.withdrawQuestionBatch(message.id, key);
-      store.clearWithdraw(message.id);
+      const result = action === "dismiss" ? await controller.dismissQuestionBatch(message.id, key) : await controller.withdrawQuestionBatch(message.id, key);
+      if (action === "dismiss") store.clear(message.id);
+      else store.clearClose(message.id, action);
       controller.recordQuestionResult(message.id, result);
+      if (action === "dismiss") onDismissed?.();
     } catch (error) {
       const failure = classifyQuestionFailure(error);
-      // Only a lost response keeps the key; every definite outcome ends it.
-      if (failure.kind !== "uncertain") store.clearWithdraw(message.id);
+      if (failure.kind === "uncertain") return;
+      store.clearClose(message.id, action);
       if (failure.kind === "closed" || failure.kind === "gone") void controller.refreshQuestionMessage(message.id).catch(() => undefined);
-      setNotice(failure.kind === "uncertain" ? undefined : failure.kind === "refused" ? {tone: "error", text: failure.message}
-        : failure.kind === "gone" ? {tone: "error", text: words("question.deletedWithChannel")}
-        : {tone: "warning", text: words(failure.state === "withdrawn" ? "question.alreadyWithdrawn" : "question.alreadyAnswered")});
-    } finally { setWithdrawing(false); }
+      if (failure.kind === "refused") setNotice({tone: "error", text: failure.message});
+      else if (failure.kind === "gone") setNotice({tone: "error", text: words("question.deletedWithChannel")});
+      else setNotice({tone: "warning", text: words(failure.state === "dismissed" ? "question.alreadyDismissed"
+        : failure.state === "withdrawn" ? "question.alreadyWithdrawn" : "question.alreadyAnswered")});
+    } finally { busy.current = false; setClosing(false); }
   };
   const update = (next: QuestionDraft) => store.setDraft(message.id, next);
 
@@ -119,17 +126,24 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
           : <Button variant="link" type="button" className="question-link" onClick={() => replyOpen.run(async () => { if (await openMessage(batch.reply_message_id!, message.channel_id) === false) setReplyGone(true); })}>{t("question.openReply")}</Button>)}
       {replyOpen.failed && <span className="question-open-failure">{replyOpen.retry}</span>}</p>
     : batch.state === "withdrawn" ? <p className="question-outcome">{t("question.withdrawnBy", {who: batch.closed_by_member_id === viewerID ? t("question.you") : names(batch.closed_by_member_id ?? message.sender_member_id)})}</p>
+    : batch.state === "dismissed" ? <p className="question-outcome">{t("question.dismissedBy", {who: batch.closed_by_member_id === viewerID ? t("question.you") : names(batch.closed_by_member_id ?? batch.answerer_member_id)})}</p>
     : !answerer ? <p className="question-outcome">{t("question.waitingFor", {who: names(batch.answerer_member_id)})}</p> : undefined;
   const noticeLine = notice && <p className={`question-notice ${notice.tone === "error" ? "result-failure" : "result-unknown"}`} role="alert">
     <span>{say(notice.text)}</span><IconButton icon="close" label={t("question.dismiss")} onClick={() => setNotice(undefined)} /></p>;
-  const withdrawControls = asker && open && <div className="question-actions">
-    {withdrawKey ? <>
-      <span className="result-unknown" role="status">{withdrawing ? t("question.withdrawing") : t("question.withdrawUnknown")}</span>
-      <Button variant="outline" size="sm" type="button" disabled={withdrawing} onClick={() => void withdraw(withdrawKey)}>{t("question.retryWithdraw")}</Button></>
-      : <Button variant="destructive" type="button" disabled={withdrawing} onClick={() => setConfirmWithdraw(true)}>{t("question.withdrawQuestions")}</Button>}
+  const retryClose = (action: QuestionCloseAction, status: string, retry: string) => <div className="question-actions">
+    <span className="result-unknown" role="status">{status}</span>
+    <Button variant="outline" size="sm" type="button" disabled={closing} onClick={() => void closeBatch(action)}>{retry}</Button>
   </div>;
-  const confirm = <Presence>{confirmWithdraw && <Dialog open actions="footer" title={t("question.withdrawTitle")} confirmLabel={t("question.withdraw")} onClose={() => setConfirmWithdraw(false)}
-    onConfirm={() => { setConfirmWithdraw(false); void withdraw(store.addPendingWithdraw(message.id).key); }}><p>{t("question.withdrawBody")}</p></Dialog>}</Presence>;
+  const withdrawControls = asker && open && !dismissKey && (withdrawKey
+    ? retryClose("withdraw", closing ? t("question.withdrawing") : t("question.withdrawUnknown"), t("question.retryWithdraw"))
+    : <div className="question-actions"><Button variant="destructive" type="button" disabled={closing}
+      onClick={() => setConfirmClose("withdraw")}>{t("question.withdrawQuestions")}</Button></div>);
+  const confirm = <Presence>{confirmClose && <Dialog open actions="footer"
+    title={confirmClose === "dismiss" ? t("question.dismissTitle") : t("question.withdrawTitle")}
+    confirmLabel={confirmClose === "dismiss" ? t("question.dismiss") : t("question.withdraw")} onClose={() => setConfirmClose(undefined)}
+    onConfirm={() => { setConfirmClose(undefined); void closeBatch(confirmClose); }}>
+      <p>{confirmClose === "dismiss" ? t("question.dismissBody", {asker: names(message.sender_member_id)}) : t("question.withdrawBody")}</p>
+    </Dialog>}</Presence>;
 
   // Compact for everyone but the answerer of an open batch, inline.
   if (variant === "inline" && !answering) {
@@ -139,8 +153,9 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
         <span>{summary}</span><Badge className="question-state" data-state={batch.state}>{stateLabel(t, batch)}</Badge><span className="question-summary-chevron" aria-hidden="true"><Icon name={expanded ? "caret-down" : "chevronRight"} /></span></Button>
       <div id={bodyID} hidden={!expanded}>
         <ReadOnlyQuestions batch={batch} answers={batch.answers} />
-        {outcome}{withdrawControls}{noticeLine}
+        {outcome}{withdrawControls}{batch.state !== "dismissed" && noticeLine}
       </div>
+      {batch.state === "dismissed" && noticeLine}
       {confirm}
     </section>;
   }
@@ -159,12 +174,16 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
           onClick={() => void run(() => retryPending(store, controller, message.id))}>{t("question.retrySubmission")}</Button></div>
         {withdrawControls}
       </>
-      : <AnswerForm formID={formID} batch={batch} draft={draft} update={update} />}
-    {answering && !frozen && <>
+      : dismissKey ? <>
+        <ReadOnlyQuestions batch={batch} answers={null} />
+        {retryClose("dismiss", closing ? t("question.dismissing") : t("question.dismissUnknown"), t("question.retryDismiss"))}
+      </> : <AnswerForm formID={formID} batch={batch} draft={draft} update={update} />}
+    {answering && !frozen && !dismissKey && <>
       {!keepsAfterReload && Object.keys(draft).length > 0 && <p className="question-storage field-note">{t("question.keepsAnswersNote")}</p>}
       <div className="question-actions">
         <span className="disabled-reason" title={channelArchived ? t("question.channelArchived") : undefined}>
-          <Button variant="default" type="button" className="primary" disabled={sending || channelArchived} onClick={submit}>{t("question.submit")}</Button></span>
+          <Button variant="default" type="button" className="primary" disabled={sending || closing || channelArchived} onClick={submit}>{t("question.submit")}</Button></span>
+        <Button variant="outline" type="button" disabled={sending || closing} onClick={() => setConfirmClose("dismiss")}>{t("question.dismissQuestions")}</Button>
       </div>
       {withdrawControls}
     </>}

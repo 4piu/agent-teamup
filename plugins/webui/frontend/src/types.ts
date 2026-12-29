@@ -294,7 +294,7 @@ export interface QuestionChoice { id: string; label: string; recommended: boolea
 export interface Question { id: string; prompt: string; choices: QuestionChoice[]; multi_select: boolean }
 /** A submitted answer: chosen choice IDs in choice order, and the custom text ("" when none). */
 export interface QuestionAnswer { question_id: string; choice_ids: string[]; text: string }
-export type QuestionBatchState = "open" | "answered" | "withdrawn";
+export type QuestionBatchState = "open" | "answered" | "withdrawn" | "dismissed";
 /**
  * A message's questions and their state. Sequence is the event sequence of
  * the batch's last change: of two copies, the higher one is current.
@@ -317,10 +317,10 @@ export interface QuestionBatchAnswer {
   answers: QuestionAnswer[];
   closed_by_member_id: string;
 }
-/** A submit or withdraw result; reply fields only for answered. */
+/** A question action result; reply fields only for answered. */
 export interface QuestionBatchResult {
   message_id: string;
-  state: "answered" | "withdrawn";
+  state: Exclude<QuestionBatchState, "open">;
   sequence: number;
   reply_status?: "sent";
   reply_message_id?: string | null;

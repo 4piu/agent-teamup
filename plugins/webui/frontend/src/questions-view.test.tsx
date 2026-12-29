@@ -39,7 +39,7 @@ describe("reading the first page again", () => {
 describe("the Questions view, first paint", () => {
   const controller = {
     async questionBatches() { return page([], false); }, async refreshQuestionCount() {}, currentQuestion: (message: Message) => message, questionGone: () => false, retainMessageWindow:()=>undefined, releaseMessageWindow:()=>undefined,
-    async submitQuestionBatch() { throw new Error("no"); }, async withdrawQuestionBatch() { throw new Error("no"); }, recordQuestionResult() {}, async refreshQuestionMessage() { return undefined; }
+    async submitQuestionBatch() { throw new Error("no"); }, async dismissQuestionBatch() { throw new Error("unused"); }, async withdrawQuestionBatch() { throw new Error("no"); }, recordQuestionResult() {}, async refreshQuestionMessage() { return undefined; }
   } as QuestionsController;
   const snapshot = {project: {project_id: "prj_test"}, caller: {role: "operator", member_id: "mem_human"}, channels: [{id: "chn_global", name: "global", status: "active"}], members: []} as unknown as RoomSnapshot;
   const markup = renderToStaticMarkup(createElement(QuestionsView, {snapshot, revision: undefined, controller, store: new QuestionStore(() => new MemoryStorage(), "prj_test", "mem_human"),

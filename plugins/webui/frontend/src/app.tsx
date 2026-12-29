@@ -1256,11 +1256,12 @@ export function ReadReceipts({message, memberByID, showReceipts = true, hideMemb
   const [sheet, setSheet] = useState(false);
   const states = message.read_state ?? [];
   if (states.length === 0 || message.recipient_member_ids.some(id => lookupPending?.(id))) return null;
-  const withdrawnID = message.question_batch?.state === "withdrawn" ? message.question_batch.answerer_member_id : undefined;
+  const batch = message.question_batch;
+  const questionClosed = batch?.state === "withdrawn" || batch?.state === "dismissed" ? batch.state : undefined;
   const rows = message.recipient_member_ids.map(id => {
     const member = memberByID.get(id);
     return {id, label: recipientLabel(states.find(entry => entry.member_id === id), {dismissed: member?.membership === "dismissed", kind: member?.kind,
-      isSender: id === message.sender_member_id, withdrawn: id === withdrawnID}), at: undefined as string | null | undefined};
+      isSender: id === message.sender_member_id, questionClosed: id === batch?.answerer_member_id ? questionClosed : undefined}), at: undefined as string | null | undefined};
   });
   for (const row of rows) {
     const entry = states.find(item => item.member_id === row.id);
@@ -1353,6 +1354,7 @@ const ConversationItem=memo(function ConversationItem({message,previousTime,prev
   message:Message;previousTime?:string;previousSender?:string;previousRecipients?:string[];unread:boolean;reply?:ReplyPreview;settings:RowSettings;actions:RowActions;
 }) {
   const t=useT();
+  const currentQuestion = message.question_batch ? s.controller.currentQuestion(message) : message;
   const day=formatDay(message.created_at),newDay=!previousTime||formatDay(previousTime)!==day;
   const continued=!newDay&&previousSender===message.sender_member_id&&previousRecipients!==undefined&&sameRecipients({recipient_member_ids:previousRecipients},message)&&Date.parse(message.created_at)-Date.parse(previousTime!)<5*60_000;
   const archived=Boolean(s.channels.find(c=>c.id===message.channel_id)?.status==="archived"||s.channels.find(c=>c.id===message.channel_id)?.archived_at);
@@ -1362,10 +1364,10 @@ const ConversationItem=memo(function ConversationItem({message,previousTime,prev
     <MessageRow message={message} senderName={messageSenderName(message,s.members)} recipientNames={message.recipient_member_ids.map(id=>memberName(s.members,id)).join(", ")}
       continued={continued} reply={reply}
       onShowOriginal={message.reply_to_message_id?()=>a.original(message.reply_to_message_id!):undefined}
-      receipts={<ReadReceipts message={message} memberByID={s.members} showReceipts={s.showReceipts} hideMemberID={s.hideOwn?s.selfID:undefined} lookupPending={id=>!s.members.has(id)&&!s.retained.finished(id)}/>}
+      receipts={<ReadReceipts message={currentQuestion} memberByID={s.members} showReceipts={s.showReceipts} hideMemberID={s.hideOwn?s.selfID:undefined} lookupPending={id=>!s.members.has(id)&&!s.retained.finished(id)}/>}
       attachments={<AttachmentItems items={message.attachments??[]} controller={s.controller} owner={s.owner}/>}
       reactionController={s.controller} reactionsArchived={archived}
-      questions={message.question_batch&&s.questionStore&&s.selfID?<QuestionForm message={s.controller.currentQuestion(message)} viewerID={s.selfID} channelArchived={archived}
+      questions={message.question_batch&&s.questionStore&&s.selfID?<QuestionForm message={currentQuestion} viewerID={s.selfID} channelArchived={archived}
         names={id=>memberName(s.members,id)} controller={s.controller} store={s.questionStore} variant="inline" openMessage={(id,channel)=>a.open(id,channel)}/>:undefined}
       onOpenRegarding={a.regarding} composeLocked={s.composeLocked} onReply={a.reply} mentionContext={context}/>
   </>;

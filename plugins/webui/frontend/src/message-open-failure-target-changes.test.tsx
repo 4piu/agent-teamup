@@ -29,7 +29,7 @@ const click=async(element:Element|null)=>{expect(element).toBeTruthy();await act
 const button=(text:string)=>[...host.querySelectorAll('button')].find(b=>b.textContent===text)!;
 async function questions(open:(m:any)=>Promise<any>){
  const items=[message(1,channelB,{question_batch:batch({answerer_member_id:'mem_me'})}),message(2,channelB,{question_batch:batch({answerer_member_id:'mem_me'})})];
- const controller={questionBatches:async()=>({items,next_after_sequence:2,has_more:false,total:2}),refreshQuestionCount:async()=>{},currentQuestion:(m:any)=>m,questionGone:()=>false,retainMessageWindow:()=>{},releaseMessageWindow:()=>{},submitQuestionBatch:async()=>{throw Error('unused')},withdrawQuestionBatch:async()=>{throw Error('unused')},recordQuestionResult:()=>{},refreshQuestionMessage:async()=>undefined};
+ const controller={questionBatches:async()=>({items,next_after_sequence:2,has_more:false,total:2}),refreshQuestionCount:async()=>{},currentQuestion:(m:any)=>m,questionGone:()=>false,retainMessageWindow:()=>{},releaseMessageWindow:()=>{},submitQuestionBatch:async()=>{throw Error('unused')},dismissQuestionBatch:async()=>{throw Error("unused")},withdrawQuestionBatch:async()=>{throw Error('unused')},recordQuestionResult:()=>{},refreshQuestionMessage:async()=>undefined};
  const snapshot=new PathsRoom({[channelA]:range(3,4),[channelB]:items}).snapshot();
  await act(async()=>{root.render(<BrowserResources tabID={'a'.repeat(32)} loadID={'b'.repeat(32)} base={'/public/c/'+'a'.repeat(43)+'/'}><QuestionsView snapshot={snapshot} revision={0} controller={controller as any} store={new QuestionStore(()=>new MemoryStorage(),'p','mem_me')} memberByID={new Map()} open={open} openMessage={()=>{}} /></BrowserResources>);await settle(60)});
  return items;

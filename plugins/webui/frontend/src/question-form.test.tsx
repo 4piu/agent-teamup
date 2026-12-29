@@ -11,7 +11,7 @@ const message = (patch: Partial<QuestionBatch> = {}, sender = "mem_codex"): Mess
   recipient_member_ids: ["mem_human"], content: {format: "text/plain", text: "Please decide"}, priority: "normal", created_at: "2026-01-01T00:00:00Z", question_batch: batch(patch)});
 const controller: QuestionController = {
   async submitQuestionBatch() { throw new Error("not called in markup"); }, recordQuestionResult() {}, async refreshQuestionMessage() { return undefined; },
-  async withdrawQuestionBatch() { throw new Error("not called in markup"); }
+  async dismissQuestionBatch() { throw new Error("unused"); }, async withdrawQuestionBatch() { throw new Error("not called in markup"); }
 };
 function markup(item: Message, options: {viewer?: string; variant?: "inline" | "detail"; archived?: boolean; storage?: StorageLike | undefined; seed?: (store: QuestionStore) => void} = {}) {
   const store = new QuestionStore(() => options.storage, "prj_test", options.viewer ?? "mem_human");
@@ -40,6 +40,15 @@ describe("the answerer's form", () => {
   it("only a button submits: there is no submit control, so Enter in a field cannot", () => {
     expect(form).not.toMatch(/type="submit"/);
     expect(form).toMatch(/<button[^>]*type="button"[^>]*>Submit answers<\/button>/);
+  });
+
+  it("offers the answerer an outline dismissal after Submit in chat and detail, including archived channels", () => {
+    for (const variant of ["inline", "detail"] as const) {
+      const html = markup(message(), {variant, archived: true});
+      expect(html).toMatch(/Submit answers<.*<button[^>]*data-variant="outline"[^>]*>Dismiss questions<\/button>/);
+    }
+    expect(markup(message(), {viewer: "mem_codex"})).not.toContain("Dismiss questions");
+    expect(markup(message(), {viewer: "mem_third"})).not.toContain("Dismiss questions");
   });
 
   it("offers Clear selection only for a single choice that has one", () => {
@@ -84,6 +93,7 @@ describe("a frozen submission", () => {
     expect(one).toContain("Retry exact submission");
     expect(one).toContain("oldest 1");
     expect(one).not.toContain("Submit answers");
+    expect(one).not.toContain("Dismiss questions");
     expect(one).not.toContain("<textarea");
   });
 
@@ -143,7 +153,7 @@ describe("everyone else and closed batches", () => {
     const fresh = asker();
     expect(fresh).toContain("Withdraw questions");
     expect(fresh).not.toContain("Retry withdraw");
-    const reloaded = asker((store) => { store.addPendingWithdraw("msg_q"); });
+    const reloaded = asker((store) => { store.addPendingClose("msg_q", "withdraw"); });
     expect(reloaded).toContain("Withdraw outcome unknown.");
     expect(reloaded).toContain("Retry withdraw");
     expect(reloaded).not.toContain("Withdraw questions");

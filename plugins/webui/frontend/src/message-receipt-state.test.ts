@@ -11,7 +11,7 @@ const receipt = (reply_state: null | "reminded" | "notified" | "replied", seen_a
 
 describe("receipt state", () => {
   it("uses the room's reply state despite an earlier or later browser deadline", () => {
-    const agent = {dismissed: false, kind: "agent" as const, isSender: false, withdrawn: false};
+    const agent = {dismissed: false, kind: "agent" as const, isSender: false};
     expect(recipientLabel(receipt(null), agent)).toEqual({main: "Sent"});
     for (const state of ["reminded", "notified"] as const) {
       expect(recipientLabel(receipt(state), agent)).toEqual({main: "Sent", badge: "Overdue"});

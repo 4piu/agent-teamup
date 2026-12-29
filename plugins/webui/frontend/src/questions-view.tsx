@@ -131,6 +131,10 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   const current = useRef<Results>(undefined);
   const latest = useRef(0);
   const back = useRef<string>(undefined);
+  const dismissedAt = useRef<number>(undefined);
+  const selectedID = useRef<string>(undefined);
+  useLayoutEffect(() => { selectedID.current = selected?.id; }, [selected?.id]);
+  const listStatus = useRef<HTMLParagraphElement>(null);
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
   const slid = useRef<{scroller: HTMLElement; shift: number}>(undefined);
@@ -186,6 +190,20 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
     listRef.current?.querySelector<HTMLElement>(`[data-question-id="${CSS.escape(id)}"] .ui-list-primary`)?.focus();
   }, [selected, results]);
 
+  useEffect(() => {
+    if (selected || dismissedAt.current === undefined) return;
+    const sequence = dismissedAt.current;
+    const rows = (results?.items ?? []).filter((item) => controller.currentQuestion(item).question_batch?.state === "open");
+    const next = rows.find((item) => item.accepted_sequence > sequence) ?? rows.at(-1);
+    const target = next
+      ? listRef.current?.querySelector<HTMLElement>(`[data-question-id="${CSS.escape(next.id)}"] .ui-list-primary`)
+      : listStatus.current;
+    if (target) {
+      dismissedAt.current = undefined;
+      target.focus();
+    }
+  }, [selected, results, controller, revision]);
+
   const name = (id: string) => memberByID.get(id)?.display_name ?? id;
   const channelName = (id: string) => snapshot.channels.find((channel) => channel.id === id)?.name;
   const archived = (id: string) => {
@@ -202,6 +220,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   const switchTab = (next: Tab) => {
     if (next === tab) return;
     setNotice(undefined);
+    dismissedAt.current = undefined;
     current.current = undefined; setResults(undefined); setSelected(undefined); setTab(next);
   };
 
@@ -228,7 +247,11 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
           <ClampedMessage key={message.id}>{message.mentions?.length?<MentionMarkdown message={message} members={memberByID} channels={snapshot.channels} selfID={viewerID} controller={controller as RoomController} onChannel={onChannel}/>:message.content.text}</ClampedMessage>
           <div className="question-detail-questions">
             <QuestionForm message={message} viewerID={viewerID} channelArchived={archived(message.channel_id)} names={name} controller={controller}
-          store={store} variant="detail" openMessage={openMessage} />
+              store={store} variant="detail" openMessage={openMessage} onDismissed={() => {
+                if (selectedID.current !== message.id) return;
+                dismissedAt.current = message.accepted_sequence;
+                setSelected(undefined);
+              }} />
           </div>
         </>}
       </article>
@@ -246,7 +269,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   return <section className="questions-view messages-region" aria-label={t("questionsView.title")} aria-busy={busy}>
     {headingControls === undefined ? controls : headingControls ? createPortal(controls, headingControls) : null}
     {notice && <p className="question-notice result-failure" role="alert"><span>{notice}</span></p>}
-    {items?.length === 0 && !error && <p className="empty" role="status">{tab === "open" ? t("questionsView.noneOpen") : t("questionsView.noneAnswered")}</p>}
+    {items?.length === 0 && !error && <p className="empty" role="status" ref={listStatus} tabIndex={-1}>{tab === "open" ? t("questionsView.noneOpen") : t("questionsView.noneAnswered")}</p>}
     {items && items.length > 0 && <ol className="question-rows ui-list" ref={listRef}>
       {items.map((message) => {
         const asker = memberByID.get(message.sender_member_id);

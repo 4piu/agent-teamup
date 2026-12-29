@@ -1816,13 +1816,21 @@ export class RoomController {
 
   /** Withdraws the asker's open batch under its own key. A lost or unreadable response is uncertain. */
   async withdrawQuestionBatch(messageID: string, key: string): Promise<QuestionBatchResult> {
-    const result = await this.transport.fetchJSON<QuestionBatchResult>(`/api/v1/messages/${encodeURIComponent(messageID)}/question-batch:withdraw`, {
+    return this.closeQuestionBatch(messageID, key, "withdraw");
+  }
+
+  async dismissQuestionBatch(messageID: string, key: string): Promise<QuestionBatchResult> {
+    return this.closeQuestionBatch(messageID, key, "dismiss");
+  }
+
+  private async closeQuestionBatch(messageID: string, key: string, action: "withdraw" | "dismiss"): Promise<QuestionBatchResult> {
+    const result = await this.transport.fetchJSON<QuestionBatchResult>(`/api/v1/messages/${encodeURIComponent(messageID)}/question-batch:${action}`, {
       method: "POST", headers: {"Content-Type": "application/json", "Idempotency-Key": key}, body: "{}"});
-    return questionResult(result, messageID, "withdrawn");
+    return questionResult(result, messageID, action === "withdraw" ? "withdrawn" : "dismissed");
   }
 
   /**
-   * A submit or withdraw result: the batch is terminal at that sequence. The
+   * A question action result: the batch is terminal at that sequence. The
    * result carries no questions, so the known copy takes its terminal fields
    * (and the submitted answers) until the message is read again.
    */

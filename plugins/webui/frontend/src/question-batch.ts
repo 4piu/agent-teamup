@@ -11,6 +11,7 @@ export interface DraftAnswer { choice_ids: string[]; text: string }
 export type QuestionDraft = Record<string, DraftAnswer>;
 /** The exact submit body. */
 export interface AnswersPayload { answers: QuestionAnswer[] }
+export type QuestionCloseAction = "withdraw" | "dismiss";
 /** One Submit, frozen before its request is sent and retried only as itself. */
 export interface PendingSubmission { key: string; payload: AnswersPayload; created_at: string }
 
@@ -20,7 +21,7 @@ export interface PendingSubmission { key: string; payload: AnswersPayload; creat
  * never erases a known one: a batch belongs to its message for life.
  *
  * Decision: every copy, from history, explicit reads, the queue or a
- * mutation result, passes through this. Serves: an answered or withdrawn
+ * mutation result, passes through this. Serves: a terminal
  * batch never shows as open again (the server's terminal answer is the
  * truth). Evidence: a refresh in flight while Submit returns re-reads the
  * older open copy. Alternative: trusting the latest response, which
@@ -78,7 +79,7 @@ export function answerPayload(batch: QuestionBatch, draft: QuestionDraft): Answe
   })};
 }
 
-/** How a submit or withdraw failed. */
+/** How a question action failed. */
 export type QuestionFailure =
   /** The request may have committed: only its exact retry is offered. */
   | {kind: "uncertain"}
@@ -208,12 +209,12 @@ export class QuestionStore {
   }
 
   /**
-   * An uncertain Withdraw: its key, kept until a definite result or a
+   * An uncertain close action: its key, kept until a definite result or a
    * terminal copy. A reload offers only an exact retry under this key; the
    * body is always `{}`, so the key alone identifies the operation.
    */
-  pendingWithdraw(messageID: string): {key: string; created_at: string} | undefined {
-    const raw = this.read(this.withdrawKey(messageID));
+  pendingClose(messageID: string, action: QuestionCloseAction): {key: string; created_at: string} | undefined {
+    const raw = this.read(this.closeKey(messageID, action));
     if (raw === null) return undefined;
     try {
       const value = JSON.parse(raw) as {key?: unknown; created_at?: unknown};
@@ -221,35 +222,36 @@ export class QuestionStore {
     } catch { return undefined; }
   }
 
-  /** Freezes one Withdraw under a fresh key. Call before sending its request. */
-  addPendingWithdraw(messageID: string): {key: string; created_at: string} {
+  /** Freezes one close action under a fresh key. Call before sending its request. */
+  addPendingClose(messageID: string, action: QuestionCloseAction): {key: string; created_at: string} {
     const record = {key: newRequestKey(), created_at: new Date().toISOString()};
-    this.write(this.withdrawKey(messageID), JSON.stringify(record));
+    this.write(this.closeKey(messageID, action), JSON.stringify(record));
     this.notify();
     return record;
   }
 
-  /** A definite Withdraw result (done, refused, closed or gone). */
-  clearWithdraw(messageID: string): void {
-    this.remove(this.withdrawKey(messageID));
+  /** A definite close result (done, refused, closed or gone). */
+  clearClose(messageID: string, action: QuestionCloseAction): void {
+    this.remove(this.closeKey(messageID, action));
     this.notify();
   }
 
-  /** Terminal cleanup: the draft, every frozen submission and any uncertain Withdraw for the message. */
+  /** Terminal cleanup: the draft, every frozen submission and any uncertain close action for the message. */
   clear(messageID: string): void {
     for (const record of this.pending(messageID)) this.remove(this.pendingPrefix(messageID) + record.key);
     this.remove(this.draftKey(messageID));
-    this.remove(this.withdrawKey(messageID));
+    this.remove(this.closeKey(messageID, "withdraw"));
+    this.remove(this.closeKey(messageID, "dismiss"));
     this.notify();
   }
 
-  /** Whether the message has anything stored: a draft, a frozen submission or an uncertain Withdraw. */
+  /** Whether the message has anything stored: a draft, a frozen submission or an uncertain close action. */
   holds(messageID: string): boolean {
-    return this.read(this.draftKey(messageID)) !== null || this.pending(messageID).length > 0 || this.pendingWithdraw(messageID) !== undefined;
+    return this.read(this.draftKey(messageID)) !== null || this.pending(messageID).length > 0 || this.pendingClose(messageID, "withdraw") !== undefined || this.pendingClose(messageID, "dismiss") !== undefined;
   }
 
   private draftKey(messageID: string): string { return `qa-draft:${this.projectID}:${this.memberID}:${messageID}`; }
-  private withdrawKey(messageID: string): string { return `qa-withdraw:${this.projectID}:${this.memberID}:${messageID}`; }
+  private closeKey(messageID: string, action: QuestionCloseAction): string { return `qa-${action}:${this.projectID}:${this.memberID}:${messageID}`; }
   private pendingPrefix(messageID: string): string { return `qa-pending:${this.projectID}:${this.memberID}:${messageID}:`; }
 
   private available(): StorageLike | undefined {

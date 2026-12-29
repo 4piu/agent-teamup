@@ -252,31 +252,31 @@ describe("browser records for question drafts and submissions", () => {
 describe("persisting and retrying a withdrawal with an uncertain outcome", () => {
   it("keeps one key under its own record, across a reload in another page", () => {
     const storage = new MemoryStorage();
-    const record = store(storage).addPendingWithdraw("msg_q");
+    const record = store(storage).addPendingClose("msg_q", "withdraw");
     expect([...storage.items.keys()]).toEqual(["qa-withdraw:prj_test:mem_human:msg_q"]);
     const reloaded = store(storage);
-    expect(reloaded.pendingWithdraw("msg_q")).toEqual(record);
+    expect(reloaded.pendingClose("msg_q", "withdraw")).toEqual(record);
     expect(reloaded.holds("msg_q")).toBe(true);
-    expect(reloaded.pendingWithdraw("msg_other")).toBeUndefined();
-    expect(new QuestionStore(() => storage, "prj_other", "mem_human").pendingWithdraw("msg_q")).toBeUndefined();
+    expect(reloaded.pendingClose("msg_other", "withdraw")).toBeUndefined();
+    expect(new QuestionStore(() => storage, "prj_other", "mem_human").pendingClose("msg_q", "withdraw")).toBeUndefined();
   });
 
   it("is ended by a definite result or a terminal copy, and by nothing else", () => {
     const storage = new MemoryStorage();
     const tab = store(storage);
     tab.setDraft("msg_q", {q3: {choice_ids: [], text: "draft"}});
-    tab.addPendingWithdraw("msg_q");
+    tab.addPendingClose("msg_q", "withdraw");
     // A draft write never touches it.
     tab.setDraft("msg_q", {q3: {choice_ids: [], text: "edited"}});
-    expect(tab.pendingWithdraw("msg_q")).toBeDefined();
+    expect(tab.pendingClose("msg_q", "withdraw")).toBeDefined();
     expect(cleanupClosed(tab, "msg_q", batch())).toBe(false);
-    expect(tab.pendingWithdraw("msg_q")).toBeDefined();
-    tab.clearWithdraw("msg_q");
-    expect(tab.pendingWithdraw("msg_q")).toBeUndefined();
+    expect(tab.pendingClose("msg_q", "withdraw")).toBeDefined();
+    tab.clearClose("msg_q", "withdraw");
+    expect(tab.pendingClose("msg_q", "withdraw")).toBeUndefined();
     expect(tab.draft("msg_q").q3.text).toBe("edited");
-    tab.addPendingWithdraw("msg_q");
+    tab.addPendingClose("msg_q", "withdraw");
     expect(cleanupClosed(tab, "msg_q", batch({state: "withdrawn", sequence: 30}))).toBe(true);
-    expect(tab.pendingWithdraw("msg_q")).toBeUndefined();
+    expect(tab.pendingClose("msg_q", "withdraw")).toBeUndefined();
     expect(storage.items.size).toBe(0);
   });
 
@@ -284,8 +284,8 @@ describe("persisting and retrying a withdrawal with an uncertain outcome", () =>
     const storage = new MemoryStorage();
     storage.refuseWrites = true;
     const tab = store(storage);
-    const record = tab.addPendingWithdraw("msg_q");
+    const record = tab.addPendingClose("msg_q", "withdraw");
     expect(tab.persistent).toBe(false);
-    expect(tab.pendingWithdraw("msg_q")).toEqual(record);
+    expect(tab.pendingClose("msg_q", "withdraw")).toEqual(record);
   });
 });

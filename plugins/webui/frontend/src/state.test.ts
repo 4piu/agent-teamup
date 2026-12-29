@@ -2526,6 +2526,15 @@ describe("RoomController question batches", () => {
     await expect(controller.submitQuestionBatch("msg_q", "key-3", payload)).rejects.toBeInstanceOf(TransportResponseLostError);
   });
 
+  it("dismiss sends an empty body with its exact key and accepts a result without reply fields", async () => {
+    const result = {message_id: "msg_q", state: "dismissed", sequence: 32};
+    const {transport, controller} = await started([result, {nonsense: true}]);
+    await expect(controller.dismissQuestionBatch("msg_q", "dismiss-key")).resolves.toEqual(result);
+    expect(transport.calls.at(-1)).toMatchObject({path: "/api/v1/messages/msg_q/question-batch:dismiss",
+      init: {method: "POST", body: "{}", headers: {"Content-Type": "application/json", "Idempotency-Key": "dismiss-key"}}});
+    await expect(controller.dismissQuestionBatch("msg_q", "dismiss-key")).rejects.toBeInstanceOf(TransportResponseLostError);
+  });
+
   // negative fixture: this unsupported result used to be accepted.
   it.each([undefined, null, "unsupported", "asker_unavailable"])("an answered result with status %s is uncertain", async (replyStatus) => {
     const {controller} = await started([{message_id: "msg_q", state: "answered", sequence: 30, reply_status: replyStatus, reply_message_id: "msg_reply"}]);

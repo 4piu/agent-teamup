@@ -23,7 +23,7 @@ for (const first of ["refresh", "page"] as const) it(`a refresh over an in-fligh
   const controller = {
     questionBatches: (input: {after?: number}) => new Promise<QuestionBatchPage>(resolve => pending.push({after: input.after ?? 0, resolve})),
     async refreshQuestionCount() {}, currentQuestion: (message: Message) => message, questionGone: () => false, retainMessageWindow: () => undefined, releaseMessageWindow: () => undefined,
-    async submitQuestionBatch() { throw new Error("no"); }, async withdrawQuestionBatch() { throw new Error("no"); }, recordQuestionResult() {}, async refreshQuestionMessage() { return undefined; }
+    async submitQuestionBatch() { throw new Error("no"); }, async dismissQuestionBatch() { throw new Error("unused"); }, async withdrawQuestionBatch() { throw new Error("no"); }, recordQuestionResult() {}, async refreshQuestionMessage() { return undefined; }
   } as unknown as QuestionsController;
   const snapshot = {project: {project_id: "prj_test"}, caller: {role: "operator", member_id: "mem_human"}, channels: [{id: "chn_global", name: "global", status: "active"}], members: []} as unknown as RoomSnapshot;
   const store = new QuestionStore(() => new MemoryStorage(), "prj_test", "mem_human");

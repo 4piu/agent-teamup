@@ -21,18 +21,18 @@ export function formatReplyDeadline(value: string, options: DeadlineFormatOption
 /** The words a person reads for a receipt state; the state itself stays a stable code. */
 export const recipientLabelText = (main: RecipientLabel["main"]): string => t(`replyDeadline.main.${main}`);
 export const recipientBadgeText = (badge: NonNullable<RecipientLabel["badge"]>): string => t(`replyDeadline.badge.${badge}`);
-export interface RecipientLabel {main: "Removed" | "Replied" | "Seen" | "Sent"; badge?: "Overdue" | "Withdrawn"}
+export interface RecipientLabel {main: "Removed" | "Replied" | "Seen" | "Sent"; badge?: "Overdue" | "Withdrawn" | "Dismissed"}
 
 /**
  * Overdue is room-owned; a browser clock never changes a receipt. Overdue arises only for agent recipients (a recipient whose lookup gave no answer keeps the room's state),
- * and a withdrawn question set shows Withdrawn, which wins over Overdue.
+ * and a question set closed without an answer takes precedence over Overdue.
  */
-export function recipientLabel(entry: ReadState | undefined, who: {dismissed: boolean; kind?: Member["kind"]; isSender: boolean; withdrawn: boolean}): RecipientLabel {
+export function recipientLabel(entry: ReadState | undefined, who: {dismissed: boolean; kind?: Member["kind"]; isSender: boolean; questionClosed?: "withdrawn" | "dismissed"}): RecipientLabel {
   if (who.dismissed) return {main: "Removed"};
   const replied = entry?.reply_state === "replied" && !who.isSender;
   const main = replied ? "Replied" : entry?.seen_at ? "Seen" : "Sent";
   if (replied) return {main};
-  if (who.withdrawn) return {main, badge: "Withdrawn"};
+  if (who.questionClosed) return {main, badge: who.questionClosed === "dismissed" ? "Dismissed" : "Withdrawn"};
   const late = entry?.owes_reply === true && who.kind !== "human" && !who.isSender && (entry?.reply_state === "reminded" || entry?.reply_state === "notified");
   return late ? {main, badge: "Overdue"} : {main};
 }
