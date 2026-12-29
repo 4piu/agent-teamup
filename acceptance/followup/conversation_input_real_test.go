@@ -115,10 +115,19 @@ func TestConversationInputRealCodex(t *testing.T) {
 			if read.Thread.DaybreakEnabled != nil && *read.Thread.DaybreakEnabled {
 				daybreak = "on"
 			}
-			want := fmt.Sprintf("Model %s · effort %s · Daybreak %s · %s", val(read.Thread.Model), val(read.Thread.ReasoningEffort), daybreak, read.Thread.Status.Type)
-			if reply == nil || *reply != want {
-				t.Fatalf("the reply is the app's own thread fields: want %q, got %v", want, reply)
+			// Model, effort and Daybreak are the thread's own. The status is the loaded
+			// thread's in the worker's app-server (idle); a second app-server that has
+			// not loaded the thread reports it notLoaded, so it is not compared.
+			want := fmt.Sprintf("Model %s · effort %s · Daybreak %s · ", val(read.Thread.Model), val(read.Thread.ReasoningEffort), daybreak)
+			if reply == nil || *reply != want+"idle" {
+				t.Fatalf("the reply is the app's own thread fields, idle: want %q, got %v", want+"idle", func() string {
+					if reply == nil {
+						return "<nil>"
+					}
+					return *reply
+				}())
 			}
+			want += "idle (the app's own thread/read says " + read.Thread.Status.Type + " in a second app-server)"
 			return map[string]any{"native_thread_read": want}
 		},
 	}
