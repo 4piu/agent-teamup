@@ -34,3 +34,4 @@ opencode	supported	extended	runnable	no	4	opencode/big-pickle	.	./cmd/teamup-cor
 opencode	supported	extended	runnable	no	0	none	plugins/session-manager	./internal/opencode	TestLiveExactSessionAfterWorkspaceMove	TEAMUP_OPENCODE_LIVE=1
 opencode	supported	extended	runnable	no	0	none	plugins/session-manager	./internal/opencode	TestLiveOpenCodeSessionListShape	TEAMUP_OPENCODE_LIVE=1
 amp	candidate	smoke	runnable	no	0	none	.	./internal/connectors/amp	TestLivePinnedAmpLoadsProjectPluginModelFree	TEAMUP_RUN_AMP_PLUGIN_LIVE=1
+antigravity	supported	smoke	runnable	no	3	gemini-4-hydrogen-low	.	./cmd/teamup-core	TestLiveAntigravityPersonRunSmoke	TEAMUP_RUN_ANTIGRAVITY_BYOC_LIVE=1;TEAMUP_ANTIGRAVITY_LIVE_MODEL=
