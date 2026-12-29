@@ -319,10 +319,8 @@ func (a *Actor) refreshTimers(ctx context.Context) error {
 	return nil
 }
 
-func (a *Actor) captureAppProcess(pid int) {
-	if pid > 0 {
-		if identity, err := localruntime.IdentifyProcess(pid); err == nil {
-			a.appProcess = &identity
-		}
+func (a *Actor) captureAppProcess(identity localruntime.ProcessIdentity) {
+	if identity.PID > 0 && identity.Started > 0 {
+		a.appProcess = &identity
 	}
 }

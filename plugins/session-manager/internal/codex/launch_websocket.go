@@ -76,7 +76,7 @@ func LaunchUnix(ctx context.Context, options LaunchOptions) (_ *Controller, laun
 	}
 	started = true
 	stderrCapture.Started()
-	processIdentity, _ = nativeprocess.LocalObserver().Capture(cmd.PID())
+	processIdentity = cmd.Identity()
 	go func() { _, _ = io.Copy(io.Discard, stdout) }()
 	go func() {
 		waitErr := cmd.Wait()

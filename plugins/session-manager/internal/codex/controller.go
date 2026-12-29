@@ -114,6 +114,14 @@ func (c *Controller) UnixSocketPath() string {
 	return c.unixSocketPath
 }
 
+// ProcessIdentity returns the identity captured at launch.
+func (c *Controller) ProcessIdentity() nativeprocess.Identity {
+	if c == nil {
+		return nativeprocess.Identity{}
+	}
+	return c.cmd.Identity()
+}
+
 // ProcessID returns the manager-owned App Server process identity. It is used
 // for private acquisition lifecycle evidence; it is not a conversation or
 // member identity and must never be persisted as one.
@@ -164,7 +172,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		return nil, err
 	}
 	started = true
-	processIdentity, _ = nativeprocess.LocalObserver().Capture(cmd.PID())
+	processIdentity = cmd.Identity()
 	go func() { _, _ = io.Copy(controller.stderr, stderr) }()
 	go controller.readLoop()
 	go func() {

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -92,7 +93,12 @@ func (server *Server) resourceDiagnostics(writer http.ResponseWriter, request *h
 	}
 	result, err := server.resourceState.sampler.Read(request.Context(), server.resourceTargets)
 	if err != nil {
-		writeError(writer, apiError{Status: http.StatusInternalServerError, Code: "resources_unavailable", Message: "Couldn't measure processes: " + err.Error() + "."})
+		var tableErr *resources.ProcessTableError
+		if errors.As(err, &tableErr) {
+			writeError(writer, apiError{Status: http.StatusInternalServerError, Code: "resources_unavailable", Message: "Couldn't measure processes: " + tableErr.Error() + "."})
+		} else {
+			writeError(writer, apiError{Status: http.StatusInternalServerError, Code: "internal_error", Message: "an internal server error occurred"})
+		}
 		return
 	}
 	writer.Header().Set("Cache-Control", "no-store")

@@ -4,20 +4,25 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter/adaptertest"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter/adaptertest"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
 )
 
 const sid = "ses_0123456789abcdefghijklmnop"
 
-func (*fakeNative) ProcessID() int { return 42 }
+func (*fakeNative) ProcessIdentity() nativeprocess.Identity {
+	return nativeprocess.Identity{PID: 42, StartTicks: 123}
+}
 
 type fakeNative struct {
 	done                                        chan struct{}
@@ -244,16 +249,16 @@ func TestStartReadinessAndClassification(t *testing.T) {
 		f.active = true
 		f.session.Model = nil
 		a := fakeAdapter(t, f)
-		var appPID int
+		var appProcess localruntime.ProcessIdentity
 		l := launch()
-		l.ReportProcess = func(pid int) { appPID = pid }
+		l.ReportProcess = func(identity localruntime.ProcessIdentity) { appProcess = identity }
 		es, err := a.Start(context.Background(), l)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer a.Stop(context.Background(), launch().Subject)
-		if appPID != 42 {
-			t.Fatalf("owned process PID = %d", appPID)
+		if appProcess != (localruntime.ProcessIdentity{PID: 42, Started: 123}) {
+			t.Fatalf("owned process = %+v", appProcess)
 		}
 		event(t, es, adapter.Busy)
 		if f.switches != 1 {

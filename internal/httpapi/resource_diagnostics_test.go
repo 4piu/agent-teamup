@@ -3,13 +3,17 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/resources"
 	"github.com/4piu/agent-teamup/internal/session"
 )
@@ -90,5 +94,32 @@ func TestResourcesTrackOnlyAuthenticatedMatchingPeer(t *testing.T) {
 	server.observeOperatorPeer(request(identity), session.Session{Role: session.RoleOperator})
 	if server.resourceState.webUI != identity {
 		t.Fatal("authenticated Web UI peer was not recorded")
+	}
+}
+
+type unreadableResourcePlugins struct{ PluginAdministration }
+
+func (unreadableResourcePlugins) Statuses(context.Context) ([]plugins.PluginStatus, error) {
+	return nil, errors.New("private plugin lookup error")
+}
+
+func TestResourceDiagnosticsUnreadableGroupList(t *testing.T) {
+	for _, name := range []string{"plugin status", "worker roster"} {
+		t.Run(name, func(t *testing.T) {
+			f := newAPIFixture(t, nil)
+			if name == "plugin status" {
+				f.server.pluginAdministration = unreadableResourcePlugins{}
+			} else if err := f.store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			request := httptest.NewRequest(http.MethodGet, "/v1/diagnostics/resources", nil)
+			recorder := httptest.NewRecorder()
+			f.server.resourceDiagnostics(recorder, request, session.Session{Role: session.RoleOperator}, chat.Actor{})
+			body := recorder.Body.String()
+			if recorder.Code != http.StatusInternalServerError || !strings.Contains(body, `"code":"internal_error"`) ||
+				!strings.Contains(body, "an internal server error occurred") || strings.Contains(body, "private plugin lookup error") {
+				t.Fatalf("unreadable group list: %d %s", recorder.Code, body)
+			}
+		})
 	}
 }

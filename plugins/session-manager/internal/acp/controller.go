@@ -84,6 +84,14 @@ type Controller struct {
 	delivered             int // readLoop only: frames handed to update
 }
 
+// ProcessIdentity returns the identity captured at launch.
+func (controller *Controller) ProcessIdentity() nativeprocess.Identity {
+	if controller == nil {
+		return nativeprocess.Identity{}
+	}
+	return controller.cmd.Identity()
+}
+
 // ProcessID returns the launched native controller's PID, or zero before launch.
 func (controller *Controller) ProcessID() int {
 	if controller == nil || controller.cmd == nil {
@@ -155,7 +163,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	started = true
 	stdout.Started()
 	stderrCapture.Started()
-	processIdentity, _ = nativeprocess.LocalObserver().Capture(command.PID())
+	processIdentity = command.Identity()
 	readDone := make(chan struct{})
 	go func() {
 		controller.readLoop(stdout.Reader)

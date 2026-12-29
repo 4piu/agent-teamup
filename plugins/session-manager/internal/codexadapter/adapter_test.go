@@ -11,15 +11,19 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter/adaptertest"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 )
 
 const threadID = "123e4567-e89b-12d3-a456-426614174000"
 const turnID = "223e4567-e89b-12d3-a456-426614174000"
 
-func (*fakeNative) ProcessID() int { return 42 }
+func (*fakeNative) ProcessIdentity() nativeprocess.Identity {
+	return nativeprocess.Identity{PID: 42, StartTicks: 123}
+}
 
 type fakeNative struct {
 	Native                              // Unexpected native calls panic rather than silently succeed.
@@ -190,15 +194,15 @@ func TestStartBuildsResumeConfigAndInitialBusy(t *testing.T) {
 	var launch codex.LaunchOptions
 	a.Launch = func(_ context.Context, o codex.LaunchOptions) (Native, error) { launch = o; return n, nil }
 	limit := int64(150000)
-	var appPID int
-	l := adapter.Launch{ReportProcess: func(pid int) { appPID = pid }, Subject: adapter.Subject{Namespace: "codex", Value: threadID}, Folder: "/folder", Model: "model", Effort: ptr("medium"), Autocompact: &limit, Template: map[string]json.RawMessage{"sandbox": json.RawMessage(`"read-only"`)}, Env: []string{"OTHER=private", "TEAMUP_MANAGED_LINK=/socket", "TEAMUP_MANAGED_MEMBER=member", "TEAMUP_MANAGED_NONCE=nonce", "TEAMUP_MANAGED_SUBJECT=codex:" + threadID}}
+	var appProcess localruntime.ProcessIdentity
+	l := adapter.Launch{ReportProcess: func(identity localruntime.ProcessIdentity) { appProcess = identity }, Subject: adapter.Subject{Namespace: "codex", Value: threadID}, Folder: "/folder", Model: "model", Effort: ptr("medium"), Autocompact: &limit, Template: map[string]json.RawMessage{"sandbox": json.RawMessage(`"read-only"`)}, Env: []string{"OTHER=private", "TEAMUP_MANAGED_LINK=/socket", "TEAMUP_MANAGED_MEMBER=member", "TEAMUP_MANAGED_NONCE=nonce", "TEAMUP_MANAGED_SUBJECT=codex:" + threadID}}
 	events, err := a.Start(context.Background(), l)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer a.Stop(context.Background(), l.Subject)
-	if appPID != 42 {
-		t.Fatalf("owned process PID = %d", appPID)
+	if appProcess != (localruntime.ProcessIdentity{PID: 42, Started: 123}) {
+		t.Fatalf("owned process = %+v", appProcess)
 	}
 	select {
 	case e := <-events:

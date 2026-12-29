@@ -20,9 +20,8 @@ import (
 const TerminateEndsGroup = true
 
 type commandState struct {
-	identity Identity
-	pipe     *parentexit.Pipe
-	watched  chan struct{}
+	pipe    *parentexit.Pipe
+	watched chan struct{}
 }
 
 // Only jobs this host started are addressable through a recorded identity.

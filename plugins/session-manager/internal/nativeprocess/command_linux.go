@@ -11,5 +11,6 @@ func (command *Command) Start() error {
 		return err
 	}
 	command.appPID = command.Process.Pid
+	command.identity, _ = LocalObserver().Capture(command.appPID)
 	return nil
 }

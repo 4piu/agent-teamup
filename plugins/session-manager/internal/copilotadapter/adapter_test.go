@@ -7,14 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 )
 
 func TestClassify(t *testing.T) {
@@ -393,14 +395,14 @@ func TestCreateDisablesTheTeamupServerAndStartDoesNot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var appPID int
-	events, err := a.Start(ctx, adapter.Launch{ReportProcess: func(pid int) { appPID = pid }, Subject: subject, Folder: project})
+	var appProcess localruntime.ProcessIdentity
+	events, err := a.Start(ctx, adapter.Launch{ReportProcess: func(identity localruntime.ProcessIdentity) { appProcess = identity }, Subject: subject, Folder: project})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer a.Stop(context.Background(), subject)
-	if appPID <= 0 || appPID == os.Getpid() {
-		t.Fatalf("owned process PID = %d", appPID)
+	if appProcess.PID <= 0 || appProcess.PID == os.Getpid() || appProcess.Started == 0 {
+		t.Fatalf("owned process = %+v", appProcess)
 	}
 	takeEvent(t, events, adapter.Idle)
 	if len(launches) != 2 {

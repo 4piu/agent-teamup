@@ -52,11 +52,15 @@ func (command *Command) Start() error {
 		return err
 	}
 	ackWriter.Close()
-	var ack [4]byte
+	var ack [12]byte
 	if err := ackReader.SetReadDeadline(time.Now().Add(5 * time.Second)); err == nil {
 		_, err = io.ReadFull(ackReader, ack[:])
 		if err == nil {
-			command.appPID = int(binary.BigEndian.Uint32(ack[:]))
+			command.appPID = int(binary.BigEndian.Uint32(ack[:4]))
+			start := binary.BigEndian.Uint64(ack[4:])
+			if boot, err := LocalObserver().bootID(); err == nil && start > 0 {
+				command.identity = Identity{PID: command.appPID, StartTicks: start, BootID: boot, GroupID: command.appPID}
+			}
 			if command.appPID > 0 && ackReader.SetReadDeadline(time.Time{}) == nil {
 				go func() {
 					// A keeper can hand a surviving group to another process.

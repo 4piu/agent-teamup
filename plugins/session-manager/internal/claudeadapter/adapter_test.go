@@ -5,19 +5,24 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter/adaptertest"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
-	"github.com/google/uuid"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter/adaptertest"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
+	"github.com/google/uuid"
 )
 
-func (*fakeNative) ProcessID() int { return 42 }
+func (*fakeNative) ProcessIdentity() nativeprocess.Identity {
+	return nativeprocess.Identity{PID: 42, StartTicks: 123}
+}
 
 type fakeNative struct {
 	done     chan struct{}
@@ -83,8 +88,8 @@ func TestClaudeLifecycleHasNoCreateEffectAndAttachNeverLaunches(t *testing.T) {
 	if e != nil || id.Version() != 4 || s.Namespace != Namespace || len(launches) != 0 {
 		t.Fatal(s, launches)
 	}
-	var appPID int
-	l := adapter.Launch{ReportProcess: func(pid int) { appPID = pid }, Subject: s, Folder: dir, Model: "model-a", Effort: text("high"), Template: map[string]json.RawMessage{"approval_policy": json.RawMessage(`"never"`), "base_instructions": json.RawMessage(`"Keep evidence."`), "sandbox": json.RawMessage(`"read-only"`)}, Env: []string{"TEAMUP_MANAGED_NONCE=fresh"}}
+	var appProcess localruntime.ProcessIdentity
+	l := adapter.Launch{ReportProcess: func(identity localruntime.ProcessIdentity) { appProcess = identity }, Subject: s, Folder: dir, Model: "model-a", Effort: text("high"), Template: map[string]json.RawMessage{"approval_policy": json.RawMessage(`"never"`), "base_instructions": json.RawMessage(`"Keep evidence."`), "sandbox": json.RawMessage(`"read-only"`)}, Env: []string{"TEAMUP_MANAGED_NONCE=fresh"}}
 	if _, err = a.Attach(context.Background(), l); err == nil {
 		t.Fatal("adopted a foreign process")
 	}
@@ -93,8 +98,8 @@ func TestClaudeLifecycleHasNoCreateEffectAndAttachNeverLaunches(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Stop(context.Background(), s)
-	if appPID != 42 {
-		t.Fatalf("owned process PID = %d", appPID)
+	if appProcess != (localruntime.ProcessIdentity{PID: 42, Started: 123}) {
+		t.Fatalf("owned process = %+v", appProcess)
 	}
 	program, err := adapter.ManagedConnectorProgram(a.Project)
 	if err != nil {

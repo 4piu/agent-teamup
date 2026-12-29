@@ -95,6 +95,14 @@ type Controller struct {
 	taken              func(string)
 }
 
+// ProcessIdentity returns the identity captured at launch.
+func (c *Controller) ProcessIdentity() nativeprocess.Identity {
+	if c == nil {
+		return nativeprocess.Identity{}
+	}
+	return c.cmd.Identity()
+}
+
 // ProcessID returns the launched native controller's PID, or zero before launch.
 func (c *Controller) ProcessID() int {
 	if c == nil || c.cmd == nil {
@@ -226,7 +234,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	started = true
 	stdout.Started()
 	stderrCapture.Started()
-	processIdentity, _ = nativeprocess.LocalObserver().Capture(cmd.PID())
+	processIdentity = cmd.Identity()
 	if options.Usage != nil {
 		c.startUsageReadings()
 	}

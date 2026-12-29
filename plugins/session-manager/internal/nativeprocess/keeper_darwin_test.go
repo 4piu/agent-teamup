@@ -39,6 +39,13 @@ func TestKeeperManagerProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	identity := command.Identity()
+	if !identity.Valid() || identity.PID != command.PID() {
+		t.Fatalf("keeper did not report the launch identity: %+v", identity)
+	}
+	if current, err := LocalObserver().Capture(command.PID()); err == nil && current != identity {
+		t.Fatalf("keeper identity %+v differs from the kernel's %+v", identity, current)
+	}
 	fmt.Printf("%d %d %s", command.PID(), command.Process.Pid, line)
 	waitErr := command.Wait()
 	if mode == "exited-leader" {

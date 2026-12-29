@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 )
 
 type Subject struct{ Namespace, Value string }
@@ -36,13 +39,16 @@ type Launch struct {
 	Effort        Effort
 	Env           []string
 	Autocompact   *int64
-	ReportProcess func(int)   // receives the PID of the worker-owned app after a successful start
-	UsageFailure  func(error) // records a failed model-free usage read without changing worker state
+	ReportProcess func(localruntime.ProcessIdentity) // receives the app identity captured at launch
+	UsageFailure  func(error)                        // records a failed model-free usage read without changing worker state
 }
 
 func (l Launch) ReportOwnedProcess(native any) {
-	if owned, ok := native.(interface{ ProcessID() int }); ok && l.ReportProcess != nil {
-		l.ReportProcess(owned.ProcessID())
+	if owned, ok := native.(interface{ ProcessIdentity() nativeprocess.Identity }); ok && l.ReportProcess != nil {
+		identity := owned.ProcessIdentity()
+		if identity.PID > 0 && identity.StartTicks > 0 {
+			l.ReportProcess(localruntime.ProcessIdentity{PID: identity.PID, Started: identity.StartTicks})
+		}
 	}
 }
 

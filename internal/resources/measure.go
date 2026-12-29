@@ -23,6 +23,12 @@ var (
 	errOwnedByAnotherGroup = errors.New("process belongs to another group")
 )
 
+// ProcessTableError means process enumeration failed for the whole sample.
+type ProcessTableError struct{ cause error }
+
+func (e *ProcessTableError) Error() string { return e.cause.Error() }
+func (e *ProcessTableError) Unwrap() error { return e.cause }
+
 type Target struct {
 	Kind     string
 	PluginID string
@@ -88,26 +94,31 @@ func (s *Sampler) Read(ctx context.Context, targets func(context.Context) ([]Tar
 }
 
 type entry struct {
-	parent   int
-	identify func() (localruntime.ProcessIdentity, error)
-	times    func(context.Context) (float64, error)
-	memory   func(context.Context) (uint64, error)
+	parent      int
+	identity    localruntime.ProcessIdentity
+	identityErr error
+	identify    func() (localruntime.ProcessIdentity, error)
+	times       func(context.Context) (float64, error)
+	memory      func(context.Context) (uint64, error)
 }
 
 func systemTable(ctx context.Context) (map[int]entry, error) {
-	processes, err := process.ProcessesWithContext(ctx)
+	pids, err := process.PidsWithContext(ctx)
 	if err != nil {
 		return nil, err
 	}
-	result := make(map[int]entry, len(processes))
-	for _, p := range processes {
+	result := make(map[int]entry, len(pids))
+	for _, pid := range pids {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		parent, _ := p.PpidWithContext(ctx)
-		result[int(p.Pid)] = entry{
-			parent:   int(parent),
-			identify: func() (localruntime.ProcessIdentity, error) { return localruntime.IdentifyProcess(int(p.Pid)) },
+		p := &process.Process{Pid: pid}
+		identity, parent, err := localruntime.ProcessAncestry(int(pid))
+		result[int(pid)] = entry{
+			parent:      parent,
+			identity:    identity,
+			identityErr: err,
+			identify:    func() (localruntime.ProcessIdentity, error) { return localruntime.IdentifyProcess(int(pid)) },
 			times: func(ctx context.Context) (float64, error) {
 				times, err := p.TimesWithContext(ctx)
 				if err != nil {
@@ -133,9 +144,15 @@ type observation struct {
 }
 
 func (e entry) observe(ctx context.Context) (observation, error) {
+	if e.identityErr != nil {
+		return observation{}, e.identityErr
+	}
 	identity, err := e.identify()
 	if err != nil {
 		return observation{}, err
+	}
+	if identity != e.identity {
+		return observation{}, errChangedIdentity
 	}
 	seconds, err := e.times(ctx)
 	if err != nil {
@@ -154,7 +171,7 @@ func (e entry) observe(ctx context.Context) (observation, error) {
 func measure(ctx context.Context, targets []Target, table func(context.Context) (map[int]entry, error), length time.Duration) (Diagnostics, error) {
 	first, err := table(ctx)
 	if err != nil {
-		return Diagnostics{}, err
+		return Diagnostics{}, &ProcessTableError{cause: err}
 	}
 	began := time.Now()
 	result := Diagnostics{SampleMS: length.Milliseconds(), Groups: make([]Group, len(targets))}
@@ -168,32 +185,30 @@ func measure(ctx context.Context, targets []Target, table func(context.Context) 
 		if pid <= 0 || !exists {
 			continue
 		}
-		identity, err := e.identify()
-		if errors.Is(err, os.ErrNotExist) || (err == nil && target.Kind != "room" && identity != target.Process) {
+		err := e.identityErr
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, errChangedIdentity) ||
+			(err == nil && target.Kind != "room" && e.identity != target.Process) {
 			continue
-		}
-		if err == nil {
-			var start observation
-			start, err = e.observe(ctx)
-			if errors.Is(err, errChangedIdentity) || (err == nil && start.identity != identity) {
-				continue
-			}
-			if err == nil {
-				if other, exists := roots[pid]; exists {
-					if targets[other].Kind == "room" || target.Kind != "worker" || targets[other].Kind == "worker" {
-						unavailable(&result.Groups[i], errOwnedByAnotherGroup)
-						continue
-					}
-					unavailable(&result.Groups[other], errOwnedByAnotherGroup)
-				}
-				starts[pid] = start
-				roots[pid] = i
-				result.Groups[i].State = "measured"
-			}
 		}
 		if err != nil {
 			unavailable(&result.Groups[i], err)
+			continue
 		}
+		if other, exists := roots[pid]; exists {
+			if targets[other].Kind == "room" || target.Kind != "worker" || targets[other].Kind == "worker" {
+				unavailable(&result.Groups[i], errOwnedByAnotherGroup)
+				continue
+			}
+			unavailable(&result.Groups[other], errOwnedByAnotherGroup)
+		}
+		roots[pid] = i
+		start, err := e.observe(ctx)
+		if err != nil {
+			unavailable(&result.Groups[i], err)
+			continue
+		}
+		starts[pid] = start
+		result.Groups[i].State = "measured"
 	}
 	for pid, e := range first {
 		if _, isRoot := roots[pid]; isRoot || groupFor(pid, first, roots, targets) < 0 {
@@ -212,13 +227,25 @@ func measure(ctx context.Context, targets []Target, table func(context.Context) 
 	}
 	last, err := table(ctx)
 	if err != nil {
-		return Diagnostics{}, err
+		return Diagnostics{}, &ProcessTableError{cause: err}
 	}
 	measuredAt := time.Now()
+	endRoots := make(map[int]int, len(roots))
 	for pid, i := range roots {
+		group := &result.Groups[i]
 		e, exists := last[pid]
 		if !exists {
-			unavailable(&result.Groups[i], os.ErrNotExist)
+			unavailable(group, os.ErrNotExist)
+			continue
+		}
+		if e.identityErr == nil && e.identity != first[pid].identity {
+			group.State, group.Reason = "not_running", ""
+			continue
+		}
+		// A root whose ownership was verified still reserves its tree if a
+		// counter is unavailable. A replacement PID does not reserve it.
+		endRoots[pid] = i
+		if group.State != "measured" {
 			continue
 		}
 		end, rss, err := ending(ctx, e)
@@ -237,10 +264,10 @@ func measure(ctx context.Context, targets []Target, table func(context.Context) 
 		result.Groups[i].Processes = &count
 	}
 	for pid, e := range last {
-		if _, isRoot := roots[pid]; isRoot {
+		if _, isRoot := endRoots[pid]; isRoot {
 			continue
 		}
-		i := groupFor(pid, last, roots, targets)
+		i := groupFor(pid, last, endRoots, targets)
 		if i < 0 || result.Groups[i].State != "measured" {
 			continue
 		}
@@ -284,8 +311,10 @@ func groupFor(pid int, table map[int]entry, roots map[int]int, targets []Target)
 				}
 			}
 		}
-		parent := table[pid].parent
-		if parent == pid {
+		e := table[pid]
+		parent := e.parent
+		ancestor, exists := table[parent]
+		if parent == pid || !exists || ancestor.identityErr != nil || ancestor.identity.Started > e.identity.Started {
 			break
 		}
 		pid = parent

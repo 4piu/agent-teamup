@@ -21,15 +21,15 @@ type clockAlarm struct {
 }
 
 type launchEnvironmentApp struct {
-	processID int
+	process localruntime.ProcessIdentity
 	adapter.Adapter
 	launch adapter.Launch
 }
 
 func (app *launchEnvironmentApp) Start(_ context.Context, launch adapter.Launch) (<-chan adapter.Event, error) {
 	app.launch = launch
-	if app.processID != 0 {
-		launch.ReportProcess(app.processID)
+	if app.process.PID != 0 {
+		launch.ReportProcess(app.process)
 	}
 	return make(chan adapter.Event), nil
 }
@@ -69,7 +69,7 @@ func TestWorkerReportCapturesAndClearsAppProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &launchEnvironmentApp{processID: identity.PID}
+	app := &launchEnvironmentApp{process: identity}
 	actor := &Actor{app: app, options: ActorOptions{
 		Now: time.Now, JoinTimeout: func() time.Duration { return time.Second },
 		Timer: func(time.Duration) (<-chan time.Time, func()) { return make(chan time.Time), func() {} },
@@ -84,7 +84,12 @@ func TestWorkerReportCapturesAndClearsAppProcess(t *testing.T) {
 	if got := actor.workerReport().AppProcess; got == nil || *got != identity {
 		t.Fatalf("app process = %+v, want %+v", got, identity)
 	}
-	actor.appProcess.Started++
+	stale := identity
+	stale.Started++
+	app.process = stale
+	if _, err := actor.startApp(context.Background(), sampleWorker()); err != nil {
+		t.Fatal(err)
+	}
 	if actor.workerReport().AppProcess != nil {
 		t.Fatal("PID reuse was reported as the running app")
 	}

@@ -2,11 +2,39 @@ package localruntime
 
 import (
 	"errors"
-	"golang.org/x/sys/windows"
 	"os"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 func ProcessStartTicks(pid int) (uint64, error) {
+	handle, err := openProcessForQuery(pid)
+	if err != nil {
+		return 0, err
+	}
+	defer windows.CloseHandle(handle)
+	return ProcessCreationTime(handle)
+}
+
+func processStat(pid int) (uint64, int, error) {
+	handle, err := openProcessForQuery(pid)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer windows.CloseHandle(handle)
+	// Both reads use the same process handle, which retains the kernel's
+	// process object even if the process exits between reads.
+	var info windows.PROCESS_BASIC_INFORMATION
+	size := uint32(unsafe.Sizeof(info))
+	if err := windows.NtQueryInformationProcess(handle, windows.ProcessBasicInformation, unsafe.Pointer(&info), size, nil); err != nil {
+		return 0, 0, err
+	}
+	start, err := ProcessCreationTime(handle)
+	return start, int(info.InheritedFromUniqueProcessId), err
+}
+
+func openProcessForQuery(pid int) (windows.Handle, error) {
 	if pid <= 0 || uint64(pid) > 0xffffffff {
 		return 0, os.ErrNotExist
 	}
@@ -14,11 +42,7 @@ func ProcessStartTicks(pid int) (uint64, error) {
 	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
 		return 0, os.ErrNotExist
 	}
-	if err != nil {
-		return 0, err
-	}
-	defer windows.CloseHandle(handle)
-	return ProcessCreationTime(handle)
+	return handle, err
 }
 
 func ProcessCreationTime(handle windows.Handle) (uint64, error) {

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter/adaptertest"
@@ -291,16 +292,16 @@ func TestCreateWithEffortStartsNothing(t *testing.T) {
 
 func TestStartLoadsWithTeamupToolsAndSetsModelAndMode(t *testing.T) {
 	r := newRig(t, nil)
-	var appPID int
+	var appProcess localruntime.ProcessIdentity
 	l := r.launch("gemini-3.8-flash-low")
-	l.ReportProcess = func(pid int) { appPID = pid }
+	l.ReportProcess = func(identity localruntime.ProcessIdentity) { appProcess = identity }
 	events, err := r.Start(ctx(t), l)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = r.Stop(context.Background(), adapter.Subject{}) })
-	if appPID <= 0 || appPID == os.Getpid() {
-		t.Fatalf("owned process PID = %d", appPID)
+	if appProcess.PID <= 0 || appProcess.PID == os.Getpid() || appProcess.Started == 0 {
+		t.Fatalf("owned process = %+v", appProcess)
 	}
 	got := until(t, events, kind(adapter.Idle))
 	if len(got) != 1 {

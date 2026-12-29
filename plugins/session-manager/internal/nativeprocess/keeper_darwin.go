@@ -86,9 +86,12 @@ func runKeeper(args []string) int {
 		}
 	}
 	if ack != nil {
-		var pid [4]byte
-		binary.BigEndian.PutUint32(pid[:], uint32(app.Process.Pid))
-		if _, err := ack.Write(pid[:]); err != nil {
+		var launch [12]byte
+		binary.BigEndian.PutUint32(launch[:4], uint32(app.Process.Pid))
+		if stat, err := LocalObserver().stat(app.Process.Pid); err == nil && stat.group == app.Process.Pid {
+			binary.BigEndian.PutUint64(launch[4:], stat.start)
+		}
+		if _, err := ack.Write(launch[:]); err != nil {
 			// The manager closes its lifetime pipe on startup failure.
 			_ = app.Wait()
 			return 1

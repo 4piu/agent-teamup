@@ -5,7 +5,8 @@ import "os/exec"
 // Command exposes the native app PID even when another process reaps it.
 type Command struct {
 	*exec.Cmd
-	appPID int
+	appPID   int
+	identity Identity
 	commandState
 }
 
@@ -18,4 +19,11 @@ func (command *Command) PID() int {
 		return 0
 	}
 	return command.appPID
+}
+
+func (command *Command) Identity() Identity {
+	if command == nil {
+		return Identity{}
+	}
+	return command.identity
 }
