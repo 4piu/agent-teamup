@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {describe, expect, it} from "vitest";
 import {$getRoot, $getSelection, $isRangeSelection, createEditor, type LexicalEditor} from "lexical";
-import {$caretOffset, $chipNameBeforeEnder, $chipNameBeforeLineBreak, $chipTypedName, $createMentionNode, $isMentionNode, $triggerAtCaret, $writeLines, MentionNode, readEditorDraft, replaceWithChip} from "./composer-editor";
+import {$caretOffset, $chipNameBeforeEnder, $chipNameBeforeLineBreak, $chipTypedName, $createMentionNode, $isMentionNode, $triggerAtCaret, $writeLines, MentionNode, readEditorDraft, replaceWithChip, $insertWholeText} from "./composer-editor";
 import {buildNameTable, draftToLines} from "./composer-chips";
 import type {DraftMention} from "./mentions";
 
@@ -132,5 +132,25 @@ describe("a chip is one unit", () => {
   it("is made from a label, a kind and an id", () => {
     const editor = editorWith("");
     editor.update(() => { expect($createMentionNode("@PM", "member", "pm").getMentionID()).toBe("pm"); }, {discrete: true});
+  });
+});
+
+describe("text inserted as one insertion", () => {
+  it("keeps every line of it, after the caret", () => {
+    const editor = editorWith("abc");
+    editor.update(() => { $getRoot().selectEnd(); $insertWholeText("a\nb\nc"); }, {discrete: true});
+    expect(draft(editor).text).toBe("abca\nb\nc");
+  });
+  it("keeps every line of it when the caret is in a chip's text, placing it at the chip's edge", () => {
+    const editor = editorWith("Hi @PM there", [{start: 3, length: 3, kind: "member", id: "pm"}]);
+    editor.update(() => {
+      const chip = $getRoot().getAllTextNodes().find($isMentionNode)!;
+      chip.select(1, 1);
+      $insertWholeText("x\ny");
+    }, {discrete: true});
+    const result = draft(editor);
+    expect(result.text.replace("x\ny", "")).toBe("Hi @PM there");
+    expect(result.text).toMatch(/x\ny/);
+    expect(result.mentions).toHaveLength(1);
   });
 });

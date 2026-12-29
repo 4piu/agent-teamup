@@ -248,6 +248,13 @@ export function $moveRange(from: number, to: number, at: number, copy: boolean):
   $selectDraftOffset(moved.caret);
 }
 
+/** Inserts text that arrives as one insertion at the caret, every line of it, as a paste does; aimed inside a chip, it goes to the chip's edge. */
+export function $insertWholeText(text: string): void {
+  $ensureOutsideChip();
+  const selection = $getSelection();
+  if ($isRangeSelection(selection)) selection.insertRawText(text);
+}
+
 /** Inserts plain text at an offset of a node, as a drop does: aimed inside a chip, it goes to the chip's nearer edge. */
 export function $insertPlainAt(node: LexicalNode, offset: number, text: string): void {
   if ($isMentionNode(node)) { if (offset * 2 < node.getTextContentSize()) node.selectPrevious(); else node.selectNext(0, 0); }
@@ -507,7 +514,7 @@ function EditorBody(props: ComposerEditorProps & {handleRef: React.ForwardedRef<
       if (event.inputType === "insertText" && !event.isComposing && event.data && /[\r\n]/.test(event.data)) {
         event.preventDefault(); event.stopImmediatePropagation();
         const data = event.data;
-        editor.update(() => { $ensureOutsideChip(); const selection = $getSelection(); if ($isRangeSelection(selection)) selection.insertRawText(data); });
+        editor.update(() => $insertWholeText(data));
         return;
       }
       if (event.inputType !== "insertText" || event.isComposing || !event.data || event.data.length !== 1 || !nameEnders.includes(event.data)) return;
