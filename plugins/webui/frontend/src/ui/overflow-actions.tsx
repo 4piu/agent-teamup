@@ -51,7 +51,7 @@ export function OverflowActionsView({label, items, onSelect, children, className
       <ul className="ui-sheet-actions">{items.map((item) => <li key={item.id}>
         <Button variant="ghost" className="ui-sheet-action" disabled={item.disabled} aria-disabled={item.unavailable || undefined} data-destructive={item.destructive || undefined}
           aria-describedby={item.description ? `${base}-${item.id}` : undefined}
-          onClick={() => { setSheet(false); afterClose(item.id); }}>{item.icon && <Icon name={item.icon} />}<span>{item.label}</span>
+          onClick={() => { setSheet(false); afterClose(item.id); }}>{item.icon && (item.iconPressed ? <span className="bookmark-selected"><Icon name={item.icon} /></span> : <Icon name={item.icon} />)}<span>{item.label}</span>
           {item.description && <span id={`${base}-${item.id}`} className="visually-hidden" aria-hidden="true">{item.description}</span>}</Button>
       </li>)}</ul>
     </Sheet>}</Presence>

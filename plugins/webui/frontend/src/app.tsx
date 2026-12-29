@@ -42,6 +42,7 @@ import {WebUISettings} from "./settings-webui";
 import {ConfigReload, ConfigSettings} from "./config-settings-ui";
 import {ProjectName} from "./project-name";
 import {isSearchFindShortcut, SearchPanel} from "./search";
+import {BookmarksView} from "./bookmarks-view";
 import {ForYou} from "./for-you";
 import {MentionsView} from "./mentions-view";
 import {MentionPopup, mentionBox} from "./mention-popup";
@@ -101,7 +102,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   const [channelsOpen, setChannelsOpen] = useState(false);
   const [rosterOpen, setRosterOpen] = useState(false);
   // Which destination the conversation pane shows: a channel, For you, or Questions.
-  const [view, setView] = useState<"channel" | "for-you" | "questions" | "mentions">("channel");
+  const [view, setView] = useState<"channel" | "for-you" | "questions" | "mentions" | "bookmarks">("channel");
   const [headingControls, setHeadingControls] = useState<HTMLDivElement | null>(null);
   const forYou = view === "for-you";
   // Either cross-channel view hides the conversation, its composer and its history.
@@ -817,9 +818,9 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
     original:id=>rowActionRef.current.showReplyOriginal(id),regarding:id=>rowActionRef.current.openRegarding(id),
     open:(id,channel)=>rowActionRef.current.openSearchResult({id,channel_id:channel}),channel:id=>rowActionRef.current.onChannel(id)}),[]);
   const rowSettings=useMemo<RowSettings>(()=>({members:rowMembers.map as Map<string,Member>,channels:snapshot?.channels??[],selfID:snapshot?.caller.member_id,
-    owner:snapshot?.caller.role==="operator",showReceipts:receiptDisplay.show,hideOwn:receiptDisplay.hideOwn,retained,controller,questionStore,composeLocked}),
+    owner:snapshot?.caller.role==="operator",bookmarkMemberID:self?.kind==="human"?self.id:undefined,showReceipts:receiptDisplay.show,hideOwn:receiptDisplay.hideOwn,retained,controller,questionStore,composeLocked}),
     // retainedRevision: a lookup that ends (also in failure, which adds no member) changes what a row's receipts show, so the rows render once more.
-    [rowMembers.map,snapshot?.channels,snapshot?.caller.member_id,snapshot?.caller.role,receiptDisplay.show,receiptDisplay.hideOwn,retained,retainedRevision,controller,questionStore,composeLocked]);
+    [rowMembers.map,snapshot?.channels,snapshot?.caller.member_id,snapshot?.caller.role,self?.id,self?.kind,receiptDisplay.show,receiptDisplay.hideOwn,retained,retainedRevision,controller,questionStore,composeLocked]);
   const newMessageCount=room.hasNewer?(room.newerCount??0):scroll.unseen;
   // Jump to latest stays while it has keyboard focus, so reaching the bottom never drops focus to the page.
   const [latestFocused,setLatestFocused]=useState(false);
@@ -897,6 +898,8 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
         <li><Button variant="ghost" type="button" className="channel-button font-normal aria-[current=page]:font-semibold ui-text-action hover:bg-(--row-hover) for-you-nav questions-nav" data-current={view === "questions"} aria-current={view === "questions" ? "page" : undefined}
           onClick={() => { messageNavigation.current++; entryIntent.current = null; controller.clearUnreadEntry(true); setView("questions"); setChannelsOpen(false); requestAnimationFrame(() => { if (!phone) messagesHeadingRef.current?.focus(); }); }}><Icon name="question" />{t("app.questions")}
           {(room.questionCount ?? 0) > 0 && <Badge className="question-badge" tone="accent" count role="img" aria-label={t("app.questionsWaiting", {count: room.questionCount})}>?{room.questionCount}</Badge>}</Button></li>
+        {self?.kind === "human" && <li><Button variant="ghost" type="button" className="channel-button font-normal aria-[current=page]:font-semibold ui-text-action hover:bg-(--row-hover) for-you-nav" data-current={view === "bookmarks"} aria-current={view === "bookmarks" ? "page" : undefined}
+          onClick={() => { messageNavigation.current++; entryIntent.current = null; controller.clearUnreadEntry(true); setView("bookmarks"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}><Icon name="bookmark" />{t("bookmarks.label")}</Button></li>}
       </ul>}
       <section className="channels-section" aria-labelledby="channels-heading">
 	  <div className="region-heading"><h2 id="channels-heading">{t("app.channels")}</h2>
@@ -930,7 +933,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
         </div>)}
       </div>}
       <div className="conversation-heading">
-        <h2 id="messages-heading" ref={messagesHeadingRef} tabIndex={-1} className={phone && view === "questions" ? "visually-hidden" : undefined}><TruncatedText text={view === "for-you" ? t("app.forYou") : view === "mentions" ? t("app.mentions") : view === "questions" ? t("app.questions") : selected ? selected.kind === "private_mail" ? "Teamup" : `# ${selected.name}` : t("app.messages")} /></h2>
+        <h2 id="messages-heading" ref={messagesHeadingRef} tabIndex={-1} className={phone && view === "questions" ? "visually-hidden" : undefined}><TruncatedText text={view === "for-you" ? t("app.forYou") : view === "mentions" ? t("app.mentions") : view === "questions" ? t("app.questions") : view === "bookmarks" ? t("bookmarks.label") : selected ? selected.kind === "private_mail" ? "Teamup" : `# ${selected.name}` : t("app.messages")} /></h2>
         {view !== "channel" && <div className="conversation-heading-controls" ref={setHeadingControls} />}
         {view === "channel" && selected && <IconButton buttonRef={channelDetailsButtonRef} icon="edit" label={permissions?.roomAdministration ? t("app.editChannel") : t("app.channelDetails")} aria-haspopup="dialog" onClick={() => { setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: selected.id}); }} />}
       </div>
@@ -941,6 +944,8 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
       {view !== "channel" && unreadErrorBar}
       {view === "for-you" && snapshot ? <ForYou snapshot={snapshot} feed={room.messageFeedRevision} head={room.messageFeedHead} refresh={room.personalRefreshRevision} controller={controller} memberByID={memberByID} open={openSearchResult} onChannel={id=>{setView("channel");void openChannel(id);}} unread={room.inbox?.unreadTotal ?? 0} onMarkAll={() => setMarkEverything(true)} headingControls={headingControls} />
         : view === "mentions" && snapshot ? <MentionsView snapshot={snapshot} feed={room.messageFeedRevision} head={room.messageFeedHead} refresh={room.personalRefreshRevision} controller={controller} memberByID={memberByID} open={openSearchResult} onChannel={id=>{setView("channel");void openChannel(id);}} />
+        : view === "bookmarks" && snapshot && self?.kind === "human" ? <BookmarksView key={self.id} snapshot={snapshot} memberID={self.id} controller={controller} memberByID={memberByID}
+          refresh={room.personalRefreshRevision} open={openSearchResult} onChannel={id=>{setView("channel");void openChannel(id);}} />
         : view === "questions" && snapshot && questionStore ? <QuestionsView snapshot={snapshot} revision={room.questionListRevision} controller={controller} store={questionStore} memberByID={memberByID}
           open={openSearchResult} openMessage={(messageID, channelID) => openSearchResult({id: messageID, channel_id: channelID})} onChannel={id=>{setView("channel");void openChannel(id);}} headingControls={headingControls} /> : <>
       <div className="message-pane">
@@ -1313,7 +1318,7 @@ interface RowActions {
 interface RowSettings {
   members:Map<string,Member>;channels:Channel[];selfID?:string;owner:boolean;
   showReceipts:boolean;hideOwn:boolean;retained:RetainedMembers;controller:RoomController;
-  questionStore?:QuestionStore;composeLocked:boolean;
+  questionStore?:QuestionStore;composeLocked:boolean;bookmarkMemberID?:string;
 }
 /** Stable data and action dispatch let an unchanged row skip the entire subtree. */
 type SidebarChannelActions = {
@@ -1366,7 +1371,7 @@ const ConversationItem=memo(function ConversationItem({message,previousTime,prev
       onShowOriginal={message.reply_to_message_id?()=>a.original(message.reply_to_message_id!):undefined}
       receipts={<ReadReceipts message={currentQuestion} memberByID={s.members} showReceipts={s.showReceipts} hideMemberID={s.hideOwn?s.selfID:undefined} lookupPending={id=>!s.members.has(id)&&!s.retained.finished(id)}/>}
       attachments={<AttachmentItems items={message.attachments??[]} controller={s.controller} owner={s.owner}/>}
-      reactionController={s.controller} reactionsArchived={archived}
+      reactionController={s.controller} reactionsArchived={archived} bookmarkMemberID={s.bookmarkMemberID}
       questions={message.question_batch&&s.questionStore&&s.selfID?<QuestionForm message={currentQuestion} viewerID={s.selfID} channelArchived={archived}
         names={id=>memberName(s.members,id)} controller={s.controller} store={s.questionStore} variant="inline" openMessage={(id,channel)=>a.open(id,channel)}/>:undefined}
       onOpenRegarding={a.regarding} composeLocked={s.composeLocked} onReply={a.reply} mentionContext={context}/>

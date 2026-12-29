@@ -1,3 +1,5 @@
+import {BookmarkMutations, bookmarkPath} from "./bookmark-mutations";
+import type {BookmarkPage} from "./bookmark-window";
 import {OwedLedger} from "./owed-ledger";
 import {newRequestKey} from "./request-key";
 import type {SeenResponse, Channel, ConnectionState, Dismissal, DismissBody, InboxView, UnreadSummary, LiveMember, LiveSnapshot, Member, Message, MessageAdmissionResponse, MessageChange, MessageChangeReason, MessageCreateRequest, MessagePage, ReactionReceipt, ReactionSummaryListPage, ReactorPage, ReadState, RoomSnapshot, RoomView} from "./types";
@@ -273,6 +275,13 @@ export class RoomController {
   private questionCountRead?: Promise<void>;
   private questionCountStale = false;
 
+  readonly bookmarks: BookmarkMutations;
+  private readonly bookmarkEvents = new Set<(deletedChannel?: string) => void>();
+  subscribeBookmarkEvents(listener: (deletedChannel?: string) => void): () => void {
+    this.bookmarkEvents.add(listener);
+    return () => { this.bookmarkEvents.delete(listener); };
+  }
+
   readonly runtime: RuntimeController;
   readonly sidebarOrder: SidebarOrderStore;
   readonly project: ProjectStore;
@@ -285,6 +294,13 @@ export class RoomController {
   private pendingReset?: {live: LiveSnapshot; cursor: number};
 
   constructor(base: RoomTransport) { const transport = this.transport = this.guarded(base); this.runtime = new RuntimeController(transport); this.workers = new WorkerCommands(transport, (key, error, retry) => this.readFailed(key, error, retry), key => this.readSucceeded(key)); this.sidebarOrder = new SidebarOrderStore(transport, (ok) => ok ? this.readSucceeded("sidebar-order") : this.readFailed("sidebar-order", undefined, () => this.sidebarOrder.load())); this.project = new ProjectStore(); this.configSettings = new ConfigSettingsStore(transport, document => this.project.accept(document)); this.roomInstructions = new RoomInstructionsStore(transport); this.agentsAfterRestart = new AgentsAfterRestartStore(transport, this.configSettings);
+    this.bookmarks = new BookmarkMutations(transport, (id, bookmarked) => {
+      const known = this.messageCopies.get(id);
+      if (known) this.messageCopies.set(id, {...known, bookmarked});
+      if (this.state.messages.some(message => message.id === id)) {
+        this.patch({messages: this.state.messages.map(message => message.id === id ? {...message, bookmarked} : message)});
+      }
+    });
     base.onReplaced?.(() => this.block("replaced"));
     this.syncVisibility();
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.visibilityChanged);
@@ -1169,6 +1185,16 @@ export class RoomController {
     return Array.isArray(page?.messages) ? {...page, messages: this.noteRead(page.messages)} : page;
   }
 
+  acceptBookmarkMessages(messages: Message[]): void { this.noteRead(messages); }
+
+  async readBookmarks(memberID: string, before?: string): Promise<BookmarkPage> {
+    const query = new URLSearchParams({limit: "20"});
+    if (before !== undefined) query.set("before", before);
+    const page = await this.transport.fetchJSON<BookmarkPage>(`${bookmarkPath(memberID)}?${query}`);
+    if (!Array.isArray(page?.bookmarks) || (page.next_before !== null && !page.next_before)) throw new SyntaxError();
+    return page;
+  }
+
   async member(memberID:string):Promise<Member>{return this.transport.fetchJSON<Member>(`/api/v1/members/${encodeURIComponent(memberID)}`);}
 
   async listAttachments(order: "size" | "newest", channelID?: string, cursor?: string, limit = 50, q = "", offset?: number): Promise<AttachmentPage> {
@@ -1370,7 +1396,10 @@ export class RoomController {
         }
         const type = document.event_type ?? "", id = document.resource_id;
         if (type === "message.attachment_removed" || type === "channel.deleted") this.patch({attachmentRevision: (this.state.attachmentRevision ?? 0) + 1});
-        if (type === "channel.deleted" && id) this.channelHeads.delete(id);
+        if (type === "channel.deleted" && id) {
+          this.channelHeads.delete(id);
+          for (const listener of this.bookmarkEvents) listener(id);
+        }
         // Service lifecycle and resource-register events are for plugin consumers: the room view has nothing to re-read.
         if (document.event_type !== undefined && serviceStateEvents.has(document.event_type)) return;
         if (document.event_type === "config.changed") { void this.configSettings.load(); return; }
@@ -1414,8 +1443,9 @@ export class RoomController {
     }
     // The per-message changes touch only what is shown.
     if (document.resource_type === "message" && typeof id === "string" && id.length > 0 &&
-      ["message.reactions.updated", "message.read_state.updated", "message.mentions.updated", "message.question_batch.updated", "message.attachment_removed"].includes(type)) {
+      ["message.reactions.updated", "message.read_state.updated", "message.mentions.updated", "message.question_batch.updated", "message.attachment_removed", "message.bookmark.updated"].includes(type)) {
       if (this.retainedMessageIDs().has(id)) this.raiseOwed(id, "change");
+      if (type === "message.bookmark.updated") for (const listener of this.bookmarkEvents) listener();
       if (type === "message.question_batch.updated") this.scheduleQuestionCount(id);
       if (type === "message.read_state.updated") this.scheduleUnreadRead();
     }

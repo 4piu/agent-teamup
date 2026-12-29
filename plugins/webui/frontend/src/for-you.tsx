@@ -30,19 +30,7 @@ export function ForYou({snapshot, feed, head, refresh, controller, memberByID, o
 }) {
   const t = useT();
   const {results,busy,error,run,remove} = usePersonalWindow(snapshot,feed,head,controller,"involving",refresh);
-  // The outcome of the last open sits in its own row: gone (404), or failed with Retry.
-  const [rowNote,setRowNote] = useState<{id: string; gone: boolean}>();
-  // A message that is gone leaves the list in the render that shows this notice.
-  const [goneNotice,setGoneNotice] = useState(false);
-  // Only the latest open reports: an older one that finishes later never replaces its notice.
-  const attempt = useRef(0);
-  const activate = async (message: Message) => {
-    const mine = ++attempt.current;
-    setRowNote(undefined);setGoneNotice(false);
-    try { if (await open(message) === false && mine === attempt.current) { remove(message.id); setGoneNotice(true); } }
-    catch { if (mine === attempt.current) setRowNote({id: message.id, gone: false}); }
-  };
-  const memberID = snapshot.caller.member_id;
+  const {activate, goneNotice, footer} = usePersonalMessageOpen(open, remove);
   const controls = (unread ?? 0) > 0 && <Button variant="outline" size="sm" type="button" onClick={onMarkAll}>{t("forYou.markAll")}</Button>;
 
   return <section className="for-you messages-region" aria-label={t("forYou.label")} tabIndex={0} aria-busy={busy}>
@@ -51,16 +39,24 @@ export function ForYou({snapshot, feed, head, refresh, controller, memberByID, o
     {goneNotice && <p role="alert" className="field-note">{t("forYou.gone")}</p>}
     {error && <Alert tone="error" title={t("forYou.loadFailed")} detail={say(error)} action={{label:t("forYou.retry"),onClick:()=>void run(false)}} />}
     <ol className="search-results ui-list">
-      {results?.messages.map((message) => {const sender=messageSenderName(message, memberByID);
-        const channel=snapshot.channels.find((item)=>item.id===message.channel_id)?.name ?? t("forYou.deletedChannel");
-        return <ListRow key={message.id} className="search-result" dataAttributes={{"data-for-you-id":message.id}} media={<Avatar memberID={message.sender_member_id} size={24}/>} title={sender}
-          meta={<><RowChannel name={channel}/>{message.priority==="urgent"&&<Badge tone="danger">{t("forYou.urgent")}</Badge>}{message.priority==="low"&&<Badge tone="neutral">{t("forYou.low")}</Badge>}<RowFacts message={message}/></>}
-          time={<Time value={message.created_at}/>} unread={unreadFor(message,memberID)} summary={message.content.text} onActivate={()=>void activate(message)}
-          body={message.mentions?.length?<MentionPreview interactive={false} message={message} members={memberByID} channels={snapshot.channels} selfID={memberID} controller={controller} onChannel={onChannel}/>:preview(message.content.text)}
-          footer={rowFooter(message,rowNote,activate)}/>;})}
+      {results?.messages.map(message => <PersonalMessageRow key={message.id} message={message} snapshot={snapshot} controller={controller} memberByID={memberByID}
+        onChannel={onChannel} onActivate={() => void activate(message)} dataAttributes={{"data-for-you-id":message.id}} footer={footer(message)} />)}
     </ol>
     {results?.hasMore && <Button variant="outline" type="button" className="load-older" disabled={busy} onClick={() => void run(true)}>{t("forYou.older")}</Button>}
   </section>;
+}
+
+export function PersonalMessageRow({message, snapshot, controller, memberByID, onChannel, ...actions}: {
+  message: Message; snapshot: RoomSnapshot; controller: RoomController; memberByID: Map<string, Member>; onChannel: (id: string) => void;
+} & Pick<React.ComponentProps<typeof ListRow>, "onActivate" | "dataAttributes" | "footer" | "primaryButtonRef" | "trailing">) {
+  const t = useT();
+  const memberID = snapshot.caller.member_id;
+  const channel = snapshot.channels.find(item => item.id === message.channel_id)?.name ?? t("forYou.deletedChannel");
+  return <ListRow className="search-result" media={<Avatar memberID={message.sender_member_id} size={24}/>} title={messageSenderName(message, memberByID)}
+    meta={<><RowChannel name={channel}/>{message.priority === "urgent" && <Badge tone="danger">{t("forYou.urgent")}</Badge>}{message.priority === "low" && <Badge tone="neutral">{t("forYou.low")}</Badge>}<RowFacts message={message}/></>}
+    time={<Time value={message.created_at}/>} unread={unreadFor(message, memberID)} summary={message.content.text}
+    body={message.mentions?.length ? <MentionPreview interactive={false} message={message} members={memberByID} channels={snapshot.channels} selfID={memberID} controller={controller} onChannel={onChannel}/> : preview(message.content.text)}
+    {...actions} />;
 }
 
 /** The row's facts, after the channel name in the head line, joined by " · ": "Reply to a message", "1 attachment" / "<n> attachments". */
@@ -90,10 +86,24 @@ export function RowFacts({message}: {message: Message}) {
   return text ? <span ref={node} className="search-result-facts">{text}</span> : null;
 }
 
-/** Only the open failure and its Retry stay under the excerpt. */
-function rowFooter(message: Message, note: {id: string; gone: boolean} | undefined, retry: (message: Message) => unknown): React.ReactNode {
-  if (note?.id !== message.id) return undefined;
-  return <><span role="alert">{openFailureText}</span> <Button variant="outline" size="sm" type="button" className="open-failure-retry" onClick={() => void retry(message)}>{t("forYou.retry")}</Button></>;
+/** The latest row open owns its notice. A missing row leaves the view in the render that announces it. */
+export function usePersonalMessageOpen(open: (message: Message) => Promise<boolean | undefined>, remove: (id: string) => void) {
+  const [failedID, setFailedID] = useState<string>();
+  const [goneNotice, setGoneNotice] = useState(false);
+  const attempt = useRef(0);
+  const activate = async (message: Message) => {
+    const mine = ++attempt.current;
+    setFailedID(undefined);
+    setGoneNotice(false);
+    try {
+      if (await open(message) === false && mine === attempt.current) { remove(message.id); setGoneNotice(true); }
+    } catch {
+      if (mine === attempt.current) setFailedID(message.id);
+    }
+  };
+  const footer = (message: Message) => failedID !== message.id ? undefined :
+    <><span role="alert">{openFailureText}</span> <Button variant="outline" size="sm" type="button" className="open-failure-retry" onClick={() => void activate(message)}>{t("forYou.retry")}</Button></>;
+  return {activate, goneNotice, footer};
 }
 
 // Display summary only (not truncating a full read): 200 code points keeps

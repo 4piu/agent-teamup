@@ -10,6 +10,7 @@ import {RenderedHTML} from "./rendered-markdown";
 import type {Channel, Member, Message} from "./types";
 import type {RoomController} from "./state";
 import {MentionMarkdown, MentionPreview} from "./mentions";
+import {BookmarkButton, BookmarkNotice, useBookmark} from "./bookmark-controls";
 import {useMessageReactions} from "./reactions";
 import {Badge, Button, OverflowActions, Time, TruncatedText, type MenuItem} from "./ui";
 import {isTeamupMail, teamupRefusalText} from "./composition";
@@ -49,6 +50,7 @@ export interface MessageRowProps {
   /** Reaction chips sit after attachments and before the receipt footer. */
   reactions?: React.ReactNode;
   reactionController?: RoomController;
+  bookmarkMemberID?: string;
   reactionsArchived?: boolean;
   /** The batch of questions on this message, after its body and before files. */
   questions?: React.ReactNode;
@@ -70,7 +72,7 @@ export interface MessageRowProps {
  * document); the footer holds only read receipts. The header exposes the four
  * message actions directly so they remain discoverable to pointer and keyboard.
  */
-export function MessageRow({message, senderName, recipientNames, continued, reply, onShowOriginal, receipts, attachments, reactions, reactionController, reactionsArchived = false, questions, onOpenRegarding, composeLocked, onReply, mentionContext, now, timeZone}: MessageRowProps) {
+export function MessageRow({message, senderName, recipientNames, continued, reply, onShowOriginal, receipts, attachments, reactions, reactionController, bookmarkMemberID, reactionsArchived = false, questions, onOpenRegarding, composeLocked, onReply, mentionContext, now, timeZone}: MessageRowProps) {
   const t = useT();
   const [copyFromMenu, setCopyFromMenu] = useState(false);
   const {outcome, copy} = useCopyFeedback(message.id);
@@ -89,6 +91,9 @@ export function MessageRow({message, senderName, recipientNames, continued, repl
     toggle.dispatchEvent(new CustomEvent(revealEvent, {bubbles: true}));
   }, [expanded]);
   const reactionUI = useMessageReactions(message, reactionController, reactionsArchived, mentionContext && {selfID: mentionContext.selfID, nameOf: (id) => mentionContext.members.get(id)?.display_name});
+  const bookmarks = bookmarkMemberID ? reactionController?.bookmarks : undefined;
+  const bookmark = useBookmark(bookmarks, message.id, message.bookmarked === true);
+  const toggleBookmark = () => { if (bookmarks && bookmarkMemberID) void bookmarks.toggle(bookmarkMemberID, message); };
   const bodyID = useId();
   const actionsAnchor = useRef<HTMLDivElement>(null);
   const [regardingGone, setRegardingGone] = useState(false);
@@ -101,6 +106,7 @@ export function MessageRow({message, senderName, recipientNames, continued, repl
     {id: "reply", label: t("message.reply"), icon: "reply", disabled: replyLocked, description: refusal},
     {id: "reply-all", label: t("message.replyAll"), icon: "replyAll", disabled: replyLocked, description: refusal},
     ...(reactionUI.openPicker ? [{id: "react", label: t("message.addReaction"), icon: "smileyPlus" as const, disabled: reactionUI.pending}] : []),
+    ...(bookmarks ? [{id: "bookmark", label: t(bookmark.pressed ? "bookmarks.remove" : "bookmarks.add"), icon: "bookmark" as const, iconPressed: bookmark.pressed}] : []),
     {id: "copy", label: t("message.copyText"), icon: "copy"}];
   const copyMessage = (fromMenu: boolean) => {
     setCopyFromMenu(fromMenu);
@@ -110,6 +116,7 @@ export function MessageRow({message, senderName, recipientNames, continued, repl
     if (replyLocked && (id === "reply" || id === "reply-all")) return;
     if (id === "reply") onReply(message, false);
     else if (id === "reply-all") onReply(message, true);
+    else if (id === "bookmark") toggleBookmark();
     else if (id === "copy") copyMessage(true);
     else if (id === "react") { const trigger = actionsAnchor.current?.querySelector("button"); if (trigger) reactionUI.openPicker?.(trigger); }
   };
@@ -151,14 +158,17 @@ export function MessageRow({message, senderName, recipientNames, continued, repl
         {message.priority === "low" && <Badge tone="neutral">{t("message.low")}</Badge>}
       </div>
       <div className="actions-anchor" ref={actionsAnchor}>
+        {bookmark.pressed && <span className="message-bookmarked bookmark-selected" role="img" aria-label={t("bookmarks.marked")}><Icon name="bookmark" /></span>}
         <OverflowActions label={t("message.actions")} items={actionItems} onSelect={selectAction}>
           {reactionUI.addButton}
+          {bookmarks && <BookmarkButton className="actions-toggle" pressed={bookmark.pressed} onClick={toggleBookmark} />}
           <IconButton className="actions-toggle" icon="reply" label={t("message.reply")} disabled={replyLocked} data-tooltip={refusal} aria-describedby={refusal ? refusalID : undefined} onClick={() => onReply(message, false)} />
           <IconButton className="actions-toggle" icon="replyAll" label={t("message.replyAll")} disabled={replyLocked} data-tooltip={refusal} aria-describedby={refusal ? refusalID : undefined} onClick={() => onReply(message, true)} />
           <IconButton buttonRef={copyButton} className="actions-toggle" icon={copied ? "check" : "copy"} label={t("message.copyMessage")}
             data-copy-feedback={outcome && !copyFromMenu ? "" : undefined} tooltip={copied ? copyStatus : undefined} onClick={() => copyMessage(false)} />
         </OverflowActions>
         {refusal && <span id={refusalID} className="visually-hidden" aria-hidden="true">{refusal}</span>}
+        {bookmarks && <BookmarkNotice failure={bookmark.failure} />}
         <span className={copyFromMenu ? undefined : "visually-hidden"} role="status">{copyStatus}</span>
       </div>
       <span className="recipients"><span className="recipient-address" title={recipientNames}><span className="recipient-arrow" aria-hidden="true"><Icon name="arrowRight" /></span><span className="visually-hidden">{t("message.to")}</span><TruncatedText text={recipientNames || t("message.noRecipients")} /></span>

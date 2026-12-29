@@ -238,6 +238,7 @@ export interface Message {
   read_state?: ReadState[] | null;
   attachments?: Attachment[];
   reactions?: ReactionSummaryPage;
+  bookmarked?: boolean;
   /** Present only in search results. */
   search_excerpt?: SearchExcerpt;
   search_files?: Array<{attachment_id: string; ranges: Array<[number, number]>}>;

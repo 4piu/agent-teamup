@@ -1363,3 +1363,25 @@ time, .ui-badge, .icon-text, .unread-bar, .pairing-code-expiry, .question-count-
 .message-ident .sender-button.ui-button { display: inline-flex; max-width: 100%; min-width: 0; height: auto; min-height: 0; margin: 0; padding: 0; justify-content: flex-start; font: inherit; text-align: start; color: inherit !important; text-decoration: none !important; }
 .message-ident .sender-button.ui-button:hover { text-decoration: underline !important; }
 .message-avatar-trigger { display: inline-flex; cursor: pointer; border-radius: 50%; }
+
+.bookmark-selected .icon { color: var(--primary-ink); fill: currentColor; }
+.message-bookmarked {
+  display: inline-flex;
+  position: absolute;
+  inset-inline-end: var(--space-2);
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.message-bookmarked .icon { width: 16px; height: 16px; }
+.message-row:is(:hover, :focus-within) .message-bookmarked,
+.actions-anchor:has([aria-expanded="true"]) .message-bookmarked { visibility: hidden; }
+.actions-anchor:has(.ui-overflow-trigger) .message-bookmarked {
+  inset-inline-end: 100%;
+  visibility: visible;
+}
+.actions-anchor:has(.ui-overflow-trigger):has(.message-bookmarked) { margin-inline-start: var(--space-4); }
+@media (min-width: 40.0625rem) and (max-width: 70rem) and (hover: hover) {
+  .message-bookmarked { inset-block-start: calc(50% + var(--space-1)); transform: none; }
+  .message-row[data-continued="false"] .message-bookmarked { inset-block-start: calc(50% + var(--space-5)); }
+}

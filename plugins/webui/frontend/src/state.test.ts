@@ -1693,6 +1693,22 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       expect(controller.current().messageFeedRevision).toBe(1);
     });
 
+    it("refreshes a shown bookmark by batch read and tells the open list about unshown changes", async () => {
+      const original = tracked("msg_1",1,[["mem_human","unseen"]]);
+      const {transport,controller,source} = await started({...original, bookmarked: false});
+      const changed = vi.fn();
+      controller.subscribeBookmarkEvents(changed);
+      transport.messageReads.set(original.id,[{...original, bookmarked: true}]);
+      const before = transport.requests.length;
+      source.emit("durable.event", {...accepted(3,original.id), event_type: "message.bookmark.updated"});
+      await fire(transport);
+      expect(since(transport,before)).toEqual(["/api/v1/messages:batch-get?message_ids=msg_1"]);
+      expect(controller.current().messages[0].bookmarked).toBe(true);
+      source.emit("durable.event", {...accepted(4,"msg_unshown"), event_type: "message.bookmark.updated"});
+      expect(changed).toHaveBeenCalledTimes(2);
+      expect(since(transport,before)).toHaveLength(1);
+    });
+
     it("a message in another channel renders nothing, reads only itself, and still moves the feed",async()=>{
       const {transport,controller,source}=await started(tracked("msg_1",1,[["mem_agent","unseen"]]));
       transport.messageReads.set("msg_b",[tracked("msg_b",5,[["mem_agent","unseen"]],"chn_build")]);

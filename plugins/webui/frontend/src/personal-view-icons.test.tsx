@@ -76,8 +76,8 @@ describe("personal view icons", () => {
   it("shows a decorative icon before each personal view's name", async () => {
     await mount();
     const rows = [...host.querySelectorAll<HTMLButtonElement>(".personal-views .channel-button")];
-    expect(rows.map(row => row.textContent)).toEqual(["For you", "Mentions", "Questions"]);
-    expect(rows.map(row => row.firstElementChild?.getAttribute("data-icon"))).toEqual(["inbox", "at", "question"]);
+    expect(rows.map(row => row.textContent)).toEqual(["For you", "Mentions", "Questions", "Bookmarks"]);
+    expect(rows.map(row => row.firstElementChild?.getAttribute("data-icon"))).toEqual(["inbox", "at", "question", "bookmark"]);
     for (const row of rows) {
       const icon = row.querySelector("svg.icon")!;
       expect(icon.getAttribute("aria-hidden")).toBe("true");
