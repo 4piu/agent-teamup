@@ -185,7 +185,7 @@ async function finish(commandID: string, outcome="done", text="") {
   expect(result.status).toBe(204);
 }
 async function reportWorker(id: string, patch: Record<string,unknown>={}) {
-  const reply=await hostCall("PUT",`/v1/hosts/self/workers/${id}`,{adapter:"claude-stream-json",state:"running",sub_state:"idle",reason:null,model,effort:"medium",autocompact:"auto",context:{used_tokens:80000,window_tokens:200000},resumes_at:null,limits:[{bucket_id:"claude",bucket_label:null,slot:"primary",kind:"five_hour",window_minutes:300,used_percent:37,resets_at:null,observed_at:new Date().toISOString(),source:"fixture.report",historical:false}],recovering_since:null,app_process:null,...patch});
+  const reply=await hostCall("PUT",`/v1/hosts/self/workers/${id}`,{adapter:"claude-stream-json",state:"running",sub_state:"idle",reason:null,model,effort:"medium",autocompact:"auto",context:{used_tokens:80000,window_tokens:200000},resumes_at:null,limits:[{bucket_id:"claude",bucket_label:null,slot:"primary",kind:"five_hour",window_minutes:300,used_percent:37,resets_at:null,observed_at:new Date().toISOString(),source:"fixture.report",historical:false}],recovering_since:null,app_process:null,reason_detail:null,...patch});
   expect(reply.status).toBe(204);
 }
 async function add(page: Page, mode: "create"|"add_existing", name: string, adapter="claude-stream-json") {

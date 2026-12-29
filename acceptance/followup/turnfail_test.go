@@ -25,7 +25,7 @@ import (
 
 const (
 	tfSignIn   = "Sign in to Codex on this machine, then press Start."
-	tfLastFail = "Codex's last turn failed. The details are in the host's log."
+	tfLastFail = "Codex's last turn failed."
 )
 
 // newTFRoom starts a room whose Codex app is the fake. turns is the fixture's
@@ -100,6 +100,17 @@ func (r *codexRoom) reasonOf(member string) string {
 	_, _, w := r.worker(member)
 	var s *string
 	_ = json.Unmarshal(w["reason"], &s)
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+// detailOf is the worker's reported reason detail ("" for none).
+func (r *codexRoom) detailOf(member string) string {
+	_, _, w := r.worker(member)
+	var s *string
+	_ = json.Unmarshal(w["reason_detail"], &s)
 	if s == nil {
 		return ""
 	}
@@ -192,12 +203,20 @@ func TestTurnfailOtherFailureWarnsThenClears(t *testing.T) {
 	if _, seen := r.seenBy(first.ID, m); !seen {
 		t.Errorf("the first mail was taken by the worker")
 	}
-	if log := r.hostLog(); !strings.Contains(log, "Codex's turn failed:") {
+	log := r.hostLog()
+	const logged = "Codex's turn failed: "
+	at := strings.Index(log, logged)
+	if at < 0 {
 		t.Errorf("the host log has no `worker <id>: Codex's turn failed: <message>` line")
+	} else if want, _, _ := strings.Cut(log[at+len(logged):], "\n"); want == "" || r.detailOf(m) != want {
+		t.Errorf("the worker's reason detail is %q, want the host log line's message %q", r.detailOf(m), want)
 	}
 	second := r.f.post(r.person, r.channel, m, "(RECOVERY) Reply with OK.", nil)
 	r.f.waitFor(30*time.Second, func() bool { _, seen := r.seenBy(second.ID, m); return seen }, "mail flows after the failed turn")
 	r.f.waitFor(30*time.Second, func() bool { return r.reasonOf(m) == "" }, "the warning clears once a later turn succeeds")
+	if got := r.detailOf(m); got != "" {
+		t.Errorf("the reason detail clears with the warning, got %q", got)
+	}
 }
 
 // The setup turn of a Clear fails.

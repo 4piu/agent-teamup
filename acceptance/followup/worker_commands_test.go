@@ -88,7 +88,7 @@ func TestWorkerHostHostOffline(t *testing.T) {
 	r.completeCreate(c)
 	rep := r.host.call(http.MethodPut, "/v1/hosts/self/workers/"+c.MemberID, map[string]any{
 		"adapter": "claude-stream-json", "state": "running", "sub_state": "idle", "reason": nil, "model": managedModel, "effort": "medium",
-		"context": nil, "limits": []any{}, "resumes_at": nil, "background_tasks": 0, "app_process": nil, "recovering_since": nil, "autocompact": "auto",
+		"context": nil, "limits": []any{}, "resumes_at": nil, "background_tasks": 0, "app_process": nil, "reason_detail": nil, "recovering_since": nil, "autocompact": "auto",
 	})
 	if rep.Status != http.StatusNoContent {
 		t.Fatalf("worker report = %d %s", rep.Status, rep.Body)
@@ -127,7 +127,7 @@ func TestWorkerHostHistoryOrderAndPaging(t *testing.T) {
 	}
 	type page struct {
 		Items   []managedCommand `json:"items"`
-		HasMore bool        `json:"has_more"`
+		HasMore bool             `json:"has_more"`
 	}
 	var first, second page
 	r.f.do(http.MethodGet, "/v1/workers/"+c.MemberID+"/commands?limit=3", r.owner, nil).decode(t, &first)
@@ -144,7 +144,7 @@ func (r *managedRoom) reportRunning(h *fakeHost, member string) {
 	r.f.t.Helper()
 	rep := h.call(http.MethodPut, "/v1/hosts/self/workers/"+member, map[string]any{
 		"adapter": "claude-stream-json", "state": "running", "sub_state": "idle", "reason": nil, "model": managedModel, "effort": "medium",
-		"context": nil, "limits": []any{}, "resumes_at": nil, "background_tasks": 0, "app_process": nil, "recovering_since": nil, "autocompact": "auto",
+		"context": nil, "limits": []any{}, "resumes_at": nil, "background_tasks": 0, "app_process": nil, "reason_detail": nil, "recovering_since": nil, "autocompact": "auto",
 	})
 	if rep.Status != http.StatusNoContent {
 		r.f.t.Fatalf("worker report from %s = %d %s, want 204", h.pluginID, rep.Status, rep.Body)
@@ -295,7 +295,7 @@ func TestWorkerHostWorkerObject(t *testing.T) {
 	if json.Unmarshal(after["worker"], &worker) != nil {
 		t.Fatalf("after the report the member has a worker object: %s", after["worker"])
 	}
-	want := []string{"activity", "adapter", "autocompact", "context", "effort", "host_id", "limits", "model", "reason", "reported_at", "resumes_at", "state", "sub_state"}
+	want := []string{"activity", "adapter", "autocompact", "context", "effort", "host_id", "limits", "model", "reason", "reason_detail", "reported_at", "resumes_at", "state", "sub_state"}
 	var got []string
 	for k := range worker {
 		got = append(got, k)
@@ -303,13 +303,16 @@ func TestWorkerHostWorkerObject(t *testing.T) {
 	if strings.Join(sorted(got), ",") != strings.Join(want, ",") {
 		t.Errorf("the worker object has exactly %v, got %v", want, sorted(got))
 	}
+	if string(worker["reason_detail"]) != "null" {
+		t.Errorf("an ordinary report gives worker.reason_detail null: %s", worker["reason_detail"])
+	}
 	if string(worker["context"]) != "null" {
 		t.Errorf("a report without context gives worker.context null: %s", worker["context"])
 	}
 	for _, ctx := range []map[string]any{{"used_tokens": 12000, "window_tokens": 200000}, {"used_tokens": 500, "window_tokens": nil}} {
 		rep := r.host.call(http.MethodPut, "/v1/hosts/self/workers/"+c.MemberID, map[string]any{
 			"adapter": "claude-stream-json", "state": "running", "sub_state": "idle", "reason": nil, "model": managedModel, "effort": "medium",
-			"context": ctx, "limits": []any{}, "resumes_at": nil, "background_tasks": 0, "app_process": nil, "recovering_since": nil, "autocompact": "auto",
+			"context": ctx, "limits": []any{}, "resumes_at": nil, "background_tasks": 0, "app_process": nil, "reason_detail": nil, "recovering_since": nil, "autocompact": "auto",
 		})
 		if rep.Status != http.StatusNoContent {
 			t.Fatalf("worker report with context = %d %s", rep.Status, rep.Body)

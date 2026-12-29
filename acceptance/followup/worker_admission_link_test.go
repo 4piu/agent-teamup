@@ -26,7 +26,7 @@ func (r *managedRoom) rebindWorker(c managedCreated, value string) {
 	r.f.t.Helper()
 	rep := r.host.call(http.MethodPut, "/v1/hosts/self/workers/"+c.MemberID, map[string]any{
 		"adapter": "claude-stream-json", "state": "starting", "sub_state": nil, "reason": nil, "model": managedModel, "effort": "medium",
-		"context": nil, "limits": []any{}, "resumes_at": nil, "background_tasks": 0, "app_process": nil, "recovering_since": nil, "autocompact": "auto",
+		"context": nil, "limits": []any{}, "resumes_at": nil, "background_tasks": 0, "app_process": nil, "reason_detail": nil, "recovering_since": nil, "autocompact": "auto",
 		"rebind": map[string]any{"command_id": c.Command.CommandID, "subject": map[string]any{"namespace": managedNamespace, "value": value}},
 	})
 	if rep.Status != http.StatusNoContent {

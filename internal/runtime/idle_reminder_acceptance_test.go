@@ -277,7 +277,7 @@ func (r *reminderRoom) request(method, path string, handle session.Credential, b
 
 func (r *reminderRoom) reportBody(state string, subState, reason, count any) map[string]any {
 	body := map[string]any{"adapter": idleTestAdapter, "state": state, "sub_state": subState, "reason": reason,
-		"model": nil, "effort": nil, "context": nil, "autocompact": nil, "limits": []any{}, "resumes_at": nil, "app_process": nil, "recovering_since": nil}
+		"model": nil, "effort": nil, "context": nil, "autocompact": nil, "limits": []any{}, "resumes_at": nil, "app_process": nil, "reason_detail": nil, "recovering_since": nil}
 	if count != nil {
 		body["background_tasks"] = count
 	}

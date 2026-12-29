@@ -43,7 +43,7 @@ func (r *managedRoom) workerReport(member string, state string, model string, co
 		"adapter": "claude-stream-json", "state": state, "sub_state": sub, "reason": nil, "model": model, "effort": effort,
 		"context": context, "limits": []any{map[string]any{"bucket_id": "acct", "bucket_label": nil, "slot": "primary", "kind": "five_hour", "window_minutes": 300, "used_percent": 37, "resets_at": nil, "observed_at": observedAt, "source": "fixture.report", "historical": false}},
 		"resumes_at": nil, "background_tasks": 0,
-		"app_process": nil, "recovering_since": nil, "autocompact": "auto",
+		"app_process": nil, "reason_detail": nil, "recovering_since": nil, "autocompact": "auto",
 	})
 }
 
