@@ -235,7 +235,7 @@ func TestConversationInputRelay(t *testing.T) {
 	ciWaiting(t, "empty list caller", empty)
 	reads = r.ciPoll(t, 1)
 	r.ciAnswer(t, reads[0], map[string]any{"commands": []any{}})
-	if res := r.ciWait(t, "empty list", empty); res.Status != http.StatusOK || ciCompact(string(res.Body)) != `{"commands":[]}` {
+	if res := r.ciWait(t, "empty list", empty); res.Status != http.StatusOK || !ciJSONEqual(string(res.Body), `{"commands":[]}`) {
 		t.Errorf("an empty list answers {\"commands\":[]}: %d %s", res.Status, res.Body)
 	}
 	// The host's own refusal is carried with its text.
@@ -256,7 +256,7 @@ func TestConversationInputRelay(t *testing.T) {
 	}
 	r.ciAnswer(t, reads[0], map[string]any{"sent": map[string]any{"outcome": "sent", "reply": nil}})
 	first := r.ciWait(t, "send", sent)
-	if first.Status != http.StatusOK || ciCompact(string(first.Body)) != `{"outcome":"sent","reply":null}` {
+	if first.Status != http.StatusOK || !ciJSONEqual(string(first.Body), `{"outcome":"sent","reply":null}`) {
 		t.Fatalf("a send answers 200 {\"outcome\":\"sent\",\"reply\":null}: %d %s", first.Status, first.Body)
 	}
 	// The same key and text again: the recorded answer, with no host involved.
@@ -366,7 +366,7 @@ func TestConversationInputNoAnswerAndBound(t *testing.T) {
 	// The host answers after the caller was told 504; its answer is kept.
 	r.ciAnswer(t, reads[0], map[string]any{"sent": map[string]any{"outcome": "sent", "reply": nil}})
 	retry := r.ciRequest(http.MethodPost, ciSendPath(c.MemberID), "late-key-1", map[string]any{"text": "late text"})
-	if retry.err != nil || retry.res.Status != http.StatusOK || ciCompact(string(retry.res.Body)) != `{"outcome":"sent","reply":null}` {
+	if retry.err != nil || retry.res.Status != http.StatusOK || !ciJSONEqual(string(retry.res.Body), `{"outcome":"sent","reply":null}`) {
 		t.Errorf("the retry after a late answer gets that answer at once: %+v", retry)
 	}
 

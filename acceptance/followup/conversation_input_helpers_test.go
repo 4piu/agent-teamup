@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
-	"strings"
+	"reflect"
 	"testing"
 	"time"
 
@@ -92,24 +92,20 @@ func ciRefusal(t *testing.T, what string, res apiResult, status int, code, messa
 	}
 }
 
-// ciCompact is a JSON body without its spaces and line ends.
-func ciCompact(body string) string {
-	return strings.NewReplacer(" ", "", "\n", "").Replace(body)
+// ciJSONEqual compares two JSON documents by value, so formatting and a trailing
+// line end don't matter and the bytes inside strings do.
+func ciJSONEqual(got, want string) bool {
+	var a, b any
+	if json.Unmarshal([]byte(got), &a) != nil || json.Unmarshal([]byte(want), &b) != nil {
+		return false
+	}
+	return reflect.DeepEqual(a, b)
 }
 
-// ciSettled sends with a new key each try until the answer is not "<app> is busy.",
-// for up to 10 s: a turn that has just ended is reported idle a moment before the
-// host takes input again. It returns the answer, how long the app stayed busy and
-// how long the last try took.
-func ciSettled(t *testing.T, send func(key string) apiResult, base, app string) (res apiResult, busyFor, lastTook time.Duration) {
-	t.Helper()
-	begin := time.Now()
-	for try := 0; ; try++ {
-		at := time.Now()
-		res = send(fmt.Sprintf("%s-try-%d", base, try))
-		if !strings.Contains(string(res.Body), app+" is busy.") || time.Since(begin) > 10*time.Second {
-			return res, at.Sub(begin), time.Since(at)
-		}
-		time.Sleep(100 * time.Millisecond)
+// ciOutcomeIs reports whether a send's answer carries exactly this outcome.
+func ciOutcomeIs(body, outcome string) bool {
+	var doc struct {
+		Outcome string `json:"outcome"`
 	}
+	return json.Unmarshal([]byte(body), &doc) == nil && doc.Outcome == outcome
 }

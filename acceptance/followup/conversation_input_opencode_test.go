@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,37 @@ func TestConversationInputManagedOpenCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := r.create("typed-opencode")
+	// The app's session of this worker, from the host's own log line.
+	session := ""
+	r.f.waitFor(20*time.Second, func() bool {
+		if hit := regexp.MustCompile(`worker ` + m + `: created conversation opencode:(ses_[A-Za-z0-9]+)`).FindStringSubmatch(r.hostLog()); hit != nil {
+			session = hit[1]
+		}
+		return session != ""
+	}, "the host's log of the worker's session")
+	promptPath, commandPath := "/api/session/"+session+"/prompt", "/api/session/"+session+"/command"
+	writes := func(path string) []map[string]any {
+		var out []map[string]any
+		for _, rec := range gateRecords(r.wrapper) {
+			if rec.str("event") != "request" || rec.str("path") != path {
+				continue
+			}
+			var body map[string]any
+			if json.Unmarshal([]byte(rec.str("body")), &body) == nil {
+				out = append(out, body)
+			}
+		}
+		return out
+	}
+	allWrites := func() int {
+		n := 0
+		for _, rec := range gateRecords(r.wrapper) {
+			if rec.str("event") == "request" {
+				n++
+			}
+		}
+		return n
+	}
 	send := func(key, text string) apiResult {
 		t.Helper()
 		got := ciCall(r.f, r.owner, http.MethodPost, ciSendPath(m), key, map[string]any{"text": text})
@@ -101,80 +133,53 @@ func TestConversationInputManagedOpenCode(t *testing.T) {
 		return n
 	}
 	// A listed command goes through the app's command route and runs to its end.
-	if res := send("oc-command-1", "/typed-probe some args"); res.Status != http.StatusOK || !strings.Contains(string(res.Body), `"sent"`) {
+	if res := send("oc-command-1", "/typed-probe some args"); res.Status != http.StatusOK || !ciOutcomeIs(string(res.Body), "sent") {
 		t.Fatalf("a listed command answers sent: %d %s", res.Status, res.Body)
 	}
-	var seen []gateRecord
-	for _, rec := range gateRecords(r.wrapper) {
-		if rec.str("event") == "typed_command" {
-			seen = append(seen, rec)
-		}
-	}
-	if len(seen) != 1 {
-		t.Fatalf("the app's command route is called once, got %d: %v", len(seen), seen)
-	}
-	body, _ := json.Marshal(seen[0]["body"])
-	var posted map[string]any
-	_ = json.Unmarshal(body, &posted)
-	if posted["name"] != "typed-probe" || posted["text"] != "some args" || posted["delivery"] != "queue" || len(posted) != 3 {
-		t.Errorf("the command is posted as {name, text, delivery: queue}: %s", body)
+	posted := writes(commandPath)
+	if len(posted) != 1 || len(posted[0]) != 3 || posted[0]["name"] != "typed-probe" || posted[0]["text"] != "some args" || posted[0]["delivery"] != "queue" {
+		t.Errorf("one write to %s, exactly {name, text, delivery: queue}: %v", commandPath, posted)
 	}
 	r.f.waitFor(60*time.Second, func() bool { return ended() == 1 }, "the command's turn to end")
 	r.waitIdle(m, 60*time.Second)
 
 	// An unlisted command is refused and reaches nothing.
+	before := allWrites()
 	ciRefusal(t, "an unlisted command", send("oc-command-2", "/nosuch"), http.StatusUnprocessableEntity, "worker_refused", "OpenCode doesn't run /nosuch from here.")
-	if n := len(typedCommands(r.wrapper)); n != 1 {
-		t.Errorf("a refused command reaches nothing: the command route was called %d times, want only the listed command's 1", n)
+	time.Sleep(time.Second)
+	if after := allWrites(); after != before {
+		t.Errorf("a refused command writes nothing to the app: %d writes became %d", before, after)
 	}
 
-	// Plain text is one prompt to the app's session, once per key.
-	prompts := func(contains string) int {
-		n := 0
-		for _, rec := range gateRecords(r.wrapper) {
-			if rec.str("event") == "request" && strings.HasSuffix(rec.str("path"), "/prompt") && strings.Contains(rec.str("body"), contains) {
-				n++
-			}
-		}
-		return n
-	}
-	if res := send("oc-plain-1", "typed hello opencode"); res.Status != http.StatusOK || ciCompact(string(res.Body)) != `{"outcome":"sent","reply":null}` {
+	// Plain text is one prompt to this worker's session, with exactly the typed text, once per key.
+	if res := send("oc-plain-1", "typed hello opencode"); res.Status != http.StatusOK || !ciJSONEqual(string(res.Body), `{"outcome":"sent","reply":null}`) {
 		t.Fatalf("plain text answers sent: %d %s", res.Status, res.Body)
 	}
-	r.f.waitFor(30*time.Second, func() bool { return prompts("typed hello opencode") == 1 }, "the app to get the typed text")
+	r.f.waitFor(30*time.Second, func() bool { return len(writes(promptPath)) == 1 }, "the app to get the typed text")
 	send("oc-plain-1", "typed hello opencode")
 	r.f.waitFor(30*time.Second, func() bool { return ended() == 2 }, "the typed text's turn to end")
 	r.waitIdle(m, 60*time.Second)
-	if n := prompts("typed hello opencode"); n != 1 {
-		t.Errorf("one key is one prompt, the app got %d", n)
+	if prompts := writes(promptPath); len(prompts) != 1 || prompts[0]["text"] != "typed hello opencode" {
+		t.Errorf("one key is one write to %s carrying exactly the typed text: %v", promptPath, prompts)
 	}
 
 	// A turn is open (its end is withheld): text is refused and nothing reaches the app.
 	if err := os.WriteFile(filepath.Join(r.wrapper, "hold-succeeded"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r.f.waitFor(30*time.Second, func() bool { return ended() == 2 }, "no other turn running")
-	res, settled, _ := ciSettled(t, func(key string) apiResult { return send(key, "keep going") }, "oc-long", "OpenCode")
-	t.Logf("OpenCode took input again %s after the worker read idle", settled)
-	if res.Status != http.StatusOK {
+	if res := send("oc-long-1", "keep going"); res.Status != http.StatusOK {
 		t.Fatalf("starting a long turn: %d %s", res.Status, res.Body)
 	}
-	r.f.waitFor(30*time.Second, func() bool { return prompts("keep going") == 1 }, "the long turn's prompt")
+	r.f.waitFor(30*time.Second, func() bool { return len(writes(promptPath)) == 2 }, "the long turn's prompt")
+	before = allWrites()
 	ciRefusal(t, "text while a turn runs", send("oc-busy-1", "typed while busy"), http.StatusUnprocessableEntity, "worker_refused", "OpenCode is busy.")
 	time.Sleep(time.Second)
-	if n := prompts("typed while busy"); n != 0 {
-		t.Errorf("a refused send writes nothing to the app: %d prompts", n)
+	if after := allWrites(); after != before {
+		t.Errorf("a refused send writes nothing to the app: %d writes became %d", before, after)
+	}
+	if prompts := writes(promptPath); len(prompts) != 2 || prompts[1]["text"] != "keep going" {
+		t.Errorf("the session's prompts are the typed text and the long turn's: %v", prompts)
 	}
 	_ = os.Remove(filepath.Join(r.wrapper, "hold-succeeded"))
 	r.waitIdle(m, 60*time.Second)
-}
-
-func typedCommands(dir string) []gateRecord {
-	var out []gateRecord
-	for _, rec := range gateRecords(dir) {
-		if rec.str("event") == "typed_command" {
-			out = append(out, rec)
-		}
-	}
-	return out
 }

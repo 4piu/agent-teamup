@@ -155,14 +155,14 @@ func TestConversationInputManagedAntigravity(t *testing.T) {
 	f.waitFor(30*time.Second, idle, "Antigravity idle after the local command")
 	// A command still running after 5 s answers sent.
 	slow, took := send("agy-slow-1", "/slow")
-	if slow.Status != http.StatusOK || !strings.Contains(ciCompact(string(slow.Body)), `"outcome":"sent"`) || took < 4*time.Second || took > 9*time.Second {
+	if slow.Status != http.StatusOK || !ciOutcomeIs(string(slow.Body), "sent") || took < 4*time.Second || took > 9*time.Second {
 		t.Errorf("a command still running after 5 s answers sent after about 5 s: %d %s after %s", slow.Status, slow.Body, took)
 	}
 	f.waitFor(30*time.Second, idle, "Antigravity idle after the slow command")
 
 	// Plain text never waits.
 	plain, took := send("agy-plain-1", "typed hello agy")
-	if plain.Status != http.StatusOK || ciCompact(string(plain.Body)) != `{"outcome":"sent","reply":null}` || took > 4*time.Second {
+	if plain.Status != http.StatusOK || !ciJSONEqual(string(plain.Body), `{"outcome":"sent","reply":null}`) || took > 4*time.Second {
 		t.Fatalf("plain text answers sent at once: %d %s after %s", plain.Status, plain.Body, took)
 	}
 	f.waitFor(30*time.Second, func() bool { return agyCount(t, fakeDir, "typed hello agy") == 1 }, "the app to take the typed text")

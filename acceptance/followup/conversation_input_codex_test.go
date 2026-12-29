@@ -123,7 +123,7 @@ func TestConversationInputManagedCodex(t *testing.T) {
 	}
 
 	// Plain text to an idle worker is one turn.
-	if res := r.ciSend(t, "codex-plain-1", m, "typed hello"); res.Status != http.StatusOK || ciCompact(string(res.Body)) != `{"outcome":"sent","reply":null}` {
+	if res := r.ciSend(t, "codex-plain-1", m, "typed hello"); res.Status != http.StatusOK || !ciJSONEqual(string(res.Body), `{"outcome":"sent","reply":null}`) {
 		t.Fatalf("plain text answers sent: %d %s", res.Status, res.Body)
 	}
 	r.f.waitFor(30*time.Second, func() bool { return r.turnStarts("typed hello") == 1 }, "the app to take the typed text as a turn")
