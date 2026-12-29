@@ -10,7 +10,6 @@ import {openSettings} from "./phone-controls";
 import {WorkerBrowserRoom} from "./worker-card-states-real-fixture";
 
 const plugin = fileURLToPath(new URL("../", import.meta.url));
-const resourcesPath = "**/api/v1/diagnostics/resources";
 const resourcesURL = (url: URL) => url.pathname.endsWith("/api/v1/diagnostics/resources");
 const scanTags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 let room: WorkerBrowserRoom;
@@ -65,7 +64,7 @@ test("Diagnostics keeps its disk reads independent of process sampling", async (
   let releaseFirstSample!: () => void;
   const held = new Promise<void>(resolve => { releaseFirstSample = resolve; });
   let intercepted = 0;
-  await page.route(resourcesPath, async route => {
+  await page.route(resourcesURL, async route => {
     if (++intercepted === 1) await held;
     await route.continue();
   });
@@ -86,8 +85,8 @@ test("Diagnostics keeps its disk reads independent of process sampling", async (
     const firstSample = page.waitForResponse(response => resourcesURL(new URL(response.url())));
     releaseFirstSample();
     await firstSample;
-    await page.unroute(resourcesPath);
-    await page.route(resourcesPath, route => route.fulfill({
+    await page.unroute(resourcesURL);
+    await page.route(resourcesURL, route => route.fulfill({
       status: 500,
       json: {error: {code: "resources_unavailable", message: "Couldn't measure processes: fixture failure.", details: {}}},
     }));
