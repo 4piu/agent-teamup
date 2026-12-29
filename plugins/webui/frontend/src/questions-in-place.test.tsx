@@ -206,3 +206,24 @@ it("a closed row's excerpt is the first question in quotes, also when the messag
   await view.rerender(1);
   expect(header(1).querySelector(".question-row-excerpt")?.textContent).toBe("“Which default?”");
 });
+
+it("an answer that arrives after the person changed tab shows no notice on the other tab", async () => {
+  let release!: (result: QuestionBatchResult) => void;
+  await render([1, 2], {submit: () => new Promise((resolve) => { release = resolve; })});
+  await click(header(1));
+  await answerAll();
+  await click(button("Submit answers"));
+  await click(button("Answered"));
+  await act(async () => release({message_id: "msg_1", state: "answered", sequence: 90}));
+  expect(host.querySelector(".question-status")).toBeNull();
+});
+
+it("a missing message found after the person changed tab shows no notice on the other tab", async () => {
+  let release!: (found: boolean) => void;
+  await render([1, 2], {open: () => new Promise<boolean>((resolve) => { release = resolve; })});
+  await click(header(1));
+  await click(button("Open the message"));
+  await click(button("Answered"));
+  await act(async () => release(false));
+  expect(host.querySelector(".question-status")).toBeNull();
+});

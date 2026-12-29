@@ -133,6 +133,9 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   const held = useRef<Message>(undefined);
   // The row open now, read by responses that arrive late: they act on their own row, and close another only if it is still the open one.
   const openRef = useRef<string>(undefined);
+  // Counts tab visits: an answer that arrives after the person left its tab keeps its room bookkeeping but shows nothing.
+  const visit = useRef(0);
+  const mine = visit.current;
   const anchor = useRef<{id: string; top: number}>(undefined);
   const current = useRef<Results>(undefined);
   const latest = useRef(0);
@@ -180,7 +183,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   useEffect(() => {
     const fresh = started.current?.tab !== tab || started.current?.controller !== controller;
     started.current = {tab, controller};
-    if (fresh) { held.current = undefined; openRef.current = undefined; setOpenID(undefined); }
+    if (fresh) { visit.current++; held.current = undefined; openRef.current = undefined; setOpenID(undefined); }
     void run(fresh ? "first" : "refresh");
     // A newer read owns the list; an older page still in flight is dropped.
     return () => { latest.current++; };
@@ -230,11 +233,13 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   const gone = (message: Message) => {
     goneIDs.current.add(message.id);
     if (current.current) { current.current = {...current.current, items: current.current.items.filter(item => item.id !== message.id)}; setResults(current.current); }
+    if (mine !== visit.current) return;
     if (openRef.current === message.id) close();
     setNotice(t("questionsView.gone"));
   };
   // The person closed the set from its open row: it leaves, with a confirmation.
   const finished = (message: Message, text: string) => {
+    if (mine !== visit.current) return;
     setNotice(text);
     if (openRef.current !== message.id) return;
     closedAt.current = message.accepted_sequence;
@@ -249,7 +254,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   const switchTab = (next: Tab) => {
     if (next === tab) return;
     setNotice(undefined);
-    closedAt.current = undefined;
+    closedAt.current = undefined; visit.current++;
     current.current = undefined; setResults(undefined); close(); setTab(next);
   };
 
