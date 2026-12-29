@@ -28,21 +28,29 @@ func (registration LiveRegistration) DurableWake() <-chan struct{} { return regi
 func (registration LiveRegistration) Done() <-chan struct{}        { return registration.done }
 
 type liveHub struct {
-	workerActivities map[string]workerActivityRecord
-	mu               sync.Mutex
-	clock            Clock
-	config           LiveConfig
-	members          map[string]liveMemberState
-	statuses         map[string]*agentStatusRecord
-	statusBytes      int
-	runtime          LiveRuntime
-	nextSequence     uint64
-	nextToken        uint64
-	subscribers      map[uint64]*liveSubscriber
+	workerActivities     map[string]workerActivityRecord
+	workerFailureDetails map[string]workerFailureDetail
+	mu                   sync.Mutex
+	clock                Clock
+	config               LiveConfig
+	members              map[string]liveMemberState
+	statuses             map[string]*agentStatusRecord
+	statusBytes          int
+	runtime              LiveRuntime
+	nextSequence         uint64
+	nextToken            uint64
+	subscribers          map[uint64]*liveSubscriber
 	// serverBuild is this process's build; connectorBuilds are what each
 	// member's current external connector reported when it attached.
 	serverBuild     buildinfo.Identity
 	connectorBuilds map[string]connectorBuildRecord
+}
+
+// workerFailureDetail belongs to the host session that reported it.
+type workerFailureDetail struct {
+	hostID    string
+	sessionID string
+	text      string
 }
 
 // connectorBuildRecord is one attach's report, good only for that session.
@@ -115,8 +123,9 @@ func newLiveHub(clock Clock, config LiveConfig) (*liveHub, error) {
 		return nil, errors.New("invalid live-state configuration")
 	}
 	return &liveHub{
-		workerActivities: make(map[string]workerActivityRecord),
-		clock:            clock, config: config, members: make(map[string]liveMemberState),
+		workerActivities:     make(map[string]workerActivityRecord),
+		workerFailureDetails: make(map[string]workerFailureDetail),
+		clock:                clock, config: config, members: make(map[string]liveMemberState),
 		statuses: make(map[string]*agentStatusRecord),
 		runtime:  LiveRuntime{State: "ready"}, subscribers: make(map[uint64]*liveSubscriber),
 		serverBuild: buildinfo.CurrentIdentity(), connectorBuilds: make(map[string]connectorBuildRecord),
@@ -165,6 +174,10 @@ func (hub *liveHub) replaceMemberWithPublication(memberID string, online bool, s
 	hub.members[memberID] = liveMemberState{online: online, sessionID: sessionID, active: active, member: member}
 	if record, ok := hub.workerActivities[memberID]; ok && (!active || !workerRunningBusy(member.Worker) || member.Worker.HostID != record.hostID) {
 		delete(hub.workerActivities, memberID)
+		publish = true
+	}
+	if record, ok := hub.workerFailureDetails[memberID]; ok && (!active || member.Worker == nil || member.Worker.HostID != record.hostID) {
+		delete(hub.workerFailureDetails, memberID)
 		publish = true
 	}
 	removedStatus := false
@@ -313,7 +326,7 @@ func (hub *liveHub) memberProjectionLocked(memberID string) LiveMember {
 	}
 	canonical.Activity = hub.memberActivityLocked(canonical, state.sessionID)
 	canonical.Runtime = hub.memberRuntimeLocked(canonical, state.sessionID)
-	hub.projectWorkerActivityLocked(&canonical)
+	hub.projectWorkerLiveDetailsLocked(&canonical)
 	canonical.ConnectorBuildState = hub.connectorBuildStateLocked(canonical, state.sessionID)
 	member := LiveMember{MemberID: memberID, Online: canonical.Online, Member: canonical}
 	if record := hub.statuses[memberID]; record != nil && member.Online && !record.historical(state) {

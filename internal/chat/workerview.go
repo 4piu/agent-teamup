@@ -157,7 +157,7 @@ func (r *Repository) PutWorkerActivity(ctx context.Context, actor Actor, host Ho
 	return nil
 }
 
-func (hub *liveHub) projectWorkerActivityLocked(member *Member) {
+func (hub *liveHub) projectWorkerLiveDetailsLocked(member *Member) {
 	if member.Worker == nil {
 		return
 	}
@@ -166,6 +166,10 @@ func (hub *liveHub) projectWorkerActivityLocked(member *Member) {
 	if record, ok := hub.workerActivities[member.ID]; ok && member.Membership == MemberActive && member.ControlMode == "managed" && worker.HostID == record.hostID {
 		activity := record.activity
 		worker.Activity = &activity
+	}
+	worker.ReasonDetail = nil
+	if record, ok := hub.workerFailureDetails[member.ID]; ok && member.Membership == MemberActive && worker.HostID == record.hostID {
+		worker.ReasonDetail = &record.text
 	}
 	member.Worker = &worker
 }
@@ -349,12 +353,22 @@ func (r *Repository) AnswerConversationRead(ctx context.Context, actor Actor, ho
 // protect a replacement session's activity and reads from a late old callback.
 func (r *Repository) endWorkerViewHostSessionLocked(hostID, sessionID string) {
 	r.live.mu.Lock()
+	changed := make(map[string]bool)
 	for memberID, record := range r.live.workerActivities {
 		if record.hostID == hostID && record.sessionID == sessionID {
 			delete(r.live.workerActivities, memberID)
-			member := r.live.memberProjectionLocked(memberID)
-			r.live.emitLocked(LiveEvent{Kind: "live.member", Member: &member})
+			changed[memberID] = true
 		}
+	}
+	for memberID, record := range r.live.workerFailureDetails {
+		if record.hostID == hostID && record.sessionID == sessionID {
+			delete(r.live.workerFailureDetails, memberID)
+			changed[memberID] = true
+		}
+	}
+	for memberID := range changed {
+		member := r.live.memberProjectionLocked(memberID)
+		r.live.emitLocked(LiveEvent{Kind: "live.member", Member: &member})
 	}
 	r.live.mu.Unlock()
 	for _, p := range r.conversationReads {

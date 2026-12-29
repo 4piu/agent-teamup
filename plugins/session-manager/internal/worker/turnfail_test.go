@@ -9,13 +9,16 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 )
 
-const failedReason = "Claude Code's last turn failed. The details are in the host's log."
+const failedReason = "Codex's last turn failed."
 
 // A failed turn shows a reason and logs the app's text;
 // it stays through the next turn and clears when a later turn ends well.
 func TestFailedTurnShowsReasonUntilALaterTurnEndsWell(t *testing.T) {
 	var logs, ended []string
-	a, _, _, _, _ := autoresumeActor(t, runningLimitWorker(), func(o *ActorOptions) {
+	w := runningLimitWorker()
+	w.Adapter = "codex-app-server"
+	a, store, _, room, _ := autoresumeActor(t, w, func(o *ActorOptions) {
+		o.AppName = "Codex"
 		o.Log = func(s string) { logs = append(logs, s) }
 		o.TurnEnded = func(request, outcome string) { ended = append(ended, request+":"+outcome) }
 	})
@@ -24,19 +27,68 @@ func TestFailedTurnShowsReasonUntilALaterTurnEndsWell(t *testing.T) {
 	if v.Worker.State != "running" || value(v.Worker.SubState) != "idle" || value(v.Worker.Reason) != failedReason {
 		t.Fatalf("%+v", v.Worker)
 	}
-	if len(logs) != 1 || !strings.HasSuffix(logs[0], ": Claude Code's turn failed: the app said no") {
+	room.mu.Lock()
+	report := room.reports[len(room.reports)-1]
+	room.mu.Unlock()
+	if value(report.Reason) != failedReason || value(report.ReasonDetail) != "the app said no" {
+		t.Fatalf("report lost the turn failure: %+v", report)
+	}
+	stored, err := store.loadWorker(t.Context(), v.Worker.MemberID)
+	if err != nil || stored.reasonDetail != nil {
+		t.Fatalf("turn failure detail persisted: %+v, %v", stored, err)
+	}
+	if len(logs) != 1 || !strings.HasSuffix(logs[0], ": Codex's turn failed: the app said no") {
 		t.Fatal(logs)
 	}
 	v = mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Busy}})
-	if value(v.Worker.SubState) != "busy" || value(v.Worker.Reason) != failedReason {
+	if value(v.Worker.SubState) != "busy" || value(v.Worker.Reason) != failedReason || value(v.Worker.reasonDetail) != "the app said no" {
 		t.Fatalf("a new turn started: %+v", v.Worker)
 	}
 	v = mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Idle, RequestID: "r2"}})
-	if value(v.Worker.SubState) != "idle" || v.Worker.Reason != nil {
+	if value(v.Worker.SubState) != "idle" || v.Worker.Reason != nil || v.Worker.reasonDetail != nil {
 		t.Fatalf("%+v", v.Worker)
 	}
 	if strings.Join(ended, ",") != "r1:failed,r2:completed" {
 		t.Fatal(ended)
+	}
+}
+
+func TestFailedTurnReportsBoundedDetailsAndClearsOnStop(t *testing.T) {
+	long := strings.Repeat("界", 3000)
+	for _, tc := range []struct {
+		name, appName string
+		err           error
+		note          string
+		want          string
+	}{
+		{name: "code points", appName: "Codex", err: errors.New(long), want: strings.Repeat("界", 1999) + "…"},
+		{name: "Copilot note", appName: "GitHub Copilot", note: "couldn't start\r\n\tapp call\x00\u0085", want: "couldn't start\n\tapp call"},
+		{name: "no text after stripping controls", appName: "Codex", err: errors.New("\x1b\r")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, _, _, room, _ := autoresumeActor(t, runningLimitWorker(), func(o *ActorOptions) {
+				o.AppName = tc.appName
+			})
+			mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: "nonce", RoomJoined: true, Reachable: true}})
+			mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Idle, Failed: true, Err: errors.New("previous detail")}})
+			mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Idle, Failed: true, Err: tc.err, TraceNote: tc.note}})
+			room.mu.Lock()
+			report := room.reports[len(room.reports)-1]
+			room.mu.Unlock()
+			if value(report.Reason) != tc.appName+"'s last turn failed." || value(report.ReasonDetail) != tc.want || (report.ReasonDetail == nil) != (tc.want == "") {
+				t.Fatalf("got reason %q and detail %q", value(report.Reason), value(report.ReasonDetail))
+			}
+
+			// Give even the empty-detail case a detail to clear on stop.
+			mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Idle, Failed: true, Err: errors.New("failed again")}})
+			mustEvent(t, a, ActorEvent{Command: ptrCommand(cmd("stop", "stop"))})
+			room.mu.Lock()
+			report = room.reports[len(room.reports)-1]
+			room.mu.Unlock()
+			if report.State != "stopped" || report.Reason != nil || report.ReasonDetail != nil {
+				t.Fatalf("stopped report retained the failure: %+v", report)
+			}
+		})
 	}
 }
 

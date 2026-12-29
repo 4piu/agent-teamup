@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
@@ -81,4 +82,28 @@ func roomRefusalText(log func(string), step string, err error) (string, bool) {
 		return refusal.Message, true
 	}
 	return roomCouldntApply, true
+}
+
+// displayTurnFailure preserves line breaks and tabs, limiting the app's text by code point.
+func displayTurnFailure(message string) *string {
+	const max = 2000
+	text := make([]rune, 0, min(len(message), max))
+	for _, r := range message {
+		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+			continue
+		}
+		if len(text) == max {
+			text[max-1] = '…'
+			break
+		}
+		text = append(text, r)
+	}
+	if len(text) == 0 {
+		return nil
+	}
+	return stringPtr(string(text))
+}
+
+func (a *Actor) failedTurnReason() string {
+	return a.options.AppName + "'s last turn failed."
 }

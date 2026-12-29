@@ -76,6 +76,7 @@ type WorkerReport struct {
 	State           string                        `json:"state"`
 	SubState        *string                       `json:"sub_state"`
 	Reason          *string                       `json:"reason"`
+	ReasonDetail    *string                       `json:"reason_detail"`
 	Model           *string                       `json:"model"`
 	Effort          *string                       `json:"effort"`
 	Context         *WorkerContext                `json:"context"`

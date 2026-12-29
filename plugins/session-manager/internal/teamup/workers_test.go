@@ -32,7 +32,7 @@ func workerClient(t *testing.T, transport roundTripFunc) *Client {
 // Replay uses the persisted bytes, including whitespace and field order.
 // The transport does not re-encode a report or generate an idempotency key.
 func TestPutWorkerReportExactReplay(t *testing.T) {
-	body := json.RawMessage(`{ "adapter":"claude-stream-json", "state":"starting", "sub_state":null, "reason":null, "model":null, "effort":null, "context":null, "autocompact":null, "limits":[],"resumes_at":null, "recovering_since":null, "app_process":null,"background_tasks":0, "rebind":{"command_id":"` + workerTestCommand + `","subject":{"namespace":"claude","value":"new"}} }`)
+	body := json.RawMessage(`{ "adapter":"claude-stream-json", "state":"starting", "sub_state":null, "reason":null, "model":null, "effort":null, "context":null, "autocompact":null, "limits":[],"resumes_at":null, "reason_detail":null,"recovering_since":null, "app_process":null,"background_tasks":0, "rebind":{"command_id":"` + workerTestCommand + `","subject":{"namespace":"claude","value":"new"}} }`)
 	validateWorkerWire(t, "WorkerReport", body)
 	count := 0
 	client := workerClient(t, func(req *http.Request) (*http.Response, error) {
@@ -154,6 +154,23 @@ func TestWorkerClientPreservesRefusalsAndUnknownOutcomes(t *testing.T) {
 	}
 }
 
+func TestFailedTurnReportWireSchemaForEveryAdapter(t *testing.T) {
+	for _, adapterID := range []string{"antigravity-acp", "claude-stream-json", "codex-app-server", "copilot-acp", "opencode-service"} {
+		t.Run(adapterID, func(t *testing.T) {
+			report := WorkerReport{
+				Adapter: adapterID, State: "running", SubState: new("idle"),
+				Reason: new("The app's last turn failed."), ReasonDetail: new("error text\nfrom the app"),
+				Limits: []RuntimeLimitWindow{},
+			}
+			data, err := json.Marshal(report)
+			if err != nil {
+				t.Fatal(err)
+			}
+			validateWorkerWire(t, "WorkerReport", data)
+		})
+	}
+}
+
 func TestWorkerReportWireSchema(t *testing.T) {
 	for _, state := range []string{"starting", "running", "recovering", "limited", "stopped", "needs_you"} {
 		report := WorkerReport{Adapter: "claude-stream-json", State: state, Limits: []RuntimeLimitWindow{}}
@@ -184,7 +201,7 @@ func TestWorkerReportWireSchema(t *testing.T) {
 		if err := json.Unmarshal(data, &fields); err != nil {
 			t.Fatal(err)
 		}
-		keys := []string{"adapter", "state", "sub_state", "reason", "model", "effort", "context", "autocompact", "limits", "resumes_at", "recovering_since", "background_tasks", "app_process"}
+		keys := []string{"adapter", "state", "sub_state", "reason", "reason_detail", "model", "effort", "context", "autocompact", "limits", "resumes_at", "recovering_since", "background_tasks", "app_process"}
 		if len(fields) != len(keys) {
 			t.Fatalf("fields=%v", fields)
 		}

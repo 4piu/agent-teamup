@@ -447,7 +447,7 @@ func legacyListMembers(t *testing.T, room *roomFixture) []Member {
 			t.Fatal(err)
 		}
 		room.repo.live.mu.Lock()
-		room.repo.live.projectWorkerActivityLocked(member)
+		room.repo.live.projectWorkerLiveDetailsLocked(member)
 		room.repo.live.mu.Unlock()
 	}
 	return members

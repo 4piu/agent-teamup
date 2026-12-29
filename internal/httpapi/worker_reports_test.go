@@ -67,7 +67,7 @@ func TestHTTPHostReportsUseDirectoryAndCanonicalMemberWorker(t *testing.T) {
 	}
 	directory.connected = true
 	missing := "mem_00000000000000000000000000"
-	body := `{"adapter":"claude-stream-json","app_process":{"pid":123,"started":"456"},"background_tasks":0,"state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null}`
+	body := `{"adapter":"claude-stream-json","app_process":{"pid":123,"started":"456"},"background_tasks":0,"state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"reason_detail":null,"recovering_since":null}`
 	response := fixture.request(http.MethodPut, "/v1/hosts/self/workers/"+missing, body, host, nil)
 	if response.Code != 404 || strings.TrimSpace(response.Body.String()) != `{"error":{"code":"not_found","message":"No such worker."}}` {
 		t.Fatalf("missing member: %d %s", response.Code, response.Body)
@@ -79,6 +79,8 @@ func TestHTTPHostReportsUseDirectoryAndCanonicalMemberWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	body = strings.Replace(body, `"reason":null`, `"reason":"Codex's last turn failed."`, 1)
+	body = strings.Replace(body, `"reason_detail":null`, `"reason_detail":"first line\nsecond line"`, 1)
 	response = fixture.request(http.MethodPut, "/v1/hosts/self/workers/"+joined.Member.ID, body, host, nil)
 	if response.Code != 204 {
 		t.Fatalf("worker report: %d %s", response.Code, response.Body)
@@ -91,6 +93,14 @@ func TestHTTPHostReportsUseDirectoryAndCanonicalMemberWorker(t *testing.T) {
 	if response.Code != 200 || member.Worker == nil || member.Worker.State != "running" || member.Worker.HostID != directory.info.ServiceID {
 		t.Fatalf("worker projection: %d %s", response.Code, response.Body)
 	}
+	if member.Worker.ReasonDetail == nil || *member.Worker.ReasonDetail != "first line\nsecond line" {
+		t.Fatalf("worker projection lost failure detail: %s", response.Body)
+	}
+	raw, err := json.Marshal(member.Worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertContractSchema(t, "/components/schemas/Worker", raw)
 	if strings.Contains(response.Body.String(), `"app_process"`) {
 		t.Fatal("member projection exposes the worker process")
 	}
@@ -121,7 +131,7 @@ func TestHTTPNonHostRefusedBeforeBodyOnEverySelfRoute(t *testing.T) {
 func TestHTTPWorkerReportSchemaRejectsMalformedNestedFields(t *testing.T) {
 	fixture := newAPIFixture(t, nil)
 	handle, _ := installHTTPWorkerHost(t, fixture)
-	base := `{"adapter":"claude-stream-json","app_process":null,"background_tasks":0,"state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null}`
+	base := `{"adapter":"claude-stream-json","app_process":null,"background_tasks":0,"state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"reason_detail":null,"recovering_since":null}`
 	for _, mutation := range []struct {
 		field  string
 		value  any
@@ -130,6 +140,7 @@ func TestHTTPWorkerReportSchemaRejectsMalformedNestedFields(t *testing.T) {
 		{"state", "invented", false}, {"limits", nil, false}, {"limits", []any{map[string]any{"account": "a", "figure": "f"}}, false},
 		{"context", map[string]any{"used_tokens": 0}, false}, {"context", map[string]any{"used_tokens": -1, "window_tokens": nil}, false},
 		{"context", map[string]any{"used_tokens": 0, "window_tokens": 0}, false}, {"reason", strings.Repeat("x", 1025), false},
+		{"reason_detail", nil, true}, {"reason_detail", "", false}, {"reason_detail", strings.Repeat("界", 2001), false},
 		{"recovering_since", "yesterday", false}, {"effort", nil, true}, {"rebind", nil, false},
 		{"limits", []any{map[string]any{"account": "a", "figure": "f", "as_of": "not-a-time"}}, false},
 		{"sub_state", nil, false},
@@ -183,7 +194,7 @@ func TestHTTPWorkerReportBackgroundTasksMustBeZeroUnlessRunning(t *testing.T) {
 		if tc.state == "limited" {
 			resumes = `"2030-01-01T00:00:00Z"`
 		}
-		body := fmt.Sprintf(`{"adapter":"claude-stream-json","app_process":null,"background_tasks":%d,"state":%q,"sub_state":%s,"reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":%s,"recovering_since":null}`, tc.count, tc.state, tc.sub, resumes)
+		body := fmt.Sprintf(`{"adapter":"claude-stream-json","app_process":null,"background_tasks":%d,"state":%q,"sub_state":%s,"reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":%s,"reason_detail":null,"recovering_since":null}`, tc.count, tc.state, tc.sub, resumes)
 		response := fixture.request(http.MethodPut, "/v1/hosts/self/workers/mem_00000000000000000000000000", body, handle, nil)
 		if response.Code != tc.want {
 			t.Fatalf("%s with %d tasks: %d %s, want %d", tc.state, tc.count, response.Code, response.Body, tc.want)

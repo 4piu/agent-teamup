@@ -37,6 +37,7 @@ type WorkerRecord struct {
 	Model, Effort, AppVersion      *string
 	RunSwitch, State               string
 	SubState, Reason               *string
+	reasonDetail                   *string // actor observation, never persisted
 	RecoveringSinceUS              *int64
 	ResumesAtUS                    *int64
 	LaunchNonce                    *string

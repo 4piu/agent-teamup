@@ -68,6 +68,7 @@ type WorkerReport struct {
 	State           string                        `json:"state"`
 	SubState        *string                       `json:"sub_state"`
 	Reason          *string                       `json:"reason"`
+	ReasonDetail    *string                       `json:"reason_detail"`
 	Model           *string                       `json:"model"`
 	Effort          *string                       `json:"effort"`
 	Context         *WorkerContext                `json:"context"`
@@ -82,19 +83,20 @@ type WorkerReport struct {
 
 // Worker is the display-only projection of the latest accepted report.
 type Worker struct {
-	Activity    *WorkerActivity      `json:"activity"`
-	Autocompact any                  `json:"autocompact"`
-	Adapter     string               `json:"adapter"`
-	State       string               `json:"state"`
-	SubState    *string              `json:"sub_state"`
-	Reason      *string              `json:"reason"`
-	HostID      string               `json:"host_id"`
-	Model       *string              `json:"model"`
-	Effort      *string              `json:"effort"`
-	Context     *WorkerContext       `json:"context"`
-	Limits      []RuntimeLimitWindow `json:"limits"`
-	ResumesAt   *time.Time           `json:"resumes_at"`
-	ReportedAt  time.Time            `json:"reported_at"`
+	Activity     *WorkerActivity      `json:"activity"`
+	Autocompact  any                  `json:"autocompact"`
+	Adapter      string               `json:"adapter"`
+	State        string               `json:"state"`
+	SubState     *string              `json:"sub_state"`
+	Reason       *string              `json:"reason"`
+	ReasonDetail *string              `json:"reason_detail"`
+	HostID       string               `json:"host_id"`
+	Model        *string              `json:"model"`
+	Effort       *string              `json:"effort"`
+	Context      *WorkerContext       `json:"context"`
+	Limits       []RuntimeLimitWindow `json:"limits"`
+	ResumesAt    *time.Time           `json:"resumes_at"`
+	ReportedAt   time.Time            `json:"reported_at"`
 	// backgroundTasks is read by the idle pass; it is not part of the projection.
 	backgroundTasks int
 }
@@ -371,6 +373,13 @@ sub_state=excluded.sub_state,reason=excluded.reason,detail_json=excluded.detail_
 		return r.appendEvent(ctx, tx, actor, "worker.state", "member", memberID, nil)
 	})
 	if err == nil {
+		r.live.mu.Lock()
+		if report.ReasonDetail == nil {
+			delete(r.live.workerFailureDetails, memberID)
+		} else {
+			r.live.workerFailureDetails[memberID] = workerFailureDetail{host.HostID, actor.SessionID, *report.ReasonDetail}
+		}
+		r.live.mu.Unlock()
 		r.syncLiveMemberAfterCommitLocked(ctx, memberID, true, true)
 		r.scheduleIdlePass()
 	}

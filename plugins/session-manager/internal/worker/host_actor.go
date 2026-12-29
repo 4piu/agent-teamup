@@ -846,6 +846,9 @@ func (a *Actor) endOpenTurn(outcome string) {
 
 func (a *Actor) write(ctx context.Context, w WorkerRecord, op *operationRecord) error {
 	w.UpdatedAtUS = a.options.Now().UTC().UnixMicro()
+	if w.State != "running" || value(w.Reason) != a.failedTurnReason() {
+		w.reasonDetail = nil
+	}
 	if w.State != "limited" {
 		a.limitJoining = false
 		w.ResumesAtUS = nil
@@ -912,7 +915,7 @@ func reportStateChanged(old, next WorkerRecord) bool {
 	if !reflect.DeepEqual(old.ResumesAtUS, next.ResumesAtUS) {
 		return true
 	}
-	return !reflect.DeepEqual(old.LaunchNonce, next.LaunchNonce) || !reflect.DeepEqual(old.LaunchAutocompact, next.LaunchAutocompact) || old.State != next.State || !reflect.DeepEqual(old.SubState, next.SubState) || !reflect.DeepEqual(old.Reason, next.Reason) || !reflect.DeepEqual(old.Model, next.Model) || !reflect.DeepEqual(old.Effort, next.Effort) || !reflect.DeepEqual(old.RecoveringSinceUS, next.RecoveringSinceUS)
+	return !reflect.DeepEqual(old.LaunchNonce, next.LaunchNonce) || !reflect.DeepEqual(old.LaunchAutocompact, next.LaunchAutocompact) || old.State != next.State || !reflect.DeepEqual(old.SubState, next.SubState) || !reflect.DeepEqual(old.Reason, next.Reason) || !reflect.DeepEqual(old.reasonDetail, next.reasonDetail) || !reflect.DeepEqual(old.Model, next.Model) || !reflect.DeepEqual(old.Effort, next.Effort) || !reflect.DeepEqual(old.RecoveringSinceUS, next.RecoveringSinceUS)
 }
 func cloneWorker(w WorkerRecord) WorkerRecord {
 	clone := func(p *string) *string {
@@ -929,6 +932,7 @@ func cloneWorker(w WorkerRecord) WorkerRecord {
 	w.AppVersion = clone(w.AppVersion)
 	w.SubState = clone(w.SubState)
 	w.Reason = clone(w.Reason)
+	w.reasonDetail = clone(w.reasonDetail)
 	w.LaunchNonce = clone(w.LaunchNonce)
 	if w.RecoveringSinceUS != nil {
 		x := *w.RecoveringSinceUS
@@ -1060,15 +1064,19 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 		}
 		a.turnOpen = false
 	}
-	if e.Kind == adapter.Idle && e.Failed && a.options.Log != nil {
-		detail := e.TraceNote
+	var failureDetail string
+	if e.Kind == adapter.Idle && e.Failed {
+		failureDetail = e.TraceNote
 		if e.Err != nil && e.Err.Error() != "" {
-			detail = e.Err.Error()
+			failureDetail = e.Err.Error()
 		}
-		if detail == "" {
-			detail = "no error text"
+		if a.options.Log != nil {
+			detail := failureDetail
+			if detail == "" {
+				detail = "no error text"
+			}
+			a.options.Log(fmt.Sprintf("worker %s: %s's turn failed: %s", a.worker.MemberID, a.options.AppName, detail))
 		}
-		a.options.Log(fmt.Sprintf("worker %s: %s's turn failed: %s", a.worker.MemberID, a.options.AppName, detail))
 	}
 	if (e.Kind == adapter.Idle || e.Kind == adapter.Limited || e.Kind == adapter.Error) && e.TraceNote != "" && a.options.TraceNote != nil {
 		a.options.TraceNote(e.RequestID, e.TraceNote)
@@ -1168,8 +1176,9 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 		switch {
 		case e.Kind == adapter.Idle && e.Failed:
 			// A failed turn that isn't the person's to fix stays visible until a later turn ends well.
-			w.Reason = stringPtr(a.options.AppName + "'s last turn failed. The details are in the host's log.")
-		case e.Kind == adapter.Busy && a.worker.State == "running" && value(a.worker.Reason) == a.options.AppName+"'s last turn failed. The details are in the host's log.":
+			w.Reason = stringPtr(a.failedTurnReason())
+			w.reasonDetail = displayTurnFailure(failureDetail)
+		case e.Kind == adapter.Busy && a.worker.State == "running" && value(a.worker.Reason) == a.failedTurnReason():
 			w.Reason = a.worker.Reason
 		}
 		w.RecoveringSinceUS = nil

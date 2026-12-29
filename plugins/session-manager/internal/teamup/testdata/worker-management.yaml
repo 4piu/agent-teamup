@@ -540,7 +540,7 @@ components:
     WorkerReport:
       type: object
       additionalProperties: false
-      required: [adapter, state, sub_state, reason, model, effort, context, limits, resumes_at, recovering_since, app_process]
+      required: [adapter, state, sub_state, reason, reason_detail, model, effort, context, limits, resumes_at, recovering_since, app_process]
       allOf: [{"if":{"properties":{"state":{"const":"running"}}},"then":{"properties":{"sub_state":{"enum":["idle","busy"]}}},"else":{"properties":{"sub_state":{"type":"null"}}}},{"if":{"properties":{"state":{"const":"limited"}},"required":["state"]},"then":{"properties":{"resumes_at":{"type":["string","null"],"format":"date-time"},"sub_state":{"type":"null"}}},"else":{"properties":{"resumes_at":{"type":"null"}}}}]
       properties:
         app_process:
@@ -556,8 +556,9 @@ components:
         sub_state: {type: [string, "null"], enum: [idle, busy, null], description: Only with running}
         reason:
           type: [string, "null"]
-          description: The action text with needs_you; the warning text while recovering past recovery_warning_ms; otherwise null.
+          description: Action text when needs_you, a recovery warning, or the last-turn failure line. Otherwise null.
           maxLength: 1024
+        reason_detail: {type: [string, "null"], minLength: 1, maxLength: 2000, description: "The app’s error text for a failed turn, held only while its reason is current. Null for other reasons."}
         model: {type: [string, "null"], maxLength: 256}
         effort: {type: [string, "null"], maxLength: 64}
         context:
@@ -588,13 +589,14 @@ components:
       description: The member document's and live.member's `worker` field; null until the first report.
       type: [object, "null"]
       additionalProperties: false
-      required: [adapter, state, sub_state, reason, host_id, model, effort, context, limits, resumes_at, reported_at]
+      required: [adapter, state, sub_state, reason, reason_detail, host_id, model, effort, context, limits, resumes_at, reported_at]
       allOf: [{"if":{"properties":{"state":{"const":"limited"}},"required":["state"]},"then":{"properties":{"resumes_at":{"type":["string","null"],"format":"date-time"},"sub_state":{"type":"null"}}},"else":{"properties":{"resumes_at":{"type":"null"}}}}]
       properties:
         adapter: {$ref: '#/components/schemas/AdapterID', description: the worker's manifest adapter, as its host reports it}
         state: {type: string, enum: [starting, running, recovering, limited, stopped, needs_you]}
         sub_state: {type: [string, "null"], enum: [idle, busy, null]}
         reason: {type: [string, "null"]}
+        reason_detail: {type: [string, "null"], minLength: 1, maxLength: 2000, description: "The app’s error text for a failed turn, held only while its reason is current. Null for other reasons."}
         host_id: {$ref: '#/components/schemas/HostID'}
         model: {type: [string, "null"]}
         effort: {type: [string, "null"]}

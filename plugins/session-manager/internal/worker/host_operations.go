@@ -237,6 +237,8 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 // same transaction. There is no crash window with an un-replayable pending row.
 func (a *Actor) prepareRemote(ctx context.Context, op operationRecord, index int) error {
 	report := a.workerReport()
+	// A durable command request must not retain transient turn failure text.
+	report.ReasonDetail = nil
 	if op.Steps[index].Step == "rebind" {
 		report.Rebind = &teamup.WorkerRebind{CommandID: op.CommandID, Subject: teamup.WorkerSubject{Namespace: value(a.worker.SubjectNamespace), Value: value(a.worker.SubjectValue)}}
 	}

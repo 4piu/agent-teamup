@@ -86,6 +86,8 @@ func TestWorkerReportLatestHostAndCanonicalLiveProjection(t *testing.T) {
 	_, _ = room.repo.DrainLive(observer)
 	host, actor := installWorkerHost(t, room)
 	report := validWorkerReport()
+	reason, failure := "Codex's last turn failed.", "exact failure\nfrom the app"
+	report.Reason, report.ReasonDetail = &reason, &failure
 	if err := room.repo.PutWorkerReport(room.ctx, actor, host, agent.Member.ID, report); err != nil {
 		t.Fatal(err)
 	}
@@ -93,14 +95,38 @@ func TestWorkerReportLatestHostAndCanonicalLiveProjection(t *testing.T) {
 	if err != nil || len(live) != 1 || live[0].Member == nil || live[0].Member.Member.Worker == nil || live[0].Member.Member.Worker.HostID != host.HostID {
 		t.Fatalf("report publication = %#v, %v", live, err)
 	}
+	if got := live[0].Member.Member.Worker.ReasonDetail; got == nil || *got != failure {
+		t.Fatalf("live failure detail = %v", got)
+	}
+	member, err = room.repo.GetMember(room.ctx, agent.Member.ID)
+	if err != nil || member.Worker == nil || member.Worker.ReasonDetail == nil || *member.Worker.ReasonDetail != failure {
+		t.Fatalf("member lost failure detail: %+v, %v", member.Worker, err)
+	}
+	var stored string
+	if err := room.store.DB().QueryRowContext(room.ctx, "SELECT detail_json FROM worker_reports WHERE member_id=?", agent.Member.ID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	var storedFields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(stored), &storedFields); err != nil {
+		t.Fatal(err)
+	}
+	if _, persisted := storedFields["reason_detail"]; persisted {
+		t.Fatal("room stored the live failure detail")
+	}
 	if err := room.repo.PutWorkerReport(room.ctx, actor, host, agent.Member.ID, report); err != nil {
 		t.Fatal(err)
 	}
 	if events, err := room.repo.DrainLive(observer); err != nil || len(events) != 1 || events[0].Kind != "live.member" {
 		t.Fatalf("identical report publication = %#v, %v", events, err)
 	}
+	room.repo.endWorkerViewHostSessionLocked(host.HostID, actor.SessionID)
+	live, err = room.repo.DrainLive(observer)
+	if err != nil || len(live) != 1 || live[0].Member == nil || live[0].Member.Member.Worker == nil ||
+		live[0].Member.Member.Worker.ReasonDetail != nil || live[0].Member.Member.Worker.Reason == nil {
+		t.Fatalf("host session end did not clear the detail: %#v, %v", live, err)
+	}
 	second, secondActor := installWorkerHost(t, room)
-	report.State, report.SubState = "stopped", nil
+	report.State, report.SubState, report.Reason, report.ReasonDetail = "stopped", nil, nil, nil
 	report.Limits = []RuntimeLimitWindow{}
 	if err := room.repo.PutWorkerReport(room.ctx, secondActor, second, agent.Member.ID, report); err != nil {
 		t.Fatal(err)
@@ -117,7 +143,7 @@ func TestWorkerReportLatestHostAndCanonicalLiveProjection(t *testing.T) {
 	_ = json.Unmarshal(raw, &wire)
 	var worker map[string]json.RawMessage
 	_ = json.Unmarshal(wire["worker"], &worker)
-	if len(worker) != 13 || string(worker["activity"]) != "null" || string(worker["autocompact"]) != "null" || string(worker["limits"]) != "[]" || string(worker["context"]) != `{"used_tokens":12,"window_tokens":null}` {
+	if len(worker) != 14 || string(worker["reason_detail"]) != "null" || string(worker["activity"]) != "null" || string(worker["autocompact"]) != "null" || string(worker["limits"]) != "[]" || string(worker["context"]) != `{"used_tokens":12,"window_tokens":null}` {
 		t.Fatalf("worker wire = %s", wire["worker"])
 	}
 }

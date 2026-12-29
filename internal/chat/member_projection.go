@@ -114,7 +114,7 @@ func (r *Repository) projectMembersWithLocked(ctx context.Context, database quer
 		member.MailPaused, member.ControlMode = state.paused, state.control
 		member.Worker = workers[member.ID]
 		r.live.mu.Lock()
-		r.live.projectWorkerActivityLocked(member)
+		r.live.projectWorkerLiveDetailsLocked(member)
 		r.live.mu.Unlock()
 	}
 	return nil

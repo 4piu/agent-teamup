@@ -721,6 +721,7 @@
         "state",
         "sub_state",
         "reason",
+        "reason_detail",
         "model",
         "effort",
         "context",
@@ -844,8 +845,17 @@
             "string",
             "null"
           ],
-          "description": "The action prompt in needs_you or the warning after recovery_warning_ms while recovering. Otherwise null.",
+          "description": "Action text when needs_you, a recovery warning, or the last-turn failure line. Otherwise null.",
           "maxLength": 1024
+        },
+        "reason_detail": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "The app’s error text for a failed turn, held only while its reason is current. Null for other reasons."
         },
         "model": {
           "type": [
@@ -960,6 +970,7 @@
         "state",
         "sub_state",
         "reason",
+        "reason_detail",
         "host_id",
         "model",
         "effort",
@@ -1002,6 +1013,15 @@
             "string",
             "null"
           ]
+        },
+        "reason_detail": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "The app’s error text for a failed turn, held only while its reason is current. Null for other reasons."
         },
         "host_id": {
           "$ref": "#/$defs/HostID"
