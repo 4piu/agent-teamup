@@ -83,7 +83,7 @@ test("a reason without detail leaves the card without the info control", async (
 for (const action of ["Tab", "Escape"] as const) {
   test(`the failure detail handles ${action} within the desktop card`, async ({page, request}, info) => {
     test.skip(info.project.name !== "desktop", "Exercises the desktop member popover's nested focus order.");
-    const name = await seed(request, "One diagnostic line");
+    const name = await seed(request, action === "Tab" ? detail : "One diagnostic line");
     await openPaired(page);
     await expectPageConnected(page);
     const card = await openMemberCard(page, personRow(page, name));
@@ -93,9 +93,17 @@ for (const action of ["Tab", "Escape"] as const) {
     await expect(popup).toBeVisible();
     await page.keyboard.press(action);
     if (action === "Tab") {
-      await expect(popup.locator(":focus")).toHaveCount(1);
-      if (await popup.locator(".turn-failure-detail:focus").count()) await page.keyboard.press("Tab");
+      const diagnostic = popup.locator(".turn-failure-detail");
+      await expect(diagnostic).toBeFocused();
+      await page.keyboard.press("PageDown");
+      await expect.poll(() => diagnostic.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+      await page.keyboard.press("Tab");
       await expect(popup.getByRole("button", {name: "Copy", exact: true})).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await expect(diagnostic).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await expect(icon).toBeFocused();
+      await expect(card).toBeVisible();
     } else {
       await expect(popup).toBeHidden();
       await expect(card).toBeVisible();

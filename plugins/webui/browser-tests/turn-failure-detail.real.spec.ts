@@ -103,7 +103,11 @@ test("a real failed Codex turn shows the exact host diagnostic on its member car
     await pairFromTerminalLaunch(page, room.launchURL, () => room.browserOutput);
     await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
     const card = await openMemberCard(page, personRow(page, name));
-    await expect(card.getByText(reason, {exact: false})).toBeVisible();
+    await expect(card.locator(".member-card-reason")).toBeVisible();
+    const shortReason = await card.locator(".member-card-reason").evaluate(element =>
+      Array.from(element.childNodes).filter(node => node.nodeType === Node.TEXT_NODE)
+        .map(node => node.textContent).join("").trim());
+    expect(shortReason).toBe(reason);
     await card.getByRole("button", {name: "Why the turn failed", exact: true}).hover();
     const bubble = page.getByRole("dialog", {name: "Why the turn failed", exact: true});
     await expect(bubble).toBeVisible();
