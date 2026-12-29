@@ -22,9 +22,15 @@ import (
 // claudeStreamRun is one Claude -p run read from --output-format stream-json:
 // the native tool calls the model made, in order, and the final result.
 type claudeStreamRun struct {
-	Tools     []string
-	Result    string
-	SessionID string
+	Tools       []string
+	JoinResults []claudeJoinResult
+	Result      string
+	SessionID   string
+}
+
+type claudeJoinResult struct {
+	ID      string
+	Outcome string
 }
 
 // parseClaudeStream reads Claude's stream-json event lines. A tool call is an
@@ -32,6 +38,7 @@ type claudeStreamRun struct {
 func parseClaudeStream(output []byte) (claudeStreamRun, error) {
 	var run claudeStreamRun
 	sawResult := false
+	joinByID := make(map[string]int)
 	scanner := bufio.NewScanner(bytes.NewReader(output))
 	scanner.Buffer(make([]byte, 64<<10), 8<<20)
 	for scanner.Scan() {
@@ -45,8 +52,12 @@ func parseClaudeStream(output []byte) (claudeStreamRun, error) {
 			SessionID string `json:"session_id"`
 			Message   struct {
 				Content []struct {
-					Type string `json:"type"`
-					Name string `json:"name"`
+					Type      string          `json:"type"`
+					Name      string          `json:"name"`
+					ID        string          `json:"id"`
+					ToolUseID string          `json:"tool_use_id"`
+					IsError   bool            `json:"is_error"`
+					Content   json.RawMessage `json:"content"`
 				} `json:"content"`
 			} `json:"message"`
 		}
@@ -61,7 +72,25 @@ func parseClaudeStream(output []byte) (claudeStreamRun, error) {
 			for _, item := range event.Message.Content {
 				if item.Type == "tool_use" {
 					run.Tools = append(run.Tools, item.Name)
+					if item.Name == "mcp__teamup__join" {
+						if item.ID != "" {
+							joinByID[item.ID] = len(run.JoinResults)
+						}
+						run.JoinResults = append(run.JoinResults, claudeJoinResult{ID: item.ID, Outcome: "tool result missing"})
+					}
 				}
+			}
+		case "user":
+			for _, item := range event.Message.Content {
+				index, joined := joinByID[item.ToolUseID]
+				if item.Type != "tool_result" || !joined {
+					continue
+				}
+				outcome := "ok"
+				if item.IsError {
+					outcome = fmt.Sprintf("error: %s", item.Content)
+				}
+				run.JoinResults[index].Outcome = outcome
 			}
 		case "result":
 			run.Result, sawResult = event.Result, true
