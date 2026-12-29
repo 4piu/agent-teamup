@@ -93,14 +93,6 @@ export interface RuntimeView {
     knownReleases?: PluginReleases;
     knownPlugins?: {plugin_id: string; observed_version?: string}[];
 }
-function validResources(value: ResourceDiagnostics | undefined): ResourceDiagnostics {
-    if (!value || typeof value.measured_at !== "string" || !Array.isArray(value.groups)) throw new Error("The room returned invalid resource diagnostics.");
-    for (const group of value.groups) {
-        if (!group || !["room", "plugin", "worker"].includes(group.kind) || !["measured", "not_running", "unavailable"].includes(group.state)) throw new Error("The room returned invalid resource diagnostics.");
-        if (group.state === "measured" && (!Number.isFinite(group.cpu_percent) || !Number.isSafeInteger(group.memory_bytes))) throw new Error("The room returned invalid resource diagnostics.");
-    }
-    return value;
-}
 /** Plugin administration only. Worker control belongs to WorkerCommands. */
 export class RuntimeController {
     private state: RuntimeView = { open: false, loading: false, loaded: false, plugins: [], pluginPending: {} };
@@ -308,7 +300,14 @@ export class RuntimeController {
         else this.patch({resources: undefined, resourcesError: failureShown(value.reason)});
     }
     private async readResources(): Promise<ResourceDiagnostics> {
-        return validResources(await this.transport.fetchJSON<ResourceDiagnostics>("/api/v1/diagnostics/resources"));
+        const value = await this.transport.fetchJSON<ResourceDiagnostics>("/api/v1/diagnostics/resources");
+        const invalid = () => new Error("The room returned invalid resource diagnostics.");
+        if (!value || typeof value.measured_at !== "string" || !Array.isArray(value.groups)) throw invalid();
+        for (const group of value.groups) {
+            if (!group || !["room", "plugin", "worker"].includes(group.kind) || !["measured", "not_running", "unavailable"].includes(group.state)) throw invalid();
+            if (group.state === "measured" && (!Number.isFinite(group.cpu_percent) || !Number.isSafeInteger(group.memory_bytes))) throw invalid();
+        }
+        return value;
     }
     /**
      * Measures once now and every 30 seconds until released, for a place that shows one worker's resources.

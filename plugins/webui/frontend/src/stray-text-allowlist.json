@@ -400,6 +400,11 @@
     "reason": "diagnostic text of an internal error; the page shows the mapped failure sentence"
   },
   {
+    "file": "runtime.ts",
+    "text": "The room returned invalid resource diagnostics.",
+    "reason": "diagnostic text of an internal error; the page shows the mapped failure sentence"
+  },
+  {
     "file": "state.ts",
     "text": "The room did not provide valid attachment limits.",
     "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
