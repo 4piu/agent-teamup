@@ -33,6 +33,8 @@ type row struct {
 type gate struct{ Key, Value string }
 
 type options struct {
+	Changed    bool
+	State      string
 	Harnesses  []string
 	Candidates []string
 	Tier       string
@@ -67,6 +69,9 @@ func main() {
 		os.Exit(2)
 	}
 	logDir := filepath.Join(root, "build", "live", time.Now().UTC().Format("20060102T150405Z"))
+	if opts.Changed {
+		os.Exit(runChanged(os.Stdout, root, logDir, rows, opts, os.Environ(), goTest, runVersionCommand))
+	}
 	code := run(os.Stdout, root, logDir, rows, opts, os.Environ(), goTest)
 	os.Exit(code)
 }
@@ -84,6 +89,8 @@ func parseOptions(args []string) (options, error) {
 	set := flag.NewFlagSet("live-test", flag.ContinueOnError)
 	set.SetOutput(io.Discard)
 	var candidates, tests multiValue
+	set.BoolVar(&opts.Changed, "changed", false, "check supported harnesses whose versions changed")
+	set.StringVar(&opts.State, "state", "", "version state file for --changed")
 	set.Var(&candidates, "candidate", "experimental harness to include (repeatable)")
 	set.Var(&tests, "test", "run only this exact test name from the selection (repeatable)")
 	set.StringVar(&opts.Tier, "tier", opts.Tier, "smoke or extended (extended includes smoke)")
@@ -104,11 +111,40 @@ func parseOptions(args []string) (options, error) {
 		}
 	}
 	opts.Harnesses, opts.Candidates, opts.Tests = positional, candidates, tests
+	if opts.Changed {
+		if len(positional) > 0 {
+			return options{}, fmt.Errorf("--changed does not accept harness %q", positional[0])
+		}
+		var incompatible string
+		set.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "candidate", "test", "tier", "yes":
+				if incompatible == "" {
+					incompatible = f.Name
+				}
+			}
+		})
+		if incompatible != "" {
+			return options{}, fmt.Errorf("--changed does not accept --%s", incompatible)
+		}
+		if opts.State == "" {
+			return options{}, errors.New("--changed requires --state PATH")
+		}
+		parent := filepath.Dir(opts.State)
+		info, err := os.Stat(parent)
+		if err != nil {
+			return options{}, fmt.Errorf("--state parent: %w", err)
+		}
+		if !info.IsDir() {
+			return options{}, fmt.Errorf("--state parent %q is not a directory", parent)
+		}
+	} else if opts.State != "" {
+		return options{}, errors.New("--state requires --changed")
+	} else if len(opts.Harnesses) == 0 && len(opts.Candidates) == 0 {
+		return options{}, errors.New("name at least one harness or --candidate")
+	}
 	if opts.Tier != "smoke" && opts.Tier != "extended" {
 		return options{}, fmt.Errorf("--tier must be smoke or extended, not %q", opts.Tier)
-	}
-	if len(opts.Harnesses) == 0 && len(opts.Candidates) == 0 {
-		return options{}, errors.New("name at least one harness or --candidate")
 	}
 	if opts.MaxTurns < 0 {
 		return options{}, errors.New("--max-turns must not be negative")
@@ -311,13 +347,22 @@ func run(out io.Writer, root, logDir string, rows []row, opts options, inherited
 		fmt.Fprintln(out, "live-test:", err)
 		return 2
 	}
-	for _, r := range excluded {
-		fmt.Fprintf(out, "excluded  %-10s %s (%s)\n", r.Harness, r.Test, strings.TrimPrefix(r.Status, "excluded:"))
-	}
+	printExcluded(out, excluded)
 	if len(selected) == 0 {
 		fmt.Fprintln(out, "live-test: no runnable rows selected")
 		return 2
 	}
+	_, code := runRows(out, root, logDir, selected, opts, inherited, execute)
+	return code
+}
+
+func printExcluded(out io.Writer, excluded []row) {
+	for _, r := range excluded {
+		fmt.Fprintf(out, "excluded  %-10s %s (%s)\n", r.Harness, r.Test, strings.TrimPrefix(r.Status, "excluded:"))
+	}
+}
+
+func runRows(out io.Writer, root, logDir string, selected []row, opts options, inherited []string, execute execFunc) (failedHarnesses map[string]bool, code int) {
 	turns, faulty := 0, false
 	for _, r := range selected {
 		turns += r.Turns
@@ -360,21 +405,22 @@ func run(out io.Writer, root, logDir string, rows []row, opts options, inherited
 	}
 	if turns > opts.MaxTurns {
 		fmt.Fprintf(out, "live-test: declared turns %d exceed --max-turns %d; refusing\n", turns, opts.MaxTurns)
-		return 2
+		return nil, 2
 	}
 	if faulty && !opts.Yes {
 		fmt.Fprintln(out, "live-test: selection includes fault-injection rows; pass --yes to run them")
-		return 2
+		return nil, 2
 	}
 	if opts.DryRun {
 		fmt.Fprintln(out, "Dry run: nothing executed.")
-		return 0
+		return nil, 0
 	}
 	if err := os.MkdirAll(logDir, 0o700); err != nil {
 		fmt.Fprintln(out, "live-test:", err)
-		return 2
+		return nil, 2
 	}
 	failed := 0
+	failedHarnesses = make(map[string]bool)
 	fmt.Fprintln(out, "Results:")
 	for _, r := range selected {
 		env, _ := rowEnvironment(inherited, r)
@@ -394,6 +440,7 @@ func run(out io.Writer, root, logDir string, rows []row, opts options, inherited
 		}
 		if result != "pass" {
 			failed++
+			failedHarnesses[r.Harness] = true
 		}
 		fmt.Fprintf(out, "  %-6s %-10s %s (%s) %s\n", strings.ToUpper(firstWord(result)), r.Harness, r.Test,
 			time.Since(started).Round(time.Second), logNote)
@@ -403,10 +450,10 @@ func run(out io.Writer, root, logDir string, rows []row, opts options, inherited
 	}
 	if failed > 0 {
 		fmt.Fprintf(out, "%d of %d rows did not pass.\n", failed, len(selected))
-		return 1
+		return failedHarnesses, 1
 	}
 	fmt.Fprintf(out, "All %d rows passed.\n", len(selected))
-	return 0
+	return nil, 0
 }
 
 func firstWord(value string) string {

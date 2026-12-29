@@ -1,0 +1,7 @@
+# Harness names and their version commands (tab-separated).
+claude	claude --version
+codex	codex --version
+opencode	opencode --version
+copilot	copilot --version
+antigravity	agy --version
+amp	amp --version
