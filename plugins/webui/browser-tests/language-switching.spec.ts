@@ -180,7 +180,11 @@ async function openSpanishRoom(page: import("@playwright/test").Page) {
   expect(described).toBeTruthy();
   const help = catalog("es")["room.setting.display_name.help"];
   expect(help, "Spanish Room name help exists in the catalog").toBeDefined();
-  await expect(page.locator(`#${described}`).locator(":scope > p").first()).toHaveText(help);
+  await tip.focus();
+  const helpParagraph = page.locator(`#${described}`).locator(":scope > p").first();
+  await expect(helpParagraph).toBeVisible();
+  await expect(helpParagraph).toHaveText(help);
+  await tip.press("Escape");
   return {settings, row};
 }
 

@@ -208,8 +208,12 @@ test("the composer grows to 40% of the viewport and preserves a manual resize", 
   await input.fill("one\ntwo\nthree\nfour");
   await expect.poll(height).toBeGreaterThan(original + 20);
   await input.fill(Array(100).fill("A long draft line").join("\n"));
-  await expect.poll(height, {timeout: 1000}).toBeGreaterThan(page.viewportSize()!.height * .35);
-  await expect.poll(height).toBeLessThanOrEqual(Math.round(page.viewportSize()!.height * .4) + 2);
+  const viewportHeight = page.viewportSize()!.height;
+  await expect(async () => {
+    const measuredHeight = await height();
+    expect(measuredHeight).toBeGreaterThan(viewportHeight * .35);
+    expect(measuredHeight).toBeLessThanOrEqual(Math.round(viewportHeight * .4) + 2);
+  }).toPass({timeout: 1000});
   expect(await input.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
   await input.fill("");
   await expect.poll(height).toBeLessThanOrEqual(original + 2);
