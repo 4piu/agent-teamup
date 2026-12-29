@@ -56,33 +56,3 @@ it("the live roster admits a failure detail only as null or 1 to 2,000 code poin
   expect([null, "x", "x".repeat(2000), "😀".repeat(2000)].map(validReasonDetail)).toEqual([true, true, true, true]);
   expect([undefined, "", "x".repeat(2001), "😀".repeat(2001), {text: "x"}, 5, ["x"]].map(validReasonDetail)).toEqual([false, false, false, false, false, false, false]);
 });
-
-it("Shift+Tab from the bubble's first control stays on the card's icon, with the avatar card open", async () => {
-  const {MemberCardPopover} = await import("./member-card");
-  const {ProjectStore} = await import("./project");
-  Element.prototype.scrollIntoView = () => {};
-  window.matchMedia ??= ((query: string) => ({matches: false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined, onchange: null, dispatchEvent: () => false})) as never;
-  const bob = {...member({reason_detail: "Needs a key."}), kind: "agent"} as Member;
-  const view = {snapshot: {members: [bob], caller: {role: "operator", member_id: "mem_op"}}, live: {members: [bob]}};
-  const workerView = {hosts: [{host_id: "svc_host", adapters: []}], hostsLoaded: true, commands: {}, latest: {}, openCommands: [], results: {}, commandHints: {}};
-  const controller = {current: () => view, subscribe: () => () => undefined, member: async () => bob, project: new ProjectStore(),
-    workers: {current: () => workerView, subscribe: () => () => undefined},
-    runtime: {current: () => ({}), subscribe: () => () => undefined, watchResources: () => () => undefined}} as never;
-  const anchor = document.body.appendChild(document.createElement("button"));
-  anchor.textContent = "avatar";
-  await act(async () => root.render(<MemberCardPopover member={bob} controller={controller} anchor={{current: anchor}} open onClose={() => {}}/>));
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
-  const tip = document.querySelector<HTMLButtonElement>('button[aria-label="Why the turn failed"]')!;
-  if (tip.getAttribute("aria-expanded") !== "true") await act(async () => tip.click());
-  const key = (target: Element, shiftKey: boolean) => target.dispatchEvent(new KeyboardEvent("keydown", {key: "Tab", shiftKey, bubbles: true, cancelable: true}));
-  await act(async () => { key(tip, false); });
-  expect(document.activeElement?.className).toBe("turn-failure-detail");
-  await act(async () => { key(document.activeElement!, false); });
-  expect(document.activeElement?.getAttribute("aria-label")).toBe("Copy");
-  await act(async () => { key(document.activeElement!, true); });
-  console.log('CONTROLS0', document.querySelector('.member-card-content')?.querySelector('button:not(:disabled), a[href], input:not(:disabled), [tabindex="0"]')?.getAttribute('aria-label'));
-  await act(async () => { key(document.activeElement!, true); });
-  expect(document.activeElement).toBe(tip);
-  expect(document.activeElement).not.toBe(anchor);
-  anchor.remove();
-});

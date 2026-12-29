@@ -16,13 +16,13 @@ beforeAll(()=>{
 });
 let cleanup=()=>{};
 afterEach(()=>{cleanup();cleanup=()=>{};vi.restoreAllMocks();vi.useRealTimers();});
-async function mount(withAvatar=false,onMessage=()=>{}){
+async function mount(withAvatar=false,onMessage=()=>{},shown:Member=member){
  const controller=new RoomController({fetchJSON:async(path:string)=>path==='/api/v1/hosts'?{hosts:[host]}:{items:[],has_more:false},later:()=>0,cancelLater:()=>{}} as unknown as RoomTransport);
- const room={...controller.current(),snapshot:{caller:{role:'operator',member_id:'human'},members:[member]} as RoomSnapshot};
+ const room={...controller.current(),snapshot:{caller:{role:'operator',member_id:'human'},members:[shown]} as RoomSnapshot};
  vi.spyOn(controller,'current').mockReturnValue(room);
  await controller.workers.refreshHosts();
  const element=document.createElement('div'),root=createRoot(element);document.body.append(element);
- function Row(){const rowRef=useRef<HTMLLIElement>(null);return <li ref={rowRef} className="person">{withAvatar?<MemberAvatar member={member} controller={controller}/>:<button className="member-avatar-button">Avatar</button>}<span className="row-text">Ada</span><MemberMenu member={member} controller={controller} room={room} rowRef={rowRef} onMessage={onMessage} onRemove={()=>{}}/></li>;}
+ function Row(){const rowRef=useRef<HTMLLIElement>(null);return <li ref={rowRef} className="person">{withAvatar?<MemberAvatar member={shown} controller={controller}/>:<button className="member-avatar-button">Avatar</button>}<span className="row-text">Ada</span><MemberMenu member={member} controller={controller} room={room} rowRef={rowRef} onMessage={onMessage} onRemove={()=>{}}/></li>;}
  cleanup=()=>{act(()=>root.unmount());element.remove();controller.stop();};
  await act(async()=>root.render(<Row/>));
  return {element,avatar:element.querySelector<HTMLButtonElement>('.member-avatar-button')!,trigger:element.querySelector<HTMLButtonElement>('.member-actions button')!};
@@ -65,6 +65,22 @@ it('ArrowDown enters card and Escape closes with avatar focused',async()=>{
  expect(document.activeElement?.getAttribute('aria-label')).toBe('Model: Not reported');
  await act(async()=>document.activeElement!.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})));
  expect(document.activeElement).toBe(avatar);expect(avatar.getAttribute('aria-expanded')).toBe('false');
+});
+it('Shift+Tab walking back through the failure bubble ends on its icon, with the avatar card and the bubble both open',async()=>{
+ const failed={...member,worker:{...(member as {worker:object}).worker,reason:"Codex's last turn failed.",reason_detail:'Sign in needs a hardware key.'}} as unknown as Member;
+ const {avatar}=await mount(true,()=>{},failed);const matches=avatar.matches.bind(avatar);vi.spyOn(avatar,'matches').mockImplementation(selector=>selector===':focus-visible'?true:matches(selector));
+ await act(async()=>avatar.focus());
+ expect(avatar.getAttribute('aria-expanded')).toBe('true');
+ const icon=document.querySelector<HTMLButtonElement>('button[aria-label="Why the turn failed"]')!;
+ await act(async()=>icon.focus());
+ expect(icon.getAttribute('aria-expanded')).toBe('true');
+ const tab=(shiftKey:boolean)=>act(async()=>{document.activeElement!.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',shiftKey,bubbles:true,cancelable:true}));});
+ await tab(false);expect(document.activeElement?.className).toBe('turn-failure-detail');
+ await tab(false);expect(document.activeElement?.getAttribute('aria-label')).toBe('Copy');
+ await tab(true);expect(document.activeElement?.className).toBe('turn-failure-detail');
+ await tab(true);
+ expect(document.activeElement).toBe(icon);
+ expect(icon.getAttribute('aria-expanded')).toBe('true');expect(avatar.getAttribute('aria-expanded')).toBe('true');
 });
 it('a card dialog returns focus without reopening card, and next keyboard focus opens it',async()=>{
  const {avatar}=await mount(true);const matches=avatar.matches.bind(avatar);vi.spyOn(avatar,'matches').mockImplementation(selector=>selector===':focus-visible'?true:matches(selector));
