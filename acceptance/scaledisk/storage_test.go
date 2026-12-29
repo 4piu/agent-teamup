@@ -155,7 +155,13 @@ func TestStorageRoute(t *testing.T) {
 	var parts map[string]struct {
 		Bytes *int64 `json:"bytes"`
 	}
-	if err := json.Unmarshal(raw["parts"], &parts); err != nil || len(parts) != 5 || parts["attachments"].Bytes == nil || *parts["attachments"].Bytes != want {
+	err := json.Unmarshal(raw["parts"], &parts)
+	for _, name := range []string{"database", "attachments", "logs", "programs", "other"} {
+		if _, ok := parts[name]; !ok {
+			err = fmt.Errorf("missing part %q", name)
+		}
+	}
+	if err != nil || len(parts) != 5 || parts["attachments"].Bytes == nil || *parts["attachments"].Bytes != want {
 		t.Errorf("parts: %v %s; want database, attachments, logs, programs and other, with attachments %d bytes", err, raw["parts"], want)
 	}
 	// An agent session is refused with the shared envelope.
