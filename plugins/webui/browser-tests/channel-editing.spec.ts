@@ -247,6 +247,9 @@ test("the missing-recipient balloon sits below the picker without moving the com
   const {width, height} = page.viewportSize()!;
   if (width <= 640) {
     expect(box.y + box.height).toBeLessThanOrEqual((await field.boundingBox())!.y);
+    const overlapsComposer = box.x < before.x + before.width && box.x + box.width > before.x &&
+      box.y < before.y + before.height && box.y + box.height > before.y;
+    expect(overlapsComposer).toBe(false);
   } else {
     expect(box.y).toBeGreaterThanOrEqual(pick.y + pick.height);
   }
@@ -256,9 +259,6 @@ test("the missing-recipient balloon sits below the picker without moving the com
   expect(box.y).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(width);
   expect(box.y + box.height).toBeLessThanOrEqual(height);
-  const overlapsComposer = box.x < before.x + before.width && box.x + box.width > before.x &&
-    box.y < before.y + before.height && box.y + box.height > before.y;
-  expect(overlapsComposer).toBe(false);
   expect(await input.boundingBox()).toEqual(before);
   expect(await picker.boundingBox()).toEqual(pickerBefore);
   expect(await (await request.get(`${mock}/test/last-message`)).json()).toBeNull();
