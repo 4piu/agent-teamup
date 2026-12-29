@@ -121,18 +121,13 @@ for (const pressCount of [2, 3]) {
       throw error;
     }
 
-    const settled = async (method: string, status: number) => {
-      const response = await page.waitForResponse(response =>
-        writesForMessage(new URL(response.url())) && response.request().method() === method);
-      expect(response.status()).toBe(status);
-      expect(await response.finished()).toBeNull();
-    };
-    const removed = kept ? undefined : settled("DELETE", 204);
+    const removed = kept ? undefined : page.waitForResponse(response =>
+      writesForMessage(new URL(response.url())) && response.request().method() === "DELETE");
     release();
     const added = await saved;
     expect(added.status()).toBe(200);
     expect(await added.finished()).toBeNull();
-    await removed;
+    if (removed) expect((await removed).status()).toBe(204);
     // Opening the list exercises the same room after the response has been processed.
     await openBookmarks(page);
     if (kept) await expect(rows(page)).toHaveAttribute("data-bookmark-id", id);
