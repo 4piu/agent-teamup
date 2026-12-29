@@ -108,7 +108,7 @@ export function MemberAvatar({member, controller}: {member: Member; controller: 
           onOpenChange={(next, details) => { if (!next && !pressIsOnOtherTrigger(details?.event?.target, member.id)) machine.outside(); }}>
           <div id={id} className="member-card-content" data-member-id={member.id}
             onKeyDown={event=>{
-              if(event.key!=="Tab")return;
+              if(event.key!=="Tab"||event.defaultPrevented)return; // a key an info bubble in the card already handled is not the card's
               const controls=[...event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], input:not(:disabled), [tabindex='0']")];
               if(event.shiftKey && document.activeElement===controls[0]){event.preventDefault();anchor?.focus();}
               else if(!event.shiftKey && document.activeElement===controls.at(-1) && anchor){const next=nextStop(anchor);if(next){event.preventDefault();next.focus();machine.outside();}}
