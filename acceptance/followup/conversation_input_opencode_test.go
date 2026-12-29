@@ -152,11 +152,19 @@ func TestConversationInputManagedOpenCode(t *testing.T) {
 	}
 
 	// Plain text is one prompt to this worker's session, with exactly the typed text, once per key.
-	if res := send("oc-plain-1", "typed hello opencode"); res.Status != http.StatusOK || !ciJSONEqual(string(res.Body), `{"outcome":"sent","reply":null}`) {
-		t.Fatalf("plain text answers sent: %d %s", res.Status, res.Body)
+	plainRes := send("oc-plain-1", "typed hello opencode")
+	if plainRes.Status != http.StatusOK || !ciJSONEqual(string(plainRes.Body), `{"outcome":"sent","reply":null}`) {
+		t.Fatalf("plain text answers sent: %d %s", plainRes.Status, plainRes.Body)
 	}
 	r.f.waitFor(30*time.Second, func() bool { return len(writes(promptPath)) == 1 }, "the app to get the typed text")
-	send("oc-plain-1", "typed hello opencode")
+	beforeReplay := allWrites()
+	if replay := send("oc-plain-1", "typed hello opencode"); replay.Status != plainRes.Status || !ciJSONEqual(string(replay.Body), string(plainRes.Body)) {
+		t.Errorf("the replay answers the same: %d %s vs %d %s", replay.Status, replay.Body, plainRes.Status, plainRes.Body)
+	}
+	time.Sleep(time.Second)
+	if afterReplay := allWrites(); afterReplay != beforeReplay {
+		t.Errorf("a replay writes nothing to the app: %d writes became %d", beforeReplay, afterReplay)
+	}
 	r.f.waitFor(30*time.Second, func() bool { return ended() == 2 }, "the typed text's turn to end")
 	r.waitIdle(m, 60*time.Second)
 	if prompts := writes(promptPath); len(prompts) != 1 || prompts[0]["text"] != "typed hello opencode" {

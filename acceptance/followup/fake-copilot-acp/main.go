@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -177,6 +178,28 @@ func main() {
 					update(session, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": s}})
 				}
 				switch {
+				case strings.HasPrefix(typed, "/usage") && fileExists(filepath.Join(dir, "stall-log")):
+					// A command whose turn log can't be read: the session's log is a pipe nobody
+					// writes, so opening it blocks. The turn itself ends after the delay in stall-log.
+					text("Usage Info\n\n")
+					text("ID: " + session)
+					if raw, err := os.ReadFile(filepath.Join(dir, "stall-log")); err == nil {
+						if d, err := time.ParseDuration(strings.TrimSpace(string(raw))); err == nil {
+							time.Sleep(d)
+						}
+					}
+					home := os.Getenv("COPILOT_HOME")
+					if home == "" {
+						home = filepath.Join(os.Getenv("HOME"), ".copilot")
+					}
+					log := filepath.Join(home, "session-state", session, "events.jsonl")
+					_ = os.MkdirAll(filepath.Dir(log), 0o700)
+					_ = os.Remove(log)
+					if err := syscall.Mkfifo(log, 0o600); err != nil {
+						emit(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32603, "message": "fake: " + err.Error()}})
+						break
+					}
+					finish("end_turn")
 				case strings.HasPrefix(typed, "/session") || strings.HasPrefix(typed, "/usage"):
 					// A local command: the answer streams as chunks, then the prompt ends; no history.
 					text("Session Info\n\n")
@@ -219,4 +242,9 @@ func main() {
 		}
 	}
 	wg.Wait()
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }
