@@ -1295,18 +1295,28 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 .runtime-group-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .runtime-group-heading h3 { margin: 0; }
 .diagnostics > section.diagnostics-plugins { margin-block-start: 0; }
-.diagnostics-resources { display: grid; gap: var(--space-3); margin-block-start: 0; }
-.diagnostics-resources h3, .diagnostics-resources h4, .diagnostics-resources p { margin: 0; }
-.diagnostics-resources h4 { margin-block-start: var(--space-2); font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: 600; }
+.runtime-plugin-list { margin-top: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; container-type: inline-size; }
+.runtime-plugin-list .diagnostics-resources > summary.ui-details-summary { grid-template-columns: auto auto minmax(0, 1fr); }
+.runtime-plugin-list .diagnostics-resources > summary > strong { color: var(--foreground); font-weight: 650; }
+.resources-summary { color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.resources-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); margin-block-start: var(--space-3); }
+@container (min-width: 640px) {
+  .resources-body:has(.resources-disk-list) { grid-template-columns: minmax(0, 15rem) minmax(0, 1fr); gap: var(--space-2) var(--space-8); }
+}
+.resources-body h4 { margin: 0 0 var(--space-1); color: var(--muted-foreground); font-size: var(--text-xs); line-height: var(--leading-xs); font-weight: 600; }
 .resources-table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); line-height: var(--leading-sm); }
-.resources-table th, .resources-table td { padding: var(--space-2); border-bottom: 1px solid var(--border); text-align: start; vertical-align: top; font-weight: 400; overflow-wrap: anywhere; }
-.resources-table thead th { color: var(--muted-foreground); font-weight: 500; }
-.resources-table .resources-number { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; overflow-wrap: normal; }
-.resources-disk { max-width: 24rem; }
-.resources-total th, .resources-total td { font-weight: 650; border-bottom: 0; }
-.resources-worker th { padding-inline-start: var(--space-4); }
-.resources-note { color: var(--muted-foreground); font-size: var(--text-xs); line-height: var(--leading-xs); }
-.runtime-plugin-list { margin-top: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
+.resources-table th, .resources-table td { padding-block: var(--space-0_5); text-align: start; vertical-align: top; font-weight: 400; overflow-wrap: anywhere; }
+.resources-table th:first-child { padding-inline-end: var(--space-2); }
+.resources-table thead th { color: var(--muted-foreground); font-size: var(--text-xs); line-height: var(--leading-xs); }
+.resources-table .resources-number { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.resources-table .resources-unmeasured { color: var(--muted-foreground); }
+.resources-disk .resources-unmeasured { white-space: normal; }
+.resources-processes th:first-child { width: 100%; }
+.resources-processes .resources-number { padding-inline-start: var(--space-2); }
+.resources-total th, .resources-total td { font-weight: 650; border-top: 1px solid var(--border); padding-block-start: var(--space-1); }
+.resources-table .resources-worker th { padding-inline-start: var(--space-4); }
+.resources-disk [title], .resources-processes th[title] { text-decoration: underline dotted; cursor: help; }
+.resources-note { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); color: var(--muted-foreground); font-size: var(--text-xs); line-height: var(--leading-xs); }
 .runtime-plugin-list > .runtime-card { margin: 0; padding: var(--space-3) var(--space-4); border: 0; border-bottom: 1px solid var(--border); border-radius: 0; }
 .runtime-plugin-list > .runtime-card:last-child { border-bottom: 0; }
 .runtime-card > .ui-details-summary, .runtime-card > details > .ui-details-summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }

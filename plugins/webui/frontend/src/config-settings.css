@@ -68,7 +68,7 @@
   padding: var(--space-3) var(--space-4);
 }
 .settings-body :is(.plugin-row, .runtime-card) { border: 0; margin: 0; }
-.settings-body :is(.plugin-row + .plugin-row, .runtime-card + .runtime-card) {
+.settings-body .plugin-row + .plugin-row {
   border-top: 1px solid var(--border);
   border-radius: 0;
 }
@@ -77,9 +77,6 @@
   font-weight: 600;
 }
 .settings-body .diagnostics > section > h3 { margin: 0 0 var(--space-2); }
-.settings-body .diagnostics .runtime-card { border-inline: 1px solid var(--border); border-radius: 0; }
-.settings-body .diagnostics .runtime-card:first-of-type { border-top: 1px solid var(--border); border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
-.settings-body .diagnostics .runtime-card:last-of-type { border-bottom: 1px solid var(--border); border-end-start-radius: var(--radius-lg); border-end-end-radius: var(--radius-lg); }
 .settings-body :is(.plugin-row > div > strong, .runtime-card > summary, .runtime-card dt) { font-weight: 400; }
 /* in Settings the fixed header sits flush at the tab line (the body's top padding is pulled back over it), so rows never show above it. */
 .settings-body .attachment-list-sentinel { margin-top: calc(var(--space-4) * -1); }

@@ -6,14 +6,11 @@ import {ConfigSettingsStore} from "./config-settings";
 import {RuntimeController, type ResourceDiagnostics, type ResourceGroup} from "./runtime";
 import {RuntimeSections} from "./runtime-ui";
 import {cpuText} from "./resource-format";
-import {renderToStaticMarkup} from "react-dom/server";
-import {MemberCardBody} from "./member-runtime";
-import {useWorkerResources} from "./resources-ui";
-import {workerResourcesText} from "./resource-format";
+import {BoundMemberCard} from "./member-runtime";
 import {HTTPError} from "./transport";
 import {serverTextFn} from "./failure";
-import type {RoomController, RoomTransport} from "./state";
-import type {RoomView} from "./types";
+import {RoomController, type RoomTransport} from "./state";
+import type {Member, RoomView} from "./types";
 
 let root: Root, host: HTMLDivElement;
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
@@ -43,7 +40,9 @@ function setup(groups: ResourceGroup[], plugins = [plugin("teamup.webui", "Web")
 }
 const room: ResourceGroup = {kind: "room", state: "measured", cpu_percent: 3.14, memory_bytes: 50 * 1024 ** 2, processes: 1};
 const rowsOf = (table: Element) => [...table.querySelectorAll("tbody tr")].map(row => [...row.children].map(cell => cell.textContent));
-const shown = () => host.querySelector(".diagnostics-resources")!;
+const shown = () => host.querySelector<HTMLDetailsElement>(".diagnostics-resources")!;
+const summary = () => shown().querySelector(".resources-summary")!;
+const openResources = () => { shown().open = true; };
 
 it("formats CPU with one decimal below ten, whole above, and <0.1% for a tiny value", () => {
   expect([0, 0.04, 0.1, 2.34, 9.96, 10, 45.5, 100].map(cpuText)).toEqual(["0.0%", "<0.1%", "0.1%", "2.3%", "10.0%", "10%", "46%", "100%"]);
@@ -55,7 +54,9 @@ it("shows Disk with Total last and Processes with workers right after Agent mana
     worker("mem_b", "not_running"), worker("mem_c", "unavailable", {reason: "no such process"})]);
   await act(async () => root.render(<RuntimeSections controller={s.controller} part="diagnostics"/>));
   const section = shown();
-  expect(section.querySelector("h3")?.textContent).toBe("Resources");
+  expect(section.querySelector("summary strong")?.textContent).toBe("Resources");
+  expect(section.open).toBe(false);
+  openResources();
   expect([...section.querySelectorAll("h4")].map(h => h.textContent)).toEqual(["Disk", "Processes"]);
   const [disk, processes] = [...section.querySelectorAll("table")];
   expect(rowsOf(disk)).toEqual([["Messages database", "2 KB"], ["Attachments", "3 MB"], ["Logs", "1 KB"], ["Programs", "couldn't measure"], ["Other", "1 KB"], ["Total", "couldn't measure"]]);
@@ -66,10 +67,12 @@ it("shows Disk with Total last and Processes with workers right after Agent mana
   expect(byName["Room server"]).toEqual(["3.1%", "50 MB"]);
   expect(byName["Web UI"]).toEqual(["<0.1%", "1 MB"]);
   expect(byName["Agent manager"]).toEqual(["12%", "2 MB"]);
-  expect(byName["Acme tool"]).toEqual(["not running", "not running"]);
-  expect(byName["Carol the Go Dev"]).toEqual(["not running", "not running"]);
-  expect(byName["Gary the Go Dev"]).toEqual(["couldn't measure", "couldn't measure"]);
-  expect([...processes.querySelectorAll("tbody tr")].find(row => row.textContent?.startsWith("Gary"))?.getAttribute("title")).toBe("no such process");
+  expect(byName["Acme tool"]).toEqual(["not running"]);
+  expect(byName["Carol the Go Dev"]).toEqual(["not running"]);
+  expect(byName["Gary the Go Dev"]).toEqual(["couldn't measure"]);
+  const gary = [...processes.querySelectorAll("tbody tr")].find(row => row.textContent?.startsWith("Gary"))!;
+  expect(gary.querySelector("th")?.getAttribute("title")).toBe("no such process");
+  expect(gary.querySelector("td")?.colSpan).toBe(2);
   expect([...processes.querySelectorAll("tbody tr")].filter(row => row.classList.contains("resources-worker"))).toHaveLength(3);
   expect(section.textContent).toContain("Agents you run yourself aren't included.");
   expect(section.textContent).toContain("Measured ");
@@ -82,12 +85,17 @@ it("sums Total when every part measured, and places workers last without an Agen
   expect(rowsOf(disk).at(-1)).toEqual(["Total", "3 MB"]);
   expect(rowsOf(processes).map(row => row[0])).toEqual(["Room server", "Bob the Go Dev"]);
 });
-it("sits between the attachment notice and the Plugins heading", async () => {
-  const s = setup([room]);
+it("lists Resources last after the plugin cards and summarizes only measured groups", async () => {
+  const s = setup([{...room, cpu_percent: 0.4, memory_bytes: 62 * 1024 ** 2},
+    worker("mem_a", "measured", {cpu_percent: 3.1, memory_bytes: 412 * 1024 ** 2}),
+    worker("mem_b", "not_running"), worker("mem_c", "unavailable", {reason: "no such process"})]);
   await act(async () => root.render(<RuntimeSections controller={s.controller} part="diagnostics"/>));
-  const kids = [...host.querySelector(".diagnostics")!.children].map(child => child.className);
-  expect(kids.indexOf("diagnostics-resources")).toBeGreaterThanOrEqual(0);
-  expect(kids.indexOf("diagnostics-resources")).toBeLessThan(kids.indexOf("diagnostics-plugins"));
+  const cards = host.querySelectorAll(".diagnostics-plugins .runtime-plugin-list > .runtime-card");
+  expect(cards).toHaveLength(4);
+  expect(cards[3]).toBe(shown());
+  const expected = "Disk couldn't measure · CPU 3.5% · Memory 474 MB · 1 couldn't be measured";
+  expect(summary().textContent).toBe(expected);
+  expect(summary().getAttribute("title")).toBe(expected);
 });
 it("reads resources with each read while Diagnostics shows, and not on Plugins or after it closes", async () => {
   const s = setup([room]);
@@ -101,7 +109,6 @@ it("reads resources with each read while Diagnostics shows, and not on Plugins o
   await act(async () => s.runtime.refresh());
   expect(reads()).toBe(3);
   await act(async () => root.render(<RuntimeSections controller={s.controller} part="plugins"/>));
-  expect(s.timers.every(run => { return true; })).toBe(true);
   await act(async () => s.runtime.refresh());
   expect(reads()).toBe(3);
 });
@@ -121,6 +128,8 @@ it("a failed resources read shows the shared failure text while Disk still shows
   s.setFail(true);
   await act(async () => s.runtime.refresh());
   const section = shown();
+  expect(summary().textContent).toBe("Disk couldn't measure · CPU couldn't measure · Memory couldn't measure");
+  openResources();
   expect(section.textContent).toContain(serverTextFn());
   expect(section.textContent).not.toContain("private ps detail");
   expect(section.querySelector(".resources-disk")).not.toBeNull();
@@ -130,6 +139,18 @@ it("a failed resources read shows the shared failure text while Disk still shows
   expect(shown().querySelector(".resources-processes")).not.toBeNull();
   expect(shown().textContent).not.toContain(serverTextFn());
 });
+it("shows process totals while the first storage read is pending", async () => {
+  const s = setup([room]);
+  let finish!: (value: unknown) => void;
+  const original = s.fetchJSON.getMockImplementation()!;
+  s.fetchJSON.mockImplementation(path => path === "/api/v1/diagnostics/storage"
+    ? new Promise(resolve => { finish = resolve; }) : original(path));
+  await act(async () => root.render(<RuntimeSections controller={s.controller} part="diagnostics"/>));
+  expect(summary().textContent).toBe("Disk measuring… · CPU 3.1% · Memory 50 MB");
+  await act(async () => finish({attachments_bytes: 3 * 1024 ** 2, attachments_warn_bytes: 5 * 1024 ** 3, parts}));
+  expect(summary().textContent).toBe("Disk couldn't measure · CPU 3.1% · Memory 50 MB");
+});
+
 it("treats storage without its five parts as a failed storage read", async () => {
   const s = setup([room]);
   s.setParts({database: {bytes: 1}});
@@ -138,50 +159,74 @@ it("treats storage without its five parts as a failed storage read", async () =>
   expect(s.runtime.current().storageError).toBeDefined();
 });
 
-function Probe({runtime, id, active = true}: {runtime: RuntimeController; id: string; active?: boolean}) {
-  const group = useWorkerResources(runtime, id, active);
-  return <p id="probe">{group ? workerResourcesText(group.cpu_percent!, group.memory_bytes!) : "hidden"}</p>;
+const managedMember = {
+  id: "mem_a", kind: "agent", display_name: "Bob", control_mode: "managed", membership: "active",
+  presence: "online", runtime: null, mail_paused: true,
+  worker: {state: "running", sub_state: "busy", autocompact: null, limits: [], adapter: "codex-app-server"},
+} as unknown as Member;
+const fact = () => [...host.querySelectorAll(".member-facts dt")].find(label => label.textContent === "Resources")?.nextElementSibling;
+function cardController(runtime: RuntimeController, role = "operator") {
+  const controller = new RoomController({cancelLater: () => {}} as unknown as RoomTransport);
+  Object.assign(controller, {runtime});
+  const view = {...controller.current(), snapshot: {caller: {role}, members: [managedMember]}} as RoomView;
+  vi.spyOn(controller, "current").mockReturnValue(view);
+  return controller;
 }
-const probe = () => host.querySelector("#probe")!.textContent;
-it("the member card fact reads `CPU <n>% · <size>` and only appears with a value", () => {
-  expect(workerResourcesText(12.4, 2 * 1024 ** 2)).toBe("CPU 12% · 2 MB");
-  const member = {id: "mem_a", kind: "agent", display_name: "Bob", control_mode: "managed", membership: "active", presence: "online", runtime: null, worker: null} as never;
-  const withFact = renderToStaticMarkup(<MemberCardBody member={member} resources="CPU 12% · 2 MB"/>);
-  expect(withFact).toContain("Resources");
-  expect(withFact).toContain("CPU 12% · 2 MB");
-  expect(renderToStaticMarkup(<MemberCardBody member={member}/>)).not.toContain("Resources");
+it("reserves the Resources row for a running worker's operator and removes it as soon as the worker stops", async () => {
+  const s = setup([]);
+  s.fetchJSON.mockImplementation(() => new Promise(() => {}));
+  const operator = cardController(s.runtime);
+  const stopped = {...managedMember, worker: {...managedMember.worker!, state: "stopped" as const}};
+  await act(async () => root.render(<BoundMemberCard member={stopped} controller={operator}/>));
+  expect(fact()).toBeUndefined();
+  await act(async () => root.render(<BoundMemberCard member={managedMember} controller={operator}/>));
+  expect(fact()?.textContent).toBe("measuring…");
+  expect(fact()?.parentElement?.nextElementSibling?.querySelector("dt")?.textContent).toBe("Delivery");
+  await act(async () => root.render(<BoundMemberCard member={stopped} controller={operator}/>));
+  expect(fact()).toBeUndefined();
+  await act(async () => root.render(<BoundMemberCard member={managedMember} controller={cardController(s.runtime, "member")}/>));
+  expect(fact()).toBeUndefined();
 });
-it("a worker's fact shows while measured, hides for not_running, unavailable or a failed read, and stops when closed", async () => {
-  const s = setup([room, worker("mem_a", "measured", {cpu_percent: 12.4, memory_bytes: 2 * 1024 ** 2, processes: 1}), worker("mem_b", "not_running"), worker("mem_c", "unavailable", {reason: "x"})]);
-  const reads = () => s.fetchJSON.mock.calls.filter(([path]) => path === "/api/v1/diagnostics/resources").length;
-  await act(async () => root.render(<Probe runtime={s.runtime} id="mem_a"/>));
-  expect(probe()).toBe("CPU 12% · 2 MB");
-  expect(reads()).toBe(1);
+it("fills the same worker fact with figures or an explanation as the answers change", async () => {
+  const groups = [worker("mem_a", "measured", {cpu_percent: 3.1, memory_bytes: 412 * 1024 ** 2})];
+  const s = setup(groups);
+  const controller = cardController(s.runtime);
+  await act(async () => root.render(<BoundMemberCard member={managedMember} controller={controller}/>));
+  const row = fact();
+  expect(row?.textContent).toBe("CPU 3.1% · 412 MB");
+  groups[0] = worker("mem_a", "unavailable", {reason: "no such process"});
   await act(async () => s.timers.shift()!());
-  expect(reads()).toBe(2);
-  for (const id of ["mem_b", "mem_c", "mem_missing"]) {
-    await act(async () => root.render(<Probe runtime={s.runtime} id={id}/>));
-    expect(probe()).toBe("hidden");
-  }
-  await act(async () => root.render(<Probe runtime={s.runtime} id="mem_a"/>));
-  expect(probe()).toBe("CPU 12% · 2 MB");
+  expect(fact()).toBe(row);
+  expect(row?.textContent).toBe("couldn't measure");
+  expect(row?.getAttribute("title")).toBe("no such process");
+  groups[0] = worker("mem_a", "not_running");
+  await act(async () => s.timers.shift()!());
+  expect(row?.textContent).toBe("measuring…");
+  expect(row?.getAttribute("title")).toBeNull();
+  groups.length = 0;
+  await act(async () => s.timers.shift()!());
+  expect(row?.getAttribute("title")).toBe(serverTextFn());
   s.setFail(true);
-  await act(async () => s.timers.pop()!());
-  expect(probe()).toBe("hidden");
-  s.setFail(false);
-  const before = reads();
-  await act(async () => root.render(<Probe runtime={s.runtime} id="mem_a" active={false}/>));
-  expect(probe()).toBe("hidden");
-  expect(reads()).toBe(before);
+  await act(async () => s.timers.shift()!());
+  expect(row?.textContent).toBe("couldn't measure");
+  expect(row?.getAttribute("title")).toBe(serverTextFn());
+  await act(async () => root.render(null));
+  expect(fact()).toBeUndefined();
+  expect(s.timers).toHaveLength(1);
+  const reads = s.fetchJSON.mock.calls.length;
+  await act(async () => s.timers.shift()!());
+  expect(s.fetchJSON.mock.calls).toHaveLength(reads);
 });
 it("an answer arriving after the card closed is dropped", async () => {
-  const s = setup([room, worker("mem_a", "measured", {cpu_percent: 1, memory_bytes: 1024, processes: 1})]);
-  let finish!: (value: unknown) => void;
-  s.fetchJSON.mockImplementation(async () => new Promise(resolve => { finish = resolve; }));
-  await act(async () => root.render(<Probe runtime={s.runtime} id="mem_a"/>));
-  await act(async () => root.render(<Probe runtime={s.runtime} id="mem_a" active={false}/>));
-  await act(async () => finish({measured_at: "2026-12-29T10:42:00Z", sample_ms: 500, groups: [worker("mem_a", "measured", {cpu_percent: 1, memory_bytes: 1024, processes: 1})]}));
-  expect(probe()).toBe("hidden");
+  const s = setup([]);
+  const finishes: Array<(value: unknown) => void> = [];
+  s.fetchJSON.mockImplementation(() => new Promise(resolve => finishes.push(resolve)));
+  const controller = cardController(s.runtime);
+  await act(async () => root.render(<BoundMemberCard member={managedMember} controller={controller}/>));
+  await act(async () => root.render(null));
+  await act(async () => root.render(<BoundMemberCard member={managedMember} controller={controller}/>));
+  await act(async () => finishes[0]({measured_at: "2026-12-29T10:42:00Z", sample_ms: 500, groups: [worker("mem_a", "measured", {cpu_percent: 1, memory_bytes: 1024})]}));
+  expect(fact()?.textContent).toBe("measuring…");
 });
 it("a held process sample does not hold up Disk, the attachment notice or the storage cadence", async () => {
   const s = setup([room]);
@@ -189,6 +234,8 @@ it("a held process sample does not hold up Disk, the attachment notice or the st
   const original = s.fetchJSON.getMockImplementation()!;
   s.fetchJSON.mockImplementation(async path => path === "/api/v1/diagnostics/resources" ? new Promise(resolve => { finish = resolve; }) : original(path));
   await act(async () => root.render(<RuntimeSections controller={s.controller} part="diagnostics"/>));
+  expect(summary().textContent).toBe("measuring…");
+  openResources();
   expect(shown().querySelector(".resources-disk")).not.toBeNull();
   expect(s.runtime.current().loading).toBe(false);
   expect(s.timers).toHaveLength(1);
@@ -197,12 +244,15 @@ it("a held process sample does not hold up Disk, the attachment notice or the st
   expect(storageReads()).toBe(2);
   await act(async () => finish({measured_at: "2026-12-29T10:42:00Z", sample_ms: 500, groups: [room]}));
   expect(shown().querySelector(".resources-processes")).not.toBeNull();
+  expect(shown().open).toBe(true);
 });
 it("a storage part carrying both forms is a failed storage read and Processes still render", async () => {
   const s = setup([room]);
   s.setParts({...parts, database: {bytes: "invalid", error: "read failed"}});
   await act(async () => root.render(<RuntimeSections controller={s.controller} part="diagnostics"/>));
   expect(s.runtime.current().storageError).toBeDefined();
+  expect(summary().textContent).toContain("Disk couldn't measure");
+  expect(shown().querySelector(".resources-disk")).toBeNull();
   expect(shown().querySelector(".resources-processes")).not.toBeNull();
 });
 it("worker names follow the live roster", async () => {
@@ -232,5 +282,7 @@ it.each([
   await act(async () => root.render(<RuntimeSections controller={s.controller} part="diagnostics"/>));
   expect(s.runtime.current().storage).toBeUndefined();
   expect(s.runtime.current().storageError).toBeDefined();
+  expect(summary().textContent).toContain("Disk couldn't measure");
+  expect(shown().querySelector(".resources-disk")).toBeNull();
   expect(shown().querySelector(".resources-processes")).not.toBeNull();
 });

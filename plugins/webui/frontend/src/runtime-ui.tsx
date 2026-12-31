@@ -12,7 +12,7 @@ import {Alert, Badge, Button, Dialog, InfoTip, Input, Select, Tab, Tabs, Truncat
 import {formatTime} from "./time-format";
 import {failureShown} from "./failure";
 import {attachmentBytes} from "./bytes";
-import {ResourcesSection} from "./resources-ui";
+import {ResourcesCard} from "./resources-ui";
 import {Presence} from "./presence";
 import {PluginSettingsForm} from "./plugin-settings";
 import type {ConfigDocument} from "./config-settings";
@@ -125,8 +125,17 @@ export function RuntimeSections({controller, part}: {controller: RoomController;
       : runtime.storage && runtime.storage.attachments_bytes > runtime.storage.attachments_warn_bytes
         && <Alert tone="warning" title={t("runtime.attachmentsUse", {size: attachmentBytes(runtime.storage.attachments_bytes)})} className="storage-notice" />}
     {runtime.error && <Alert tone="error" title={say(runtime.error)} onDismiss={() => controller.runtime.dismissError()} dismissLabel={t("runtime.dismissError")} />}
-    <ResourcesSection storage={runtime.storage} resources={runtime.resources} error={runtime.resourcesError} plugins={runtime.plugins} members={room.live?.members ?? snapshot.members} pluginName={pluginName} />
-    <section className="diagnostics-plugins" aria-labelledby="plugins-heading"><div className="runtime-group-heading"><h3 id="plugins-heading">{t("runtime.plugins")}</h3><Button variant="outline" size="sm" disabled={runtime.loading} onClick={()=>void controller.runtime.refresh()}>{t("runtime.refresh")}</Button></div><div className="runtime-plugin-list">{runtime.plugins.map(plugin=><PluginCard key={plugin.plugin_id} plugin={plugin} runtime={runtime} controller={controller} membersAvailable={room.connection==="connected"&&!room.error}/>)}</div></section>
+    <section className="diagnostics-plugins" aria-labelledby="plugins-heading">
+      <div className="runtime-group-heading">
+        <h3 id="plugins-heading">{t("runtime.plugins")}</h3>
+        <Button variant="outline" size="sm" disabled={runtime.loading} onClick={()=>void controller.runtime.refresh()}>{t("runtime.refresh")}</Button>
+      </div>
+      <div className="runtime-plugin-list">
+        {runtime.plugins.map(plugin => <PluginCard key={plugin.plugin_id} plugin={plugin} runtime={runtime} controller={controller} membersAvailable={room.connection === "connected" && !room.error}/>)}
+        <ResourcesCard storage={runtime.storage} storageError={runtime.storageError} resources={runtime.resources} error={runtime.resourcesError}
+          plugins={runtime.plugins} members={room.live?.members ?? snapshot.members} pluginName={pluginName}/>
+      </div>
+    </section>
   </div>;
 }
 

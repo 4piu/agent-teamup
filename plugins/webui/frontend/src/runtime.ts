@@ -122,7 +122,10 @@ export class RuntimeController {
         return () => {
             if (released) return;
             released = true;
-            if (storage) this.storageHolders--;
+            if (storage && --this.storageHolders === 0) {
+                ++this.resourceRequest;
+                this.patch({storage: undefined, storageError: undefined, resources: undefined, resourcesError: undefined});
+            }
             if (--this.holders === 0) this.close();
         };
     }
@@ -251,7 +254,7 @@ export class RuntimeController {
         if (!this.state.open || this.stopped) return;
         const generation = this.generation, request = ++this.request;
         const readStorage = this.storageHolders > 0;
-        this.patch({ loading: true, error: undefined, storageError: undefined });
+        this.patch({ loading: true, error: undefined });
         // The process sample takes a moment; its answer lands on its own and never holds up the rest.
         if (readStorage) void this.refreshResources(generation);
         const [plugins, storage] = await Promise.allSettled([
@@ -266,7 +269,7 @@ export class RuntimeController {
             next.loaded = true;
         } else next.error = failureShown(plugins.reason);
         if (readStorage && this.storageHolders > 0) {
-            if (storage.status === "fulfilled") next.storage = storage.value;
+            if (storage.status === "fulfilled") { next.storage = storage.value; next.storageError = undefined; }
             else { next.storage = undefined; next.storageError = failureShown(storage.reason); }
         }
         this.patch(next);
@@ -293,10 +296,9 @@ export class RuntimeController {
     }
     private async refreshResources(generation: number) {
         const request = ++this.resourceRequest;
-        this.patch({resourcesError: undefined});
         const [value] = await Promise.allSettled([this.readResources()]);
         if (generation !== this.generation || request !== this.resourceRequest || this.stopped || this.storageHolders === 0) return;
-        if (value.status === "fulfilled") this.patch({resources: value.value});
+        if (value.status === "fulfilled") this.patch({resources: value.value, resourcesError: undefined});
         else this.patch({resources: undefined, resourcesError: failureShown(value.reason)});
     }
     private async readResources(): Promise<ResourceDiagnostics> {
@@ -311,17 +313,19 @@ export class RuntimeController {
     }
     /**
      * Measures once now and every 30 seconds until released, for a place that shows one worker's resources.
-     * Each answer goes to `onRead`; a failed read gives undefined, and an answer after release is dropped.
+     * Each answer goes to `onRead`. A failed read gives the shared failure text; an answer after release is dropped.
      */
-    watchResources(onRead: (resources: ResourceDiagnostics | undefined) => void) {
+    watchResources(onRead: (resources: ResourceDiagnostics | undefined, error?: Text) => void) {
         if (this.stopped) return () => {};
         let live = true, timer: number | undefined;
         const read = async () => {
             timer = undefined;
-            let value: ResourceDiagnostics | undefined;
-            try { value = await this.readResources(); } catch { value = undefined; }
             if (!live || this.stopped) return;
-            onRead(value);
+            let value: ResourceDiagnostics | undefined;
+            let error: Text | undefined;
+            try { value = await this.readResources(); } catch (cause) { if (live && !this.stopped) error = failureShown(cause); }
+            if (!live || this.stopped) return;
+            onRead(value, error);
             timer = this.transport.later(() => void read(), resourceInterval);
         };
         void read();
