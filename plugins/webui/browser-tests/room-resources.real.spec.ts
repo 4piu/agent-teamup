@@ -4,13 +4,14 @@ import {readFileSync} from "node:fs";
 import {fileURLToPath} from "node:url";
 import AxeBuilder from "./axe";
 import {boundsFindings} from "./bounds";
-import {expect, test, type Page} from "./csp-test";
+import {expect, test, type Locator, type Page} from "./csp-test";
 import {closeMemberCard} from "./member-card-helpers";
 import {openSettings} from "./phone-controls";
 import {WorkerBrowserRoom} from "./worker-card-states-real-fixture";
 
 const plugin = fileURLToPath(new URL("../", import.meta.url));
 const resourcesURL = (url: URL) => url.pathname.endsWith("/api/v1/diagnostics/resources");
+const storageURL = (url: URL) => url.pathname.endsWith("/api/v1/diagnostics/storage");
 const scanTags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 let room: WorkerBrowserRoom;
 
@@ -29,9 +30,19 @@ function observeReads(page: Page) {
   return reads;
 }
 
+async function openResources(settings: Locator) {
+  const resources = settings.locator(".runtime-plugin-list > details:last-child");
+  await expect(resources.locator("summary").getByText("Resources", {exact: true})).toBeVisible();
+  await expect(resources).toHaveJSProperty("open", false);
+  await resources.locator("summary").click();
+  await expect(resources).toHaveJSProperty("open", true);
+  return resources;
+}
+
 for (const width of [1440, 900, 390]) {
   for (const colorScheme of ["light", "dark"] as const) {
-    test(`Diagnostics resources at ${width}px in ${colorScheme}`, async ({page}) => {
+    test(`Diagnostics resources at ${width}px in ${colorScheme}`, async ({page}, info) => {
+      test.skip((width === 390) !== (info.project.name === "phone"));
       await page.setViewportSize({width, height: width === 390 ? 844 : 900});
       await page.emulateMedia({colorScheme});
       await room.load(page);
@@ -40,15 +51,21 @@ for (const width of [1440, 900, 390]) {
       const settings = page.getByRole("dialog", {name: "Settings", exact: true});
       await settings.getByRole("tab", {name: "Diagnostics", exact: true}).click();
       const panel = settings.getByRole("tabpanel");
-      const disk = panel.getByRole("table", {name: "Disk", exact: true});
+      const resources = await openResources(settings);
+      const disk = resources.getByRole("table", {name: "Disk", exact: true});
       await expect(disk.getByRole("rowheader")).toHaveText(["Messages database", "Attachments", "Logs", "Programs", "Other", "Total"]);
-      const processes = panel.getByRole("table", {name: "Processes", exact: true});
+      const processes = resources.getByRole("table", {name: "Processes", exact: true});
       await expect(processes.getByRole("columnheader")).toHaveText(["Name", "CPU", "Memory"]);
       const server = processes.getByRole("row").filter({hasText: "Room server"});
       await expect(server.getByRole("cell").first()).toHaveText(/^(?:<0\.1|\d+(?:\.\d+)?)%$/);
       await expect(panel.getByText(/^Measured /)).toBeVisible();
       await expect.poll(() => panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-      expect(await boundsFindings(page, "Diagnostics resources", '[aria-labelledby="resources-heading"]')).toEqual([]);
+      const name = server.getByRole("rowheader");
+      const figures = server.getByRole("cell");
+      await expect(name).toHaveCSS("white-space", "normal");
+      await expect(figures.nth(0)).toHaveCSS("white-space", "nowrap");
+      await expect(figures.nth(1)).toHaveCSS("white-space", "nowrap");
+      expect(await boundsFindings(page, "Diagnostics resources", ".diagnostics-resources")).toEqual([]);
       expect((await new AxeBuilder({page}).withTags(scanTags).analyze()).violations).toEqual([]);
     });
   }
@@ -70,17 +87,30 @@ test("Diagnostics keeps its disk reads independent of process sampling", async (
   });
   try {
     await settings.getByRole("tab", {name: "Diagnostics", exact: true}).click();
-    const disk = settings.getByRole("table", {name: "Disk", exact: true});
-    const processes = settings.getByRole("table", {name: "Processes", exact: true});
+    const resources = await openResources(settings);
+    const disk = resources.getByRole("table", {name: "Disk", exact: true});
+    const processes = resources.getByRole("table", {name: "Processes", exact: true});
     await expect(disk).toBeVisible();
     await expect.poll(() => intercepted).toBe(1);
     await expect(processes).toHaveCount(0);
+    await expect(resources.locator(".resources-summary")).toHaveText("measuring…");
+    expect(reads).toHaveLength(1);
+    const viewport = page.viewportSize()!;
+    await page.setViewportSize({...viewport, height: 440});
+    const scroll = settings.locator(".settings-body");
+    const savedScroll = await scroll.evaluate(el => {
+      el.scrollTop = Math.min(100, el.scrollHeight - el.clientHeight);
+      return el.scrollTop;
+    });
+    expect(savedScroll).toBeGreaterThan(0);
     const nextStorage = page.waitForResponse(response => (
-      new URL(response.url()).pathname.endsWith("/api/v1/diagnostics/storage") && response.ok()
+      storageURL(new URL(response.url())) && response.ok()
     ));
     await page.clock.fastForward(30_000);
     await nextStorage;
     await expect(processes).toBeVisible();
+    await expect(resources).toHaveJSProperty("open", true);
+    await expect(scroll).toHaveJSProperty("scrollTop", savedScroll);
     expect(reads).toHaveLength(2);
     const firstSample = page.waitForResponse(response => resourcesURL(new URL(response.url())));
     releaseFirstSample();
@@ -91,7 +121,6 @@ test("Diagnostics keeps its disk reads independent of process sampling", async (
       json: {error: {code: "resources_unavailable", message: "Couldn't measure processes: fixture failure.", details: {}}},
     }));
     await settings.getByRole("button", {name: "Refresh runtime", exact: true}).click();
-    const resources = settings.getByRole("region", {name: "Resources", exact: true});
     await expect(resources.getByRole("alert")).toHaveText("Something went wrong. Try again.");
     await expect(processes).toHaveCount(0);
     await expect(disk).toBeVisible();
@@ -99,14 +128,31 @@ test("Diagnostics keeps its disk reads independent of process sampling", async (
     await settings.getByRole("tab", {name: "General", exact: true}).click();
     await page.clock.fastForward(60_000);
     expect(reads).toHaveLength(3);
+    await settings.getByRole("tab", {name: "Diagnostics", exact: true}).click();
+    const reopened = settings.locator(".diagnostics-resources");
+    await expect(reopened).toHaveJSProperty("open", false);
+    await expect(reopened.getByRole("table", {name: "Disk", exact: true})).toHaveCount(0);
   } finally {
     releaseFirstSample();
   }
 });
 
-test("managed worker resources follow measurement and stop refreshing when its card closes", async ({page}) => {
-  const running = await room.create("Measured worker");
-  const stopped = await room.create("Stopped worker");
+for (const width of [1440, 900, 390]) {
+  for (const colorScheme of ["light", "dark"] as const) {
+    test(`managed worker resources stay in place at ${width}px in ${colorScheme}`, async ({page}, info) => {
+      test.skip((width === 390) !== (info.project.name === "phone"));
+      await page.setViewportSize({width, height: width === 390 ? 844 : 900});
+      await page.emulateMedia({colorScheme});
+      await checkWorkerResources(page, `${width} ${colorScheme}`);
+    });
+  }
+}
+
+async function checkWorkerResources(page: Page, label: string) {
+  const workerName = `Measured worker ${label}`;
+  const stoppedName = `Stopped worker ${label}`;
+  const running = await room.create(workerName);
+  const stopped = await room.create(stoppedName);
   const app: ChildProcess = spawn("sleep", ["120"], {stdio: "ignore"});
   const exited = once(app, "exit");
   try {
@@ -115,13 +161,36 @@ test("managed worker resources follow measurement and stop refreshing when its c
     const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
     const started = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
     await room.report(running.member_id, {app_process: {pid, started}});
+    await room.command(running.member_id, "pause");
     await room.report(stopped.member_id, {state: "stopped", sub_state: null});
     await page.clock.install();
     await room.load(page);
     const reads = observeReads(page);
-    const card = await room.card(page, "Measured worker");
+    let releaseMeasurement!: () => void;
+    const held = new Promise<void>(resolve => { releaseMeasurement = resolve; });
+    await page.route(resourcesURL, async route => {
+      await held;
+      await route.continue();
+    }, {times: 1});
+    const card = await room.card(page, workerName);
     const fact = card.locator(".fact").filter({has: page.getByText("Resources", {exact: true})});
+    const delivery = card.locator(".fact").filter({has: page.getByText("Delivery", {exact: true})});
+    const geometry = async () => ({
+      height: (await card.boundingBox())!.height,
+      deliveryTop: (await delivery.boundingBox())!.y,
+    });
+    let before;
+    try {
+      await expect(fact.locator("dd")).toHaveText("measuring…");
+      await expect(delivery).toContainText("Paused");
+      before = await geometry();
+      await new Promise(resolve => setTimeout(resolve, 1500));
+    } finally {
+      releaseMeasurement();
+    }
     await expect(fact).toContainText(/CPU (?:<0\.1|\d+(?:\.\d+)?)% · /);
+    expect(await geometry()).toEqual(before);
+    await expect.poll(() => card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     expect(await boundsFindings(page, "Managed worker card", ".member-card, .member-sheet")).toEqual([]);
     expect((await new AxeBuilder({page}).withTags(scanTags).analyze()).violations).toEqual([]);
     await page.clock.fastForward(30_000);
@@ -130,7 +199,7 @@ test("managed worker resources follow measurement and stop refreshing when its c
     await page.clock.fastForward(60_000);
     expect(reads).toHaveLength(2);
     const stoppedRead = page.waitForResponse(response => resourcesURL(new URL(response.url())));
-    const stoppedCard = await room.card(page, "Stopped worker");
+    const stoppedCard = await room.card(page, stoppedName);
     const diagnostics = await (await stoppedRead).json();
     expect(diagnostics.groups).toContainEqual({kind: "worker", member_id: stopped.member_id, state: "not_running"});
     await expect(stoppedCard.getByText("Resources", {exact: true})).toHaveCount(0);
@@ -138,4 +207,4 @@ test("managed worker resources follow measurement and stop refreshing when its c
     app.kill("SIGTERM");
     await exited;
   }
-});
+}
