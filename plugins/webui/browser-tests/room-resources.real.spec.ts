@@ -221,12 +221,18 @@ async function checkWorkerResources(page: Page, label: string) {
     const delivery = card.locator(".fact").filter({has: page.getByText("Delivery", {exact: true})});
     const geometry = async () => ({
       height: (await card.boundingBox())!.height,
-      deliveryTop: (await delivery.boundingBox())!.y,
+      deliveryTop: (await delivery.locator("dt").boundingBox())!.y,
     });
     let before;
     try {
       await expect(fact.locator("dd")).toHaveText("measuring…");
       await expect(delivery).toContainText("Paused");
+      await expect(delivery.locator("dt")).toBeVisible();
+      await card.evaluate(async node => {
+        for (let el: Element | null = node; el; el = el.parentElement) {
+          await Promise.allSettled(el.getAnimations().map(animation => animation.finished));
+        }
+      });
       before = await geometry();
       await new Promise(resolve => setTimeout(resolve, 1500));
     } finally {
