@@ -45,6 +45,11 @@ for (const width of [1440, 900, 390]) {
       test.skip((width === 390) !== (info.project.name === "phone"));
       await page.setViewportSize({width, height: width === 390 ? 844 : 900});
       await page.emulateMedia({colorScheme});
+      const workerName = `MeasuredWorker${colorScheme}${"UnbrokenName".repeat(5)}`;
+      if (width === 390) {
+        const worker = await room.create(workerName);
+        await room.report(worker.member_id, {app_process: {pid: process.pid, started: processStart(process.pid)}});
+      }
       await room.load(page);
       if (width === 390) await page.keyboard.press("Escape");
       await openSettings(page);
@@ -65,6 +70,27 @@ for (const width of [1440, 900, 390]) {
       await expect(name).toHaveCSS("white-space", "normal");
       await expect(figures.nth(0)).toHaveCSS("white-space", "nowrap");
       await expect(figures.nth(1)).toHaveCSS("white-space", "nowrap");
+      if (width === 390) {
+        const worker = processes.getByRole("row").filter({hasText: workerName});
+        await expect(worker.getByRole("cell").first()).toHaveText(/^(?:<0\.1|\d+(?:\.\d+)?)%$/);
+        const geometry = await worker.evaluate(row => {
+          const card = row.closest(".diagnostics-resources")!.getBoundingClientRect();
+          const rectangles = (cell: Element) => {
+            const range = document.createRange();
+            range.selectNodeContents(cell);
+            return Array.from(range.getClientRects()).filter(rect => rect.width && rect.height);
+          };
+          const cells = Array.from(row.querySelectorAll("td"), rectangles);
+          return {
+            nameLines: new Set(rectangles(row.querySelector("th")!).map(rect => rect.top)).size,
+            figureLines: cells.map(rects => new Set(rects.map(rect => rect.top)).size),
+            figuresInside: cells.flat().every(rect => rect.left >= card.left && rect.right <= card.right),
+          };
+        });
+        expect(geometry.nameLines).toBeGreaterThan(1);
+        expect(geometry.figureLines).toEqual([1, 1]);
+        expect(geometry.figuresInside).toBe(true);
+      }
       expect(await boundsFindings(page, "Diagnostics resources", ".diagnostics-resources")).toEqual([]);
       expect((await new AxeBuilder({page}).withTags(scanTags).analyze()).violations).toEqual([]);
     });
@@ -116,6 +142,21 @@ test("Diagnostics keeps its disk reads independent of process sampling", async (
     releaseFirstSample();
     await firstSample;
     await page.unroute(resourcesURL);
+    const serverCPU = processes.getByRole("row").filter({hasText: "Room server"}).getByRole("cell").first();
+    await expect(serverCPU).toHaveText(/%$/);
+    const refreshedCPU = await serverCPU.textContent() === "42.7%" ? 43.7 : 42.7;
+    await page.route(resourcesURL, async route => {
+      const response = await route.fetch();
+      const sample = await response.json();
+      const groups = sample.groups.map((group: {kind: string}) =>
+        group.kind === "room" ? {...group, cpu_percent: refreshedCPU} : group);
+      await route.fulfill({response, json: {...sample, groups}});
+    }, {times: 1});
+    await page.clock.fastForward(30_000);
+    await expect(serverCPU).toHaveText(`${refreshedCPU}%`);
+    await expect(resources).toHaveJSProperty("open", true);
+    await expect(scroll).toHaveJSProperty("scrollTop", savedScroll);
+    expect(reads).toHaveLength(3);
     await page.route(resourcesURL, route => route.fulfill({
       status: 500,
       json: {error: {code: "resources_unavailable", message: "Couldn't measure processes: fixture failure.", details: {}}},
@@ -124,10 +165,10 @@ test("Diagnostics keeps its disk reads independent of process sampling", async (
     await expect(resources.getByRole("alert")).toHaveText("Something went wrong. Try again.");
     await expect(processes).toHaveCount(0);
     await expect(disk).toBeVisible();
-    expect(reads).toHaveLength(3);
+    expect(reads).toHaveLength(4);
     await settings.getByRole("tab", {name: "General", exact: true}).click();
     await page.clock.fastForward(60_000);
-    expect(reads).toHaveLength(3);
+    expect(reads).toHaveLength(4);
     await settings.getByRole("tab", {name: "Diagnostics", exact: true}).click();
     const reopened = settings.locator(".diagnostics-resources");
     await expect(reopened).toHaveJSProperty("open", false);
@@ -148,6 +189,11 @@ for (const width of [1440, 900, 390]) {
   }
 }
 
+function processStart(pid: number) {
+  const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+  return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+}
+
 async function checkWorkerResources(page: Page, label: string) {
   const workerName = `Measured worker ${label}`;
   const stoppedName = `Stopped worker ${label}`;
@@ -158,9 +204,7 @@ async function checkWorkerResources(page: Page, label: string) {
   try {
     await once(app, "spawn");
     const pid = app.pid!;
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-    const started = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
-    await room.report(running.member_id, {app_process: {pid, started}});
+    await room.report(running.member_id, {app_process: {pid, started: processStart(pid)}});
     await room.command(running.member_id, "pause");
     await room.report(stopped.member_id, {state: "stopped", sub_state: null});
     await page.clock.install();
