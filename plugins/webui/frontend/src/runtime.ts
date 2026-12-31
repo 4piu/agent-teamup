@@ -257,9 +257,9 @@ export class RuntimeController {
         this.patch({ loading: true, error: undefined });
         // The process sample takes a moment; its answer lands on its own and never holds up the rest.
         if (readStorage) void this.refreshResources(generation);
-        const [plugins, storage] = await Promise.allSettled([
+        const [plugins] = await Promise.allSettled([
             this.transport.fetchJSON<{plugins: PluginStatus[]}>("/api/v1/plugins"),
-            readStorage ? this.readStorage() : Promise.resolve(undefined)
+            readStorage ? this.refreshStorage(generation, request) : undefined
         ]);
         if (generation !== this.generation || request !== this.request || this.stopped) return;
         const next: Partial<RuntimeView> = {loading: false};
@@ -268,11 +268,13 @@ export class RuntimeController {
             next.knownPlugins = plugins.value.plugins;
             next.loaded = true;
         } else next.error = failureShown(plugins.reason);
-        if (readStorage && this.storageHolders > 0) {
-            if (storage.status === "fulfilled") { next.storage = storage.value; next.storageError = undefined; }
-            else { next.storage = undefined; next.storageError = failureShown(storage.reason); }
-        }
         this.patch(next);
+    }
+    private async refreshStorage(generation: number, request: number) {
+        const [storage] = await Promise.allSettled([this.readStorage()]);
+        if (generation !== this.generation || request !== this.request || this.stopped || this.storageHolders === 0) return;
+        if (storage.status === "fulfilled") this.patch({storage: storage.value, storageError: undefined});
+        else this.patch({storage: undefined, storageError: failureShown(storage.reason)});
     }
     private async readStorage(): Promise<StorageDiagnostics> {
         const value = await this.transport.fetchJSON<StorageDiagnostics>("/api/v1/diagnostics/storage");

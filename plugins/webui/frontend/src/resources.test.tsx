@@ -151,6 +151,21 @@ it("shows process totals while the first storage read is pending", async () => {
   expect(summary().textContent).toBe("Disk couldn't measure · CPU 3.1% · Memory 50 MB");
 });
 
+it("shows completed Disk totals while the Plugins read is still pending", async () => {
+  const s = setup([room]);
+  s.setParts({...parts, programs: {bytes: 1024}});
+  const original = s.fetchJSON.getMockImplementation()!;
+  let finishPlugins!: () => void;
+  s.fetchJSON.mockImplementation(path => path === "/api/v1/plugins"
+    ? new Promise(resolve => { finishPlugins = () => resolve(original(path)); }) : original(path));
+  await act(async () => root.render(<RuntimeSections controller={s.controller} part="diagnostics"/>));
+  expect(s.runtime.current().loading).toBe(true);
+  expect(summary().textContent).toBe("Disk 3 MB · CPU 3.1% · Memory 50 MB");
+  await act(async () => finishPlugins());
+  expect(s.runtime.current().loading).toBe(false);
+  expect(summary().textContent).toBe("Disk 3 MB · CPU 3.1% · Memory 50 MB");
+});
+
 it("treats storage without its five parts as a failed storage read", async () => {
   const s = setup([room]);
   s.setParts({database: {bytes: 1}});
