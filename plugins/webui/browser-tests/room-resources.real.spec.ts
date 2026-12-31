@@ -45,54 +45,63 @@ for (const width of [1440, 900, 390]) {
       test.skip((width === 390) !== (info.project.name === "phone"));
       await page.setViewportSize({width, height: width === 390 ? 844 : 900});
       await page.emulateMedia({colorScheme});
-      const workerName = `${colorScheme}${"WideWorker".repeat(5)}`;
-      if (width === 390) {
-        const worker = await room.create(workerName);
-        await room.report(worker.member_id, {app_process: {pid: process.pid, started: processStart(process.pid)}});
+      const app = width === 390 ? spawn("sleep", ["120"], {stdio: "ignore"}) : undefined;
+      const exited = app && once(app, "exit");
+      try {
+        const workerName = `${colorScheme}${"WideWorker".repeat(5)}`;
+        if (width === 390) {
+          await once(app!, "spawn");
+          const worker = await room.create(workerName);
+          const pid = app!.pid!;
+          await room.report(worker.member_id, {app_process: {pid, started: processStart(pid)}});
+        }
+        await room.load(page);
+        if (width === 390) await page.keyboard.press("Escape");
+        await openSettings(page);
+        const settings = page.getByRole("dialog", {name: "Settings", exact: true});
+        await settings.getByRole("tab", {name: "Diagnostics", exact: true}).click();
+        const panel = settings.getByRole("tabpanel");
+        const resources = await openResources(settings);
+        const disk = resources.getByRole("table", {name: "Disk", exact: true});
+        await expect(disk.getByRole("rowheader")).toHaveText(["Messages database", "Attachments", "Logs", "Programs", "Other", "Total"]);
+        const processes = resources.getByRole("table", {name: "Processes", exact: true});
+        await expect(processes.getByRole("columnheader")).toHaveText(["Name", "CPU", "Memory"]);
+        const server = processes.getByRole("row").filter({hasText: "Room server"});
+        await expect(server.getByRole("cell").first()).toHaveText(/^(?:<0\.1|\d+(?:\.\d+)?)%$/);
+        await expect(panel.getByText(/^Measured /)).toBeVisible();
+        await expect.poll(() => panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+        const name = server.getByRole("rowheader");
+        const figures = server.getByRole("cell");
+        await expect(name).toHaveCSS("white-space", "normal");
+        await expect(figures.nth(0)).toHaveCSS("white-space", "nowrap");
+        await expect(figures.nth(1)).toHaveCSS("white-space", "nowrap");
+        if (width === 390) {
+          const worker = processes.getByRole("row").filter({hasText: workerName});
+          await expect(worker.getByRole("cell").first()).toHaveText(/^(?:<0\.1|\d+(?:\.\d+)?)%$/);
+          const geometry = await worker.evaluate(row => {
+            const card = row.closest(".diagnostics-resources")!.getBoundingClientRect();
+            const rectangles = (cell: Element) => {
+              const range = document.createRange();
+              range.selectNodeContents(cell);
+              return Array.from(range.getClientRects()).filter(rect => rect.width && rect.height);
+            };
+            const cells = Array.from(row.querySelectorAll("td"), rectangles);
+            return {
+              nameLines: new Set(rectangles(row.querySelector("th")!).map(rect => rect.top)).size,
+              figureLines: cells.map(rects => new Set(rects.map(rect => rect.top)).size),
+              figuresInside: cells.flat().every(rect => rect.left >= card.left && rect.right <= card.right),
+            };
+          });
+          expect(geometry.nameLines).toBeGreaterThan(1);
+          expect(geometry.figureLines).toEqual([1, 1]);
+          expect(geometry.figuresInside).toBe(true);
+        }
+        expect(await boundsFindings(page, "Diagnostics resources", ".diagnostics-resources")).toEqual([]);
+        expect((await new AxeBuilder({page}).withTags(scanTags).analyze()).violations).toEqual([]);
+      } finally {
+        app?.kill("SIGTERM");
+        await exited;
       }
-      await room.load(page);
-      if (width === 390) await page.keyboard.press("Escape");
-      await openSettings(page);
-      const settings = page.getByRole("dialog", {name: "Settings", exact: true});
-      await settings.getByRole("tab", {name: "Diagnostics", exact: true}).click();
-      const panel = settings.getByRole("tabpanel");
-      const resources = await openResources(settings);
-      const disk = resources.getByRole("table", {name: "Disk", exact: true});
-      await expect(disk.getByRole("rowheader")).toHaveText(["Messages database", "Attachments", "Logs", "Programs", "Other", "Total"]);
-      const processes = resources.getByRole("table", {name: "Processes", exact: true});
-      await expect(processes.getByRole("columnheader")).toHaveText(["Name", "CPU", "Memory"]);
-      const server = processes.getByRole("row").filter({hasText: "Room server"});
-      await expect(server.getByRole("cell").first()).toHaveText(/^(?:<0\.1|\d+(?:\.\d+)?)%$/);
-      await expect(panel.getByText(/^Measured /)).toBeVisible();
-      await expect.poll(() => panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-      const name = server.getByRole("rowheader");
-      const figures = server.getByRole("cell");
-      await expect(name).toHaveCSS("white-space", "normal");
-      await expect(figures.nth(0)).toHaveCSS("white-space", "nowrap");
-      await expect(figures.nth(1)).toHaveCSS("white-space", "nowrap");
-      if (width === 390) {
-        const worker = processes.getByRole("row").filter({hasText: workerName});
-        await expect(worker.getByRole("cell").first()).toHaveText(/^(?:<0\.1|\d+(?:\.\d+)?)%$/);
-        const geometry = await worker.evaluate(row => {
-          const card = row.closest(".diagnostics-resources")!.getBoundingClientRect();
-          const rectangles = (cell: Element) => {
-            const range = document.createRange();
-            range.selectNodeContents(cell);
-            return Array.from(range.getClientRects()).filter(rect => rect.width && rect.height);
-          };
-          const cells = Array.from(row.querySelectorAll("td"), rectangles);
-          return {
-            nameLines: new Set(rectangles(row.querySelector("th")!).map(rect => rect.top)).size,
-            figureLines: cells.map(rects => new Set(rects.map(rect => rect.top)).size),
-            figuresInside: cells.flat().every(rect => rect.left >= card.left && rect.right <= card.right),
-          };
-        });
-        expect(geometry.nameLines).toBeGreaterThan(1);
-        expect(geometry.figureLines).toEqual([1, 1]);
-        expect(geometry.figuresInside).toBe(true);
-      }
-      expect(await boundsFindings(page, "Diagnostics resources", ".diagnostics-resources")).toEqual([]);
-      expect((await new AxeBuilder({page}).withTags(scanTags).analyze()).violations).toEqual([]);
     });
   }
 }
