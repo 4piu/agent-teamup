@@ -1297,7 +1297,6 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 .diagnostics > section.diagnostics-plugins { margin-block-start: 0; }
 .runtime-plugin-list { margin-top: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; container-type: inline-size; }
 .runtime-plugin-list .diagnostics-resources > summary.ui-details-summary { grid-template-columns: auto auto minmax(0, 1fr); }
-.runtime-plugin-list .diagnostics-resources > summary > strong { color: var(--foreground); font-weight: 650; }
 .resources-summary { color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .resources-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); margin-block-start: var(--space-3); }
 @container (min-width: 640px) {
