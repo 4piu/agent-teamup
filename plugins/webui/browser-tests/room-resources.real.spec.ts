@@ -45,7 +45,7 @@ for (const width of [1440, 900, 390]) {
       test.skip((width === 390) !== (info.project.name === "phone"));
       await page.setViewportSize({width, height: width === 390 ? 844 : 900});
       await page.emulateMedia({colorScheme});
-      const workerName = `MeasuredWorker${colorScheme}${"UnbrokenName".repeat(5)}`;
+      const workerName = `${colorScheme}${"WideWorker".repeat(5)}`;
       if (width === 390) {
         const worker = await room.create(workerName);
         await room.report(worker.member_id, {app_process: {pid: process.pid, started: processStart(process.pid)}});
@@ -144,7 +144,7 @@ test("Diagnostics keeps its disk reads independent of process sampling", async (
     await page.unroute(resourcesURL);
     const serverCPU = processes.getByRole("row").filter({hasText: "Room server"}).getByRole("cell").first();
     await expect(serverCPU).toHaveText(/%$/);
-    const refreshedCPU = await serverCPU.textContent() === "42.7%" ? 43.7 : 42.7;
+    const refreshedCPU = await serverCPU.textContent() === "4.7%" ? 5.7 : 4.7;
     await page.route(resourcesURL, async route => {
       const response = await route.fetch();
       const sample = await response.json();
