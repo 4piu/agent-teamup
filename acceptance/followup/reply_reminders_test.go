@@ -690,13 +690,10 @@ func execRetry(t *testing.T, db *sql.DB, stmt string) {
 	t.Fatalf("SETUP_FAILURE: %v", err)
 }
 
-// Migration 0042 and a populated older store (not the live room). The product
-// has no upgrade code: a store at the previous schema is refused, untouched,
-// and live data is mapped by hand at install. The candidate core refuses a populated
-// store built by the previous core (FU_BINARY, redesign bf73e6be) with the
-// product's own text and leaves every database file byte-identical; the
-// Manual mapping is checked at release acceptance on the migrated copy.
-func TestReplyReceiptPopulatedOlderStoreIsRefusedUntouched(t *testing.T) {
+// A populated store built by the previous core (FU_BINARY) is upgraded when the
+// candidate core starts on it: the room starts, every message reads back, and
+// a copy of the older database is left beside it, as it was before the start.
+func TestReplyReceiptPopulatedOlderStoreIsUpgradedOnStart(t *testing.T) {
 	next, nextSHA := os.Getenv("FU_BINARY_NEXT"), os.Getenv("FU_EXPECTED_SHA256_NEXT")
 	if next == "" || nextSHA == "" {
 		t.Skip("FU_BINARY_NEXT and FU_EXPECTED_SHA256_NEXT name the candidate core")
@@ -729,15 +726,12 @@ func TestReplyReceiptPopulatedOlderStoreIsRefusedUntouched(t *testing.T) {
 		return d.Message.ID
 	}
 	mSeen := send(a.id, "mig seen", 0)
-	mAck := send(a.id, "mig acknowledged", 0)
+	send(a.id, "mig unread", 0)
 	mReplied := send(a.id, "mig replied", 600000)
 	send(a.id, "mig open deadline", 3600000)
 	send(bMember, "mig told", 3000)
 	if r := f.liveJSON("POST", "/v1/members/"+a.id+"/inbox:seen", a.handle, map[string]any{"ids": []string{mSeen}}); r.status != 200 {
 		t.Fatalf("SETUP_FAILURE: inbox:seen at the base: %d %s", r.status, r.body)
-	}
-	if r := f.liveJSON("POST", "/v1/members/"+a.id+"/inbox:acknowledge", a.handle, map[string]any{"ids": []string{mAck}}); r.status != 200 {
-		t.Fatalf("SETUP_FAILURE: inbox:acknowledge at the base: %d %s", r.status, r.body)
 	}
 	if r := f.liveJSON("POST", "/v1/messages", a.handle, map[string]any{"channel_id": ch, "recipient_member_ids": []string{f.humanID(human)}, "priority": "normal", "reply_to_message_id": mReplied, "content": map[string]any{"format": "text/plain", "text": "mig answer"}}); r.status != 201 {
 		t.Fatalf("SETUP_FAILURE: reply at the base: %d %s", r.status, r.body)
@@ -769,16 +763,25 @@ func TestReplyReceiptPopulatedOlderStoreIsRefusedUntouched(t *testing.T) {
 	f.installSelectedCore()
 	f.sockOnce = sync.Once{}
 	stdout, stderr, code := f.run("start")
-	if code == 0 {
-		t.Fatalf("the candidate core must refuse a store at the previous schema; it started: %s %s", stdout, stderr)
+	if code != 0 {
+		t.Fatalf("the candidate core must start on a store at the previous schema: %s %s", stdout, stderr)
 	}
-	if !strings.Contains(stderr, "existing project database uses an unsupported older format; no migration was performed") {
-		t.Errorf("the refusal says no migration was performed: %s", stderr)
+	backup := filepath.Join(dataDir, "room.sqlite3.pre-migration.bak")
+	info, err := os.Stat(backup)
+	if err != nil {
+		t.Fatalf("the upgrade leaves a copy of the older database: %v", err)
 	}
-	after := sums()
-	for name, sum := range before {
-		if after[name] != sum {
-			t.Errorf("the refusal leaves %s byte-identical", name)
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("the copy is private: mode %v", info.Mode().Perm())
+	}
+	texts := f.messageTexts(f.sender())
+	for _, want := range []string{"mig seen", "mig unread", "mig replied", "mig open deadline", "mig told", "mig answer"} {
+		found := false
+		for _, got := range texts {
+			found = found || got == want
+		}
+		if !found {
+			t.Errorf("after the upgrade the room still holds %q; it reads %q", want, texts)
 		}
 	}
 }

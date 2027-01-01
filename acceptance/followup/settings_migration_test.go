@@ -20,9 +20,9 @@ import (
 
 // the migration on a populated copy. The 6add2d78 core (FU_BINARY_BASE
 // with FU_EXPECTED_SHA256_BASE) populates a store; the room is stopped; a
-// VACUUM INTO copy is migrated with the candidate's own migrations through
-// storage.OpenWithOptions (as acceptance/sandbox/setup.sh does). The production
-// core refuses an older store by design and that stays (contract 8c2029c).
+// VACUUM INTO copy is opened the way the production room opens it
+// (storage.Open, as acceptance/sandbox/setup.sh does), which upgrades it with
+// the candidate's own migrations after writing a copy of the old file.
 
 type currentSettingsShape struct {
 	counts    map[string]int      // table -> rows, for agent_members, messages and every table referencing messages
@@ -209,9 +209,12 @@ func TestCurrentSettingsMigration(t *testing.T) {
 	if err := json.Unmarshal(projectRaw, &project); err != nil || project.ID == "" {
 		t.Fatalf("CURRENT_SETTINGS_SETUP_FAILURE: project.json: %v %s", err, projectRaw)
 	}
-	store, err := storage.OpenWithOptions(project.ID, after, storage.Options{})
+	store, err := storage.Open(project.ID, after)
 	if err != nil {
 		t.Fatalf("CURRENT_SETTINGS_PRODUCT_FAILURE: the candidate's migrations on the populated copy: %v", err)
+	}
+	if _, statErr := os.Stat(after + ".pre-migration.bak"); statErr != nil {
+		t.Errorf("CURRENT_SETTINGS_PRODUCT_FAILURE: the upgrade left no copy of the older file beside it: %v", statErr)
 	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)

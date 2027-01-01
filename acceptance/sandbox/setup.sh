@@ -43,8 +43,8 @@ mkdir -p "$run/copy" && chmod 700 "$run/copy"
 sqlite3 "file:$live/data/room.sqlite3?mode=ro" "VACUUM INTO '$run/copy/room.sqlite3'"
 chmod 600 "$run/copy/room.sqlite3"
 [[ $(sqlite3 "$run/copy/room.sqlite3" "PRAGMA integrity_check;") == ok ]] || { echo "copy integrity check failed" >&2; exit 1; }
-# The live room is one migration behind the candidate, and production refuses older formats by design: migrate the
-# copy by hand with the candidate's own storage package (no RequireCurrentFormat), then confirm a production open.
+# The live room may be behind the candidate. The production open upgrades the copy after writing a copy of the old
+# file beside it, so open it once that way with the candidate's own storage package.
 mkdir -p "$src/cmd/accmigrate"
 cat > "$src/cmd/accmigrate/main.go" <<'GO'
 package main
@@ -57,13 +57,10 @@ import (
 )
 
 func main() {
-	store, err := storage.OpenWithOptions(os.Args[1], os.Args[2], storage.Options{})
-	if err != nil { fmt.Fprintln(os.Stderr, "migrate:", err); os.Exit(1) }
-	store.Close()
-	store, err = storage.Open(os.Args[1], os.Args[2])
+	store, err := storage.Open(os.Args[1], os.Args[2])
 	if err != nil { fmt.Fprintln(os.Stderr, "production open:", err); os.Exit(1) }
 	store.Close()
-	fmt.Println("migrated and production-open ok")
+	fmt.Println("production open (with upgrade) ok")
 }
 GO
 room_id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["project_id"])' "$live/project.json")
