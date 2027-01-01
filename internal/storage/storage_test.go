@@ -100,7 +100,7 @@ WHERE type = 'table' AND name = ?`, table).Scan(&exists); err != nil {
 	}
 }
 
-func TestProductionOpenRejectsLegacyRoomWithoutMutation(t *testing.T) {
+func TestProductionOpenUpgradesRoomAndPreservesBackup(t *testing.T) {
 	path := privateDBPath(t)
 	legacy, err := OpenWithOptions(testProjectA, path, Options{Migrations: migrationPrefixFS(t, 6)})
 	if err != nil {
@@ -111,13 +111,14 @@ func TestProductionOpenRejectsLegacyRoomWithoutMutation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := Open(testProjectA, path); !errors.Is(err, ErrLegacyFormat) {
-		t.Fatalf("production Open error = %v, want ErrLegacyFormat", err)
+	upgraded, err := Open(testProjectA, path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Lstat(PreMigrationBackupPath(path)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("legacy refusal unexpectedly created backup: %v", err)
-	}
-	db, err := sql.Open("sqlite", SQLiteFileURL(path).String()+"?mode=ro")
+	defer upgraded.Close()
+	assertSingleInt(t, upgraded.DB(), "SELECT count(*) FROM schema_migrations", 56)
+	assertSingleText(t, upgraded.DB(), "SELECT display_name FROM members WHERE member_id = '"+testMemberA+"'", "preserve this worker")
+	db, err := sql.Open("sqlite", SQLiteFileURL(PreMigrationBackupPath(path)).String()+"?mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -532,7 +533,7 @@ func TestPreMigrationBackupFailureAndWrongProjectBlockBeforeMutation(t *testing.
 		if err := os.Mkdir(PreMigrationBackupPath(path), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := OpenWithOptions(testProjectA, path, Options{Migrations: withSecond}); err == nil || !strings.Contains(err.Error(), "publish SQLite snapshot") {
+		if _, err := OpenWithOptions(testProjectA, path, Options{Migrations: withSecond}); err == nil || !strings.HasPrefix(err.Error(), "Couldn't upgrade this project's chat database: create pre-migration backup: publish SQLite snapshot: ") || !strings.HasSuffix(err.Error(), ". Nothing was changed.") {
 			t.Fatalf("migration with blocked backup error=%v", err)
 		}
 		assertDatabaseStayedAtMigrationOne(t, path)
@@ -557,7 +558,7 @@ func TestPreMigrationBackupFailureAndWrongProjectBlockBeforeMutation(t *testing.
 	})
 }
 
-func TestBrokenMigrationRetainsUsablePreMigrationBackup(t *testing.T) {
+func TestRoomUpgradeResumesAfterFailedMigrationAndRefreshesBackup(t *testing.T) {
 	base := migrationMapFS(t)
 	path := privateDBPath(t)
 	store, err := OpenWithOptions(testProjectA, path, Options{Migrations: base})
@@ -571,18 +572,41 @@ func TestBrokenMigrationRetainsUsablePreMigrationBackup(t *testing.T) {
 	}
 
 	broken := cloneMapFS(base)
-	broken["migrations/0002_broken.sql"] = &fstest.MapFile{Data: []byte("CREATE TABLE must_rollback(value TEXT) STRICT;\nTHIS IS NOT SQL;\n")}
-	if _, err := OpenWithOptions(testProjectA, path, Options{Migrations: broken}); err == nil {
-		t.Fatal("broken migration unexpectedly succeeded")
+	broken["migrations/0002_first.sql"] = &fstest.MapFile{Data: []byte("CREATE TABLE committed_step(value TEXT) STRICT;")}
+	broken["migrations/0003_second.sql"] = &fstest.MapFile{Data: []byte("CREATE TABLE retried_step(value TEXT) STRICT; THIS IS NOT SQL;")}
+	backupPath := PreMigrationBackupPath(path)
+	_, upgradeErr := OpenWithOptions(testProjectA, path, Options{Migrations: broken})
+	if upgradeErr == nil ||
+		!strings.HasPrefix(upgradeErr.Error(), "Couldn't upgrade this project's chat database: ") ||
+		!strings.Contains(upgradeErr.Error(), "migration 3") ||
+		!strings.HasSuffix(upgradeErr.Error(), ". Nothing was lost: a copy from before the upgrade is at "+backupPath+".") {
+		t.Errorf("failed upgrade: %v", upgradeErr)
 	}
-	assertDatabaseStayedAtMigrationOne(t, path)
-	backupDB, err := sql.Open("sqlite", SQLiteFileURL(PreMigrationBackupPath(path)).String()+"?mode=ro")
+	check := func(path string, migrations int) {
+		t.Helper()
+		db, err := sql.Open("sqlite", SQLiteFileURL(path).String()+"?mode=ro")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		assertSingleText(t, db, "PRAGMA integrity_check", "ok")
+		assertSingleText(t, db, "SELECT value FROM recovery_probe", "safe")
+		assertSingleInt(t, db, "SELECT count(*) FROM schema_migrations", migrations)
+		assertSingleInt(t, db, "SELECT count(*) FROM sqlite_schema WHERE name='retried_step'", 0)
+	}
+	check(path, 2)
+	check(backupPath, 1)
+
+	fixed := cloneMapFS(broken)
+	fixed["migrations/0003_second.sql"] = &fstest.MapFile{Data: []byte("CREATE TABLE retried_step(value TEXT) STRICT;")}
+	store, err = OpenWithOptions(testProjectA, path, Options{Migrations: fixed})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer backupDB.Close()
-	assertSingleText(t, backupDB, "PRAGMA integrity_check", "ok")
-	assertSingleText(t, backupDB, "SELECT value FROM recovery_probe", "safe")
+	defer store.Close()
+	assertSingleInt(t, store.DB(), "SELECT count(*) FROM schema_migrations", 3)
+	assertSingleInt(t, store.DB(), "SELECT count(*) FROM sqlite_schema WHERE name='retried_step'", 1)
+	check(backupPath, 2)
 }
 
 func TestInjectedMigrationEngineUpgradesPriorSchemaPrefixes(t *testing.T) {

@@ -228,8 +228,7 @@ func TestAppUpdateLogsDistinctStartFailures(t *testing.T) {
 	}
 }
 
-// The predecessor schema (version 3, with app_version) is refused unchanged:
-// the owner's stores are converted by hand at the install.
+// The predecessor schema (version 3, with app_version) is refused unchanged.
 func TestHostStoreRefusesVersion3Unchanged(t *testing.T) {
 	ddl, err := os.ReadFile("testdata/host-store-v3.sql")
 	if err != nil {
@@ -257,7 +256,7 @@ func TestHostStoreRefusesVersion3Unchanged(t *testing.T) {
 	if store != nil {
 		store.Close()
 	}
-	if err == nil || err.Error() != "The worker store is from an older Teamup. Run the release upgrade first. ("+path+")" {
+	if err == nil || err.Error() != "The agents' database at "+path+" can't be used by this Teamup." {
 		t.Fatalf("v3 store: %v", err)
 	}
 	if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {

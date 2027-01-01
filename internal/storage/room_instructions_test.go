@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -113,15 +112,10 @@ func TestInstructionChangeSequenceMigration(t *testing.T) {
 			if err := old.Close(); err != nil {
 				t.Fatal(err)
 			}
-			unmigrated, err := Open(testProjectA, path)
-			if unmigrated != nil {
-				_ = unmigrated.Close()
+			migrated, err := Open(testProjectA, path)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if !errors.Is(err, ErrLegacyFormat) {
-				t.Errorf("opening previous schema: got %v, want %v", err, ErrLegacyFormat)
-			}
-
-			migrated := openMigrationTestStore(t, testProjectA, path)
 			assertSingleInt(t, migrated.DB(), `SELECT changed_sequence FROM room_instructions WHERE revision=3`, test.roomSequence)
 			assertSingleInt(t, migrated.DB(), `SELECT changed_sequence FROM channel_instructions WHERE channel_id='`+testChannelA+`' AND revision=2`, test.floor)
 			assertSingleInt(t, migrated.DB(), `SELECT changed_sequence FROM channel_instructions WHERE channel_id='`+retainedChannel+`' AND revision=2`, 92)

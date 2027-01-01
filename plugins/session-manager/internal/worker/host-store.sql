@@ -1,9 +1,6 @@
 -- Teamup host store, schema version 4.
 -- File: <project>/.teamup/data/host/<host_id>.sqlite3, mode 0600, one per host service.
--- At open: if the meta row is absent and no other table exists, create this schema in one transaction.
--- Any other shape (old tables, another schema_version, another room_id or host_id) is refused and the host
--- doesn't start: `The worker store is from an older Teamup. Run the release upgrade first. (<path>)`
--- No automatic migration: the owner's stores are converted by hand at the install.
+-- Supported older schemas are backed up and upgraded before use.
 -- Times are microseconds since the Unix epoch, UTC. JSON columns hold compact UTF-8 JSON.
 
 PRAGMA foreign_keys = ON;

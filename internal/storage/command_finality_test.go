@@ -2,7 +2,6 @@ package storage
 
 import (
 	"database/sql"
-	"errors"
 	"fmt"
 	"testing"
 )
@@ -243,12 +242,6 @@ VALUES(?,?,?,'echo',1,1,'{}','{}','operator','operator',?,zeroblob(32),?,1,3,?,?
 	if err := old.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if refused, err := Open(testProjectA, path); !errors.Is(err, ErrLegacyFormat) {
-		if refused != nil {
-			_ = refused.Close()
-		}
-		t.Fatalf("production old-format open=%v", err)
-	}
 	upgraded := openTestStoreWithMigrations(t, path, migrationPrefixFS(t, 37))
 	db := upgraded.DB()
 	assertSingleText(t, db, commandHistorySQL, historyBefore)
@@ -262,6 +255,6 @@ VALUES(?,?,?,'echo',1,1,'{}','{}','operator','operator',?,zeroblob(32),?,1,3,?,?
 	assertSingleInt(t, db, `SELECT max(creation_sequence) FROM plugin_service_commands`, 100)
 	fresh := openTestStoreWithMigrations(t, privateDBPath(t), migrationPrefixFS(t, 37))
 	if got, want := schemaText(t, db), schemaText(t, fresh.DB()); got != want {
-		t.Fatal("fresh and manually rehearsed finality schemas differ")
+		t.Fatal("fresh and upgraded finality schemas differ")
 	}
 }

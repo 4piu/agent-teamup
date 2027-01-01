@@ -481,7 +481,17 @@ func (server *childServer) initializeDomain() error {
 	running := roomConfig.provider.Running().Room
 	store, err := storage.Open(server.projectID, filepath.Join(paths.DataDir, "room.sqlite3"))
 	if err != nil {
+		if errors.Is(err, storage.ErrDatabaseNewer) {
+			return errors.New("This project's chat database is from a newer Teamup. Run teamup update.")
+		}
+		var upgradeErr *storage.RoomUpgradeError
+		if errors.As(err, &upgradeErr) {
+			return err
+		}
 		return fmt.Errorf("open project chat database: %w", err)
+	}
+	if backupPath := store.UpgradeBackupPath(); backupPath != "" {
+		_, _ = fmt.Fprintf(serverLogOutput, "Upgraded this project's chat database. A copy from before the upgrade is at %s.\n", backupPath)
 	}
 	roomConfig.attachMembers(store)
 	// The gate exists before any repository, because every hold creator

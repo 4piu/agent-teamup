@@ -3,27 +3,30 @@ package worker
 import (
 	"context"
 	"database/sql"
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/url"
 	"path/filepath"
-	"reflect"
 	"strings"
-	"time"
 
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/storage"
 	_ "modernc.org/sqlite"
 )
 
-// hostDDL is the schema, version 4.
+// hostDDL is the current schema.
 //
 //go:embed host-store.sql
 var hostDDL string
 
-const hostSchemaVersion = 4
+//go:embed host-*.sql
+var hostSchemaSQL embed.FS
+
+const (
+	oldestHostSchemaVersion = 4
+	hostSchemaVersion       = 4
+)
 
 type HostStore struct{ db *sql.DB }
 
@@ -63,9 +66,13 @@ type outcomeRecord struct {
 	RecordedAtUS                       int64
 }
 
-// OpenHostStore creates the current schema in an empty file or opens a store of
-// exactly that schema for this room and host; any other shape is refused.
+// OpenHostStore opens the store for this room and host, upgrading an older
+// supported schema after backing it up.
 func OpenHostStore(ctx context.Context, path, roomID, hostID string) (*HostStore, error) {
+	return openHostStore(ctx, path, roomID, hostID, hostStoreSchema{version: hostSchemaVersion, ddl: hostDDL, steps: hostSchemaSQL})
+}
+
+func openHostStore(ctx context.Context, path, roomID, hostID string, schema hostStoreSchema) (*HostStore, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || roomID == "" || hostID == "" {
 		return nil, errors.New("absolute host store path and room/host identity are required")
 	}
@@ -84,73 +91,10 @@ func OpenHostStore(ctx context.Context, path, roomID, hostID string) (*HostStore
 	}
 	db.SetMaxOpenConns(1)
 	reject := func(err error) (*HostStore, error) { _ = db.Close(); return nil, err }
-	incompatible := func() (*HostStore, error) {
-		return reject(fmt.Errorf("The worker store is from an older Teamup. Run the release upgrade first. (%s)", path))
-	}
-	// These connection settings do not change the schema or switch journal mode
-	// before its identity has been checked.
-	if _, err := db.ExecContext(ctx, `PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000`); err != nil {
-		return reject(err)
-	}
-	err = initializeHostSchema(ctx, db, roomID, hostID)
-	if errors.Is(err, errIncompatibleHostSchema) {
-		return incompatible()
-	}
-	if err != nil {
-		return reject(err)
-	}
-	if _, err := db.ExecContext(ctx, `PRAGMA synchronous=FULL`); err != nil {
+	if err := schema.initialize(ctx, db, path, roomID, hostID); err != nil {
 		return reject(err)
 	}
 	return &HostStore{db: db}, nil
-}
-
-var errIncompatibleHostSchema = errors.New("incompatible host schema")
-
-func initializeHostSchema(ctx context.Context, db *sql.DB, roomID, hostID string) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	actual, err := hostSchema(ctx, tx)
-	if err != nil {
-		return errIncompatibleHostSchema
-	}
-	if len(actual) == 0 {
-		if _, err = tx.ExecContext(ctx, hostDDL); err != nil {
-			return err
-		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO meta VALUES(1,?,?,?,?)`, hostSchemaVersion, roomID, hostID, time.Now().UTC().UnixMicro()); err != nil {
-			return err
-		}
-		return tx.Commit()
-	}
-	var version int
-	var room, host string
-	if err := tx.QueryRowContext(ctx, `SELECT schema_version,room_id,host_id FROM meta WHERE id=1`).Scan(&version, &room, &host); err != nil || version != hostSchemaVersion || room != roomID || host != hostID {
-		return errIncompatibleHostSchema
-	}
-	reference, err := referenceHostSchema(ctx)
-	if err != nil {
-		return err
-	}
-	if !reflect.DeepEqual(actual, reference) {
-		return errIncompatibleHostSchema
-	}
-	return tx.Commit()
-}
-
-func referenceHostSchema(ctx context.Context) ([][4]string, error) {
-	reference, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		return nil, err
-	}
-	defer reference.Close()
-	if _, err := reference.ExecContext(ctx, hostDDL); err != nil {
-		return nil, err
-	}
-	return hostSchema(ctx, reference)
 }
 
 type schemaQueryer interface {

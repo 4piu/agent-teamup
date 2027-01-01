@@ -91,6 +91,29 @@ func createPreMigrationBackup(ctx context.Context, db *sql.DB, databasePath, pro
 	return nil
 }
 
+// CreatePreMigrationSQLiteBackup publishes a validated online snapshot of a
+// plugin-owned SQLite database beside the original, replacing the previous backup.
+func CreatePreMigrationSQLiteBackup(ctx context.Context, db *sql.DB, databasePath string) error {
+	directory := filepath.Dir(databasePath)
+	staging, err := os.MkdirTemp(directory, ".sqlite-pre-migration-")
+	if err != nil {
+		return fmt.Errorf("create temporary backup directory: %w", err)
+	}
+	defer os.Remove(staging)
+	target := filepath.Join(staging, "snapshot")
+	defer os.Remove(target)
+	if err := SnapshotSQLite(ctx, db, target); err != nil {
+		return err
+	}
+	if err := os.Rename(target, PreMigrationBackupPath(databasePath)); err != nil {
+		return fmt.Errorf("publish SQLite snapshot: %w", err)
+	}
+	if err := syncDirectory(directory); err != nil {
+		return fmt.Errorf("sync SQLite snapshot directory: %w", err)
+	}
+	return nil
+}
+
 // SnapshotDatabase writes and validates a single-step online backup to target.
 // The target must not exist. Callers own publication and manifest handling.
 func SnapshotDatabase(ctx context.Context, db *sql.DB, target, projectID string) error {

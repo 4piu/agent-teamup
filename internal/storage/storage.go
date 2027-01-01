@@ -26,36 +26,32 @@ var (
 	ErrWrongProject      = errors.New("database belongs to a different project")
 	ErrMigrationChecksum = errors.New("migration checksum mismatch")
 	ErrDatabaseNewer     = errors.New("database schema is newer than this executable")
-	ErrLegacyFormat      = errors.New("existing project database uses an unsupported older format; no migration was performed")
 	ErrUnboundPopulated  = errors.New("database has application data but no project binding")
 )
 
 // Options exists primarily so migration behavior can be tested without
 // replacing the migrations compiled into the executable.
 type Options struct {
-	Migrations fs.FS
-	Now        func() time.Time
-	// RequireCurrentFormat prevents a production executable from silently
-	// upgrading room state from before extension seeding. Custom migration tests may leave this false.
-	RequireCurrentFormat bool
-
+	Migrations    fs.FS
+	Now           func() time.Time
 	rebuildFaults *rebuildFaults
 }
 
 // Store is a project-bound SQLite database. All transactions begun through
 // BeginWrite acquire SQLite's write reservation immediately.
 type Store struct {
-	db        *sql.DB
-	projectID string
-	path      string
-	closeOnce sync.Once
-	closeErr  error
+	db                *sql.DB
+	projectID         string
+	path              string
+	closeOnce         sync.Once
+	closeErr          error
+	upgradeBackupPath string
 }
 
 // Open creates or opens path, applies embedded forward-only migrations, and
 // binds the database to projectID.
 func Open(projectID, path string) (*Store, error) {
-	return OpenWithOptions(projectID, path, Options{RequireCurrentFormat: true})
+	return OpenWithOptions(projectID, path, Options{})
 }
 
 // OpenWithOptions is Open with injectable migrations and clock.
@@ -86,6 +82,9 @@ func OpenWithOptions(projectID, path string, opts Options) (*Store, error) {
 	store := &Store{db: db, projectID: projectID, path: absPath}
 	cleanup := func(openErr error) (*Store, error) {
 		_ = db.Close()
+		if store.upgradeBackupPath != "" {
+			openErr = &RoomUpgradeError{cause: openErr, backupPath: store.upgradeBackupPath}
+		}
 		return nil, openErr
 	}
 
@@ -112,34 +111,45 @@ func OpenWithOptions(projectID, path string, opts Options) (*Store, error) {
 	}
 	var beforeMigration func(int, int) error
 	if !created && bound {
-		if opts.RequireCurrentFormat {
-			migrations, loadErr := loadMigrations(migrationFS)
-			if loadErr != nil {
-				return cleanup(loadErr)
-			}
-			applied, readErr := readAppliedMigrations(ctx, db)
-			if readErr != nil {
-				return cleanup(readErr)
-			}
-			if len(applied) < len(migrations) {
-				return cleanup(fmt.Errorf("%w: applied %d of %d migrations", ErrLegacyFormat, len(applied), len(migrations)))
-			}
-		}
 		beforeMigration = func(_, _ int) error {
 			if err := createPreMigrationBackup(ctx, db, absPath, projectID); err != nil {
-				return fmt.Errorf("create pre-migration backup: %w", err)
+				return &RoomUpgradeError{cause: fmt.Errorf("create pre-migration backup: %w", err)}
 			}
+			store.upgradeBackupPath = PreMigrationBackupPath(absPath)
 			return nil
 		}
 	}
 	if err := applyMigrations(ctx, db, migrationFS, now, beforeMigration, opts.rebuildFaults); err != nil {
 		return cleanup(err)
 	}
+	// WAL is persistent. Leave the previous journal mode alone until the
+	// migration checks and backup have succeeded.
+	if _, err := db.ExecContext(ctx, "PRAGMA journal_mode = WAL"); err != nil {
+		return cleanup(fmt.Errorf("enable SQLite WAL: %w", err))
+	}
 	if err := store.bindProject(ctx, now().UTC().UnixMicro()); err != nil {
 		return cleanup(err)
 	}
 	return store, nil
 }
+
+// UpgradeBackupPath is the backup written on this open, if it upgraded a room.
+func (s *Store) UpgradeBackupPath() string { return s.upgradeBackupPath }
+
+// RoomUpgradeError reports a failed room upgrade and its recovery point, if any.
+type RoomUpgradeError struct {
+	cause      error
+	backupPath string
+}
+
+func (e *RoomUpgradeError) Error() string {
+	if e.backupPath == "" {
+		return fmt.Sprintf("Couldn't upgrade this project's chat database: %v. Nothing was changed.", e.cause)
+	}
+	return fmt.Sprintf("Couldn't upgrade this project's chat database: %v. Nothing was lost: a copy from before the upgrade is at %s.", e.cause, e.backupPath)
+}
+
+func (e *RoomUpgradeError) Unwrap() error { return e.cause }
 
 // DB exposes the underlying pool to repositories in sibling internal
 // packages. Callers should use BeginWrite for mutations.
@@ -303,7 +313,6 @@ func sqliteDSN(path string) string {
 	q.Set("_defensive", "1")
 	q.Set("_dqs", "0")
 	q.Set("_foreign_keys", "on")
-	q.Set("_journal_mode", "wal")
 	q.Set("_synchronous", "full")
 	q.Set("_txlock", "immediate")
 	u.RawQuery = q.Encode()

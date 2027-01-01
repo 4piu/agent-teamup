@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -39,8 +38,8 @@ func TestHostStoreV2RefusesV1Unchanged(t *testing.T) {
 	if s != nil {
 		s.Close()
 	}
-	if err == nil || !strings.HasPrefix(err.Error(), "The worker store is from an older Teamup.") {
-		t.Fatalf("v1 accepted: %v", err)
+	if want := "The agents' database at " + path + " can't be used by this Teamup."; err == nil || err.Error() != want {
+		t.Fatalf("v1 open error = %v, want %q", err, want)
 	}
 	after, err := os.ReadFile(path)
 	if err != nil {
