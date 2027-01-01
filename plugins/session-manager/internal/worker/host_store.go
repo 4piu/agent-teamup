@@ -87,6 +87,10 @@ func openHostStore(ctx context.Context, path, roomID, hostID string, schema host
 	if err := prepareHostStore(path); err != nil {
 		return nil, err
 	}
+	version, err := schema.prepare(ctx, path, roomID, hostID)
+	if err != nil {
+		return nil, err
+	}
 	location := storage.SQLiteFileURL(path)
 	parameters := url.Values{"mode": {"rw"}, "_pragma": {"foreign_keys(1)", "busy_timeout(5000)", "synchronous(FULL)"}}
 	location.RawQuery = parameters.Encode()
@@ -95,9 +99,17 @@ func openHostStore(ctx context.Context, path, roomID, hostID string, schema host
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	reject := func(err error) (*HostStore, error) { _ = db.Close(); return nil, err }
-	if err := schema.initialize(ctx, db, path, roomID, hostID); err != nil {
-		return reject(err)
+	switch {
+	case version == 0:
+		err = createHostSchema(ctx, db, schema.ddl, schema.version, roomID, hostID)
+	case version < schema.version:
+		err = schema.upgrade(ctx, db, path, roomID, hostID, version)
+	default:
+		err = db.PingContext(ctx)
+	}
+	if err != nil {
+		_ = db.Close()
+		return nil, err
 	}
 	return &HostStore{db: db}, nil
 }

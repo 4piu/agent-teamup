@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/identity"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 const (
@@ -132,12 +134,7 @@ func OpenWithOptions(projectID, path string, opts Options) (*Store, error) {
 // Inspect and copy through a read-only SQLite connection. Closing a writer
 // after a refusal can checkpoint a WAL left by a crashed room process.
 func prepareRoomMigration(ctx context.Context, path, projectID string, migrations []migration) ([]migration, string, error) {
-	location := SQLiteFileURL(path)
-	parameters := location.Query()
-	parameters.Set("mode", "ro")
-	parameters.Set("_busy_timeout", fmt.Sprint(busyTimeoutMillis))
-	location.RawQuery = parameters.Encode()
-	db, err := sql.Open(cachedDriverName, location.String())
+	db, err := OpenSQLiteForInspection(ctx, path)
 	if err != nil {
 		return nil, "", fmt.Errorf("open sqlite for migration checks: %w", err)
 	}
@@ -154,6 +151,45 @@ func prepareRoomMigration(ctx context.Context, path, projectID string, migration
 		return nil, "", &RoomUpgradeError{cause: fmt.Errorf("create pre-migration backup: %w", err)}
 	}
 	return pending, PreMigrationBackupPath(path), nil
+}
+
+// OpenSQLiteForInspection reads the committed state without checkpointing a
+// WAL when the caller closes the connection. SQLite may first need to roll
+// back a transaction interrupted in rollback-journal mode.
+func OpenSQLiteForInspection(ctx context.Context, path string) (*sql.DB, error) {
+	db, err := openSQLiteAndReadSchemaVersion(ctx, path, "ro")
+	var sqliteErr *sqlite.Error
+	if !errors.As(err, &sqliteErr) || sqliteErr.Code() != sqlite3.SQLITE_READONLY_ROLLBACK {
+		return db, err
+	}
+
+	recovery, err := openSQLiteAndReadSchemaVersion(ctx, path, "rw")
+	if err != nil {
+		return nil, fmt.Errorf("recover SQLite rollback journal: %w", err)
+	}
+	if err := recovery.Close(); err != nil {
+		return nil, err
+	}
+	return openSQLiteAndReadSchemaVersion(ctx, path, "ro")
+}
+
+func openSQLiteAndReadSchemaVersion(ctx context.Context, path, mode string) (*sql.DB, error) {
+	location := SQLiteFileURL(path)
+	parameters := location.Query()
+	parameters.Set("mode", mode)
+	parameters.Set("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeoutMillis))
+	location.RawQuery = parameters.Encode()
+	db, err := sql.Open("sqlite", location.String())
+	if err != nil {
+		return nil, err
+	}
+	// Force a pager read so SQLite detects a hot journal before inspection.
+	var version int
+	if err := db.QueryRowContext(ctx, "PRAGMA schema_version").Scan(&version); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
 }
 
 // UpgradeBackupPath is the backup written on this open, if it upgraded a room.

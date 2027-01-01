@@ -21,41 +21,50 @@ type hostStoreSchema struct {
 
 const hostStoreBindingQuery = `SELECT schema_version, room_id, host_id FROM meta WHERE id=1`
 
-func (schema hostStoreSchema) initialize(ctx context.Context, db *sql.DB, path, roomID, hostID string) error {
+func (schema hostStoreSchema) prepare(ctx context.Context, path, roomID, hostID string) (int, error) {
 	incompatible := fmt.Errorf("The agents' database at %s can't be used by this Teamup.", path)
+	db, err := storage.OpenSQLiteForInspection(ctx, path)
+	if err != nil {
+		return 0, incompatible
+	}
+	defer db.Close()
+
 	actual, err := hostSchema(ctx, db)
 	if err != nil {
-		return incompatible
+		return 0, incompatible
 	}
 	if len(actual) == 0 {
-		return createHostSchema(ctx, db, schema.ddl, schema.version, roomID, hostID)
+		return 0, nil
 	}
 	var version int
 	var room, host string
 	if err := db.QueryRowContext(ctx, hostStoreBindingQuery).Scan(&version, &room, &host); err != nil || room != roomID || host != hostID || version < oldestHostSchemaVersion {
-		return incompatible
+		return 0, incompatible
 	}
 	if version > schema.version {
-		return fmt.Errorf("The agents' database at %s is from a newer Teamup. Run teamup update.", path)
+		return 0, fmt.Errorf("The agents' database at %s is from a newer Teamup. Run teamup update.", path)
 	}
-	if version < schema.version {
-		matches, err := schema.matchesSource(ctx, actual, roomID, hostID, version)
+	if version == schema.version {
+		matches, err := schema.matches(ctx, actual)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if !matches {
-			return incompatible
+			return 0, incompatible
 		}
-		return schema.upgrade(ctx, db, path, roomID, hostID, version)
+		return version, nil
 	}
-	matches, err := schema.matches(ctx, actual)
+	matches, err := schema.matchesSource(ctx, actual, roomID, hostID, version)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if !matches {
-		return incompatible
+		return 0, incompatible
 	}
-	return nil
+	if err := storage.CreatePreMigrationSQLiteBackup(ctx, db, path); err != nil {
+		return 0, fmt.Errorf("Couldn't upgrade the agents' database: create pre-migration backup: %w. Nothing was changed.", err)
+	}
+	return version, nil
 }
 
 func createHostSchema(ctx context.Context, db *sql.DB, ddl string, version int, roomID, hostID string) error {
@@ -75,9 +84,6 @@ func createHostSchema(ctx context.Context, db *sql.DB, ddl string, version int, 
 
 func (schema hostStoreSchema) upgrade(ctx context.Context, db *sql.DB, path, roomID, hostID string, version int) error {
 	backupPath := storage.PreMigrationBackupPath(path)
-	if err := storage.CreatePreMigrationSQLiteBackup(ctx, db, path); err != nil {
-		return fmt.Errorf("Couldn't upgrade the agents' database: create pre-migration backup: %w. Nothing was changed.", err)
-	}
 	if err := schema.migrate(ctx, db, roomID, hostID, version); err != nil {
 		return fmt.Errorf("Couldn't upgrade the agents' database: %w. Nothing was lost: a copy from before the upgrade is at %s.", err, backupPath)
 	}

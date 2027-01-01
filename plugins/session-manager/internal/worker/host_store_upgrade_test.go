@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -263,6 +264,51 @@ func TestHostStoreRefusesUnknownSourceStructureBeforeUpgrade(t *testing.T) {
 		t.Errorf("open unknown source: %v, want %q", err, want)
 	}
 	assertHostStoreNotChanged(t, path, before)
+}
+
+func TestHostStoreRefusesUnknownSourceWithoutCheckpointingWAL(t *testing.T) {
+	path := hostUpgradeFixture(t, 4, "host")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestLeaveUnknownHostSchemaInWAL$")
+	cmd.Env = append(os.Environ(), "TEAMUP_TEST_HOST_WAL_PATH="+path)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("leave host WAL uncheckpointed: %v\n%s", err, out)
+	}
+	before := hostFileBytes(t, path)
+	wal := hostFileBytes(t, path+"-wal")
+	if len(wal) == 0 {
+		t.Fatal("host WAL was empty")
+	}
+	store, err := openHostStore(context.Background(), path, "room", "host", injectedHostV5(t, hostV5Step))
+	if store != nil {
+		store.Close()
+	}
+	if want := "The agents' database at " + path + " can't be used by this Teamup."; err == nil || err.Error() != want {
+		t.Errorf("open unknown source: %v, want %q", err, want)
+	}
+	assertHostStoreNotChanged(t, path, before)
+	if after, err := os.ReadFile(path + "-wal"); err != nil || !bytes.Equal(wal, after) {
+		t.Errorf("host refusal altered the WAL: %v", err)
+	}
+}
+
+func TestLeaveUnknownHostSchemaInWAL(t *testing.T) {
+	path := os.Getenv("TEAMUP_TEST_HOST_WAL_PATH")
+	if path == "" {
+		return
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	var mode string
+	if err := db.QueryRow("PRAGMA journal_mode=WAL").Scan(&mode); err != nil || mode != "wal" {
+		t.Fatalf("journal mode = %q, %v", mode, err)
+	}
+	if _, err := db.Exec("PRAGMA wal_autocheckpoint=0; CREATE TABLE unknown_source(value TEXT)"); err != nil {
+		t.Fatal(err)
+	}
+	os.Exit(0)
 }
 
 func TestHostStoreEmbeddedUpgradesMatchFreshStore(t *testing.T) {
