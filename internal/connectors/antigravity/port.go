@@ -233,6 +233,12 @@ func (p *port) awaitReceipt(ctx context.Context, pending *submission) localroom.
 func (p *port) submitOffer(parent context.Context, prompt connectorchat.Prompt, id string, urgent bool) localroom.DeliveryResult {
 	current := &offer{text: prompt.Text, batchID: id, urgent: urgent, result: make(chan localroom.DeliveryResult, 1)}
 	p.mu.Lock()
+	// Pair this check with Withdraw under the offer lock so a saved read
+	// can prevent publication even when it arrived before Submit ran.
+	if reads, ok := parent.(interface{ ReadBeforeOffer() bool }); ok && reads.ReadBeforeOffer() {
+		p.mu.Unlock()
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: localroom.ErrWithdrawn}
+	}
 	p.beginLocked(id)
 	p.offer = current
 	notice := p.notice

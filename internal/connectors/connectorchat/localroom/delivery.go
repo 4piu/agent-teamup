@@ -85,6 +85,15 @@ type Withdrawer interface {
 
 var ErrWithdrawn = errors.New("withdrawn: its messages were read first")
 
+// offerSubmission carries read-ahead to a port that registers the offer
+// inside Submit, where the actor cannot yet withdraw it.
+type offerSubmission struct {
+	context.Context
+	read atomic.Bool
+}
+
+func (s *offerSubmission) ReadBeforeOffer() bool { return s.read.Load() }
+
 type deliveryEvent struct {
 	kind       string
 	port       DeliveryPort
@@ -119,6 +128,7 @@ type deliveryActor struct {
 	skipPlan                    bool
 	afterSave                   string
 	nativeActive                bool
+	offerSubmission             *offerSubmission
 	submitStartedAt             time.Time
 	nativeCancel                context.CancelFunc
 	workers                     sync.WaitGroup
@@ -426,6 +436,7 @@ func (a *deliveryActor) handle(ctx context.Context, e deliveryEvent) {
 			return
 		}
 		a.nativeActive = false
+		a.offerSubmission = nil
 		if e.result.Outcome == DeliveryAccepted {
 			a.accept(ctx, e.result.NativeID)
 			return
@@ -525,6 +536,7 @@ func (a *deliveryActor) resetSession() {
 		a.nativeCancel()
 	}
 	a.nativeActive = false
+	a.offerSubmission = nil
 	a.completedAdmission = ""
 	a.completedNativeIDs = nil
 	a.submitStartedAt = time.Time{}
@@ -949,6 +961,7 @@ func (a *deliveryActor) flushSave(ctx context.Context) {
 	previousReads := a.record.ReadAhead
 	a.record = a.pending.Clone()
 	a.revision = revision
+	a.withdrawReadOffer(previousReads)
 	a.traceLine(fmt.Sprintf("record saved rev %d: delivered through %d, instructions through %d", a.revision, a.record.DeliveredThrough, a.record.InstructionsThrough))
 	a.pending = nil
 	action := a.afterSave
@@ -960,7 +973,6 @@ func (a *deliveryActor) flushSave(ctx context.Context) {
 		a.log(fmt.Sprintf("Seen could not be recorded for %d messages: the room did not accept Seen reports.", a.record.SeenDropped))
 	}
 	a.publishDeliveryDiagnostics()
-	a.withdrawReadOffer(previousReads)
 	a.syncLimitStatus(ctx, a.record.LimitHold)
 	if action == "submit" {
 		a.needsSubmission = true
@@ -985,6 +997,11 @@ func (a *deliveryActor) withdrawReadOffer(previous []connectorchat.ReadAheadItem
 			continue
 		}
 		if !slices.ContainsFunc(previous, func(old connectorchat.ReadAheadItem) bool { return old.ID == item.ID }) {
+			// Publish the read before asking the port to withdraw. The
+			// port may still be entering Submit on the native goroutine.
+			if a.offerSubmission != nil {
+				a.offerSubmission.read.Store(true)
+			}
 			port.Withdraw(batch.ID)
 			return
 		}
@@ -1048,6 +1065,10 @@ func (a *deliveryActor) native(ctx context.Context, lookup bool, prompt connecto
 	a.nativeCancel = cancel
 	a.nativeActive = true
 	if !lookup {
+		if _, ok := port.(Withdrawer); ok {
+			a.offerSubmission = &offerSubmission{Context: ctx}
+			ctx = a.offerSubmission
+		}
 		a.submitStartedAt = a.now()
 		a.batchRoute = a.port.RouteID()
 		a.handed++

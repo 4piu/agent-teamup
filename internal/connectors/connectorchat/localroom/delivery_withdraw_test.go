@@ -11,14 +11,26 @@ import (
 
 type waitingOfferPort struct {
 	*actorPort
-	started chan string
-	result  chan DeliveryResult
-	calls   []string
+	started  chan string
+	result   chan DeliveryResult
+	register <-chan struct{}
+	calls    []string
 }
 
 func (p *waitingOfferPort) Submit(ctx context.Context, prompt connectorchat.Prompt, urgent bool) DeliveryResult {
 	if p.started != nil {
 		p.started <- prompt.BatchID
+		if p.register != nil {
+			select {
+			case <-p.register:
+			case <-ctx.Done():
+				return DeliveryResult{Outcome: DeliveryRefused, Err: ctx.Err()}
+			}
+			if reads, ok := ctx.(interface{ ReadBeforeOffer() bool }); ok && reads.ReadBeforeOffer() {
+				return DeliveryResult{Outcome: DeliveryRefused, Err: ErrWithdrawn}
+			}
+			return p.actorPort.Submit(ctx, prompt, urgent)
+		}
 		select {
 		case result := <-p.result:
 			return result
@@ -31,19 +43,25 @@ func (p *waitingOfferPort) Submit(ctx context.Context, prompt connectorchat.Prom
 
 func (p *waitingOfferPort) Withdraw(id string) bool {
 	p.calls = append(p.calls, id)
+	if p.register != nil {
+		return false // Registration is gated while the actor handles the read.
+	}
 	p.result <- DeliveryResult{Outcome: DeliveryRefused, Err: ErrWithdrawn}
 	return true
 }
 
 func TestDeliveryActorWithdrawsWaitingOfferAfterWholeReads(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		reads       []int
-		wantLanding bool
+		name               string
+		reads              []int
+		wantShown          int
+		beforeRegistration bool
 	}{
-		{"partly read", []int{11}, true},
-		{"fully read", []int{11, 12}, false},
-		{"later read leaves offer waiting", []int{13, 11}, true},
+		{name: "partly read", reads: []int{11}, wantShown: 12},
+		{name: "read at through", reads: []int{12}, wantShown: 11},
+		{name: "fully read", reads: []int{11, 12}},
+		{name: "later read leaves offer waiting", reads: []int{13, 11}, wantShown: 12},
+		{name: "read before offer registration", reads: []int{11}, wantShown: 12, beforeRegistration: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newActorFixture(t)
@@ -56,6 +74,10 @@ func TestDeliveryActorWithdrawsWaitingOfferAfterWholeReads(t *testing.T) {
 			}
 
 			p := &waitingOfferPort{actorPort: f.port, started: make(chan string, 1), result: make(chan DeliveryResult, 1)}
+			registration := make(chan struct{})
+			if tc.beforeRegistration {
+				p.register = registration
+			}
 			f.actor.port = p
 			f.add("urgent", 40)
 			f.add("normal", 40)
@@ -100,8 +122,14 @@ func TestDeliveryActorWithdrawsWaitingOfferAfterWholeReads(t *testing.T) {
 			if !slices.Equal(p.calls, []string{batch.ID}) {
 				t.Fatalf("withdraw calls = %v, want [%s]", p.calls, batch.ID)
 			}
+			if tc.beforeRegistration {
+				close(registration)
+			}
 			select {
 			case result := <-f.actor.events:
+				if result.result.Outcome != DeliveryRefused || result.result.Err != ErrWithdrawn {
+					t.Fatalf("stale waiting Submit completed as %+v", result.result)
+				}
 				f.actor.handle(f.room.ctx, result)
 			case <-time.After(time.Second):
 				t.Fatal("withdrawn Submit did not complete")
@@ -120,15 +148,15 @@ func TestDeliveryActorWithdrawsWaitingOfferAfterWholeReads(t *testing.T) {
 			f.advance(time.Second)
 			f.actor.step(f.room.ctx, f.now) // Finish the refusal evaluation.
 			f.actor.step(f.room.ctx, f.now) // Replan at the next due evaluation.
-			if tc.wantLanding {
+			if tc.wantShown != 0 {
 				next := f.actor.record.Batch
-				if next == nil || !slices.Equal(next.Shown, []string{actorTestID(12)}) || f.actor.record.DeliveredThrough != 10 {
-					t.Fatalf("replacement batch = %+v, through = %d, want message 12 pending", next, f.actor.record.DeliveredThrough)
+				if next == nil || !slices.Equal(next.Shown, []string{actorTestID(tc.wantShown)}) || f.actor.record.DeliveredThrough != 10 {
+					t.Fatalf("replacement batch = %+v, through = %d, want message %d pending", next, f.actor.record.DeliveredThrough, tc.wantShown)
 				}
 			}
 			f.pump()
 			r = f.actor.record
-			if tc.wantLanding {
+			if tc.wantShown != 0 {
 				if f.port.submissions != submissions+1 {
 					t.Fatalf("replacement submissions = %d, want 1", f.port.submissions-submissions)
 				}
