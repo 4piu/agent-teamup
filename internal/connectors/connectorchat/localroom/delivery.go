@@ -75,6 +75,16 @@ type DeliveryPort interface {
 	Lookup(context.Context, connectorchat.LandingBatch) DeliveryResult
 }
 
+// Withdrawer is an optional delivery port ability.
+type Withdrawer interface {
+	// Withdraw ends the in-flight submission of batchID if the app hasn't
+	// taken it. A true result makes Submit return DeliveryRefused with
+	// ErrWithdrawn. A false result changes nothing.
+	Withdraw(batchID string) bool
+}
+
+var ErrWithdrawn = errors.New("withdrawn: its messages were read first")
+
 type deliveryEvent struct {
 	kind       string
 	port       DeliveryPort
@@ -936,6 +946,7 @@ func (a *deliveryActor) flushSave(ctx context.Context) {
 		return
 	}
 	oldDropped := a.record.SeenDropped
+	previousReads := a.record.ReadAhead
 	a.record = a.pending.Clone()
 	a.revision = revision
 	a.traceLine(fmt.Sprintf("record saved rev %d: delivered through %d, instructions through %d", a.revision, a.record.DeliveredThrough, a.record.InstructionsThrough))
@@ -949,6 +960,7 @@ func (a *deliveryActor) flushSave(ctx context.Context) {
 		a.log(fmt.Sprintf("Seen could not be recorded for %d messages: the room did not accept Seen reports.", a.record.SeenDropped))
 	}
 	a.publishDeliveryDiagnostics()
+	a.withdrawReadOffer(previousReads)
 	a.syncLimitStatus(ctx, a.record.LimitHold)
 	if action == "submit" {
 		a.needsSubmission = true
@@ -958,6 +970,24 @@ func (a *deliveryActor) flushSave(ctx context.Context) {
 	}
 	if action == "seen" {
 		a.reportSeen(ctx)
+	}
+}
+
+// Check committed reads, including reads that were saved on a later retry.
+func (a *deliveryActor) withdrawReadOffer(previous []connectorchat.ReadAheadItem) {
+	port, ok := a.port.(Withdrawer)
+	batch := a.record.Batch
+	if !ok || !a.nativeActive || batch == nil {
+		return
+	}
+	for _, item := range a.record.ReadAhead {
+		if item.Sequence <= a.record.DeliveredThrough || item.Sequence > batch.Through {
+			continue
+		}
+		if !slices.ContainsFunc(previous, func(old connectorchat.ReadAheadItem) bool { return old.ID == item.ID }) {
+			port.Withdraw(batch.ID)
+			return
+		}
 	}
 }
 
@@ -1069,6 +1099,7 @@ func (a *deliveryActor) batchMessages(ctx context.Context, b connectorchat.Landi
 // An over-capacity replay and a native refusal share the same transition.
 func (a *deliveryActor) refuse(ctx context.Context, err error) {
 	r := a.workingRecord()
+	batchID := r.Batch.ID
 	r.Batch = nil
 	r.LimitPartialReads = nil
 	a.needsSubmission = false
@@ -1077,7 +1108,9 @@ func (a *deliveryActor) refuse(ctx context.Context, err error) {
 	a.clearHandover()
 	a.save(ctx, r, "")
 	a.skipPlan = true
-	if err != nil {
+	if errors.Is(err, ErrWithdrawn) {
+		a.traceLine(fmt.Sprintf("Withdrew the waiting delivery %s: the agent read its messages first.", batchID))
+	} else if err != nil {
 		a.log(err.Error())
 		a.problemLine = err.Error()
 		a.publishDeliveryDiagnostics()

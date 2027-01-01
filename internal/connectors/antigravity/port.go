@@ -260,6 +260,21 @@ func (p *port) submitOffer(parent context.Context, prompt connectorchat.Prompt, 
 	return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: parent.Err()}
 }
 
+func (p *port) Withdraw(batchID string) bool {
+	if p.route != routeHooks {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	o := p.offer
+	if o == nil || o.batchID != batchID || o.state != offerOffered {
+		return false
+	}
+	p.clearOfferLocked(o)
+	o.result <- localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: localroom.ErrWithdrawn}
+	return true
+}
+
 func (p *port) clearOfferLocked(o *offer) {
 	if o.stop != nil {
 		o.stop()
@@ -494,3 +509,4 @@ func (p *port) startTracing() {
 }
 
 var _ localroom.DeliveryPort = (*port)(nil)
+var _ localroom.Withdrawer = (*port)(nil)
