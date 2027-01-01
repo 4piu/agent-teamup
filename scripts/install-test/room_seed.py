@@ -2,7 +2,8 @@
 """Use a running room through its local socket, for the installer harness.
 
     room_seed.py seed SOCKET    put members, messages, a question and an agent in the room
-    room_seed.py read SOCKET    print the room's members and messages as JSON
+    room_seed.py read SOCKET    print the room's members and messages, by ID, as JSON
+    room_seed.py holds READ SEEDED   succeed only if the read holds the seeded agent and messages
 
 Only the standard library; the room's local API is the only thing it talks to.
 """
@@ -51,20 +52,23 @@ def operator(path):
     return session["session_handle"]
 
 
+def need(document, key, what):
+    if not isinstance(document, dict) or not isinstance(document.get(key), list):
+        raise SystemExit("%s: the room's answer has no %r list: %r" % (what, key, document))
+    return document[key]
+
+
 def members(path, handle):
-    listed = call(path, "GET", "/v1/members", handle=handle)
-    return listed.get("members", listed.get("items", []))
+    return need(call(path, "GET", "/v1/members", handle=handle), "members", "members")
 
 
 def messages(path, handle):
-    found, cursor = [], None
-    while True:
-        route = "/v1/messages?limit=100" + ("&cursor=" + cursor if cursor else "")
-        page = call(path, "GET", route, handle=handle)
-        found += page.get("messages", page.get("items", []))
-        cursor = page.get("next_cursor")
-        if not cursor:
-            return found
+    # The fixture fits one page; a longer answer is a set-up failure.
+    page = call(path, "GET", "/v1/messages?limit=100", handle=handle)
+    found = need(page, "messages", "messages")
+    if page.get("has_more") is not False:
+        raise SystemExit("messages: the room reports more than one page (has_more=%r)" % (page.get("has_more"),))
+    return found
 
 
 def seed(path):
@@ -74,15 +78,18 @@ def seed(path):
         "subject_namespace": "install-test", "subject_value": "agent-one", "display_name": "Ada the Agent",
         "idempotency_key": "seed-join-agent-one"})
     agent = joined["member"]["id"]
-    channel = call(path, "GET", "/v1/channels", handle=handle)
-    channels = channel.get("channels", channel.get("items", []))
+    channels = need(call(path, "GET", "/v1/channels", handle=handle), "channels", "channels")
+    if not channels:
+        raise SystemExit("channels: the room has none")
     channel_id = channels[0]["id"]
     sent = []
+    texts = []
     for text in ("Hello from the older release.", "A second message, kept through the update.", "A third one."):
         reply = call(path, "POST", "/v1/messages", {
             "channel_id": channel_id, "recipient_member_ids": [agent],
             "content": {"format": "text/plain", "text": text}}, handle)
         sent.append(reply["message"]["id"])
+        texts.append(text)
     asked = call(path, "POST", "/v1/messages", {
         "channel_id": channel_id, "recipient_member_ids": [agent],
         "content": {"format": "text/plain", "text": "Which colour should the banner be?"},
@@ -90,7 +97,8 @@ def seed(path):
             "id": "colour", "prompt": "Which colour?",
             "choices": [{"id": "blue", "label": "Blue"}, {"id": "green", "label": "Green"}]}]}}, handle)
     sent.append(asked["message"]["id"])
-    print(json.dumps({"agent": agent, "messages": len(sent)}))
+    texts.append("Which colour should the banner be?")
+    print(json.dumps({"agent": agent, "messages": dict(zip(sent, texts))}))
 
 
 def read(path):
@@ -98,12 +106,28 @@ def read(path):
     listed = members(path, handle)
     stored = messages(path, handle)
     print(json.dumps({
-        "members": sorted(m.get("display_name", "") for m in listed),
-        "messages": sorted(m["content"]["text"] for m in stored if m.get("content", {}).get("text")),
-    }))
+        "members": {m["id"]: m.get("display_name", "") for m in listed},
+        "messages": {m["id"]: m["content"]["text"] for m in stored if m.get("content", {}).get("text")},
+    }, sort_keys=True))
+
+
+def holds(read_file, seeded_file):
+    """Exit 0 only when the agent and every seeded message, by ID and text, are in the read."""
+    read_now = json.load(open(read_file))
+    seeded = json.load(open(seeded_file))
+    if seeded["agent"] not in read_now["members"] or "Owner" not in read_now["members"].values():
+        raise SystemExit("the seeded agent or the owner is missing from the members")
+    if len(seeded["messages"]) != 4:
+        raise SystemExit("the seed did not record four messages")
+    for identity, text in seeded["messages"].items():
+        if read_now["messages"].get(identity) != text:
+            raise SystemExit("seeded message %s is missing or changed" % identity)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] not in ("seed", "read"):
+    if sys.argv[1:2] == ["holds"] and len(sys.argv) == 4:
+        holds(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) == 3 and sys.argv[1] in ("seed", "read"):
+        {"seed": seed, "read": read}[sys.argv[1]](sys.argv[2])
+    else:
         raise SystemExit(__doc__)
-    {"seed": seed, "read": read}[sys.argv[1]](sys.argv[2])

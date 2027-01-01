@@ -73,17 +73,23 @@ done
 
 # --- the fake source: TLS certificate and releases built by the build scripts --
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "$work/key.pem" -out "$work/cert.pem" -days 2 \
-  -subj /CN=localhost -addext subjectAltName=IP:127.0.0.1 >/dev/null 2>&1 || { echo "cannot make a certificate"; exit 1; }
+  -subj /CN=localhost -addext subjectAltName=IP:127.0.0.1 >/dev/null 2>&1 || { echo "SET-UP FAILURE: cannot make a certificate"; exit 2; }
 
 platform=$(go env GOHOSTOS)_$(go env GOHOSTARCH)
 printf '%s\n' "$platform" >"$work/platforms.txt"
 export TEAMUP_RELEASE_PLATFORMS_FILE="$work/platforms.txt"
 build() { # VERSION TREE
   python3 -I "$here/build_fixture_release.py" "$2" "$1" "$(git -C "$2" rev-parse HEAD)" "$(git -C "$2" log -1 --format=%ct)" \
-    "$platform" "$work/r-$1" >"$work/build-$1.log" 2>&1 || { cat "$work/build-$1.log"; exit 1; }
+    "$platform" "$work/r-$1" >"$work/build-$1.log" 2>&1 || { echo "SET-UP FAILURE: the fixture release $1 didn't build"; cat "$work/build-$1.log"; exit 2; }
 }
 stable1=0.1.0
 stable2=0.1.1
+# The old tree must be the 0.3.1 release itself; the fixture version labels are ours.
+old_commit=$(git -C "$old_repo" rev-parse HEAD)
+new_commit=$(git -C "$new_repo" rev-parse HEAD)
+[[ $(git -C "$old_repo" describe --tags --exact-match HEAD 2>/dev/null) == v0.3.1 ]] \
+  || { echo "SET-UP FAILURE: OLD_TREE isn't the v0.3.1 release"; exit 2; }
+[[ $old_commit != "$new_commit" ]] || { echo "SET-UP FAILURE: OLD_TREE and NEW_TREE are the same commit"; exit 2; }
 build "$stable1" "$old_repo"
 build "$stable2" "$new_repo"
 
@@ -101,7 +107,7 @@ only_stable
 python3 -I "$here/fake_release_source.py" "$state" "$work/cert.pem" "$work/key.pem" "$work/port" &
 server_pid=$!
 for _ in $(seq 100); do [[ -s $work/port ]] && break; sleep 0.1; done
-[[ -s $work/port ]] || { echo "the fake release source didn't start"; exit 1; }
+[[ -s $work/port ]] || { echo "SET-UP FAILURE: the fake release source didn't start"; exit 2; }
 export TEAMUP_RELEASE_API_BASE=https://127.0.0.1:$(cat "$work/port")/releases
 
 # --- one disposable home per case ----------------------------------------------
@@ -218,10 +224,15 @@ need "the older release is installed" test "$(manager_version "$proj")" = "$stab
 tm "$proj" start
 need "the older release starts its room" test "$rc" = 0
 data=$proj/.teamup/data
+need "the project runs the 0.3.1 core" test "$(toolchain "d['core']['commit']")" = "$old_commit"
 before=$(socket_of "$proj")
+need "the older room has a socket" test -n "$before"
 seed seed "$before" >"$work/case-$case_name/seeded.json"
-need "the older release's project is seeded with an agent" grep -q '"agent"' "$work/case-$case_name/seeded.json"
+need "the older release's project is seeded" test "$?" = 0
 seed read "$before" >"$work/case-$case_name/read-before.json"
+need "the older room reads back" test "$?" = 0
+need "the older room holds the seeded agent and all four messages, by ID and text" \
+  python3 -I "$here/room_seed.py" holds "$work/case-$case_name/read-before.json" "$work/case-$case_name/seeded.json"
 tm "$proj" stop
 need "the older room stops" test "$rc" = 0
 db_facts "$data/room.sqlite3" >"$work/case-$case_name/facts-before.json"
@@ -233,6 +244,12 @@ tm "$proj" update
 cp "$all" "$work/case-$case_name/update.out"
 expect_rc 0
 expect "the teamup command was replaced" test "$(manager_version "$home")" = "$stable2"
+expect "the project now holds the core built from the tree under test" test "$(toolchain "d['core']['commit']")" = "$new_commit"
+# The update alone leaves the database as it was; the start does the upgrade.
+db_facts "$data/room.sqlite3" >"$work/case-$case_name/facts-updated.json"
+expect "after the update and before the start the database still holds 54 migrations" \
+  test "$(fact "$work/case-$case_name/facts-updated.json" migrations)" = 54
+expect "and there is still no copy" test ! -e "$data/room.sqlite3.pre-migration.bak"
 tm "$proj" start
 cp "$all" "$work/case-$case_name/start.out"
 if [[ $rc != 0 ]]; then
@@ -247,8 +264,12 @@ expect "the room is running" bash -c 'grep -q "Room running" "$1"' _ "$all"
 
 if [[ $started == 1 ]]; then
   after=$(socket_of "$proj")
+  expect "the upgraded room has a socket" test -n "$after"
   seed read "$after" >"$work/case-$case_name/read-after.json"
-  expect "members and messages read back through the room as before the update" \
+  expect "the upgraded room reads back" test "$?" = 0
+  expect "the seeded agent and all four messages are there, by ID and text" \
+    python3 -I "$here/room_seed.py" holds "$work/case-$case_name/read-after.json" "$work/case-$case_name/seeded.json"
+  expect "members and messages read back as before the update" \
     cmp -s "$work/case-$case_name/read-before.json" "$work/case-$case_name/read-after.json"
   tm "$proj" members
   expect_rc 0
