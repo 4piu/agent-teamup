@@ -20,6 +20,11 @@ import (
 //go:embed host-store.sql
 var hostDDL string
 
+// hostV4DDL is the released schema from which every supported upgrade starts.
+//
+//go:embed host-schema-4.sql
+var hostV4DDL string
+
 //go:embed host-*.sql
 var hostSchemaSQL embed.FS
 

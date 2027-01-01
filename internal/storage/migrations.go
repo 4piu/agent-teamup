@@ -65,54 +65,35 @@ func loadMigrations(fsys fs.FS) ([]migration, error) {
 	return migrations, nil
 }
 
-func applyMigrations(ctx context.Context, db *sql.DB, migrationFS fs.FS, now func() time.Time, before func(int, int) error, faults *rebuildFaults) error {
-	migrations, err := loadMigrations(migrationFS)
-	if err != nil {
-		return err
-	}
-
+func pendingMigrations(ctx context.Context, db *sql.DB, migrations []migration) ([]migration, error) {
 	known, err := readAppliedMigrations(ctx, db)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if len(known) > 0 {
-		max := 0
-		for number, applied := range known {
-			if number > len(migrations) {
-				return fmt.Errorf("%w: database migration %d, executable maximum %d", ErrDatabaseNewer, number, len(migrations))
-			}
-			m := migrations[number-1]
-			if applied.name != m.name || applied.checksum != m.checksum {
-				return fmt.Errorf("%w: migration %d", ErrMigrationChecksum, number)
-			}
-			if number > max {
-				max = number
-			}
+	latest := 0
+	for number := range known {
+		if number <= 0 {
+			return nil, fmt.Errorf("invalid applied migration number %d", number)
 		}
-		for number := 1; number <= max; number++ {
-			if _, ok := known[number]; !ok {
-				return fmt.Errorf("applied migrations missing predecessor %d", number)
-			}
+		latest = max(latest, number)
+	}
+	if latest > len(migrations) {
+		return nil, fmt.Errorf("%w: database migration %d, executable maximum %d", ErrDatabaseNewer, latest, len(migrations))
+	}
+	for _, m := range migrations[:latest] {
+		applied, ok := known[m.number]
+		if !ok {
+			return nil, fmt.Errorf("applied migrations missing predecessor %d", m.number)
+		}
+		if applied.name != m.name || applied.checksum != m.checksum {
+			return nil, fmt.Errorf("%w: migration %d", ErrMigrationChecksum, m.number)
 		}
 	}
+	return migrations[latest:], nil
+}
 
-	firstPending := 0
+func applyMigrations(ctx context.Context, db *sql.DB, migrations []migration, now func() time.Time, faults *rebuildFaults) error {
 	for _, m := range migrations {
-		if _, ok := known[m.number]; !ok {
-			firstPending = m.number
-			break
-		}
-	}
-	if firstPending != 0 && before != nil {
-		if err := before(firstPending, len(migrations)); err != nil {
-			return err
-		}
-	}
-
-	for _, m := range migrations {
-		if _, ok := known[m.number]; ok {
-			continue
-		}
 		if isRebuildMigration(m) {
 			if err := applyRebuildMigration(ctx, db, m, now, faults); err != nil {
 				return err

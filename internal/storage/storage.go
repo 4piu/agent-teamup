@@ -72,54 +72,50 @@ func OpenWithOptions(projectID, path string, opts Options) (*Store, error) {
 		return nil, err
 	}
 
-	db, err := sql.Open(cachedDriverName, sqliteDSN(absPath))
-	if err != nil {
-		return nil, fmt.Errorf("open sqlite: %w", err)
-	}
-	db.SetMaxOpenConns(maxOpenConns)
-	db.SetMaxIdleConns(maxOpenConns)
-
-	store := &Store{db: db, projectID: projectID, path: absPath}
-	cleanup := func(openErr error) (*Store, error) {
-		_ = db.Close()
-		if store.upgradeBackupPath != "" {
-			openErr = &RoomUpgradeError{cause: openErr, backupPath: store.upgradeBackupPath}
-		}
-		return nil, openErr
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := db.PingContext(ctx); err != nil {
-		return cleanup(fmt.Errorf("connect sqlite: %w", err))
-	}
-	bound := false
-	if !created {
-		bound, err = verifyProjectBinding(ctx, db, projectID)
-		if err != nil {
-			return cleanup(err)
-		}
-	}
-
 	migrationFS := opts.Migrations
 	if migrationFS == nil {
 		migrationFS = embeddedMigrations
+	}
+	pending, err := loadMigrations(migrationFS)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	var backupPath string
+	if !created {
+		pending, backupPath, err = prepareRoomMigration(ctx, absPath, projectID, pending)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	openError := func(err error) (*Store, error) {
+		if backupPath != "" {
+			err = &RoomUpgradeError{cause: err, backupPath: backupPath}
+		}
+		return nil, err
+	}
+	db, err := sql.Open(cachedDriverName, sqliteDSN(absPath))
+	if err != nil {
+		return openError(fmt.Errorf("open sqlite: %w", err))
+	}
+	db.SetMaxOpenConns(maxOpenConns)
+	db.SetMaxIdleConns(maxOpenConns)
+	store := &Store{db: db, projectID: projectID, path: absPath, upgradeBackupPath: backupPath}
+	cleanup := func(err error) (*Store, error) {
+		_ = db.Close()
+		return openError(err)
+	}
+	if err := db.PingContext(ctx); err != nil {
+		return cleanup(fmt.Errorf("connect sqlite: %w", err))
 	}
 	now := opts.Now
 	if now == nil {
 		now = time.Now
 	}
-	var beforeMigration func(int, int) error
-	if !created && bound {
-		beforeMigration = func(_, _ int) error {
-			if err := createPreMigrationBackup(ctx, db, absPath, projectID); err != nil {
-				return &RoomUpgradeError{cause: fmt.Errorf("create pre-migration backup: %w", err)}
-			}
-			store.upgradeBackupPath = PreMigrationBackupPath(absPath)
-			return nil
-		}
-	}
-	if err := applyMigrations(ctx, db, migrationFS, now, beforeMigration, opts.rebuildFaults); err != nil {
+	if err := applyMigrations(ctx, db, pending, now, opts.rebuildFaults); err != nil {
 		return cleanup(err)
 	}
 	// WAL is persistent. Leave the previous journal mode alone until the
@@ -131,6 +127,33 @@ func OpenWithOptions(projectID, path string, opts Options) (*Store, error) {
 		return cleanup(err)
 	}
 	return store, nil
+}
+
+// Inspect and copy through a read-only SQLite connection. Closing a writer
+// after a refusal can checkpoint a WAL left by a crashed room process.
+func prepareRoomMigration(ctx context.Context, path, projectID string, migrations []migration) ([]migration, string, error) {
+	location := SQLiteFileURL(path)
+	parameters := location.Query()
+	parameters.Set("mode", "ro")
+	parameters.Set("_busy_timeout", fmt.Sprint(busyTimeoutMillis))
+	location.RawQuery = parameters.Encode()
+	db, err := sql.Open(cachedDriverName, location.String())
+	if err != nil {
+		return nil, "", fmt.Errorf("open sqlite for migration checks: %w", err)
+	}
+	defer db.Close()
+	bound, err := verifyProjectBinding(ctx, db, projectID)
+	if err != nil {
+		return nil, "", err
+	}
+	pending, err := pendingMigrations(ctx, db, migrations)
+	if err != nil || !bound || len(pending) == 0 {
+		return pending, "", err
+	}
+	if err := createPreMigrationBackup(ctx, db, path, projectID); err != nil {
+		return nil, "", &RoomUpgradeError{cause: fmt.Errorf("create pre-migration backup: %w", err)}
+	}
+	return pending, PreMigrationBackupPath(path), nil
 }
 
 // UpgradeBackupPath is the backup written on this open, if it upgraded a room.

@@ -198,7 +198,7 @@ func TestRebuildMigrationCancelledBeforeCommitRollsBack(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	err := applyMigrations(ctx, store.DB(), withRebuild, time.Now, nil, &rebuildFaults{afterSQL: cancel})
+	err := applyRebuildTestMigrations(t, ctx, store.DB(), withRebuild, &rebuildFaults{afterSQL: cancel})
 	if err == nil || !strings.Contains(err.Error(), "not committed") {
 		t.Fatalf("applyMigrations error = %v, want not committed", err)
 	}
@@ -215,7 +215,7 @@ func TestRebuildMigrationPreCommitFailureWithRestoreFailureDiscardsConnection(t 
 	openBefore := db.Stats().OpenConnections
 
 	restoreErr := errors.New("injected restore failure")
-	err := applyMigrations(context.Background(), db, withRebuild, time.Now, nil, &rebuildFaults{
+	err := applyRebuildTestMigrations(t, context.Background(), db, withRebuild, &rebuildFaults{
 		restoreFK: func() error { return restoreErr },
 	})
 	if !errors.Is(err, restoreErr) || !strings.Contains(err.Error(), "foreign key violation") || !strings.Contains(err.Error(), "not committed") {
@@ -334,7 +334,7 @@ func TestRebuildMigrationUnreadableCommitOutcomeIsUnknown(t *testing.T) {
 
 	commitErr := errors.New("injected commit error")
 	readErr := errors.New("injected readback failure")
-	err := applyMigrations(context.Background(), db, withRebuild, time.Now, nil, &rebuildFaults{
+	err := applyRebuildTestMigrations(t, context.Background(), db, withRebuild, &rebuildFaults{
 		commit:   func(context.Context, *sql.Conn) error { return commitErr },
 		readBack: func() error { return readErr },
 	})
@@ -353,4 +353,17 @@ func TestRebuildMigrationUnreadableCommitOutcomeIsUnknown(t *testing.T) {
 	}
 	defer store.Close()
 	assertRebuildCommittedOnce(t, store.DB())
+}
+
+func applyRebuildTestMigrations(t *testing.T, ctx context.Context, db *sql.DB, migrations fstest.MapFS, faults *rebuildFaults) error {
+	t.Helper()
+	all, err := loadMigrations(migrations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := pendingMigrations(ctx, db, all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return applyMigrations(ctx, db, pending, time.Now, faults)
 }

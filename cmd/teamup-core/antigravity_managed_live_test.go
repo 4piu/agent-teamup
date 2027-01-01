@@ -48,7 +48,7 @@ func TestLiveAntigravityManagedSmoke(t *testing.T) {
 		antigravityCheckProcesses(t, processes, false)
 	})
 	harness.deferDown(t, project)
-	installAntigravityShortManager(t, harness, project, launcher)
+	installScratchSessionManager(t, harness, project, launcher)
 	// Keep the scratch room running while its managed host discovers models.
 	harness.mustRun(t, project, "start")
 	harness.mustRun(t, project, "plugin", "enable", "teamup.session-manager", "--json")
@@ -384,7 +384,7 @@ func antigravityCheckProcesses(t *testing.T, path string, requireWorker bool) {
 	}
 }
 
-func installAntigravityShortManager(t *testing.T, harness *runtimeHarness, project, launcher string) {
+func installScratchSessionManager(t *testing.T, harness *runtimeHarness, project, antigravityBinary string) {
 	t.Helper()
 	source := "../../plugins/session-manager"
 	bundle := filepath.Join(harness.root, "manager")
@@ -416,7 +416,7 @@ func installAntigravityShortManager(t *testing.T, harness *runtimeHarness, proje
 	if out, err := install.CombinedOutput(); err != nil {
 		t.Fatalf("install scratch session manager: %v\n%s", err, out)
 	}
-	config, err := json.Marshal(map[string]string{"antigravity_binary": launcher, "claude_binary": "/bin/false",
+	config, err := json.Marshal(map[string]string{"antigravity_binary": antigravityBinary, "claude_binary": "/bin/false",
 		"codex_binary": "/bin/false", "copilot_binary": "/bin/false", "opencode_binary": "/bin/false"})
 	if err != nil {
 		t.Fatal(err)

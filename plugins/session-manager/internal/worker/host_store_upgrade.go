@@ -28,7 +28,7 @@ func (schema hostStoreSchema) initialize(ctx context.Context, db *sql.DB, path, 
 		return incompatible
 	}
 	if len(actual) == 0 {
-		return schema.create(ctx, db, roomID, hostID)
+		return createHostSchema(ctx, db, schema.ddl, schema.version, roomID, hostID)
 	}
 	var version int
 	var room, host string
@@ -39,6 +39,13 @@ func (schema hostStoreSchema) initialize(ctx context.Context, db *sql.DB, path, 
 		return fmt.Errorf("The agents' database at %s is from a newer Teamup. Run teamup update.", path)
 	}
 	if version < schema.version {
+		matches, err := schema.matchesSource(ctx, actual, roomID, hostID, version)
+		if err != nil {
+			return err
+		}
+		if !matches {
+			return incompatible
+		}
 		return schema.upgrade(ctx, db, path, roomID, hostID, version)
 	}
 	matches, err := schema.matches(ctx, actual)
@@ -51,16 +58,16 @@ func (schema hostStoreSchema) initialize(ctx context.Context, db *sql.DB, path, 
 	return nil
 }
 
-func (schema hostStoreSchema) create(ctx context.Context, db *sql.DB, roomID, hostID string) error {
+func createHostSchema(ctx context.Context, db *sql.DB, ddl string, version int, roomID, hostID string) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, schema.ddl); err != nil {
+	if _, err := tx.ExecContext(ctx, ddl); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO meta VALUES(1,?,?,?,?)`, schema.version, roomID, hostID, time.Now().UTC().UnixMicro()); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO meta VALUES(1,?,?,?,?)`, version, roomID, hostID, time.Now().UTC().UnixMicro()); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -71,15 +78,15 @@ func (schema hostStoreSchema) upgrade(ctx context.Context, db *sql.DB, path, roo
 	if err := storage.CreatePreMigrationSQLiteBackup(ctx, db, path); err != nil {
 		return fmt.Errorf("Couldn't upgrade the agents' database: create pre-migration backup: %w. Nothing was changed.", err)
 	}
-	if err := schema.applySteps(ctx, db, roomID, hostID, version); err != nil {
+	if err := schema.migrate(ctx, db, roomID, hostID, version); err != nil {
 		return fmt.Errorf("Couldn't upgrade the agents' database: %w. Nothing was lost: a copy from before the upgrade is at %s.", err, backupPath)
 	}
 	log.Printf("Upgraded the agents' database. A copy from before the upgrade is at %s.", backupPath)
 	return nil
 }
 
-func (schema hostStoreSchema) applySteps(ctx context.Context, db *sql.DB, roomID, hostID string, version int) error {
-	for next := version + 1; next <= schema.version; next++ {
+func (schema hostStoreSchema) applySteps(ctx context.Context, db *sql.DB, roomID, hostID string, version, target int) error {
+	for next := version + 1; next <= target; next++ {
 		script, err := fs.ReadFile(schema.steps, fmt.Sprintf("host-upgrade-%d.sql", next))
 		if err != nil {
 			return fmt.Errorf("read host upgrade %d: %w", next, err)
@@ -89,6 +96,13 @@ func (schema hostStoreSchema) applySteps(ctx context.Context, db *sql.DB, roomID
 		}
 	}
 
+	return nil
+}
+
+func (schema hostStoreSchema) migrate(ctx context.Context, db *sql.DB, roomID, hostID string, version int) error {
+	if err := schema.applySteps(ctx, db, roomID, hostID, version, schema.version); err != nil {
+		return err
+	}
 	actual, err := hostSchema(ctx, db)
 	if err != nil {
 		return err
@@ -123,6 +137,22 @@ func applyHostUpgradeStep(ctx context.Context, db *sql.DB, roomID, hostID string
 	return tx.Commit()
 }
 
+func (schema hostStoreSchema) matchesSource(ctx context.Context, actual [][4]string, roomID, hostID string, version int) (bool, error) {
+	reference, err := sql.Open("sqlite", "file::memory:?_pragma=foreign_keys(1)")
+	if err != nil {
+		return false, err
+	}
+	defer reference.Close()
+	reference.SetMaxOpenConns(1)
+	if err := createHostSchema(ctx, reference, hostV4DDL, oldestHostSchemaVersion, roomID, hostID); err != nil {
+		return false, err
+	}
+	if err := schema.applySteps(ctx, reference, roomID, hostID, oldestHostSchemaVersion, version); err != nil {
+		return false, err
+	}
+	return sameHostSchema(ctx, reference, actual)
+}
+
 func (schema hostStoreSchema) matches(ctx context.Context, actual [][4]string) (bool, error) {
 	reference, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
@@ -132,6 +162,10 @@ func (schema hostStoreSchema) matches(ctx context.Context, actual [][4]string) (
 	if _, err := reference.ExecContext(ctx, schema.ddl); err != nil {
 		return false, err
 	}
+	return sameHostSchema(ctx, reference, actual)
+}
+
+func sameHostSchema(ctx context.Context, reference *sql.DB, actual [][4]string) (bool, error) {
 	expected, err := hostSchema(ctx, reference)
 	if err != nil {
 		return false, err

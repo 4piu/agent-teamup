@@ -31,18 +31,9 @@ INSERT INTO meta SELECT id, 5, room_id, host_id, created_at_us FROM old_meta;
 DROP TABLE old_meta;
 `
 
-func frozenHostV4DDL(t *testing.T) string {
-	t.Helper()
-	ddl, err := os.ReadFile("testdata/host-store-v4.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(ddl)
-}
-
 func hostUpgradeFixture(t *testing.T, version int, host string) string {
 	t.Helper()
-	ddl := strings.Replace(frozenHostV4DDL(t), "CHECK (schema_version = 4)", fmt.Sprintf("CHECK (schema_version = %d)", version), 1)
+	ddl := strings.Replace(hostV4DDL, "CHECK (schema_version = 4)", fmt.Sprintf("CHECK (schema_version = %d)", version), 1)
 	path := filepath.Join(t.TempDir(), "host.sqlite3")
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -54,7 +45,11 @@ func hostUpgradeFixture(t *testing.T, version int, host string) string {
 	}
 	if _, err := db.Exec(`INSERT INTO meta VALUES(1,?,'room',?,1);
 		INSERT INTO workers(member_id,adapter,folder,template_id,template_json,run_switch,state,created_at_us,updated_at_us)
-		VALUES('retained','claude-stream-json','/project','template','{}','stopped','stopped',1,1)`, version, host); err != nil {
+		VALUES('retained','claude-stream-json','/project','template','{}','stopped','stopped',1,1);
+		INSERT INTO operation(member_id,command_id,kind,args_json,phase,steps_json,snapshot_json,commit_state,started_at_us)
+		VALUES('retained','command-running','start','{}','forward','[]','{}','in_flight',2);
+		INSERT INTO outcomes(command_id,member_id,outcome,text,recorded_at_us)
+		VALUES('command-finished','retained','done','Stopped',3)`, version, host); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
@@ -94,7 +89,7 @@ func injectedHostV5(t *testing.T, step string) hostStoreSchema {
 	t.Helper()
 	return hostStoreSchema{
 		version: 5,
-		ddl:     strings.Replace(frozenHostV4DDL(t), "CHECK (schema_version = 4)", "CHECK (schema_version = 5)", 1),
+		ddl:     strings.Replace(hostV4DDL, "CHECK (schema_version = 4)", "CHECK (schema_version = 5)", 1),
 		steps:   fstest.MapFS{"host-upgrade-5.sql": {Data: []byte(step)}},
 	}
 }
@@ -229,12 +224,13 @@ func TestHostStoreRefusesNewerVersionAndWrongHostUnchanged(t *testing.T) {
 		version          int
 	}{
 		{"newer", "host", " is from a newer Teamup. Run teamup update.", 5},
+		{"below supported", "host", " can't be used by this Teamup.", 3},
 		{"wrong host", "other", " can't be used by this Teamup.", 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := hostUpgradeFixture(t, tc.version, tc.host)
 			before := hostFileBytes(t, path)
-			store, err := openHostStore(context.Background(), path, "room", "host", hostStoreSchema{version: 4, ddl: frozenHostV4DDL(t)})
+			store, err := openHostStore(context.Background(), path, "room", "host", hostStoreSchema{version: 4, ddl: hostV4DDL})
 			if store != nil {
 				store.Close()
 			}
@@ -244,6 +240,29 @@ func TestHostStoreRefusesNewerVersionAndWrongHostUnchanged(t *testing.T) {
 			assertHostStoreNotChanged(t, path, before)
 		})
 	}
+}
+
+func TestHostStoreRefusesUnknownSourceStructureBeforeUpgrade(t *testing.T) {
+	path := hostUpgradeFixture(t, 4, "host")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("CREATE TABLE unknown_source(value TEXT)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before := hostFileBytes(t, path)
+	store, err := openHostStore(context.Background(), path, "room", "host", injectedHostV5(t, hostV5Step))
+	if store != nil {
+		store.Close()
+	}
+	if want := "The agents' database at " + path + " can't be used by this Teamup."; err == nil || err.Error() != want {
+		t.Errorf("open unknown source: %v, want %q", err, want)
+	}
+	assertHostStoreNotChanged(t, path, before)
 }
 
 func TestHostStoreEmbeddedUpgradesMatchFreshStore(t *testing.T) {
