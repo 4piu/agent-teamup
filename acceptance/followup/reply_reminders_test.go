@@ -690,6 +690,49 @@ func execRetry(t *testing.T, db *sql.DB, stmt string) {
 	t.Fatalf("SETUP_FAILURE: %v", err)
 }
 
+// upgradeReceiptState reads a room database read-only: its migration count and,
+// per message and recipient, the receipt and deadline state the mailbox keeps.
+func upgradeReceiptState(t *testing.T, path string) (int, map[string]string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var migrations int
+	if err := db.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&migrations); err != nil {
+		t.Fatalf("read migrations of %s: %v", path, err)
+	}
+	rows, err := db.Query(`SELECT m.message_id || '/' || coalesce(r.member_id, ''), m.content_text,
+		m.reply_by_us IS NOT NULL, m.reply_to_message_id IS NOT NULL,
+		coalesce(r.reply_state, ''), coalesce(r.owes_reply, 0), r.seen_at_us IS NOT NULL, r.replied_at_us IS NOT NULL
+		FROM messages m LEFT JOIN message_receipts r ON r.message_id = m.message_id WHERE m.content_text LIKE 'mig %'`)
+	if err != nil {
+		t.Fatalf("read receipt state of %s: %v", path, err)
+	}
+	defer rows.Close()
+	state := map[string]string{}
+	for rows.Next() {
+		var key, text, replyState string
+		var owes int
+		var deadline, reply, seen, replied bool
+		if err := rows.Scan(&key, &text, &deadline, &reply, &replyState, &owes, &seen, &replied); err != nil {
+			t.Fatal(err)
+		}
+		flag := func(name string, on bool) string {
+			if on {
+				return name + "=1"
+			}
+			return name + "=0"
+		}
+		state[key] = strings.Join([]string{text, flag("deadline", deadline), flag("reply", reply), "reply_state=" + replyState, fmt.Sprintf("owes=%d", owes), flag("seen", seen), flag("replied", replied)}, " ")
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return migrations, state
+}
+
 // A populated store built by the previous core (FU_BINARY) is upgraded when the
 // candidate core starts on it: the room starts, every message reads back, and
 // a copy of the older database is left beside it, as it was before the start.
@@ -753,11 +796,27 @@ func TestReplyReceiptPopulatedOlderStoreIsUpgradedOnStart(t *testing.T) {
 		}
 		return out
 	}
-	before := sums()
-	if len(before) == 0 {
+	if len(sums()) == 0 {
 		t.Fatalf("SETUP_FAILURE: no room database under %s", dataDir)
 	}
-	// Swap in the candidate core over the same data and try to start it.
+	roomDB := filepath.Join(dataDir, "room.sqlite3")
+	backup := roomDB + ".pre-migration.bak"
+	sourceMigrations, source := upgradeReceiptState(t, roomDB)
+	if _, err := os.Stat(backup); err == nil {
+		t.Fatalf("SETUP_FAILURE: a copy exists before the upgrade")
+	}
+	// The seeded receipt and deadline state must be there to be carried over.
+	var deadlines, replies, seen, replied int
+	for _, row := range source {
+		deadlines += strings.Count(row, "deadline=1")
+		replies += strings.Count(row, " reply=1")
+		seen += strings.Count(row, "seen=1")
+		replied += strings.Count(row, "replied=1")
+	}
+	if deadlines == 0 || replies == 0 || seen == 0 || replied == 0 {
+		t.Fatalf("SETUP_FAILURE: the older store lacks seeded state (deadlines %d, replies %d, seen %d, replied %d): %v", deadlines, replies, seen, replied, source)
+	}
+	// Swap in the candidate core over the same data and start it.
 	binary = next
 	t.Setenv("FU_EXPECTED_SHA256", nextSHA)
 	f.installSelectedCore()
@@ -766,13 +825,32 @@ func TestReplyReceiptPopulatedOlderStoreIsUpgradedOnStart(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("the candidate core must start on a store at the previous schema: %s %s", stdout, stderr)
 	}
-	backup := filepath.Join(dataDir, "room.sqlite3.pre-migration.bak")
 	info, err := os.Stat(backup)
 	if err != nil {
 		t.Fatalf("the upgrade leaves a copy of the older database: %v", err)
 	}
 	if info.Mode().Perm() != 0o600 {
 		t.Errorf("the copy is private: mode %v", info.Mode().Perm())
+	}
+	// The copy is the database as it was before the start: same ledger, same state.
+	copyMigrations, copied := upgradeReceiptState(t, backup)
+	if copyMigrations != sourceMigrations {
+		t.Errorf("the copy holds %d migrations; the older database held %d", copyMigrations, sourceMigrations)
+	}
+	for key, want := range source {
+		if copied[key] != want {
+			t.Errorf("the copy changed %s: %q, was %q", key, copied[key], want)
+		}
+	}
+	// The live database moved on, and kept every receipt and deadline.
+	liveMigrations, live := upgradeReceiptState(t, roomDB)
+	if liveMigrations <= sourceMigrations {
+		t.Errorf("the room did not upgrade: %d migrations, was %d", liveMigrations, sourceMigrations)
+	}
+	for key, want := range source {
+		if live[key] != want {
+			t.Errorf("the upgrade changed %s: %q, was %q", key, live[key], want)
+		}
 	}
 	texts := f.messageTexts(f.sender())
 	for _, want := range []string{"mig seen", "mig unread", "mig replied", "mig open deadline", "mig told", "mig answer"} {
