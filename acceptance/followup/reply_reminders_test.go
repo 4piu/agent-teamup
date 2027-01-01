@@ -703,9 +703,13 @@ func upgradeReceiptState(t *testing.T, path string) (int, map[string]string) {
 	if err := db.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&migrations); err != nil {
 		t.Fatalf("read migrations of %s: %v", path, err)
 	}
+	// The nullable columns are read as their actual values, so a changed
+	// deadline, reply target or receipt time shows.
+	value := func(column string) string { return "coalesce(CAST(" + column + " AS TEXT), 'NULL')" }
 	rows, err := db.Query(`SELECT m.message_id || '/' || coalesce(r.member_id, ''), m.content_text,
-		m.reply_by_us IS NOT NULL, m.reply_to_message_id IS NOT NULL,
-		coalesce(r.reply_state, ''), coalesce(r.owes_reply, 0), r.seen_at_us IS NOT NULL, r.replied_at_us IS NOT NULL
+		` + value("m.reply_by_us") + `, ` + value("m.reply_to_message_id") + `,
+		coalesce(r.reply_state, ''), coalesce(r.owes_reply, 0), ` + value("r.open_reply_by_us") + `,
+		` + value("r.seen_at_us") + `, ` + value("r.replied_at_us") + `
 		FROM messages m LEFT JOIN message_receipts r ON r.message_id = m.message_id WHERE m.content_text LIKE 'mig %'`)
 	if err != nil {
 		t.Fatalf("read receipt state of %s: %v", path, err)
@@ -713,19 +717,13 @@ func upgradeReceiptState(t *testing.T, path string) (int, map[string]string) {
 	defer rows.Close()
 	state := map[string]string{}
 	for rows.Next() {
-		var key, text, replyState string
+		var key, text, deadline, replyTo, replyState, openBy, seen, replied string
 		var owes int
-		var deadline, reply, seen, replied bool
-		if err := rows.Scan(&key, &text, &deadline, &reply, &replyState, &owes, &seen, &replied); err != nil {
+		if err := rows.Scan(&key, &text, &deadline, &replyTo, &replyState, &owes, &openBy, &seen, &replied); err != nil {
 			t.Fatal(err)
 		}
-		flag := func(name string, on bool) string {
-			if on {
-				return name + "=1"
-			}
-			return name + "=0"
-		}
-		state[key] = strings.Join([]string{text, flag("deadline", deadline), flag("reply", reply), "reply_state=" + replyState, fmt.Sprintf("owes=%d", owes), flag("seen", seen), flag("replied", replied)}, " ")
+		state[key] = fmt.Sprintf("%s deadline=%s reply_to=%s reply_state=%s owes=%d open_by=%s seen=%s replied=%s",
+			text, deadline, replyTo, replyState, owes, openBy, seen, replied)
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
@@ -808,10 +806,10 @@ func TestReplyReceiptPopulatedOlderStoreIsUpgradedOnStart(t *testing.T) {
 	// The seeded receipt and deadline state must be there to be carried over.
 	var deadlines, replies, seen, replied int
 	for _, row := range source {
-		deadlines += strings.Count(row, "deadline=1")
-		replies += strings.Count(row, " reply=1")
-		seen += strings.Count(row, "seen=1")
-		replied += strings.Count(row, "replied=1")
+		deadlines += strings.Count(row, " deadline=") - strings.Count(row, " deadline=NULL")
+		replies += strings.Count(row, " reply_to=") - strings.Count(row, " reply_to=NULL")
+		seen += strings.Count(row, " seen=") - strings.Count(row, " seen=NULL")
+		replied += strings.Count(row, " replied=") - strings.Count(row, " replied=NULL")
 	}
 	if deadlines == 0 || replies == 0 || seen == 0 || replied == 0 {
 		t.Fatalf("SETUP_FAILURE: the older store lacks seeded state (deadlines %d, replies %d, seen %d, replied %d): %v", deadlines, replies, seen, replied, source)
