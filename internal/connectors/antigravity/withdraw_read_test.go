@@ -219,38 +219,62 @@ func TestInboxReadWithdrawsTheWaitingOfferSoStopLandsNothingAgain(t *testing.T) 
 		setupFatalf(t, "offer changed before the read: present=%v state=%v batch=%q want %q", present, state, id, batch)
 	}
 
-	// The agent reads the mail with the inbox tool.
+	// The agent reads the mail with the inbox tool. The trace position is taken
+	// first, so only a line the read itself causes counts.
+	want := "Withdrew the waiting delivery " + batch + ": the agent read its messages first."
+	traceBefore := len(traceText(t, f.projectRoot, member))
 	read := call(t, session, convA, "inbox", map[string]any{})
 	if read.IsError || !strings.Contains(text(read), mailText) {
 		setupFatalf(t, "inbox did not return the mail: error=%v %q", read.IsError, text(read))
 	}
 
-	// The read reaches the delivery actor asynchronously. Give the withdrawal
-	// a bounded moment to clear the untaken offer, then the turn ends: one
-	// Stop with fully_idle true (a Stop sent earlier would take the offer).
+	// The read alone, with no hook involved, clears the untaken offer and
+	// appends the withdrawal line for that batch. It reaches the actor
+	// asynchronously, so wait a bounded moment, and only then end the turn.
 	settle := time.Now().Add(3 * time.Second)
+	withdrawn := false
 	for time.Now().Before(settle) {
-		if present, _, _ := offerState(); !present {
+		present, _, _ := offerState()
+		trace := traceText(t, f.projectRoot, member)
+		if !present && len(trace) >= traceBefore && strings.Contains(trace[traceBefore:], want) {
+			withdrawn = true
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	stop := hook(hookInput("Stop", `,"executionNum":0,"fullyIdle":true`))
-	if stop != "{}" {
-		t.Errorf("Stop answered %s, want {} (the read messages must not be delivered again)", stop)
+	if !withdrawn {
+		present, _, id := offerState()
+		t.Errorf("reading the mail did not withdraw the waiting delivery before any hook: offer present=%v (%s); wanted the trace line %q after the read; trace after the read:\n%s",
+			present, id, want, tail(traceText(t, f.projectRoot, member), traceBefore))
 	}
 
-	want := "Withdrew the waiting delivery " + batch + ": the agent read its messages first."
-	traceDeadline := time.Now().Add(3 * time.Second)
-	var trace string
-	for time.Now().Before(traceDeadline) {
-		if trace = traceText(t, f.projectRoot, member); strings.Contains(trace, want) {
+	// The turn ends: one Stop with fully_idle true. It must reach this port and
+	// move its observation on (and to idle when it answers {}), or an {} answer
+	// proves nothing: RunHook also answers {} on bad input and timeouts.
+	delivery.mu.Lock()
+	statusBefore, observedBefore := delivery.status, delivery.observed
+	delivery.mu.Unlock()
+	if statusBefore != "busy" {
+		setupFatalf(t, "the agent was %q before Stop, want busy", statusBefore)
+	}
+	stop := hook(hookInput("Stop", `,"executionNum":0,"fullyIdle":true`))
+	reached := false
+	receipt := time.Now().Add(2 * time.Second)
+	for time.Now().Before(receipt) {
+		delivery.mu.Lock()
+		status, observed := delivery.status, delivery.observed
+		delivery.mu.Unlock()
+		if observed.After(observedBefore) && (stop != "{}" || status == "idle") {
+			reached = true
 			break
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
 	}
-	if !strings.Contains(trace, want) {
-		t.Errorf("delivery trace has no withdrawal line %q; trace:\n%s", want, trace)
+	if !reached {
+		setupFatalf(t, "the Stop hook did not reach the port (answer %s)", stop)
+	}
+	if stop != "{}" {
+		t.Errorf("Stop answered %s, want {} (the read messages must not be delivered again)", stop)
 	}
 
 	// No second landing: nothing is offered or injected for those messages.
@@ -284,4 +308,12 @@ func mcpConnect(t *testing.T, transport mcp.Transport) *mcp.ClientSession {
 		setupFatalf(t, "mcp connect: %v", err)
 	}
 	return session
+}
+
+// tail is what a trace gained after its first skip bytes.
+func tail(trace string, skip int) string {
+	if skip > len(trace) {
+		return ""
+	}
+	return trace[skip:]
 }
